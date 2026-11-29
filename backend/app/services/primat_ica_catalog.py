@@ -475,7 +475,10 @@ def merge_row(row: dict[str, Any], meta: dict[str, Any]) -> dict[str, Any]:
     """A catalog price row with the product's package details added."""
 
     out = dict(row)
-    for key in ("amount", "unit", "package", "sold_by_weight"):
+    # The catalog's display name carries size and brand ("Kycklingfilé Fryst
+    # 1kg Kronfågel"); the product lookup has the plain shelf name, as the
+    # searches and other chains do, which recipe matching reads.
+    for key in ("name", "amount", "unit", "package", "sold_by_weight"):
         if meta.get(key) is not None:
             out[key] = meta[key]
     if out.get("brand") is None and meta.get("brand") is not None:
