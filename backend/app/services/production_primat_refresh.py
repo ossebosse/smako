@@ -334,8 +334,19 @@ def _merge_context_lkg(
 
     required = {(context.chain.value, context.provider_store_id) for context in failed_contexts}
     selected_stores = tuple(store for store in lkg.stores if _store_context_key(store) in required)
-    if {_store_context_key(store) for store in selected_stores} != required:
-        raise ValueError("Primat context LKG does not cover every failed exact context")
+    covered = {_store_context_key(store) for store in selected_stores}
+    if covered != required:
+        # A failed context the last cache already left out (its prices were
+        # past the limit then) has no prices to keep, so it stays out. Before
+        # 2026-11-29 this stopped every later refresh of the city: Lund kept
+        # Gunnesbo's prices from 2026-11-24 after Clemenstorget had expired.
+        missing = [context for context in failed_contexts
+                   if (context.chain.value, context.provider_store_id) not in covered
+                   and float(context.data_age_hours) > max_age_hours]
+        if len(missing) != len(required - covered):
+            raise ValueError("Primat context LKG does not cover every failed exact context")
+        if expired is not None:
+            expired.extend(missing)
     now = datetime.now(tz=UTC)
     usable_stores = []
     for store in selected_stores:

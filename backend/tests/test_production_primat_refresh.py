@@ -711,6 +711,59 @@ async def test_last_known_prices_older_than_the_limit_are_left_out(
     assert {store.store_id for store in payload.stores} == {"coop:730400"}
 
 
+@pytest.mark.asyncio
+async def test_a_store_the_last_cache_left_out_stays_out_on_the_next_refresh(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Lund 2026-11-26..29: Clemenstorget expired once, then every refresh stopped."""
+    database = _database(tmp_path / "registry.sqlite")
+    eligible = load_eligible_primat_contexts(
+        database, city="Lund", now=NOW, chains=frozenset({Chain.ICA, Chain.COOP}),
+        allow_stale_identity_seed=True,
+    )
+    ica = next(c for c in eligible if c.chain == Chain.ICA)
+    old_seed = ica.model_copy(update={"data_age_hours": 400.0})
+    monkeypatch.setattr(
+        "app.services.production_primat_refresh._primat_primary_contexts",
+        lambda *_args, **_kwargs: tuple(old_seed if c is ica else c for c in eligible),
+    )
+    provider = _FakeProvider(_resolution(drift_ica=True))
+    monkeypatch.setattr(
+        "app.services.production_primat_refresh._BoundedPrimatProvider.load",
+        lambda **_kwargs: provider,
+    )
+    coop = next(s for s in _resolution().stores if s.chain == "coop")
+    lkg = FrozenExternalCacheBundle(  # The previous cache: only the Coop store.
+        postal_code="22350", captured_at=datetime.now(tz=UTC) - timedelta(days=3),
+        stores=(coop,), products=(_product(coop),),
+    )
+    lkg_path = tmp_path / "primat-lkg.json"
+    lkg_path.write_text(lkg.model_dump_json(), encoding="utf-8")
+    output = tmp_path / "refreshed.json"
+
+    report = await collect_city_primat_cache(database, "Lund", "22350", output, 336.0, lkg_path)
+
+    assert report["status"] == "PASS"
+    assert report["context_lkg_expired"] == 1
+    payload = FrozenExternalCacheBundle.model_validate_json(output.read_bytes())
+    assert {store.store_id for store in payload.stores} == {"coop:730400"}
+
+    # A store with a recent identity that is missing from the last cache still stops the refresh.
+    monkeypatch.setattr(
+        "app.services.production_primat_refresh._primat_primary_contexts",
+        lambda *_args, **_kwargs: tuple(ica.model_copy(update={"data_age_hours": 10.0}) if c is ica else c
+                                        for c in eligible),
+    )
+    fresh = _FakeProvider(_resolution(drift_ica=True))
+    monkeypatch.setattr(
+        "app.services.production_primat_refresh._BoundedPrimatProvider.load",
+        lambda **_kwargs: fresh,
+    )
+    with pytest.raises(ValueError, match="does not cover"):
+        await collect_city_primat_cache(database, "Lund", "22350", tmp_path / "other.json", 336.0, lkg_path)
+
+
 class _SplitResolveProvider(_FakeProvider):
     """Primat's postcode lookup misses the Coop store; a lookup near it finds it."""
 
