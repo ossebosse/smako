@@ -600,8 +600,8 @@ def _partial_catalog(tmp_path, monkeypatch, mode):
     # One row is the same product the searches find; the catalog copy has the package.
     for product_id in ("p1", "product:ica:1088004"):
         catalog.upsert_rows([{"chain": "ica", "store_id": "1088004", "product_id": product_id,
-                              "name": "Mjölk", "category": "Mejeri & Ost > Mjölk", "price": 14.9}], fetched)
-        catalog.save_meta("ica", product_id, {"amount": 1, "unit": "l"}, fetched)
+                              "name": "Mjölk 1l Arla", "category": "Mejeri & Ost > Mjölk", "price": 14.9}], fetched)
+        catalog.save_meta("ica", product_id, {"name": "Mjölk", "amount": 1, "unit": "l"}, fetched)
     catalog.commit()  # The round is not finished.
     catalog.close()
     monkeypatch.setenv("PRIMAT_ICA_CATALOG_SOURCE", "true")
@@ -613,8 +613,9 @@ def _partial_catalog(tmp_path, monkeypatch, mode):
     provider = _FakeProvider(resolution)
 
     def parse(row: dict[str, Any]) -> Product:
+        assert row["name"] == "Mjölk 1l Arla"  # parsed with the size-bearing name
         return _product(stores[f"ica:{row['store_id']}"]).model_copy(
-            update={"product_id": row["product_id"], "name": "Katalogmjölk"})
+            update={"product_id": row["product_id"], "name": row["name"]})
 
     provider._parse_product = parse  # type: ignore[attr-defined]
     monkeypatch.setattr(
@@ -636,7 +637,7 @@ async def test_unfinished_catalog_rows_join_the_searches(tmp_path, monkeypatch) 
     products = json.loads(output.read_text(encoding="utf-8"))["products"]
     # The searched duplicate is left out; the catalog row (with its package) stays.
     assert sorted((p["product_id"], p["name"]) for p in products) == [
-        ("p1", "Katalogmjölk"), ("product:ica:1088004", "Katalogmjölk")]
+        ("p1", "Mjölk"), ("product:ica:1088004", "Mjölk")]
 
 
 @pytest.mark.asyncio

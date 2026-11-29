@@ -520,6 +520,7 @@ async def collect_city_primat_cache(
                         continue
                     observed = min(fetched_at, resolution.observed_at)
                     collected.append(product.model_copy(update={
+                        "name": row.get("shelf_name") or product.name,
                         "source_provenance": product.source_provenance.model_copy(
                             update={"source_observed_at": observed}
                         )
