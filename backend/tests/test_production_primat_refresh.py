@@ -592,6 +592,62 @@ async def test_finished_full_catalog_replaces_the_searches(tmp_path, monkeypatch
     assert observed == recent
 
 
+def _partial_catalog(tmp_path, monkeypatch, mode):
+    from app.services.primat_ica_catalog import CatalogStore
+
+    fetched = datetime.now(tz=UTC) - timedelta(days=3)
+    catalog = CatalogStore(tmp_path / "catalog.sqlite")
+    # One row is the same product the searches find; the catalog copy has the package.
+    for product_id in ("p1", "product:ica:1088004"):
+        catalog.upsert_rows([{"chain": "ica", "store_id": "1088004", "product_id": product_id,
+                              "name": "Mjölk", "category": "Mejeri & Ost > Mjölk", "price": 14.9}], fetched)
+        catalog.save_meta("ica", product_id, {"amount": 1, "unit": "l"}, fetched)
+    catalog.commit()  # The round is not finished.
+    catalog.close()
+    monkeypatch.setenv("PRIMAT_ICA_CATALOG_SOURCE", "true")
+    monkeypatch.setenv("PRIMAT_ICA_CATALOG_DB", str(tmp_path / "catalog.sqlite"))
+    monkeypatch.setenv("PRIMAT_ICA_CATALOG_MIN_PRODUCTS", "1")
+    monkeypatch.setenv("PRIMAT_ICA_CATALOG_PARTIAL", mode)
+    resolution = _resolution()
+    stores = {store.store_id: store for store in resolution.stores}
+    provider = _FakeProvider(resolution)
+
+    def parse(row: dict[str, Any]) -> Product:
+        return _product(stores[f"ica:{row['store_id']}"]).model_copy(
+            update={"product_id": row["product_id"], "name": "Katalogmjölk"})
+
+    provider._parse_product = parse  # type: ignore[attr-defined]
+    monkeypatch.setattr(
+        "app.services.production_primat_refresh._BoundedPrimatProvider.load",
+        lambda **_kwargs: provider,
+    )
+    return provider
+
+
+@pytest.mark.asyncio
+async def test_unfinished_catalog_rows_join_the_searches(tmp_path, monkeypatch) -> None:
+    database = _database(tmp_path / "registry.sqlite")
+    _partial_catalog(tmp_path, monkeypatch, "with_searches")
+    output = tmp_path / "out.json"
+    report = await collect_city_primat_cache(database, "Lund", "22350", output, 336.0)
+    assert report["surface"]["source"] == "catalog_and_searches"
+    assert report["surface"]["catalog_products"] == 2
+    assert report["transport"]["requests"] == 149
+    products = json.loads(output.read_text(encoding="utf-8"))["products"]
+    # The searched duplicate is left out; the catalog row (with its package) stays.
+    assert sorted((p["product_id"], p["name"]) for p in products) == [
+        ("p1", "Katalogmjölk"), ("product:ica:1088004", "Katalogmjölk")]
+
+
+@pytest.mark.asyncio
+async def test_unfinished_catalog_alone_spends_one_request(tmp_path, monkeypatch) -> None:
+    database = _database(tmp_path / "registry.sqlite")
+    _partial_catalog(tmp_path, monkeypatch, "only")
+    report = await collect_city_primat_cache(database, "Lund", "22350", tmp_path / "out.json", 336.0)
+    assert report["surface"]["source"] == "catalog"
+    assert report["transport"]["requests"] == 1
+
+
 @pytest.mark.asyncio
 async def test_unfinished_catalog_keeps_the_searches(tmp_path, monkeypatch) -> None:
     from app.services.primat_ica_catalog import CatalogStore

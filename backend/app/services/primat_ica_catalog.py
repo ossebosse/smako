@@ -452,10 +452,12 @@ def catalog_products(
 _OFFER_FIELDS = ("offer_price", "offer_label", "offer_valid_until")
 
 
-def catalog_ready(store: CatalogStore, *, store_ids: Sequence[str], min_products: int) -> bool:
-    """True once a full round has finished and every store has usable food rows."""
+def catalog_ready(
+    store: CatalogStore, *, store_ids: Sequence[str], min_products: int, require_round: bool = True
+) -> bool:
+    """True once a full round has finished (unless not required) and every store has usable food rows."""
 
-    if store.get("round_completed_at") is None:
+    if require_round and store.get("round_completed_at") is None:
         return False
     for store_id in store_ids:
         count = store.db.execute(

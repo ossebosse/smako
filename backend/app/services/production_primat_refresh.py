@@ -128,30 +128,43 @@ async def _resolve_city_scope(
     ), extra
 
 
-def _ready_catalog(store_ids: list[str]) -> CatalogStore | None:
-    """The stored full ICA catalog, when enabled and complete for these stores.
+def _ready_catalog(store_ids: list[str]) -> tuple[CatalogStore | None, bool]:
+    """The stored full ICA catalog for these stores, and whether its round is done.
 
-    ``PRIMAT_ICA_CATALOG_SOURCE=true`` turns it on.  Until a full round has
-    finished with at least ``PRIMAT_ICA_CATALOG_MIN_PRODUCTS`` usable food rows
-    per store, the nightly searches are used as before.
+    ``PRIMAT_ICA_CATALOG_SOURCE=true`` turns it on.  A finished round with at
+    least ``PRIMAT_ICA_CATALOG_MIN_PRODUCTS`` usable food rows per store
+    replaces the nightly searches.  Before the round is done the rows already
+    fetched are used together with the searches when
+    ``PRIMAT_ICA_CATALOG_PARTIAL`` is ``with_searches`` (each row is a real
+    shelf price for that store, within the price-age limit), or alone when it
+    is ``only`` (one manual run on a day whose quota the catalog job spent).
     """
 
     if os.getenv("PRIMAT_ICA_CATALOG_SOURCE", "false").casefold() != "true":
-        return None
+        return None, False
     if not store_ids or any(not store_id.startswith("ica:") for store_id in store_ids):
-        return None
+        return None, False
     try:
         path = default_catalog_path()
     except KeyError:
-        return None
+        return None, False
     if not path.is_file():
-        return None
+        return None, False
     store = CatalogStore(path)
     minimum = int(os.getenv("PRIMAT_ICA_CATALOG_MIN_PRODUCTS", "1000"))
     if catalog_ready(store, store_ids=store_ids, min_products=minimum):
-        return store
+        return store, True
+    if _partial_catalog_mode() != "off" and catalog_ready(
+        store, store_ids=store_ids, min_products=minimum, require_round=False
+    ):
+        return store, False
     store.close()
-    return None
+    return None, False
+
+
+def _partial_catalog_mode() -> str:
+    mode = os.getenv("PRIMAT_ICA_CATALOG_PARTIAL", "off").casefold()
+    return mode if mode in {"off", "with_searches", "only"} else "off"
 
 
 def production_query_items() -> tuple[tuple[CanonicalIngredientQuery, int], ...]:
@@ -472,8 +485,14 @@ async def collect_city_primat_cache(
         collected = []
         zero_result_queries = 0
         catalog_rows = catalog_skipped = 0
-        catalog = _ready_catalog(native_store_ids)
-        source_mode = "catalog" if catalog is not None else "searches"
+        catalog, catalog_complete = _ready_catalog(native_store_ids)
+        if catalog is None:
+            source_mode = "searches"
+        elif catalog_complete or _partial_catalog_mode() == "only":
+            source_mode = "catalog"
+        else:
+            source_mode = "catalog_and_searches"
+        catalog_keys: set[tuple[str, str]] = set()
         if catalog is not None:
             stage = "catalog_products"
             oldest = resolution.observed_at - timedelta(hours=max_age_hours)
@@ -494,10 +513,12 @@ async def collect_city_primat_cache(
                             update={"source_observed_at": observed}
                         )
                     }))
+                    catalog_keys.add((product.store_id, product.product_id))
                     catalog_rows += 1
             finally:
                 catalog.close()
-            searches = []
+            if source_mode == "catalog":
+                searches = []
         for index, (item, limit) in enumerate(searches):
             stage = "product_fetch_and_parse"
             query = item.query
@@ -508,8 +529,9 @@ async def collect_city_primat_cache(
             requests_after = int(provider.transport_report.get("requests", -1))
             if requests_after != requests_before + 1:
                 raise RuntimeError("canonical ingredient did not spend exactly one request")
-            collected.extend(rows)
             zero_result_queries += not rows
+            # The catalog row carries the package size the search row lacks.
+            collected.extend(row for row in rows if (row.store_id, row.product_id) not in catalog_keys)
 
         transport = _safe_transport_report(
             provider.transport_report, searches=len(searches), resolves=1 + extra_resolves
@@ -519,7 +541,7 @@ async def collect_city_primat_cache(
             resolution,
             contexts,
             collected,
-            catalog_window_hours=max_age_hours if source_mode == "catalog" else None,
+            catalog_window_hours=max_age_hours if source_mode != "searches" else None,
         )
         if failed_contexts:
             if lkg_cache is None:
