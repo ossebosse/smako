@@ -162,6 +162,10 @@ def _ready_catalog(store_ids: list[str]) -> tuple[CatalogStore | None, bool]:
     return None, False
 
 
+def _catalog_row_age_hours(max_age_hours: float) -> float:
+    return max(24.0, max_age_hours - 96.0)
+
+
 def _partial_catalog_mode() -> str:
     mode = os.getenv("PRIMAT_ICA_CATALOG_PARTIAL", "off").casefold()
     return mode if mode in {"off", "with_searches", "only"} else "off"
@@ -506,7 +510,10 @@ async def collect_city_primat_cache(
         catalog_keys: set[tuple[str, str]] = set()
         if catalog is not None:
             stage = "catalog_products"
-            oldest = resolution.observed_at - timedelta(hours=max_age_hours)
+            # The cache's store carries the oldest row's time, and its prices
+            # pass the age limit from then. Rows at most limit - 96 h old keep
+            # the store usable until the next Primat run (Mon/Thu, <= 4 days).
+            oldest = resolution.observed_at - timedelta(hours=_catalog_row_age_hours(max_age_hours))
             try:
                 for row, fetched_at in catalog_products(
                     catalog, store_ids=native_store_ids, not_before=oldest

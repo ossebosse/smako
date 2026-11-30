@@ -634,7 +634,16 @@ async def test_unfinished_catalog_rows_join_the_searches(tmp_path, monkeypatch) 
     assert report["surface"]["source"] == "catalog_and_searches"
     assert report["surface"]["catalog_products"] == 2
     assert report["transport"]["requests"] == 149
-    products = json.loads(output.read_text(encoding="utf-8"))["products"]
+    from grocery_data.app.services.closed_provider_context_activation import _store_evidence
+
+    stores = _store_evidence(output)  # what activation checks (failed 2026-11-30)
+    payload = json.loads(output.read_text(encoding="utf-8"))
+    ica_store = next(s for s in stores if s.store_id == "ica:1088004")
+    # The store is as old as its oldest catalog row, and so are all its products.
+    assert ica_store.source_provenance.source_observed_at < datetime.now(tz=UTC) - timedelta(days=2)
+    assert {p["source_provenance"]["source_observed_at"] for p in payload["products"]
+            if p["store_id"] == "ica:1088004"} == {ica_store.source_provenance.source_observed_at.isoformat().replace("+00:00", "Z")}
+    products = payload["products"]
     # The searched duplicate is left out; the catalog row (with its package) stays.
     assert sorted((p["product_id"], p["name"]) for p in products) == [
         ("p1", "Mjölk"), ("product:ica:1088004", "Mjölk")]
@@ -647,6 +656,9 @@ async def test_unfinished_catalog_alone_spends_one_request(tmp_path, monkeypatch
     report = await collect_city_primat_cache(database, "Lund", "22350", tmp_path / "out.json", 336.0)
     assert report["surface"]["source"] == "catalog"
     assert report["transport"]["requests"] == 1
+    from grocery_data.app.services.closed_provider_context_activation import _store_evidence
+
+    _store_evidence(tmp_path / "out.json")
 
 
 @pytest.mark.asyncio
