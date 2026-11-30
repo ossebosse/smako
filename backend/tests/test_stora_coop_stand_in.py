@@ -58,3 +58,36 @@ def test_one_shop_with_two_price_contexts_is_one_choice():
     for chosen in (("catalog",), ("campaign",)):
         view = universe.request_view(now=NOW, allowed_context_ids=chosen)
         assert {s.store_id for s in view.stores} == {"catalog", "campaign"}
+
+
+def test_one_hemkop_with_its_campaigns_counts_as_one_store_under_the_cap():
+    """2026-11-30: Karhögstorg alone, the mince on offer in the shop's campaigns."""
+    from app.config import Settings
+    from backend.tests.test_personal_planning_v2 import ExtraNeed
+    from app.services.personal_planner import PersonalPlanner
+
+    from backend.tests.test_personal_planning_v2 import request, state
+
+    base = prepared(product("gul lök", 1000, "g", 10, store="catalog"),
+                    product("nötfärs", 500, "g", 60, store="campaign"),
+                    product("gul lök", 1000, "g", 8, store="willys"),
+                    product("nötfärs", 500, "g", 50, store="willys"))
+    stores = (Store(store_id="catalog", name="Hemköp Lund Karhögstorg", chain="hemkop", city="Lund",
+                    address="Karhögstorg 2a", price_context_type="online_store"),
+              Store(store_id="campaign", name="Hemköp Lund Karhögstorg", chain="hemkop", city="Lund",
+                    address="Karhögstorg 2a", price_context_type="physical_store"),
+              Store(store_id="willys", name="Willys Lund", chain="willys", city="Lund", address="Magistratsvägen 22"))
+    universe = PreparedPriceUniverse(universe=base.universe, stores=stores,
+                                     economic_pool=EconomicIngredientPool(), source_name="frozen")
+    extras = [ExtraNeed(query="gul lök", quantity=200, unit="g", confirmed=True),
+              ExtraNeed(query="nötfärs", quantity=350, unit="g", confirmed=True)]
+
+    def plan(allowed, cap):
+        req = request(extras=extras).model_copy(update={"allowed_store_ids": tuple(allowed), "max_stores": cap})
+        return PersonalPlanner(req, Settings(price_provider="mock"), universe, state(), now=NOW).create()
+
+    one_shop = plan(["catalog"], 1)
+    assert {s.store_id for s in one_shop.optimized_basket.stores} == {"catalog", "campaign"}
+    # More shops chosen than the cap allows: the cap still counts price contexts.
+    both = plan(["catalog", "willys"], 1)
+    assert {s.store_id for s in both.optimized_basket.stores} == {"willys"}
