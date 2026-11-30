@@ -3597,6 +3597,9 @@ class PersonalPlanner:
             detail = f" (till exempel {example})" if example and example != text else ""
             return ("Vi hittar inte varor till recepten i de valda butikerna" + detail + ". "
                     "Välj fler butiker.")
+        if stage in {"store_cap", "price_basket"} or text.startswith("No complete basket"):
+            return ("Vi kan inte handla allt du behöver i de valda butikerna. "
+                    "Välj fler butiker eller tillåt fler butiker per inköp.")
         return ("Vi saknar näringsuppgifter för att kunna kontrollera dina näringsgränser. "
                 "Ta bort eller vidga gränserna under Näringsvärden.")
 
