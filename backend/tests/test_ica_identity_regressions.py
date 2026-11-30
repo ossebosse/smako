@@ -43,3 +43,13 @@ def test_real_identity_groups_never_transfer_prices_or_poison_original_facts(gro
 def test_real_gtin_cannot_override_contradictory_variant(change, reason):
     p = Product.model_validate(GROUPS[4]['products'][0]).model_copy(update={'name': 'Cheese 17%', 'product_form': 'raw'})
     assert reason in identity_variant_conflicts([p, p.model_copy(update=change)])
+
+
+def test_a_brand_named_in_the_other_name_is_the_same_maker():
+    """2026-11-30: Primat brands Arla's butter "Svenskt smör"; the ICA name ends with Arla."""
+    p = Product.model_validate(GROUPS[4]['products'][0])
+    coop = p.model_copy(update={'name': 'Smör Normalsaltat', 'brand': 'Arla', 'product_form': None})
+    ica = coop.model_copy(update={'name': 'Smör Normalsaltat Svenskt 82% Arla', 'brand': 'Svenskt smör'})
+    assert 'brand' not in identity_variant_conflicts([coop, ica])
+    other = ica.model_copy(update={'name': 'Smör Normalsaltat Svenskt 82%', 'brand': 'Bregott'})
+    assert 'brand' in identity_variant_conflicts([coop, other])

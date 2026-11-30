@@ -52,7 +52,7 @@ def test_real_catalog_facts_reused_without_price_gtin_or_observation_transfer():
     assert t.model_dump()==before and t.gtin is None and t.price is None
     assert result[(d.store_id,d.product_id)]==f
 
-@pytest.mark.parametrize('fault',['namespace','id','pack','brand','variant','time','scope','hash','conflicting_donor'])
+@pytest.mark.parametrize('fault',['namespace','id','pack','brand','variant','scope','hash','conflicting_donor'])
 def test_ambiguous_or_incompatible_join_does_not_propagate(fault):
     d,t,f=pair();p=t.source_provenance;extra=()
     if fault=='namespace':p=p.model_copy(update={'retailer_id_namespace':'other:product'})
@@ -142,3 +142,10 @@ def test_real_declared_upper_bound_cannot_satisfy_exact_carbohydrate_requirement
                               source_facts=lambda p: mapped)
     assert PersonalPlanner._nutrition_evidence(planner,target,'ost','g',{'protein_g'},None) is not None
     assert PersonalPlanner._nutrition_evidence(planner,target,'ost','g',{'carbs_g'},None) is None
+
+
+def test_a_join_far_apart_in_time_still_propagates():
+    """Owner decision 2026-11-30: declarations are content, not prices; no age limit."""
+    d,t,f=pair();p=t.source_provenance
+    t=t.model_copy(update={'source_provenance':p.model_copy(update={'source_observed_at':p.source_observed_at+timedelta(days=90)})})
+    assert (t.store_id,t.product_id) in connect(d,t,f,())
