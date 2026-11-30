@@ -962,6 +962,11 @@ class PersonalPlanner:
             if generic_items is not None:
                 from app.services.generic_items import generic_search_positions
                 positions |= generic_search_positions(self.prepared, name)
+            if self.complete and recipe is not None:
+                # Owner decision 2026-11-30: hand-approved products (ICA's own
+                # brands, whole lemons for lemon juice) are found by identity.
+                from app.services.owner_product_approvals import search_positions as approved_positions
+                positions |= approved_positions(self.prepared, canonical)
         candidates = []
         conflicts = []
         weight_consent_missing = False
@@ -977,6 +982,9 @@ class PersonalPlanner:
                     continue
             from app.services.official_product_facts import project_usable_quantity
             product = product if purchase_units else project_usable_quantity(product, self.source_facts(product), allow_estimates=self.request.purchase_planning_mode == 'estimated', required_unit=unit)
+            if self.complete and recipe is not None and self.request.purchase_planning_mode == 'estimated':
+                from app.services.owner_product_approvals import project_quantity as approved_quantity
+                product = approved_quantity(canonical, product, unit)
             if self.complete and recipe is not None:
                 from app.services.complete_recipes import (
                     product_form_compatible,
@@ -1031,6 +1039,9 @@ class PersonalPlanner:
             from app.services.intake_product_links import recipe_product as reviewed_intake_product
 
             reviewed_intake = self.complete and recipe is not None and reviewed_intake_product(recipe, name, product, self.source_facts(product))
+            if self.complete and recipe is not None and not reviewed_intake:
+                from app.services.owner_product_approvals import approval_for
+                reviewed_intake = approval_for(canonical, product) is not None
             if _reviewed_source_key:
                 # An already validated issued preparation requests its exact
                 # reviewed raw source. Reuse the same identity/quantity gate
