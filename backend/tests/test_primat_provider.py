@@ -2253,3 +2253,34 @@ async def test_get_offers_uses_deals_endpoint_and_nested_product_rows() -> None:
     assert products[0].product_id == "deal"
     assert products[0].effective_price == 29.9
     assert products[0].offers[0].kind == OfferKind.CAMPAIGN
+
+
+@pytest.mark.asyncio
+async def test_approximate_ca_weight_is_an_estimated_package() -> None:
+    """Owner rule 2026-11-30: "ca" weights are planned as estimated weights, in every chain."""
+    def handler(request: httpx.Request) -> httpx.Response:
+        mince = _product_row("mince", name="Fläskfärs Färsk Finmald 20% ca 1,6kg ICA", amount=1600, unit="g",
+                             prices=_prices(regular=104.8, comparison=(65.5, "kg")), chain="ica", store_id="1088004")
+        mince |= {"sold_by_weight": True, "category": "Kött, Chark & Fågel > Kött > Fläsk > Fläskfärs"}
+        clementine = _product_row("clem", name="Clementin ca 130g klass 1", amount=130, unit="g",
+                                  prices=_prices(regular=4.54, comparison=(34.92, "kg")), chain="ica", store_id="1088004")
+        clementine |= {"sold_by_weight": True, "category": "Frukt & Grönt > Frukt > Citrusfrukter"}
+        loose = _product_row("loose", name="Paprika", amount=500, unit="g",
+                             prices=_prices(regular=50), chain="ica", store_id="1088004")
+        loose |= {"sold_by_weight": True}
+        return _json_response(request, {"data": [mince, clementine, loose]})
+
+    provider, client = _provider(handler)
+    try:
+        products = {p.product_id: p for p in await provider.search_products("ca", ["ica:1088004"])}
+    finally:
+        await client.aclose()
+
+    for product_id, grams, rate in (("mince", 1600, 65.5), ("clem", 130, 34.92)):
+        product = products[product_id]
+        assert product.sale_model == SaleModel.VARIABLE_WEIGHT_PACKAGE
+        assert (product.usable_quantity, product.usable_unit) == (grams, "g")
+        assert product.quantity_confidence == QuantityConfidence.ESTIMATED
+        assert (product.sale_price, product.sale_unit) == (rate, "kg")
+    # Without "ca" and without kilo-price evidence nothing is guessed.
+    assert products["loose"].usable_quantity is None
