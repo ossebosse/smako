@@ -3590,6 +3590,16 @@ class PersonalPlanner:
         if stage == "organic":
             return ("Vi vet inte för tillräckligt många varor om de är ekologiska eller innehåller animalier. "
                     "Ta bort kravet på ekologiska animalier.")
+        if stage == "product_qualification" or text.startswith("Vi hittar ingen vara att köpa för"):
+            # No recipe found its ingredients in the chosen stores; this is not
+            # a nutrition problem, so do not send the person to Näringsvärden.
+            example = text.split(". ")[0].removeprefix("Vi hittar ingen vara att köpa för ").strip()
+            detail = f" (till exempel {example})" if example and example != text else ""
+            return ("Vi hittar inte varor till recepten i de valda butikerna" + detail + ". "
+                    "Välj fler butiker.")
+        if stage in {"store_cap", "price_basket"} or text.startswith("No complete basket"):
+            return ("Vi kan inte handla allt du behöver i de valda butikerna. "
+                    "Välj fler butiker eller tillåt fler butiker per inköp.")
         return ("Vi saknar näringsuppgifter för att kunna kontrollera dina näringsgränser. "
                 "Ta bort eller vidga gränserna under Näringsvärden.")
 
