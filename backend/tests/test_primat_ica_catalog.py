@@ -189,6 +189,15 @@ def test_merged_rows_carry_package_and_own_comparison_price(tmp_path):
                             not_before=datetime.now(UTC) + timedelta(minutes=1)) == []
 
 
+def test_merged_rows_take_the_plain_shelf_name():
+    row = {"name": "Kycklingfilé Fryst 1kg Kronfågel", "brand": "Kronfågel", "price": 95.9}
+    meta = {"name": "Kycklingfilé Fryst", "amount": 1000, "unit": "g", "package": "1kg"}
+    merged = merge_row(row, meta)
+    assert merged["name"] == row["name"]  # the parser reads the size here
+    assert merged["shelf_name"] == "Kycklingfilé Fryst"
+    assert "shelf_name" not in merge_row(row, {"amount": 1000, "unit": "g"})
+
+
 def test_food_categories():
     assert is_food_category("Mejeri & Ost > Yoghurt")
     assert not is_food_category("Skönhet > Hår")

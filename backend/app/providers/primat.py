@@ -1089,6 +1089,8 @@ class PrimatPriceProvider(GroceryPriceProvider):
         source_sale_unit = cls._source_sale_unit(row.get("sale_unit") or row.get("price_unit"))
         source_piece_price = cls._positive_float(row.get("piece_price"))
 
+        approximate_package = bool(re.search(
+            r"(?:^|\s)(?:ca|cirka)\.?(?=\s|\d|$)", f"{name} {row.get('package') or ''}", re.IGNORECASE))
         variable_rate_evidence = (
             package is not None
             and package[1] == "g"
@@ -1128,6 +1130,13 @@ class PrimatPriceProvider(GroceryPriceProvider):
             and fresh_kind == "variable_package"
             and variable_rate_evidence
         ):
+            sale_model = SaleModel.VARIABLE_WEIGHT_PACKAGE
+        elif approximate_package and variable_rate_evidence:
+            # "Nötfärs Färsk Finmald 20% ca 1,6kg", "Clementin ca 130g": the
+            # price is one item or pack of about the stated weight (the kilo
+            # price times it). Cost it as that estimated weight, as the
+            # Axfood, Coop and City Gross parsers do with "ca" (owner rule
+            # 2026-11-30: every chain may plan with estimated "ca" weights).
             sale_model = SaleModel.VARIABLE_WEIGHT_PACKAGE
         elif (
             gtin_kind == "variable_measure" and fresh_kind == "produce" and produce_rate_evidence

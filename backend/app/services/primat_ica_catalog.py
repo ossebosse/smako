@@ -452,10 +452,12 @@ def catalog_products(
 _OFFER_FIELDS = ("offer_price", "offer_label", "offer_valid_until")
 
 
-def catalog_ready(store: CatalogStore, *, store_ids: Sequence[str], min_products: int) -> bool:
-    """True once a full round has finished and every store has usable food rows."""
+def catalog_ready(
+    store: CatalogStore, *, store_ids: Sequence[str], min_products: int, require_round: bool = True
+) -> bool:
+    """True once a full round has finished (unless not required) and every store has usable food rows."""
 
-    if store.get("round_completed_at") is None:
+    if require_round and store.get("round_completed_at") is None:
         return False
     for store_id in store_ids:
         count = store.db.execute(
@@ -476,6 +478,12 @@ def merge_row(row: dict[str, Any], meta: dict[str, Any]) -> dict[str, Any]:
     for key in ("amount", "unit", "package", "sold_by_weight"):
         if meta.get(key) is not None:
             out[key] = meta[key]
+    # The catalog's display name carries size and brand ("Kycklingfilé Fryst
+    # 1kg Kronfågel"). The parser reads the size there as package evidence;
+    # recipe matching reads the plain shelf name the lookup has, as the
+    # searches and other chains give ("Kycklingfilé Fryst").
+    if isinstance(meta.get("name"), str) and meta["name"].strip():
+        out["shelf_name"] = meta["name"].strip()
     if out.get("brand") is None and meta.get("brand") is not None:
         out["brand"] = meta["brand"]
     prices = meta.get("prices") if isinstance(meta.get("prices"), dict) else {}
