@@ -470,6 +470,17 @@ class PersonalPlanner:
                 raise PolicyConflict("Priserna för några valda butiker saknas eller är för gamla: " + ", ".join(sorted(missing)),
                                      code="DATA_BLOCKED", stage="store_cap")
             self.store_ids &= selected
+        # Hemköp's catalogue and the shop's own campaigns are two price
+        # contexts of one shop. When every chosen shop fits under the store
+        # cap, let the cap cover all their contexts, so one Hemköp counts as
+        # one store (2026-11-30: Karhögstorg alone with nötfärs on the list
+        # failed, the campaign's mince and the catalogue each counting).
+        companions = getattr(prepared, "store_companions", dict)()
+        extra_contexts = sum(len(others & self.store_ids) for lead, others in companions.items()
+                             if lead in self.store_ids)
+        shops = len(self.store_ids) - extra_contexts
+        if extra_contexts and request.max_stores and shops <= request.max_stores < len(self.store_ids):
+            self.request = request = request.model_copy(update={"max_stores": len(self.store_ids)})
         self.index = prepared.product_search_index
         self._generic_verified = set()  # extras checked against their generic once per request
         self.product_keys = {i: k for k, positions in self.index.groups.items() for i in positions}
