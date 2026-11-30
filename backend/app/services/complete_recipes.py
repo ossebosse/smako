@@ -469,6 +469,11 @@ def _whole_food_identity(canonical, form, product, fact, requirements=()):
     brand = " ".join((getattr(product, "brand", None) or "").casefold().split())
     if brand and brand != canonical and label.startswith(brand + " "):
         label = label[len(brand) + 1:]
+    # ICA's shelf names (Primat) end with the brand or the chain's own label:
+    # "Kycklinglår färsk ICA Gott Liv", "Paprika Mix Ekologisk Klass 1 ICA I".
+    if brand and brand != canonical and label.endswith(" " + brand):
+        label = label[: -len(brand) - 1]
+    label = re.sub(r"\s+ica(?: i love eco| i love| i| basic| selection| gott liv| asia)?$", "", label)
     label = re.sub(r"\b\d+(?:[,.]\d+)?\s*(?:kg|g|ml|cl|l)\b", "", label)
     # Shelf spellings of the same word: "Ryggfilè", "Babyplommon- tomater".
     label = re.sub(r"(\w)- (\w)", r"\1\2", label.replace("è", "é"))
@@ -480,7 +485,9 @@ def _whole_food_identity(canonical, form, product, fact, requirements=()):
     fresh = any(k in category for k in ("frukt", "grönt", "grönsak", "kryddväxt")) or bool(re.search(r"klass [12]|färsk|kruka|knippe", label))
     frozen = bool(re.search(r"fryst|frysta|djupfryst", label + " " + category)) or _retained_classification(product, fact, "frozen")
     herbs = {"dill": r"dill", "persilja": r"(?:persilja|bladpersilja)", "basilika": r"basilika", "koriander": r"koriander", "grönmynta": r"grönmynta"}
-    common = r"(?:eko|ekologisk|ekologiskt|ekologiska|svensk|svenska|sverige|nordisk|nordiska|skånsk|skånska|klass [12]|krav|färsk|färska|fryst|frysta|djupfryst|djupfrysta|finhackad|hackad|i ask|i påse|påse|kruka|i kruka|knippe|i knippe|blad|krus|hel|hela|skivad|skivade)"
+    common = r"(?:eko|ekologisk|ekologiskt|ekologiska|svensk|svenska|sverige|nordisk|nordiska|skånsk|skånska|klass [12]|krav|färsk|färska|fryst|frysta|djupfryst|djupfrysta|finhackad|hackad|i ask|i påse|påse|kruka|i kruka|knippe|i knippe|blad|krus|hel|hela|skivad|skivade|ca|finmald|finmalen|grovmald|nyskördad|nyskördade|tvättad|tvättade|\d+-p|\d+-pack)"
+    # ICA's shelf names add approximate-size, grind and pack words other
+    # chains leave out: "Nötfärs Färsk Finmald 12% ca", "Laxfilé Fryst 4-p".
     def simple(pattern, extra=""):
         descriptor = f"(?:{common}|{extra})" if extra else common
         return bool(re.fullmatch(rf"(?:{descriptor} )*{pattern}(?: {descriptor})*", label))
@@ -581,7 +588,10 @@ def _whole_food_identity(canonical, form, product, fact, requirements=()):
         "mjölk": r"(?:standardmjölk|mellanmjölk|lättmjölk|mjölk)(?: laktosfri| ekologisk| eko| \d+(?:[,.]\d+)?\s*%)*",
     }
     if canonical in staples:
-        return bool(re.fullmatch(staples[canonical], label))
+        # A certification or origin word does not change the food:
+        # "Krossade Tomater KRAV" (KRAV is organic, owner 2026-11-30).
+        plain = " ".join(re.sub(r"\b(?:krav|eko|ekologisk|ekologiska|ekologiskt|svensk|svenska|sverige|italien|italienska)\b", " ", label).split())
+        return bool(re.fullmatch(staples[canonical], label) or re.fullmatch(staples[canonical], plain))
     grains = {
         "ris": r"(?:ris|jasminris|basmatiris|långkornigt ris|parboiled ris)",
         "pasta": r"(?:pasta|spaghetti|spagetti|penne|fusilli|makaroner|tagliatelle|rigatoni|farfalle|linguine|orecchiette)",
