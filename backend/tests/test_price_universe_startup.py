@@ -50,7 +50,8 @@ def test_strict_startup_resolves_hash_verified_active_artifact(
     calls: list[tuple[Path, str]] = []
 
     class Store:
-        def __init__(self, root: Path) -> None:
+        def __init__(self, root: Path, *, max_artifact_bytes: int = 0) -> None:
+            assert max_artifact_bytes == 500_000_000
             self.root = root
 
         def resolve_active_artifact(self, city: str) -> Path:
@@ -81,7 +82,7 @@ def test_strict_startup_fails_closed_when_no_active_artifact(
     tmp_path: Path,
 ) -> None:
     class EmptyStore:
-        def __init__(self, _root: Path) -> None:
+        def __init__(self, _root: Path, *, max_artifact_bytes: int = 0) -> None:
             pass
 
         def resolve_active_artifact(self, _city: str) -> None:

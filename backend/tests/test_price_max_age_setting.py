@@ -52,3 +52,9 @@ def test_price_list_size_limit_is_500_mb():
     )
 
     assert PreparedUniverseArtifactStore.__init__.__kwdefaults__["max_artifact_bytes"] == 500_000_000
+
+
+def test_the_app_loads_price_lists_up_to_500_mb(tmp_path):
+    from app.services.price_list_limits import PRICE_LIST_MAX_BYTES, artifact_store
+
+    assert artifact_store(tmp_path).max_artifact_bytes == PRICE_LIST_MAX_BYTES == 500_000_000
