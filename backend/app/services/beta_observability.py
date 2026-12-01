@@ -1112,14 +1112,11 @@ async def reload_active_price_universe(
     """Validate and precompute a disk candidate before one atomic runtime swap."""
 
     from app.services.plan_prewarm import prewarm_active_price_universe
+    from app.services.price_list_limits import artifact_store
     from app.services.price_universe_runtime import PreparedPriceUniverseManager
     from app.services.pricing_projection_prewarm import precompute_pricing_semantics
 
-    from grocery_data.app.services.prepared_universe_activation import (
-        PreparedUniverseArtifactStore,
-    )
-
-    artifact_store_factory = artifact_store_factory or PreparedUniverseArtifactStore
+    artifact_store_factory = artifact_store_factory or artifact_store
     staging_manager_factory = staging_manager_factory or PreparedPriceUniverseManager
     projection_builder = projection_builder or precompute_pricing_semantics
     custom_prewarm_runner = prewarm_runner is not None

@@ -65,11 +65,9 @@ def load_configured_price_universe(
 
     if not settings.price_universe_required:
         return None
-    from grocery_data.app.services.prepared_universe_activation import (
-        PreparedUniverseArtifactStore,
-    )
+    from app.services.price_list_limits import artifact_store
 
-    store = PreparedUniverseArtifactStore(settings.price_universe_cache_root)
+    store = artifact_store(settings.price_universe_cache_root)
     artifact = store.resolve_active_artifact(settings.price_universe_city)
     if artifact is None:
         raise RuntimeError("required active PriceUniverse artifact is unavailable")
