@@ -43,3 +43,12 @@ def test_no_practical_limit_keeps_only_the_warning(monkeypatch):
     assert FreshnessPolicy().stale_age_hours == 87600 and FreshnessPolicy().warning_age_hours == 240
     assert GroceryDataSettings.from_env().max_price_age_hours == 87600
     assert _catalog_row_age_hours(price_max_age_hours()) > 24 * 3000
+
+
+def test_price_list_size_limit_is_500_mb():
+    # Owner decision 2026-12-01: Malmö's list reached ~243 MB of 250 MB.
+    from grocery_data.app.services.prepared_universe_activation import (
+        PreparedUniverseArtifactStore,
+    )
+
+    assert PreparedUniverseArtifactStore.__init__.__kwdefaults__["max_artifact_bytes"] == 500_000_000
