@@ -266,3 +266,99 @@ def test_catalog_lives_in_the_persistent_price_universe_root(monkeypatch, tmp_pa
     monkeypatch.delenv("PRIMAT_ICA_CATALOG_DB", raising=False)
     monkeypatch.setenv("PRICE_UNIVERSE_CACHE_ROOT", str(tmp_path / "price_universes"))
     assert default_catalog_path() == tmp_path / "price_universes" / "primat-ica-catalog" / "catalog.sqlite"
+
+
+# Owner decision 2026-12-01: campaigns on Monday and Thursday, the rest to the catalog.
+MON_THU = frozenset({0, 3})
+
+
+def _offer_step(store, when, *, offer_days=MON_THU, max_rows=19000):
+    catalog = [_row("1088004", 1, offer=8.0), _row("1088004", 2)]
+    return asyncio.run(run_catalog_step(
+        store, FakePrimat(catalog), cities=["Lund"], max_rows=max_rows, reserve_rows=0,
+        offer_days=offer_days, sleep=_no_sleep, now=lambda: when))
+
+
+def test_campaigns_are_read_only_on_the_campaign_days(tmp_path):
+    store = CatalogStore(tmp_path / "c.sqlite")
+    days = {d: datetime(2026, 11, 30, 6, 37, tzinfo=UTC) + timedelta(days=d) for d in range(8)}
+    read = {d: _offer_step(store, days[d]).offer_rows for d in range(8)}
+    # Mon 30/11 and Thu 3/12, then Mon 7/12.
+    assert [d for d, rows in read.items() if rows] == [0, 3, 7]
+
+
+def test_a_missed_campaign_day_is_caught_up_the_next_day(tmp_path):
+    store = CatalogStore(tmp_path / "c.sqlite")
+    monday = datetime(2026, 11, 30, 6, 37, tzinfo=UTC)
+    assert _offer_step(store, monday).offer_rows == 1
+    # Thursday's run never happened (as on 28/11); Friday reads the campaigns.
+    assert _offer_step(store, monday + timedelta(days=4)).offer_rows == 1
+    assert _offer_step(store, monday + timedelta(days=5)).offer_rows == 0
+
+
+def test_the_first_run_reads_campaigns_whatever_the_day(tmp_path):
+    store = CatalogStore(tmp_path / "c.sqlite")
+    tuesday = datetime(2026, 12, 1, 6, 37, tzinfo=UTC)
+    assert _offer_step(store, tuesday).offer_rows == 1
+
+
+def test_a_campaign_pass_cut_short_by_the_quota_continues_the_next_day(tmp_path):
+    store = CatalogStore(tmp_path / "c.sqlite")
+    catalog = [_row("1088004", i, offer=8.0) for i in range(300)]
+    monday = datetime(2026, 11, 30, 6, 37, tzinfo=UTC)
+
+    def step(when, max_rows):
+        return asyncio.run(run_catalog_step(
+            store, FakePrimat(catalog), cities=["Lund"], max_rows=max_rows, reserve_rows=0,
+            offer_days=MON_THU, sleep=_no_sleep, now=lambda: when))
+
+    assert step(monday, 200).offer_rows == 200
+    assert store.get("offers_cursor") is not None
+    assert step(monday + timedelta(days=1), 19000).offer_rows == 100
+    assert store.get("offers_cursor") is None
+
+
+def test_offer_days_setting():
+    from app.services.primat_ica_catalog import parse_offer_days
+
+    assert parse_offer_days("Mon,Thu") == MON_THU
+    assert parse_offer_days("monday, thursday") == MON_THU
+    assert parse_offer_days("daily") is None
+    assert parse_offer_days("") is None
+    assert parse_offer_days("Mon,Funday") is None  # unreadable: every day, as before
+
+
+def test_a_failed_run_is_remembered_after_the_next_success(monkeypatch, tmp_path):
+    import json as jsonlib
+
+    from app.services.primat_ica_catalog import StepReport
+
+    import deploy.scripts.run_primat_ica_catalog as job
+
+    path = tmp_path / "pu" / "primat-ica-catalog" / "catalog.sqlite"
+    monkeypatch.setenv("PRIMAT_ICA_CATALOG_ENABLED", "true")
+    monkeypatch.setenv("PRIMAT_ICA_CATALOG_DB", str(path))
+    monkeypatch.setenv("PRICE_UNIVERSE_CACHE_ROOT", str(tmp_path / "pu" / "universes"))
+    status = tmp_path / "pu" / "reports" / "operations" / "primat-ica-catalog.json"
+
+    def broken_client():
+        raise RuntimeError("network down")
+
+    monkeypatch.setattr(job, "_client", broken_client)
+    assert job.main() == 1
+    assert jsonlib.loads(status.read_text())["status"] == "failed"
+
+    class Client:
+        async def aclose(self):
+            return None
+
+    async def step(*_args, **kwargs):
+        assert kwargs["offer_days"] == frozenset({0, 3})
+        return StepReport(started_at="2026-11-29T06:37:00+00:00")
+
+    monkeypatch.setattr(job, "_client", lambda: (Client(), None))
+    monkeypatch.setattr(job, "run_catalog_step", step)
+    assert job.main() == 0
+    result = jsonlib.loads(status.read_text())
+    assert result["status"] == "complete"
+    assert result["last_failed_error"] == "RuntimeError" and result["last_failed_at"]

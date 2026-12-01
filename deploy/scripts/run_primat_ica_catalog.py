@@ -22,6 +22,7 @@ from app.services.primat_ica_catalog import (
     CatalogStore,
     QuotaExhausted,
     default_catalog_path,
+    parse_offer_days,
     run_catalog_step,
 )
 from grocery_data.app.services.durable_files import atomic_write_bytes
@@ -83,8 +84,16 @@ async def _run() -> dict[str, Any]:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         return {"status": "skipped", "reason": "already_running"}
-    store = CatalogStore(path)
-    client, fetch = _client()
+    try:
+        store = CatalogStore(path)
+        try:
+            client, fetch = _client()
+        except BaseException:
+            store.close()
+            raise
+    except BaseException:
+        lock.close()
+        raise
     try:
         report = await run_catalog_step(
             store,
@@ -93,6 +102,7 @@ async def _run() -> dict[str, Any]:
             max_rows=int(os.getenv("PRIMAT_ICA_CATALOG_MAX_ROWS", "19000")),
             reserve_rows=int(os.getenv("PRIMAT_ICA_CATALOG_RESERVE_ROWS", "500")),
             offers=os.getenv("PRIMAT_ICA_CATALOG_OFFERS", "true").casefold() == "true",
+            offer_days=parse_offer_days(os.getenv("PRIMAT_ICA_CATALOG_OFFER_DAYS", "Mon,Thu")),
         )
         result = {
             "status": "complete",
@@ -100,6 +110,9 @@ async def _run() -> dict[str, Any]:
             **store.counts(),
             "round_started_at": store.get("round_started_at"),
             "round_completed_at": store.get("round_completed_at"),
+            "offers_pass_completed_from": store.get("offers_pass_completed_from"),
+            "last_failed_at": store.get("last_failed_at"),
+            "last_failed_error": store.get("last_failed_error"),
             "finished_at": datetime.now(UTC).isoformat(),
         }
         store.db.execute(
@@ -114,6 +127,22 @@ async def _run() -> dict[str, Any]:
         lock.close()
 
 
+def _remember_failure(result: dict[str, Any]) -> None:
+    """Keep the last failure in the catalog, so the next success still shows it."""
+
+    try:
+        store = CatalogStore(catalog_path())
+        try:
+            store.put("last_failed_at", result["finished_at"])
+            store.put("last_failed_error", result["error_type"])
+            store.commit()
+        finally:
+            store.close()
+    except Exception as exc:  # noqa: BLE001 - the status file still reports the failure
+        print(json.dumps({"primat_ica_catalog": {"failure_not_kept": type(exc).__name__}}),
+              file=sys.stderr, flush=True)
+
+
 def main() -> int:
     if os.getenv("PRIMAT_ICA_CATALOG_ENABLED", "false").casefold() != "true":
         print(json.dumps({"primat_ica_catalog": {"status": "disabled"}}), flush=True)
@@ -125,6 +154,7 @@ def main() -> int:
         result = {"status": "failed", "error_type": type(exc).__name__,
                   "finished_at": datetime.now(UTC).isoformat()}
         code = 1
+        _remember_failure(result)
     status_path = _root() / "reports" / "operations" / "primat-ica-catalog.json"
     status_path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_bytes(status_path, json.dumps(result, ensure_ascii=False, indent=2).encode())
