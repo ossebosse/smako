@@ -28,3 +28,18 @@ def test_bad_values_fall_back_safely(monkeypatch):
     monkeypatch.setenv("MAX_PRICE_AGE_HOURS", "336")
     monkeypatch.setenv("PRICE_AGE_WARNING_HOURS", "400")
     assert price_warning_age_hours() == 252
+
+
+def test_no_practical_limit_keeps_only_the_warning(monkeypatch):
+    # Owner decision 2026-12-01: no hard price-age limit, only the warning.
+    # Production sets MAX_PRICE_AGE_HOURS=87600 (10 years).
+    from app.services.production_primat_refresh import _catalog_row_age_hours
+
+    from grocery_data.app.config import GroceryDataSettings
+
+    monkeypatch.setenv("MAX_PRICE_AGE_HOURS", "87600")
+    monkeypatch.setenv("PRICE_AGE_WARNING_HOURS", "240")
+    assert price_max_age() == timedelta(days=3650)
+    assert FreshnessPolicy().stale_age_hours == 87600 and FreshnessPolicy().warning_age_hours == 240
+    assert GroceryDataSettings.from_env().max_price_age_hours == 87600
+    assert _catalog_row_age_hours(price_max_age_hours()) > 24 * 3000
