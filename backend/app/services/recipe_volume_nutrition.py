@@ -88,6 +88,13 @@ def volume_evidence(product, name, fact):
     composition = ' '.join(fact.ingredients).casefold() if fact else ''
     if canonical == 'citronjuice':
         from app.services.complete_recipes import plain_juice_composition
+        from app.services.owner_product_approvals import juice_nutrition_reference
+
+        reference = juice_nutrition_reference(canonical, product)
+        if reference is not None and not (fact and fact.conflicts):
+            # Owner decision 2026-11-30: whole lemons pressed for juice use
+            # Livsmedelsverket's fresh lemon juice for the juice they give.
+            return density_converted(reference_evidence(reference), canonical)
 
         # Fresh-juice density is only a proxy for essentially pure pressed juice.
         # Never apply it to concentrate, sweetened drinks or diluted mixtures.

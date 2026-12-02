@@ -538,14 +538,37 @@ def build_frozen_external_cache(
     represented = {store_id for store_id, _product_id in normalized}
     if represented != set(by_native_store):
         raise ValueError("bounded Primat collection returned no products for one context")
+    stores = [
+        _normalized_store(row)
+        for row in sorted(contexts, key=lambda item: item.store.store_id)
+    ]
+    products_out = [normalized[key] for key in sorted(normalized)]
+    if catalog_window_hours is not None:
+        # Activation requires every product to carry its store's observation
+        # time, and the cache's age decides when its prices expire. A store
+        # is therefore as old as its oldest catalog row; every product of the
+        # store (searched ones too) takes that time. Before 2026-11-30 the
+        # rows kept their own times and activation rejected the cache.
+        store_oldest: dict[str, datetime] = {}
+        for row in products_out:
+            assert row.source_provenance is not None
+            observed = row.source_provenance.source_observed_at
+            store_oldest[row.store_id] = min(store_oldest.get(row.store_id, observed), observed)
+        products_out = [
+            row.model_copy(update={"source_provenance": row.source_provenance.model_copy(
+                update={"source_observed_at": store_oldest[row.store_id]})})
+            for row in products_out
+        ]
+        stores = [
+            store.model_copy(update={"source_provenance": store.source_provenance.model_copy(
+                update={"source_observed_at": store_oldest[store.store_id]})})
+            for store in stores
+        ]
     return FrozenExternalCacheBundle(
         postal_code=resolution.postal_code,
-        captured_at=resolution.observed_at,
-        stores=tuple(
-            _normalized_store(row)
-            for row in sorted(contexts, key=lambda item: item.store.store_id)
-        ),
-        products=tuple(normalized[key] for key in sorted(normalized)),
+        captured_at=min(store.source_provenance.source_observed_at for store in stores),
+        stores=tuple(stores),
+        products=tuple(products_out),
     )
 
 

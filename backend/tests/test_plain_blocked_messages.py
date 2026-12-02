@@ -46,3 +46,11 @@ def test_no_buyable_product_points_at_stores_not_nutrition():
     assert text == ("Vi hittar inte varor till recepten i de valda butikerna (till exempel nötfärs). "
                     "Välj fler butiker.")
     assert "näring" not in text.casefold()
+
+
+def test_a_basket_that_needs_more_stores_says_so():
+    """2026-11-30: Hemköp Karhögstorg alone failed on the store cap."""
+    p = planner()
+    conflict = PolicyConflict("No complete basket can be built with the selected stores.", stage="store_cap")
+    text = p._data_blocked_text(conflict, p.spec.meals[0])
+    assert "butiker" in text and "näringsuppgifter" not in text

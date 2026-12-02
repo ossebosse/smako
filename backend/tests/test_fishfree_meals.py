@@ -125,7 +125,7 @@ def test_reviewed_sources_remain_hashed_explicit_and_separate_from_allergy():
             assert row["category"] and row["description"] and row["review_rationale"]
 
 
-def test_review_enrichment_requires_exact_identity_package_and_recent_observation():
+def test_review_enrichment_requires_exact_identity_and_package_but_no_recent_observation():
     row = next(r for r in reviews() if r["retailer_product_id"] == "101358420_ST")
     stamp = datetime.fromisoformat(row["observed_at"])
     fields = {
@@ -152,9 +152,11 @@ def test_review_enrichment_requires_exact_identity_package_and_recent_observatio
         {"name": "Annan tofu"},
         {"package_quantity": 400},
         {"brand": "Annat märke"},
-        {"source_provenance": SimpleNamespace(source_observed_at=stamp + timedelta(days=8))},
     ):
         assert not apply(changes).ingredients_complete
+    # Owner decision 2026-11-30: a declaration is content, not a price; no age limit.
+    later = {"source_provenance": SimpleNamespace(source_observed_at=stamp + timedelta(days=90))}
+    assert apply(later).ingredients_complete
     assert not apply(original=replace(source, retailer_product_id="unknown")).ingredients_complete
     assert not apply(
         original=replace(source, ingredients=("Soja, fiskbuljong",))

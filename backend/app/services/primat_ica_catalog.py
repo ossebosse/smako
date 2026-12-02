@@ -9,7 +9,8 @@ Each daily step:
 
 1. reads the remaining quota from ``/me`` and the stores from ``/stores``
    (neither counts against rows),
-2. once a day, reads the stores' current campaigns (``/prices?offers=1``),
+2. on the campaign days (Monday and Thursday by default), reads the stores'
+   current campaigns (``/prices?offers=1``),
 3. continues the full catalog cursor (``/prices``) over all stores together,
    saving the cursor after every page so the next day continues where this
    one stopped,
@@ -29,14 +30,52 @@ import os
 import sqlite3
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 PAGE_ROWS = 200
 BATCH_LOOKUPS = 100
 SECONDS_BETWEEN_CALLS = 1.1
 MAX_STORES_PER_CALL = 15
+# Owner decision 2026-12-01: campaigns twice a week instead of daily, so the
+# quota goes to the catalog.  ICA's campaign week runs Monday-Sunday; a pass is
+# also made on any day when the last finished one is older than this.
+OFFER_PASS_MAX_AGE = timedelta(hours=84)
+_WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+_STOCKHOLM = ZoneInfo("Europe/Stockholm")
+
+
+def parse_offer_days(value: str | None) -> frozenset[int] | None:
+    """``"Mon,Thu"`` -> weekday numbers; empty, ``daily`` or invalid -> every day."""
+
+    text = (value or "").strip().casefold()
+    if not text or text == "daily":
+        return None
+    days: set[int] = set()
+    for part in text.split(","):
+        name = part.strip()[:3]
+        if name not in _WEEKDAYS:
+            return None
+        days.add(_WEEKDAYS.index(name))
+    return frozenset(days)
+
+
+def offers_due(store: CatalogStore, started: datetime, offer_days: frozenset[int] | None) -> bool:
+    """Whether today's step reads the campaigns."""
+
+    local = started.astimezone(_STOCKHOLM)
+    if store.get("offers_day") == local.date().isoformat():
+        return False
+    if store.get("offers_cursor"):
+        return True  # finish a pass that the quota cut short
+    if offer_days is None or local.weekday() in offer_days:
+        return True
+    last = store.get("offers_pass_completed_from")
+    if last is None:
+        return True
+    return started - datetime.fromisoformat(last) >= OFFER_PASS_MAX_AGE
 
 # Top-level ICA categories (the chain's own names) whose products are food.
 FOOD_CATEGORIES = frozenset(
@@ -267,6 +306,7 @@ async def run_catalog_step(
     max_rows: int,
     reserve_rows: int = 500,
     offers: bool = True,
+    offer_days: frozenset[int] | None = None,
     now: Callable[[], datetime] = _now,
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
 ) -> StepReport:
@@ -319,9 +359,10 @@ async def run_catalog_step(
         return budget - report.rows_used
 
     try:
-        # 1. Campaigns once a day: they change more often than a round takes.
-        today = started.date().isoformat()
-        if offers and store.get("offers_day") != today:
+        # 1. Campaigns on the campaign days: they change more often than a
+        # round takes.  Expired ones drop by their own end date in the parser.
+        today = started.astimezone(_STOCKHOLM).date().isoformat()
+        if offers and offers_due(store, started, offer_days):
             cursor = store.get("offers_cursor")
             if cursor is None:
                 store.put("offers_pass_started_at", now().isoformat())
@@ -452,10 +493,12 @@ def catalog_products(
 _OFFER_FIELDS = ("offer_price", "offer_label", "offer_valid_until")
 
 
-def catalog_ready(store: CatalogStore, *, store_ids: Sequence[str], min_products: int) -> bool:
-    """True once a full round has finished and every store has usable food rows."""
+def catalog_ready(
+    store: CatalogStore, *, store_ids: Sequence[str], min_products: int, require_round: bool = True
+) -> bool:
+    """True once a full round has finished (unless not required) and every store has usable food rows."""
 
-    if store.get("round_completed_at") is None:
+    if require_round and store.get("round_completed_at") is None:
         return False
     for store_id in store_ids:
         count = store.db.execute(
@@ -476,6 +519,12 @@ def merge_row(row: dict[str, Any], meta: dict[str, Any]) -> dict[str, Any]:
     for key in ("amount", "unit", "package", "sold_by_weight"):
         if meta.get(key) is not None:
             out[key] = meta[key]
+    # The catalog's display name carries size and brand ("Kycklingfilé Fryst
+    # 1kg Kronfågel"). The parser reads the size there as package evidence;
+    # recipe matching reads the plain shelf name the lookup has, as the
+    # searches and other chains give ("Kycklingfilé Fryst").
+    if isinstance(meta.get("name"), str) and meta["name"].strip():
+        out["shelf_name"] = meta["name"].strip()
     if out.get("brand") is None and meta.get("brand") is not None:
         out["brand"] = meta["brand"]
     prices = meta.get("prices") if isinstance(meta.get("prices"), dict) else {}
@@ -500,5 +549,7 @@ __all__ = [
     "default_catalog_path",
     "is_food_category",
     "merge_row",
+    "offers_due",
+    "parse_offer_days",
     "run_catalog_step",
 ]

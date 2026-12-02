@@ -7,7 +7,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from time import monotonic
-from typing import Annotated
+from typing import Annotated, Literal
 
 from app.config import Settings, get_settings
 from app.errors import IncompleteBasketError, PriceProviderError
@@ -695,17 +695,27 @@ async def create_saved_plan(request: PlanRequest, http_request: Request):
                                        seconds=_planning_seconds(request))
 
 
-async def _prepare_saved_plan(request: PlanRequest, http_request: Request, settings: Settings):
+def _prepared_consumer_request(request: PlanRequest, http_request: Request, settings: Settings):
     request = _production_consumer_request(request, settings)
     request = _prepare_complete_request(request, http_request, settings)
     consumer_request = _consumer_request(request)
     _assert_offline_ready(consumer_request, settings)
+    return consumer_request
+
+
+async def _prepare_saved_plan(request: PlanRequest, http_request: Request, settings: Settings):
+    # QA 2026-12-02: this preparation (SQLite reads, the recipe library, the
+    # price universe check) took about 3.5 s inside the event loop. With one
+    # uvicorn worker every other request, page loads included, waited for it.
+    # It runs in a thread now; asyncio.to_thread keeps the planning deadline.
+    consumer_request = await asyncio.to_thread(_prepared_consumer_request, request, http_request, settings)
     if "respond-async" in {value.strip() for value in http_request.headers.get("Prefer", "").lower().split(",")}:
         owner = _plan_actor_hash(http_request, settings)
         jobs = _plan_jobs(http_request, settings)
+        key = await asyncio.to_thread(_job_request_key, consumer_request, http_request, settings)
         try:
             job = jobs.start(
-                owner, _job_request_key(consumer_request, http_request, settings),
+                owner, key,
                 http_request.state.request_id,
                 lambda: _create_saved_plan(consumer_request, http_request, settings),
             )
@@ -1111,6 +1121,24 @@ async def recipe_library_metadata():
     settings = get_settings()
     return {"enabled": settings.complete_recipes_enabled,
             "variation_intent_enabled":settings.library_search_policy == 'smako-current-library-v2', **library_summary()}
+
+
+@router.get("/recipe-search")
+async def recipe_search(q: Annotated[str, Query(min_length=1, max_length=80)],
+                        servings: Annotated[int, Query(ge=1, le=12)] = 2,
+                        meal_type: Literal["dinner", "breakfast", "snack"] | None = None):
+    """Owner request 2026-11-27: find a recipe to put in the plan or the shopping list."""
+    from app.services.recipe_search import search
+    return {"results": search(q, servings, meal_type)}
+
+
+@router.get("/recipe-library/{recipe_id}")
+async def recipe_from_library(recipe_id: str, servings: Annotated[int, Query(ge=1, le=12)] = 2):
+    from app.services.recipe_search import recipe_by_id, shopping_rows
+    recipe = recipe_by_id(recipe_id, servings)
+    if recipe is None:
+        raise HTTPException(404, "Receptet finns inte för det antalet portioner. Välj ett annat antal.")
+    return {"recipe": recipe.model_dump(mode="json"), "shopping_rows": shopping_rows(recipe)}
 
 
 @router.get("/price-contexts")

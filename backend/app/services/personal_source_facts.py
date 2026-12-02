@@ -667,7 +667,7 @@ def identity_variant_conflicts(products):
         return " ".join(unicodedata.normalize("NFKC", value or "").casefold().split())
 
     reasons = []
-    for field in ("product_form", "canonical_food", "brand"):
+    for field in ("product_form", "canonical_food"):
         values = set()
         for product in products:
             value = text(getattr(product, field))
@@ -677,6 +677,18 @@ def identity_variant_conflicts(products):
                 values.add(value)
         if len(values) > 1:
             reasons.append(field)
+    # Brands: chains spell one GTIN's brand differently (Primat "Svenskt
+    # smör", Coop "Arla" for Arla's butter whose ICA name ends "82% Arla").
+    # A brand named in the other product's name is the same maker; any other
+    # difference still vetoes (Milda vs Milda Culinesse, 2026-09-16).
+    def brand_agrees(a, b):
+        brand_a, brand_b = text(a.brand), text(b.brand)
+        if not brand_a or not brand_b or brand_a == brand_b:
+            return True
+        return bool(re.search(rf"(?<!\w){re.escape(brand_a)}(?!\w)", text(b.name))
+                    or re.search(rf"(?<!\w){re.escape(brand_b)}(?!\w)", text(a.name)))
+    if any(not brand_agrees(a, b) for i, a in enumerate(products) for b in products[i + 1:]):
+        reasons.append("brand")
     percentages = {
         tuple(sorted(float(x.replace(",", "."))
                      for x in re.findall(r"(\d+(?:[.,]\d+)?)\s*%", p.name)))
@@ -701,7 +713,8 @@ class FactsCollection(dict):
 def complete_identity_facts(prepared, original):
     """Facts only, using the existing checked GTIN + exact package identity.
 
-    Concurrent Swedish observations (<=7 days apart) may fill absent fields.
+    Swedish observations of the same GTIN and package may fill absent fields,
+    however far apart in time (owner decision 2026-11-30: content, not prices).
     Conflicting variants, declarations or bases never supply convenient values.
     Product objects, price observations and their timestamps are never mutated.
     """
@@ -720,11 +733,9 @@ def complete_identity_facts(prepared, original):
         except InvalidGtinError:
             continue
 
-        observed = [p.source_provenance.source_observed_at for p in products if p.source_provenance]
-        if (
-            len(observed) != len(products)
-            or (max(observed) - min(observed)).total_seconds() > 7 * 86400
-        ):
+        # Declarations describe the product, not today's price: no age limit
+        # between the joined observations (owner decision 2026-11-30).
+        if any(p.source_provenance is None for p in products):
             continue
         if identity_variant_conflicts(products):
             # Quarantine this cross-source join. An optional ambiguous listing
@@ -894,7 +905,7 @@ def complete_coop_retailer_facts(prepared, original):
                     and p.sale_model == donor.sale_model
                     and p.usable_quantity == donor.usable_quantity
                     and p.usable_unit == donor.usable_unit
-                    and abs((provenance.source_observed_at - dp.source_observed_at).total_seconds()) <= 7 * 86400)
+                    and dp is not None)
         if not all(compatible(donor) for donor, _ in matches):
             continue  # A collision cannot be settled by picking the first row.
         fields = ('nutrition', 'nutrition_unit', 'nutrition_basis', 'nutrition_preparation',

@@ -58,13 +58,8 @@ def enrich_ingredients(prepared, original):
             # The approved retained declaration must still be exactly present.
             if tuple(fact.ingredients) != (row["declaration"],):
                 continue
-        else:
-            observed = p.source_provenance.source_observed_at
-            if (
-                abs((observed - datetime.fromisoformat(row["observed_at"])).total_seconds())
-                > 7 * 86400
-            ):
-                continue
+        # Other chains: a reviewed declaration has no age limit (owner
+        # decision 2026-11-30: declarations are content, not prices).
         declaration = row.get("declaration") or row["single_ingredient"]
         if fact.ingredients and tuple(fact.ingredients) != (declaration,):
             continue

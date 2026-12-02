@@ -470,6 +470,17 @@ class PersonalPlanner:
                 raise PolicyConflict("Priserna för några valda butiker saknas eller är för gamla: " + ", ".join(sorted(missing)),
                                      code="DATA_BLOCKED", stage="store_cap")
             self.store_ids &= selected
+        # Hemköp's catalogue and the shop's own campaigns are two price
+        # contexts of one shop. When every chosen shop fits under the store
+        # cap, let the cap cover all their contexts, so one Hemköp counts as
+        # one store (2026-11-30: Karhögstorg alone with nötfärs on the list
+        # failed, the campaign's mince and the catalogue each counting).
+        companions = getattr(prepared, "store_companions", dict)()
+        extra_contexts = sum(len(others & self.store_ids) for lead, others in companions.items()
+                             if lead in self.store_ids)
+        shops = len(self.store_ids) - extra_contexts
+        if extra_contexts and request.max_stores and shops <= request.max_stores < len(self.store_ids):
+            self.request = request = request.model_copy(update={"max_stores": len(self.store_ids)})
         self.index = prepared.product_search_index
         self._generic_verified = set()  # extras checked against their generic once per request
         self.product_keys = {i: k for k, positions in self.index.groups.items() for i in positions}
@@ -504,6 +515,7 @@ class PersonalPlanner:
         self.ecological_results = OrderedDict()
         self.variant_search_evidence = OrderedDict()
         self._avoid, self._avoided_count, self._variation_kr = frozenset(), 0, 0.0
+        self._popularity_floor, self._popularity_dropped, self._popularity_unlocked = 1, 0, set()
         self.normalized_recipe_rows = OrderedDict()
         self.qualified_nutrition_candidates = OrderedDict()
         self.slot_nutrition_cache = OrderedDict()
@@ -950,6 +962,11 @@ class PersonalPlanner:
             if generic_items is not None:
                 from app.services.generic_items import generic_search_positions
                 positions |= generic_search_positions(self.prepared, name)
+            if self.complete and recipe is not None:
+                # Owner decision 2026-11-30: hand-approved products (ICA's own
+                # brands, whole lemons for lemon juice) are found by identity.
+                from app.services.owner_product_approvals import search_positions as approved_positions
+                positions |= approved_positions(self.prepared, canonical)
         candidates = []
         conflicts = []
         weight_consent_missing = False
@@ -965,6 +982,9 @@ class PersonalPlanner:
                     continue
             from app.services.official_product_facts import project_usable_quantity
             product = product if purchase_units else project_usable_quantity(product, self.source_facts(product), allow_estimates=self.request.purchase_planning_mode == 'estimated', required_unit=unit)
+            if self.complete and recipe is not None and self.request.purchase_planning_mode == 'estimated':
+                from app.services.owner_product_approvals import project_quantity as approved_quantity
+                product = approved_quantity(canonical, product, unit)
             if self.complete and recipe is not None:
                 from app.services.complete_recipes import (
                     product_form_compatible,
@@ -1019,6 +1039,9 @@ class PersonalPlanner:
             from app.services.intake_product_links import recipe_product as reviewed_intake_product
 
             reviewed_intake = self.complete and recipe is not None and reviewed_intake_product(recipe, name, product, self.source_facts(product))
+            if self.complete and recipe is not None and not reviewed_intake:
+                from app.services.owner_product_approvals import approval_for
+                reviewed_intake = approval_for(canonical, product) is not None
             if _reviewed_source_key:
                 # An already validated issued preparation requests its exact
                 # reviewed raw source. Reuse the same identity/quantity gate
@@ -3585,6 +3608,9 @@ class PersonalPlanner:
             detail = f" (till exempel {example})" if example and example != text else ""
             return ("Vi hittar inte varor till recepten i de valda butikerna" + detail + ". "
                     "Välj fler butiker.")
+        if stage in {"store_cap", "price_basket"} or text.startswith("No complete basket"):
+            return ("Vi kan inte handla allt du behöver i de valda butikerna. "
+                    "Välj fler butiker eller tillåt fler butiker per inköp.")
         return ("Vi saknar näringsuppgifter för att kunna kontrollera dina näringsgränser. "
                 "Ta bort eller vidga gränserna under Näringsvärden.")
 
@@ -4568,7 +4594,65 @@ class PersonalPlanner:
         cities = sorted({store.city for store in self.view.stores if getattr(store, "city", None)})
         return ", ".join(cities) or "Okänd ort"
 
+    def _requested_popularity_floor(self):
+        """The member's choice, else the admin default (planning_rules)."""
+        floor = getattr(self.spec, "popularity_floor", None)
+        return int(self.rules.popularity_floor if floor is None else floor)
+
+    def _popular_choices(self, meal_type, choices):
+        """Owner decisions 2026-11-27: dishes at or above the cut-off. A dish the
+        member liked always passes. A typed like that no passing dish names
+        unlocks the dishes that name it, so "lever" still brings a liver dish."""
+        from app.services.recipe_popularity import popularity
+
+        floor, liked = self._popularity_floor, frozenset(self.spec.liked_recipes)
+
+        def passes(recipe):
+            design = recipe.design
+            if design is None or design.base_id in liked:
+                return True
+            score = popularity(design.base_id)
+            return score is None or score >= floor
+
+        meal = self.meals.get(meal_type)
+        likes = dict.fromkeys([*self.spec.profile.likes, *(meal.profile.likes if meal else [])])
+        flags = [passes(r) for r in choices]
+        unlock = [t for t in likes
+                  if not any(ok and recipe_names(t, r) for ok, r in zip(flags, choices, strict=True))
+                  and any(recipe_names(t, r) for r in choices)]
+        self._popularity_unlocked.update(unlock)
+        return [r for ok, r in zip(flags, choices, strict=True)
+                if ok or any(recipe_names(t, r) for t in unlock)]
+
     def _create_avoiding(self, *, replace_slot=None, balanced_reference=None):
+        """Owner decision 2026-11-27: start at the popularity cut-off and lower it
+        one step at a time when no week fits; a step that removed no dish is
+        not retried, so other failures cost no extra searches."""
+        requested = self._requested_popularity_floor() if self.complete else 1
+        floor = requested
+        while True:
+            self._popularity_floor, self._popularity_dropped, self._popularity_unlocked = floor, 0, set()
+            try:
+                result = self._create_avoiding_recent(replace_slot=replace_slot,
+                                                      balanced_reference=balanced_reference)
+            except PlanningDeadlineExceeded:
+                raise
+            except (ValueError, IncompleteBasketError):
+                if floor <= 1 or not self._popularity_dropped or replace_slot is not None:
+                    raise
+                floor -= 1
+                continue
+            if self.complete and requested > 1:
+                result.personal.checks["popularity"] = {
+                    "requested_floor": requested, "floor": floor, "lowered": floor < requested,
+                    "removed_choices": self._popularity_dropped,
+                    "unlocked_likes": sorted(self._popularity_unlocked),
+                    "description": "Smako väljer bland rätter som de flesta gillar och tar sedan de billigaste. "
+                                   "Det du skrivit under Gillar extra tas med även om rätten är mindre vanlig.",
+                }
+            return result
+
+    def _create_avoiding_recent(self, *, replace_slot=None, balanced_reference=None):
         """Owner decision 2026-11-21: avoid recent plans' dinners; when no week fits,
         allow the oldest plans' dinners again first (the list is newest first)."""
         avoid = list(self.spec.avoid_recipes)
@@ -4666,6 +4750,14 @@ class PersonalPlanner:
                     if fresh or slot.id != replace_slot:
                         self._avoided_count += len(choices) - len(fresh)
                         choices = fresh
+                # Owner decision 2026-11-27: only dishes at or above the popularity
+                # cut-off (recipe_popularity.py); "Byt rätt" allows the rest only
+                # when nothing else fits.
+                if self.complete and self._popularity_floor > 1:
+                    popular = self._popular_choices(slot.meal_type, choices)
+                    if popular or slot.id != replace_slot:
+                        self._popularity_dropped += len(choices) - len(popular)
+                        choices = popular
                 if slot.id == replace_slot and not choices:
                     raise PolicyConflict(
                         "Det finns ingen annan rätt som passar dina val. Din plan är oförändrad. "
