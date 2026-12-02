@@ -103,8 +103,8 @@
       const register = auth.mode === "register", recover = auth.mode === "recover", limits = account().guest_limits;
       const form = el("form", null, "auth");
       const email = el("input", null, null, { type: "email", name: "email", required: true, maxlength: "254", autocomplete: "username" });
-      const password = el("input", null, null, { type: "password", name: "password", required: true, minlength: "12", maxlength: "128", autocomplete: register || recover ? "new-password" : "current-password" });
-      const emailField = el("label", "E-postadress", "field"), passwordField = el("label", recover ? "Nytt lösenord (minst 12 tecken)" : "Lösenord (minst 12 tecken)", "field");
+      const password = el("input", null, null, { type: "password", name: "password", required: true, ...(register || recover ? { minlength: "12" } : {}), maxlength: "128", autocomplete: register || recover ? "new-password" : "current-password" });
+      const emailField = el("label", "E-postadress", "field"), passwordField = el("label", recover ? "Nytt lösenord (minst 12 tecken)" : register ? "Lösenord (minst 12 tecken)" : "Lösenord", "field");
       emailField.append(email); passwordField.append(password);
       form.append(el("h2", register ? "Skapa konto" : recover ? "Byt lösenord" : "Logga in"));
       if (!recover && limits) form.append(el("p", `Som gäst får du ${limits.recipes} recept och ${limits.servings} portioner per rätt. Med ett konto får du fler, och skafferiet sparas mellan dina enheter.`, "hint"));
@@ -208,7 +208,7 @@
     const box = el("div", null, "gtin-entry"), input = el("input", null, null, { inputmode: "numeric", autocomplete: "off", maxlength: "14", placeholder: "Siffrorna under streckkoden", "aria-label": "Streckkod" });
     const use = () => {
       try { const gtin = window.GroceryBarcodeScanner.normalizeGtin(input.value).normalized_gtin; box.remove(); onGtin(gtin); }
-      catch (error) { status.textContent = error?.message || "Det är inte en giltig streckkod. Kontrollera siffrorna."; }
+      catch (error) { status.textContent = error?.message || "Streckkoden stämmer inte. Kontrollera siffrorna."; }
     };
     input.addEventListener("keydown", event => { if (event.key === "Enter") use(); });
     box.append(input, button("Använd", use, "btn small")); row.append(box); input.focus();

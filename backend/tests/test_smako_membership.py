@@ -297,7 +297,7 @@ def test_browser_guest_registration_pantry_migration_and_sign_in(membership, bro
             page.get_by_role("button", name="Logga ut", exact=True).click()
             expect(page.get_by_role("button", name="Logga in", exact=True)).to_be_visible()
             page.get_by_label("E-postadress", exact=True).fill("browser@example.test")
-            page.get_by_label("Lösenord (minst 12 tecken)", exact=True).fill(PASSWORD)
+            page.get_by_label("Lösenord", exact=True).fill(PASSWORD)
             page.get_by_role("button", name="Logga in", exact=True).click()
             page.get_by_role("button", name="Öppna mitt skafferi").click()
             expect(page.locator("#pantry-list")).to_contain_text("Ris")

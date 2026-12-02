@@ -42,6 +42,9 @@
   const on = fn => { listeners.add(fn); return () => listeners.delete(fn); };
   const fail = error => { S.error = error?.message || String(error); S.busy = null; emit(); };
   const clearError = () => { if (S.error || S.notice) { S.error = ""; S.notice = ""; } };
+  // An error belongs to the screen it happened on; another tab starts without it.
+  // core.js loads before a.js/b.js, so this runs before their render on the same change.
+  window.addEventListener("hashchange", clearError);
 
   // ---- API -----------------------------------------------------------------
   async function read(response) {
@@ -408,7 +411,8 @@
     const dinners = meals[0].count, varied = s.variety === "normal" && dinners >= 3;
     keep(await job("/api/plans", { ...baseRequest(meals),
       recipe_preferences: { mode: "complete", cuisines: s.cuisines, cuisine_distribution: varied ? "minimum" : "free", min_distinct_cuisines: varied ? 3 : null, max_same_main_protein_dinners: dinners >= 3 ? 2 : null,
-        min_ingredients: 10, max_ingredients: 15, max_minutes: null, adaptation: "approved", min_protein_g: null, allow_fish: true },
+        // No week-wide ingredient bounds: each meal's recipe_choices (dinnerChoices) carries the user's choice.
+        min_ingredients: null, max_ingredients: null, max_minutes: null, adaptation: "approved", min_protein_g: null, allow_fish: true },
       max_same_primary_ingredient_meals: 2, max_same_recipe_family: 2, max_same_carbohydrate_meals: 3, max_same_cooking_method_meals: null, max_same_dish_form_meals: null,
       max_pairwise_culinary_similarity: null, max_pairwise_recipe_similarity: 0.7 }, "Skapar din matplan"));
   });

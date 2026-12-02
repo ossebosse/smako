@@ -130,6 +130,8 @@ class Fake:
             if getattr(self, "hang", False):
                 self.job_request = body
                 return None  # The start is never answered.
+            if getattr(self, "plan_error", None):
+                return 422, {"detail": self.plan_error}
             if self.job is not None:
                 self.job_request = body
                 return 202, {"status": "pending", "status_url": "/api/plan-jobs/j1", "stage": "queued", "progress": None, "engine": None}
@@ -721,6 +723,41 @@ def test_more_in_the_kitchen_asks_for_more_ingredients_without_a_time_limit(ui):
     expect(page.get_by_role("heading", name="Din matplan", exact=True)).to_be_visible()
     dinner = next(body for method, path, body in fake.calls if path == "plans")["personal"]["meals"][0]["recipe_choices"]
     assert (dinner["max_active_minutes"], dinner["min_ingredients"], dinner["max_ingredients"]) == (None, 13, None)
+
+
+def test_week_wide_ingredient_bounds_are_not_sent(ui):
+    """QA 2026-12-02: the request always carried 10-15 ingredients, even with "Spelar ingen roll"."""
+    name, page, fake, _shot = ui
+    if name == "b":
+        pytest.skip("Alternativ A is the default interface; B shares the same request code")
+    page.goto(re.sub(r"#.*|$", "#mat", page.url, count=1))
+    page.get_by_label("Ditt postnummer").fill("22350")
+    page.get_by_role("button", name="Hitta butiker").click()
+    expect(page.get_by_role("radio", name=re.compile("^Gärna mer"))).to_be_visible()
+    page.get_by_role("button", name="Skapa matplan").click()
+    expect(page.get_by_role("heading", name="Din matplan", exact=True)).to_be_visible()
+    sent = next(body for method, path, body in fake.calls if path == "plans")
+    assert (sent["recipe_preferences"]["min_ingredients"], sent["recipe_preferences"]["max_ingredients"]) == (None, None)
+    dinner = sent["personal"]["meals"][0]["recipe_choices"]
+    assert (dinner["min_ingredients"], dinner["max_ingredients"]) == (None, None)
+
+
+def test_a_failed_plan_error_stays_on_its_own_tab(ui):
+    """QA 2026-12-02: the error from a failed plan followed the user to every other tab."""
+    name, page, fake, _shot = ui
+    if name == "b":
+        pytest.skip("Alternativ A has tabs; B shows the error on its own step")
+    fake.plan_error = "Vi hittar inte varor till recepten i de valda butikerna. Välj fler butiker."
+    page.goto(re.sub(r"#.*|$", "#mat", page.url, count=1))
+    page.get_by_label("Ditt postnummer").fill("22350")
+    page.get_by_role("button", name="Hitta butiker").click()
+    expect(page.get_by_role("radio", name=re.compile("^Gärna mer"))).to_be_visible()
+    page.get_by_role("button", name="Skapa matplan").click()
+    expect(page.get_by_role("alert")).to_contain_text("Välj fler butiker.")
+    page.locator('.tabs a[data-tab="skafferi"]').click()
+    expect(page.get_by_text("Välj fler butiker.")).to_have_count(0)
+    page.locator('.tabs a[data-tab="mat"]').click()
+    expect(page.get_by_text("Välj fler butiker.")).to_have_count(0)
 
 
 def test_personal_opens_alternative_a_unless_admin_chose_classic():
