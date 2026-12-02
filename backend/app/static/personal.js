@@ -651,8 +651,8 @@
     const register=mode==="register",recover=mode==="recover";
     const form=el("form",null,"personal-card member-form");
     const email=input("email","",{required:true,maxLength:254,autocomplete:"username"});email.name="email";
-    const password=input("password","",{required:true,minLength:12,maxLength:128,autocomplete:register||recover?"new-password":"current-password"});password.name="password";
-    form.append(el("h2",register?"Skapa ditt konto":recover?"Återställ ditt konto":"Logga in"),field("E-postadress",email),field(recover?"Nytt lösenord (minst 12 tecken)":"Lösenord (minst 12 tecken)",password));
+    const password=input("password","",{required:true,...(register||recover?{minLength:12}:{}),maxLength:128,autocomplete:register||recover?"new-password":"current-password"});password.name="password";
+    form.append(el("h2",register?"Skapa ditt konto":recover?"Återställ ditt konto":"Logga in"),field("E-postadress",email),field(recover?"Nytt lösenord (minst 12 tecken)":register?"Lösenord (minst 12 tecken)":"Lösenord",password));
     let recovery;
     if(recover){recovery=input("text","",{required:true,maxLength:128,autocomplete:"off"});form.append(field("Återställningskod",recovery));}
     if(register)form.append(el("p","Efter registreringen får du en återställningskod. Spara den säkert; den behövs om du glömmer lösenordet. E-postadressen används för inloggning. Ingen e-post skickas."));

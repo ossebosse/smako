@@ -1164,7 +1164,7 @@ class PersonalPlanner:
             failure = conflicts[0] if conflicts else PolicyConflict(
                 (f"{name} finns bara som viktvara, och den här beräkningen räknar inte med uppskattad vikt."
                  if weight_consent_missing else
-                 f"Vi hittar ingen vara att köpa för {name}, {unit}. Kontrollera mängden, egenskaperna eller exakt produkt."),
+                 f"Vi hittar ingen vara att köpa för {name}. Kontrollera mängden, egenskaperna eller exakt produkt."),
                 code="DATA_BLOCKED",
             )
             if failure.diagnostics is None:
@@ -4555,6 +4555,19 @@ class PersonalPlanner:
                     )
                     break
 
+    def _location_name(self):
+        """The municipality of the request's postcode; else the chosen stores' city."""
+        from app.services.postal_locations import lookup_postcode
+
+        try:
+            name = lookup_postcode(self.request.postal_code or "").get("municipality_name")
+        except ValueError:
+            name = None
+        if name:
+            return name
+        cities = sorted({store.city for store in self.view.stores if getattr(store, "city", None)})
+        return ", ".join(cities) or "Okänd ort"
+
     def _create_avoiding(self, *, replace_slot=None, balanced_reference=None):
         """Owner decision 2026-11-21: avoid recent plans' dinners; when no week fits,
         allow the oldest plans' dinners again first (the list is newest first)."""
@@ -5276,7 +5289,7 @@ class PersonalPlanner:
             excluded_stale_context_ids=self.view.excluded_stale_context_ids,
         )
         return PlanResponse(
-            location="Lund",
+            location=self._location_name(),
             postal_code=self.request.postal_code,
             strategy="optimized",
             diversity_mode=self.request.diversity_mode,

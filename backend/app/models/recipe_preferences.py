@@ -12,8 +12,9 @@ class RecipePreferences(BaseModel):
 
     mode: Literal["legacy", "complete"] = "legacy"
     cuisines: tuple[Cuisine, ...] = ()
-    min_ingredients: int = Field(default=10, ge=3, le=20)
-    max_ingredients: int = Field(default=15, ge=3, le=20)
+    # None means no bound. Omitted fields keep the legacy 10-15 for existing callers.
+    min_ingredients: int | None = Field(default=10, ge=3, le=20)
+    max_ingredients: int | None = Field(default=15, ge=3, le=20)
     max_minutes: int | None = Field(default=None, ge=10, le=180)
     adaptation: Literal["products", "approved"] = "approved"
     min_protein_g: float | None = Field(default=None, ge=0, le=100)
@@ -27,7 +28,8 @@ class RecipePreferences(BaseModel):
 
     @model_validator(mode="after")
     def coherent_choices(self):
-        if self.min_ingredients > self.max_ingredients:
+        if (self.min_ingredients is not None and self.max_ingredients is not None
+                and self.min_ingredients > self.max_ingredients):
             raise ValueError("Minsta ingrediensantal får inte överstiga det största.")
         if len(self.cuisines) != len(set(self.cuisines)):
             raise ValueError("Välj varje matkök högst en gång.")
@@ -41,3 +43,7 @@ class RecipePreferences(BaseModel):
         if self.cuisine_distribution == "each_selected" and not self.cuisines:
             raise ValueError("Välj matkök för kravet 'en rätt från varje valt matkök'.")
         return self
+
+    def allows_ingredient_count(self, count: int) -> bool:
+        return ((self.min_ingredients is None or count >= self.min_ingredients)
+                and (self.max_ingredients is None or count <= self.max_ingredients))

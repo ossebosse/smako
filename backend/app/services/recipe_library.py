@@ -531,7 +531,7 @@ def candidates(preferences: RecipePreferences, servings: int = 2, *, include_sup
             if "dinner" in r.design.meal_types
             if (include_supplement or r.design.content_source is None)
             and (not preferences.cuisines or set(r.design.cuisines) & set(preferences.cuisines))
-            and preferences.min_ingredients <= r.design.ingredient_count <= preferences.max_ingredients
+            and preferences.allows_ingredient_count(r.design.ingredient_count)
             and (preferences.max_minutes is None or r.design.estimated_minutes <= preferences.max_minutes)
             and (preferences.allow_fish or not recipe_contains_fish(r))
             and (include_scaled or not r.design.scaled_from)

@@ -41,8 +41,8 @@ def test_household_and_pet_items_are_not_food():
 def test_no_buyable_product_points_at_stores_not_nutrition():
     p = planner()
     text = p._data_blocked_text(PolicyConflict(
-        "Vi hittar ingen vara att köpa för nötfärs, g. Kontrollera mängden, egenskaperna eller exakt produkt.",
+        "Vi hittar ingen vara att köpa för nötfärs. Kontrollera mängden, egenskaperna eller exakt produkt.",
         code="DATA_BLOCKED"), p.spec.meals[0])
-    assert text == ("Vi hittar inte varor till recepten i de valda butikerna (till exempel nötfärs, g). "
+    assert text == ("Vi hittar inte varor till recepten i de valda butikerna (till exempel nötfärs). "
                     "Välj fler butiker.")
     assert "näring" not in text.casefold()

@@ -95,7 +95,7 @@ def matches_preferences(recipe, preferences):
     d = recipe.design
     if not d or preferences.cuisines and not set(preferences.cuisines) & set(d.cuisines):
         return False
-    if not preferences.min_ingredients <= ingredient_count(recipe) <= preferences.max_ingredients:
+    if not preferences.allows_ingredient_count(ingredient_count(recipe)):
         return False
     if preferences.max_minutes is not None and d.estimated_minutes > preferences.max_minutes:
         return False
