@@ -42,10 +42,19 @@ Hela ICA-katalogen (ägarbeslut 2026-11-23): med `PRIMAT_ICA_CATALOG_ENABLED=tru
 kör schedulern `deploy/scripts/run_primat_ica_catalog.py` dagligen kl. 07:37
 (`PRIMAT_ICA_CATALOG_CRON`), efter nattens insamling. Jobbet läser kvoten
 (`/me`) och butikerna (`/stores`, räknas inte mot kvoten) och tar alla
-ICA-butiker med `tier=full` i Smakos kommuner. Därefter: dagens erbjudanden
-(`/prices?offers=1`), förpackningsstorlek en gång per matvara (`/batch`) och
+ICA-butiker med `tier=full` i Smakos kommuner. Därefter: erbjudandena
+(`/prices?offers=1`) på erbjudandedagarna, förpackningsstorlek en gång per matvara (`/batch`) och
 nästa del av hela katalogen (`/prices` med sparad markör), inom
 `min(PRIMAT_ICA_CATALOG_MAX_ROWS, kvar idag − PRIMAT_ICA_CATALOG_RESERVE_ROWS)`.
+Erbjudandedagar (ägarbeslut 2026-12-01): `PRIMAT_ICA_CATALOG_OFFER_DAYS`, standard
+`Mon,Thu` (`daily` = varje dag som tidigare). ICA:s erbjudandevecka är mån–sön;
+ett dagligt pass tog 6 000–7 800 rader (35–40 % av kvoten) som nu går till
+katalogen. Ett pass görs också andra dagar om förra fullständiga passet är
+äldre än 84 timmar (t.ex. när torsdagens körning uteblev) och ett pass som
+kvoten avbröt fortsätter nästa dag. Utgångna erbjudanden faller bort på sitt
+eget slutdatum; erbjudanden utan slutdatum som nästa pass inte visar tas bort
+som förut. Senaste misslyckade körning sparas i katalogen och visas i
+statusfilen (`last_failed_at`, `last_failed_error`) även efter nästa lyckade.
 En hel runda tar ungefär en vecka; när den är klar tas varor bort som butiken
 inte längre har. Raderna sparas med hämtningstid i
 `<PRICE_UNIVERSE_CACHE_ROOT>/primat-ica-catalog/catalog.sqlite`; status i
