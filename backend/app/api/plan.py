@@ -695,17 +695,27 @@ async def create_saved_plan(request: PlanRequest, http_request: Request):
                                        seconds=_planning_seconds(request))
 
 
-async def _prepare_saved_plan(request: PlanRequest, http_request: Request, settings: Settings):
+def _prepared_consumer_request(request: PlanRequest, http_request: Request, settings: Settings):
     request = _production_consumer_request(request, settings)
     request = _prepare_complete_request(request, http_request, settings)
     consumer_request = _consumer_request(request)
     _assert_offline_ready(consumer_request, settings)
+    return consumer_request
+
+
+async def _prepare_saved_plan(request: PlanRequest, http_request: Request, settings: Settings):
+    # QA 2026-12-02: this preparation (SQLite reads, the recipe library, the
+    # price universe check) took about 3.5 s inside the event loop. With one
+    # uvicorn worker every other request, page loads included, waited for it.
+    # It runs in a thread now; asyncio.to_thread keeps the planning deadline.
+    consumer_request = await asyncio.to_thread(_prepared_consumer_request, request, http_request, settings)
     if "respond-async" in {value.strip() for value in http_request.headers.get("Prefer", "").lower().split(",")}:
         owner = _plan_actor_hash(http_request, settings)
         jobs = _plan_jobs(http_request, settings)
+        key = await asyncio.to_thread(_job_request_key, consumer_request, http_request, settings)
         try:
             job = jobs.start(
-                owner, _job_request_key(consumer_request, http_request, settings),
+                owner, key,
                 http_request.state.request_id,
                 lambda: _create_saved_plan(consumer_request, http_request, settings),
             )

@@ -350,3 +350,42 @@ def test_a_poll_with_wait_answers_as_soon_as_the_plan_is_done(monkeypatch, tmp_p
             assert client.get(url + '?wait=2').status_code == 503 and time.monotonic() - begun < 0.5
     finally:
         release.set()
+
+
+def test_other_requests_answer_while_a_plan_start_prepares(monkeypatch, tmp_path):
+    """QA 2026-12-02: a start's preparation ran in the event loop for ~3.5 s,
+    so with one uvicorn worker every other request (pages too) waited."""
+    import threading
+    import time
+
+    from app import main
+
+    settings = Settings(price_provider="mock", plan_store_path=tmp_path / "plans.sqlite3")
+    monkeypatch.setattr(api, "get_settings", lambda: settings)
+    monkeypatch.setattr(main, "get_settings", lambda: settings)
+    entered, release = threading.Event(), threading.Event()
+
+    def slow_ready(request, settings):
+        entered.set()
+        release.wait(5)  # Stands in for slow synchronous preparation.
+
+    async def admitted(*args):
+        return None
+
+    monkeypatch.setattr(api, "_assert_offline_ready", slow_ready)
+    monkeypatch.setattr(api, "_run_admitted_plan", admitted)
+    with TestClient(app, raise_server_exceptions=False) as client:
+        started = {}
+        start = threading.Thread(target=lambda: started.setdefault("response", client.post(
+            "/api/plans", headers={"Prefer": "respond-async", "X-Request-ID": "prep-thread"},
+            json={"recipes": 3, "servings": 2})))
+        start.start()
+        assert entered.wait(5)
+        t0 = time.monotonic()
+        other = client.get("/api/plan-jobs/does-not-exist")
+        elapsed = time.monotonic() - t0
+        release.set()
+        start.join(10)
+        assert other.status_code == 404
+        assert elapsed < 2, f"another request waited {elapsed:.1f} s for the plan start"
+        assert started["response"].status_code == 202
