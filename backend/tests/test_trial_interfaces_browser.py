@@ -43,6 +43,7 @@ class Fake:
         self.calls = []
         self.queries = []
         self.job = None  # Steps a plan job reports before its result, when a test sets them.
+        self.headers, self.hanging = {}, []
 
     @property
     def state(self):
@@ -72,7 +73,8 @@ class Fake:
         return {"plan_id": "plan-1", "revision": revision, "request": request,
                 "plan": {"personal": {"slots": [{"id": "dinner-1", "day": 1, "meal_type": "dinner", "recipe": recipe}]
                                       + ([{"id": "dinner-2", "day": 2, "meal_type": "dinner", "recipe": {**recipe, "name": "Lökpaj"}}] if "lök" in likes else []),
-                                      "checks": {"nutrition": [{"slot_id": "dinner-1", "status": "ESTIMATED", "values": {"kcal": 640.4, "protein_g": 38.2, "carbs_g": 52, "fat_g": 29.6}}],
+                                      "checks": {"missing_extras": getattr(self, "missing", []),
+                                                 "nutrition": [{"slot_id": "dinner-1", "status": "ESTIMATED", "values": {"kcal": 640.4, "protein_g": 38.2, "carbs_g": 52, "fat_g": 29.6}}],
                                                  "used_ingredient_cost": 42.1, "new_purchase_used_cost": 42.1, "used_cost_basis": {"quantity_status": "ESTIMATED"},
                                                  "likes": [{"term": t, "slot_ids": {"potatis": ["dinner-1"], "lök": ["dinner-1", "dinner-2"]}.get(t, []),
                                                             "status": "included" if t in ("potatis", "lök") else "not_available",
@@ -125,10 +127,17 @@ class Fake:
             s["revision"] += 1
             return 200, self.public()
         if path == "plans":
+            if getattr(self, "hang", False):
+                self.job_request = body
+                return None  # The start is never answered.
             if self.job is not None:
                 self.job_request = body
                 return 202, {"status": "pending", "status_url": "/api/plan-jobs/j1", "stage": "queued", "progress": None, "engine": None}
             return 200, self.plan(body)
+        if path.startswith("plan-job-requests/"):
+            if getattr(self, "accepted", False):
+                return 202, {"status": "pending", "status_url": "/api/plan-jobs/j1", "stage": "week_search", "progress": None, "engine": None}
+            return 404, {"detail": "Vi hittar inte beräkningen."}
         if path == "plan-jobs/j1":
             if self.job:
                 return 202, {"status": "pending", "status_url": "/api/plan-jobs/j1", **self.job[0]}
@@ -198,7 +207,12 @@ def ui(request):
             url = route.request.url.split("/api/")[-1]
             path, _, raw = url.partition("?")
             query = {k: v[0] for k, v in parse_qs(raw).items()}
-            status, data = fake.answer(route.request.method, path, query, route.request.post_data_json if route.request.post_data else None)
+            fake.headers[path] = route.request.headers
+            answer = fake.answer(route.request.method, path, query, route.request.post_data_json if route.request.post_data else None)
+            if answer is None:
+                fake.hanging.append(route)  # Left unanswered, as a stuck server would.
+                return
+            status, data = answer
             route.fulfill(status=status, content_type="application/json", body=json.dumps(data))
 
         page.route("**/api/**", api)
@@ -768,3 +782,84 @@ def test_a_found_recipe_goes_to_the_shopping_list_or_the_plan(ui):
         page.wait_for_timeout(100)
     edit = [body for method, path, body in fake.calls if path.endswith("/change")][-1]
     assert edit["action"] == "edit" and edit["slot_id"] == "dinner-1" and edit["recipe"]["name"] == "Lasagne al forno"
+
+
+def start_plan(name, page):
+    if name == "a":
+        page.goto(re.sub(r"#.*|$", "#mat", page.url, count=1))
+    else:
+        page.get_by_role("button", name=re.compile("Planera mat och handla")).click()
+    page.get_by_label("Ditt postnummer").fill("22350")
+    page.get_by_role("button", name="Hitta butiker").click()
+    if name == "b":
+        for _ in range(3):
+            page.get_by_role("button", name="Nästa").click()
+    page.get_by_role("button", name="Skapa matplan").click()
+
+
+def wait_for_hanging_start(page, fake):
+    """Fast-forward only once the start is on its way, so its timer is set."""
+    for _ in range(100):
+        if fake.hanging:
+            return
+        page.wait_for_timeout(50)
+    raise AssertionError("the plan was never started")
+
+
+def test_a_start_the_server_never_answers_gives_up_and_says_so(ui):
+    """QA 2026-12-02: the page stayed at 0 % "Skickar till Smako" for minutes."""
+    name, page, fake, _shot = ui
+    fake.hang = True
+    page.clock.install()
+    start_plan(name, page)
+    busy = page.locator(".busy")
+    expect(busy.get_by_text("Skickar till Smako.")).to_be_visible()
+    wait_for_hanging_start(page, fake)
+    page.clock.fast_forward("00:21")
+    expect(page.get_by_text("Smako svarar inte just nu. Försök igen om en stund.")).to_be_visible()
+    expect(busy).to_be_hidden()
+    request_id = fake.headers["plans"].get("x-request-id", "")
+    assert re.fullmatch(r"[A-Za-z0-9._-]{8,64}", request_id)
+    assert f"plan-job-requests/{request_id}" in fake.headers  # It looked for an accepted start first.
+    for route in fake.hanging:
+        route.abort()
+
+
+def test_a_start_whose_answer_was_lost_is_found_by_its_request_id(ui):
+    name, page, fake, _shot = ui
+    fake.hang, fake.accepted = True, True
+    page.clock.install()
+    start_plan(name, page)
+    wait_for_hanging_start(page, fake)
+    page.clock.fast_forward("00:21")
+    expect(page.locator(".busy")).to_be_hidden(timeout=8000)
+    expect(page.get_by_text("Smako svarar inte", exact=False)).to_have_count(0)
+    if name == "a":
+        expect(page.get_by_role("heading", name="Din matplan", exact=True)).to_be_visible()
+    else:
+        expect(page.get_by_role("heading", name="Veckans recept", exact=True)).to_be_visible()
+    for route in fake.hanging:
+        route.abort()
+
+
+def test_an_item_no_store_sells_is_said_so_and_named_after_the_count(ui):
+    """QA 2026-12-02: "xyzqq 500 g" was added, then left out of the result without a word."""
+    name, page, fake, _shot = ui
+    add_potatoes(name, page)  # The meal plan below, as in the other tests.
+    if name == "a":
+        page.goto(re.sub(r"#.*|$", "#lista", page.url, count=1))
+    else:
+        page.locator("a.brand").click()
+        page.get_by_role("button", name=re.compile("Bara handla")).click()
+        page.get_by_label("Ditt postnummer").fill("22350")
+        page.get_by_role("button", name="Hitta butiker").click()
+        page.get_by_role("button", name="Nästa").click()
+    page.get_by_label("Lägg till vara").fill("xyzqq")
+    expect(page.get_by_text("Vi hittar ingen vara som heter ”xyzqq” i butikerna. Prova ett annat ord.")).to_be_visible()
+    expect(page.get_by_text("Skriv också hur mycket", exact=False)).to_have_count(0)
+    page.get_by_label("Lägg till vara").fill("xyzqq 500 g")
+    expect(page.get_by_role("button", name=re.compile("Xyzqq · 500 g.*Lägg till ändå"))).to_be_visible()
+    fake.missing = [{"id": "x1", "name": "xyzqq", "quantity": 500, "unit": "g", "reason": "Vi hittar ingen vara att köpa för xyzqq."}]
+    plan_meat_dinners(name, page)
+    expect(page.get_by_text("Hittade ingen vara för xyzqq. Resten av listan är räknad. Prova ett annat ord för den.")).to_be_visible()
+

@@ -867,3 +867,69 @@ async def test_price_build_leaves_out_a_cached_store_past_the_age_limit(
             cache, database=database, city="Lund", postal_code="22350", max_age_hours=48.0,
             now=NOW,
         )
+
+
+def _copy_ica_context(database: Path, native_id: str, observed_at: datetime) -> None:
+    """Register one more verified ICA Primat context, last observed at ``observed_at``."""
+    import sqlite3
+
+    stamp = observed_at.isoformat()
+    with sqlite3.connect(database) as connection:
+        for table, key, renames in (
+            ("physical_stores", "id", {"id": f"physical:ica:{native_id}", "external_store_id": native_id}),
+            ("provider_store_identity_mappings", "id", {
+                "id": f"mapping:ica:{native_id}", "physical_store_id": f"physical:ica:{native_id}",
+                "provider_context_id": f"primat:ica:{native_id}", "provider_store_id": native_id,
+                "verified_at": stamp, "last_checked_at": stamp}),
+            ("store_context_links", "id", {
+                "id": f"link:ica:{native_id}", "physical_store_id": f"physical:ica:{native_id}",
+                "grocery_context_id": f"primat:ica:{native_id}", "observed_at": stamp,
+                "linked_at": stamp, "last_verified_at": stamp}),
+        ):
+            connection.row_factory = sqlite3.Row
+            row = dict(connection.execute(f"SELECT * FROM {table} WHERE {key} LIKE '%ica:1088004'").fetchone())
+            row.update(renames)
+            columns = ", ".join(row)
+            connection.execute(f"INSERT INTO {table} ({columns}) VALUES ({', '.join('?' * len(row))})",
+                               tuple(row.values()))
+
+
+@pytest.mark.asyncio
+async def test_price_build_leaves_out_an_old_store_the_cache_never_held(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Lund 2026-12-01..02: no hard age limit made an ICA store last seen in
+    September eligible again; the November cache never held it and every
+    price build failed on scope, so Lund kept the previous day's prices."""
+    import sqlite3
+
+    from app.services.production_price_universe_build import _load_external_cache
+
+    database = _database(tmp_path / "registry.sqlite")
+    provider = _FakeProvider(_resolution())
+    monkeypatch.setattr(
+        "app.services.production_primat_refresh._BoundedPrimatProvider.load",
+        lambda **_kwargs: provider,
+    )
+    cache = tmp_path / "cache.json"
+    await collect_city_primat_cache(database, "Lund", "22350", cache, 48.0)
+    with sqlite3.connect(database) as connection:
+        connection.execute("UPDATE store_context_links SET snapshot_id=?", (SNAPSHOT,))
+    _copy_ica_context(database, "1004409", NOW - timedelta(days=70))
+    no_limit = 87600.0
+    assert {c.provider_store_id for c in load_eligible_primat_contexts(
+        database, city="Lund", max_age_hours=no_limit, now=NOW, chains=frozenset({Chain.ICA}))} == {"1088004", "1004409"}
+
+    loaded, chains = _load_external_cache(
+        cache, database=database, city="Lund", postal_code="22350", max_age_hours=no_limit, now=NOW,
+    )
+    assert chains == frozenset({Chain.ICA})
+
+    # A store observed after the cache was captured is new to it: the build still stops.
+    _copy_ica_context(database, "1003391", NOW + timedelta(minutes=1))
+    with pytest.raises(ValueError, match="complete eligible context scope"):
+        _load_external_cache(
+            cache, database=database, city="Lund", postal_code="22350", max_age_hours=no_limit,
+            now=NOW + timedelta(minutes=2),
+        )
