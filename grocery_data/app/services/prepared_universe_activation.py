@@ -14,7 +14,8 @@ from grocery_data.app.services.daily_refresh import UniverseRefreshResult
 from grocery_data.app.services.durable_files import atomic_write_bytes, require_free_space
 from grocery_data.app.services.freshness import FreshnessPolicy, assess_freshness
 
-_MAX_ARTIFACT_BYTES = 250_000_000
+# Owner decision 2026-12-01: doubled from 250 MB (Malmö reached ~243 MB).
+_MAX_ARTIFACT_BYTES = 500_000_000
 _ARTIFACT_FREE_SPACE_RESERVE_BYTES = 64 * 1024 * 1024
 _SAFE_SCOPE_PART = re.compile(r"[^0-9a-zåäö]+")
 _FORBIDDEN_ARTIFACT_KEYS = frozenset(

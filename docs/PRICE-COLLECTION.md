@@ -73,6 +73,13 @@ Prisåldersgräns (ägarbeslut 2026-11-23): en inställning för alla kedjor,
 `PRICE_AGE_WARNING_HOURS` för när ett pris räknas som åldrande. Kampanjers
 giltighetsdatum påverkas inte.
 
+Ingen hård prisåldersgräns (ägarbeslut 2026-12-01): "Ta bort 14 dagars gränser
+helt. Enbart ha en varning … data där är bättre än ingen data om uppdateringen
+skulle hänga sig en period." Produktion sätter `MAX_PRICE_AGE_HOURS=87600`
+(10 år, i praktiken ingen gräns) i scheduler och app; `PRICE_AGE_WARNING_HOURS=240`
+ger varningen. ICA-katalograder används då oavsett ålder. Kampanjers
+giltighetsdatum gäller fortfarande.
+
 Primats verifierade register läses med SQLite `mode=ro` och `query_only`.
 En levande databas får ha sparade ändringar i WAL; `immutable=1` används
 inte här eftersom det kan dölja både nya kopplingar och återkallade godkännanden.
