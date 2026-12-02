@@ -66,10 +66,32 @@
   const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
   // Long calculations run as a job on the server. The page asks again right after each answer and
   // the server holds the question up to two seconds, so a finished plan shows at once.
+  // QA 2026-12-02: a start the server never answered left the page at 0 % for minutes. A start
+  // now gives up after START_WAIT_MS and each poll after POLL_WAIT_MS. The start carries its own
+  // request id, so a start the server did accept is found again (/api/plan-job-requests).
+  const START_WAIT_MS = 20000, POLL_WAIT_MS = 15000;
+  async function within(ms, url, options) {
+    const controller = new AbortController(), timer = setTimeout(() => controller.abort(), ms);
+    try { return await fetch(url, { ...options, signal: controller.signal }); } finally { clearTimeout(timer); }
+  }
+  const requestId = () => (globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2, 12)}`).replace(/[^A-Za-z0-9._-]/g, "");
+  async function startJob(url, body) {
+    const id = requestId();
+    try {
+      return await within(START_WAIT_MS, url, { method: "POST", cache: "no-store", credentials: "same-origin",
+        headers: { "Content-Type": "application/json", Accept: "application/json", Prefer: "respond-async", "X-Request-ID": id }, body: JSON.stringify(body) });
+    } catch (error) {
+      if (error.name !== "AbortError" && !(error instanceof TypeError)) throw error;
+      try {
+        const found = await within(POLL_WAIT_MS, `/api/plan-job-requests/${encodeURIComponent(id)}`, { cache: "no-store", credentials: "same-origin", headers: { Accept: "application/json" } });
+        if (found.status === 202) return found;
+      } catch (_) { /* not found either: say so below */ }
+      throw new Error("Smako svarar inte just nu. Försök igen om en stund.");
+    }
+  }
   async function job(url, body, title) {
     S.busy = { title, text: "Skickar till Smako.", started: Date.now(), stage: "starting", percent: 0 }; emit();
-    let response = await fetch(url, { method: "POST", cache: "no-store", credentials: "same-origin",
-      headers: { "Content-Type": "application/json", Accept: "application/json", Prefer: "respond-async" }, body: JSON.stringify(body) });
+    let response = await startJob(url, body);
     let data = await read(response), failures = 0;
     while (response.status === 202) {
       const p = data.progress;
@@ -77,7 +99,7 @@
       track(data);
       emit();
       const asked = Date.now();
-      try { response = await fetch(data.status_url + "?wait=2", { cache: "no-store", credentials: "same-origin", headers: { Accept: "application/json" } }); data = { status_url: data.status_url, ...(await read(response)) }; failures = 0; }
+      try { response = await within(POLL_WAIT_MS, data.status_url + "?wait=2", { cache: "no-store", credentials: "same-origin", headers: { Accept: "application/json" } }); data ={ status_url: data.status_url, ...(await read(response)) }; failures = 0; }
       catch (error) { if (++failures > 8) throw new Error("Anslutningen bröts. Ladda om sidan för att se om beräkningen blev klar."); await delay(2000); }
       // A server without the wait answers at once: keep asking every other second.
       if (response.status === 202 && Date.now() - asked < 1500) await delay(2000 - (Date.now() - asked));
@@ -202,7 +224,11 @@
       else if (found.usual) push({ query: interpreted.query, quantity: found.usual.quantity, unit: found.usual.unit, properties: interpreted.properties, food: interpreted.food });
     }
     generics.forEach(push);
-    return { options, products: (found.products || []).filter(p => p.selectable), error: interpreted.error && !options.length ? interpreted.error : "", noArea: found.status === "no_area_data" };
+    // QA 2026-12-02: a word no store sells (no generic, no product, no usual amount) is said so,
+    // instead of asking for an amount that would not help.
+    const products = (found.products || []).filter(p => p.selectable);
+    const unknown = Boolean(typedName) && !generics.length && !products.length && !found.usual && found.status !== "no_area_data";
+    return { options, products, unknown, name: typedName ? interpreted.query : text, error: interpreted.error && !options.length ? interpreted.error : "", noArea: found.status === "no_area_data" };
   }
 
   // ---- Plans ---------------------------------------------------------------
@@ -479,8 +505,9 @@
         const found = await suggestions(text, controller.signal); if (mine !== generation) return;
         results.replaceChildren(); results.hidden = false; first = null;
         found.options.forEach((row, index) => { const b = button(null, guard(async () => { await addGeneric(row); added(`${capital(row.query)} · ${amount(row.quantity, row.unit)}`); }), `result${index ? "" : " best"}`);
-          b.append(el("span", `${capital(row.name || row.query)} · ${amount(row.quantity, row.unit)}`, "result-name"), el("span", index ? "Lägg till" : "Lägg till · Smako väljer den billigaste", "result-note")); results.append(b); if (!index) first = b; });
-        if (!found.options.length) results.append(el("p", found.error || (found.noArea ? "Vi har inga varor för ditt postnummer än." : "Skriv också hur mycket du vill ha, till exempel 500 g, 1 l eller 6 st."), "hint"));
+          b.append(el("span", `${capital(row.name || row.query)} · ${amount(row.quantity, row.unit)}`, "result-name"), el("span", found.unknown ? "Lägg till ändå" : index ? "Lägg till" : "Lägg till · Smako väljer den billigaste", "result-note")); results.append(b); if (!index) first = b; });
+        if (found.unknown) results.append(el("p", `Vi hittar ingen vara som heter ”${found.name}” i butikerna. Prova ett annat ord.`, "hint"));
+        else if (!found.options.length) results.append(el("p", found.error || (found.noArea ? "Vi har inga varor för ditt postnummer än." : "Skriv också hur mycket du vill ha, till exempel 500 g, 1 l eller 6 st."), "hint"));
         if (found.products.length) {
           const more = el("details", null, "exact"), summary = el("summary", `Välj en bestämd vara (${found.products.length})`); more.append(summary);
           for (const product of found.products.slice(0, 12)) { const b = button(null, guard(async () => { await addProduct(product, text); added(product.display_name || product.name); }), "result");
@@ -853,7 +880,7 @@
     const names = new Map((S.location?.contexts || []).map(c => [c.context_id, c]));
     const count = b.stores.reduce((n, s) => n + s.items.length, 0), progress = el("p", null, "picked", { role: "status" });
     const update = () => { progress.textContent = `${done.size} av ${plural(count, "vara", "varor")} plockade`; try { localStorage.setItem(pickedKey(), JSON.stringify([...done])); } catch (_) { /* kept for this visit */ } };
-    const missing = S.plan?.personal?.checks?.missing_extras || [];
+    const missing = S.plan?.plan?.personal?.checks?.missing_extras || [];
     if (missing.length) box.append(el("p", `Hittade ingen vara för ${missing.map(m => m.name).join(", ")}. Resten av listan är räknad. Prova ett annat ord för ${missing.length > 1 ? "dem" : "den"}.`, "notice", { role: "status" }));
     box.append(progress);
     const offers = b.stores.flatMap(s => s.items).filter(onOffer), saved = offers.reduce((n, row) => n + offerSaving(row), 0);
