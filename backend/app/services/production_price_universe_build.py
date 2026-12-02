@@ -14,6 +14,7 @@ production manifest; validation and activation belong to the caller.
 from __future__ import annotations
 
 import json
+import logging
 import re
 import socket
 import sqlite3
@@ -57,6 +58,8 @@ from grocery_data.app.storage import create_database_engine, create_session_fact
 
 from .primat_frozen_cache_collect import load_eligible_primat_contexts
 from .primat_phase_c_export import FrozenExternalCacheBundle
+
+LOGGER = logging.getLogger(__name__)
 
 _FORBIDDEN_CACHE_KEY = re.compile(
     r"(?:authorization|cookie|set[_-]?cookie|api[_-]?key|access[_-]?token|"
@@ -479,8 +482,29 @@ def _load_external_cache(
             raise ValueError("external cache snapshot does not match the active context link")
         matched_context_ids.add(match.provider_context_id)
     eligible_context_ids = {row.provider_context_id for row in eligible}
-    if matched_context_ids != eligible_context_ids:
+    # Lund 2026-12-01..02: with no hard price-age limit (owner decision
+    # 2026-12-01) an ICA store last seen in September became eligible again,
+    # but the cache, captured in November, never held it, so every build
+    # failed here and Lund kept yesterday's prices. A store last observed
+    # before the cache was captured and still not in it was left out by the
+    # collector on purpose (see production_primat_refresh); leave it out here
+    # too. A store observed after the capture still stops the build.
+    missing = {
+        row.provider_context_id: row
+        for row in eligible
+        if row.provider_context_id not in matched_context_ids
+    }
+    newer = sorted(
+        context_id for context_id, row in missing.items() if row.observed_at > bundle.captured_at
+    )
+    if not matched_context_ids <= eligible_context_ids or newer:
         raise ValueError("external cache does not equal the complete eligible context scope")
+    if missing:
+        LOGGER.warning(
+            "price_universe city=%s left out %d eligible Primat context(s) the cache "
+            "captured at %s never held: %s",
+            city, len(missing), bundle.captured_at.isoformat(), ", ".join(sorted(missing)),
+        )
 
     if expired_store_ids:
         bundle = bundle.model_copy(update={
