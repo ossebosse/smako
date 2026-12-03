@@ -107,6 +107,32 @@ def _compact(model):
             object.__setattr__(model, "__pydantic_fields_set__", shared)
 
 
+def pooled_reduce(model, values):
+    """Pickle a model whose metadata is still pooled, without exposing it.
+
+    ``__getstate__`` hands out an owned native set (and gives the live model
+    one), which a snapshot of 90 000 products turned into 290 000 separate
+    sets on both sides. A still-pooled set has never been observed and is
+    immutable, so it can be shared by the restored models exactly as after
+    validation. ``values`` replaces ``__dict__`` with equal values. Returns
+    None for a model whose metadata is already native.
+    """
+    fields = model.__pydantic_fields_set__
+    if type(fields) is not _FrozenSupplied or _observed(model):
+        return None
+    return _restore_pooled, (type(model), values, model.__pydantic_extra__,
+                             model.__pydantic_private__, fields)
+
+
+def _restore_pooled(cls, values, extra, private, fields):
+    model = cls.__new__(cls)
+    object.__setattr__(model, "__dict__", values)
+    object.__setattr__(model, "__pydantic_extra__", extra)
+    object.__setattr__(model, "__pydantic_private__", private)
+    object.__setattr__(model, "__pydantic_fields_set__", fields)
+    return model
+
+
 def metadata_pool_stats():
     with _POOL_LOCK:
         return {

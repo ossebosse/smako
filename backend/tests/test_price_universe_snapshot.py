@@ -99,3 +99,36 @@ def test_facts_come_from_their_snapshot_until_the_sources_change(tmp_path, monke
     other = SimpleNamespace(universe=SimpleNamespace(products_digest="b" * 64))
     module._facts_from_snapshot_or_sources(other)
     assert loads == [1, 1, 1]
+
+
+
+@pytest.mark.asyncio
+async def test_snapshot_shares_equal_text_and_pooled_metadata_without_exposing_it(tmp_path):
+    """2026-12-03: equal values are written once; pooled field metadata stays pooled."""
+    from app.models.compact import _FrozenSupplied
+
+    _, prepared, _, _ = await _build_prepared()
+    template = prepared.universe.products[0]
+    live = [template.model_copy(update={"product_id": f"{template.product_id}-{n}"}) for n in range(3)]
+    native = template.model_copy(update={"product_id": "native"})
+    _ = native.model_fields_set  # observed: keeps its own native set
+    assert all(type(p.__pydantic_fields_set__) is _FrozenSupplied for p in live)
+    path = tmp_path / "s.pickle"
+    snapshots.write((*live, native), path, source_sha256="a" * 64)
+    assert all(type(p.__pydantic_fields_set__) is _FrozenSupplied for p in live)  # writing exposed nothing
+
+    *loaded, loaded_native = snapshots.read(path, source_sha256="a" * 64)
+    assert loaded == live and loaded_native == native
+    assert [p.model_dump_json(exclude_unset=True) for p in loaded] == [
+        p.model_dump_json(exclude_unset=True) for p in live]
+    assert all(type(p.__pydantic_fields_set__) is _FrozenSupplied for p in loaded)
+    assert loaded[0].__pydantic_fields_set__ is loaded[1].__pydantic_fields_set__
+    assert type(loaded_native.__pydantic_fields_set__) is set
+    before = loaded[0].model_dump(exclude_unset=True)
+    owned = loaded[0].model_fields_set  # a public read still gets its own set
+    owned.clear()
+    assert loaded[0].model_dump(exclude_unset=True) != before
+    assert loaded[1].model_dump(exclude_unset=True) == live[1].model_dump(exclude_unset=True)
+    assert type(loaded[1].__pydantic_fields_set__) is _FrozenSupplied
+    assert loaded[0].store_name is loaded[1].store_name is loaded[2].store_name
+    assert loaded[0].source_provenance.source_observed_at is loaded[1].source_provenance.source_observed_at

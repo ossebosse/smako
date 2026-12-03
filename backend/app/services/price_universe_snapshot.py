@@ -29,8 +29,12 @@ import logging
 import os
 import pickle
 import threading
+from datetime import date, datetime
 from pathlib import Path
 from types import MappingProxyType
+
+from app.models.compact import pooled_reduce
+from pydantic import BaseModel
 
 FORMAT = "smako-prepared-universe-snapshot-v1"
 _MAGIC = b"SMAKO-SNAPSHOT\n"
@@ -74,8 +78,31 @@ def read_only(values: dict) -> MappingProxyType:
     return MappingProxyType(values)
 
 
+_SHARED_VALUE_TYPES = (str, datetime, date)
+
+
 class _Pickler(pickle.Pickler):
-    # Read-only views and locks are rebuilt, never stored.
+    """Read-only views and locks are rebuilt, never stored.
+
+    Equal immutable values are written once (2026-12-03). Pickle shares an
+    object only by identity, and a JSON load leaves every product with its own
+    copies of the same text ("g", "online_store", store names, ...): 2.3
+    million strings with 188 000 distinct values in the Malmö reference.
+    Products whose supplied-field metadata is still pooled
+    (``compact.pooled_reduce``) keep it pooled, instead of 289 000 separate
+    sets (377 MB) after loading. Loaded objects compare equal to before.
+    """
+
+    def __init__(self, file, protocol):
+        super().__init__(file, protocol=protocol)
+        self._protocol = protocol
+        self._values: dict = {}
+
+    def _shared(self, value):
+        if type(value) in _SHARED_VALUE_TYPES:
+            return self._values.setdefault((type(value), value), value)
+        return value
+
     def reducer_override(self, obj):
         if type(obj) is MappingProxyType:
             return read_only, (dict(obj),)
@@ -83,7 +110,23 @@ class _Pickler(pickle.Pickler):
             return threading.RLock, ()
         if isinstance(obj, type(threading.Lock())):
             return threading.Lock, ()
+        if isinstance(obj, BaseModel):
+            return self._model(obj)
         return NotImplemented
+
+    def _model(self, obj):
+        values = getattr(obj, "__dict__", None)
+        if isinstance(values, dict):
+            pooled = pooled_reduce(obj, {key: self._shared(value) for key, value in values.items()})
+            if pooled is not None:
+                return pooled
+        reduced = obj.__reduce_ex__(self._protocol)
+        state = reduced[2] if len(reduced) > 2 else None
+        if not isinstance(state, dict) or not isinstance(state.get("__dict__"), dict):
+            return reduced
+        state = dict(state)
+        state["__dict__"] = {key: self._shared(value) for key, value in state["__dict__"].items()}
+        return (*reduced[:2], state, *reduced[3:])
 
 
 def write(prepared, path: Path, *, source_sha256: str) -> int:
