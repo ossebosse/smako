@@ -1,3 +1,11 @@
+# 2026-12-03 natt: Mindre minne i appen
+
+Main `97f2403`, releasegren `release/memory-20261203` (`a26f4be`). App
+`app-a26f4be59013-34f0602c`. Prisunderlag och produktfakta tar ungefär halva
+minnet (Malmö 1 726 → 858 MB, fakta 587 → 322 MB) och ett ersatt underlag släpps
+ur cacherna direkt. Appen 3,8 GB efter start (före 8,1 GB).
+[Aktiveringsjournal](releases/memory-20261203/ACTIVATED.md).
+
 # 2026-11-27 kväll: Populära rätter först och receptsök
 
 Releasegren `release/popularity-20261127` (`fded9fa`). App
