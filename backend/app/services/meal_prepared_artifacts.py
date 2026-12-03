@@ -18,6 +18,7 @@ from types import MappingProxyType
 from uuid import uuid4
 
 from app.services.meal_library_content import atomic_write, digest, encoded
+from app.services.universe_retirement import on_retire
 
 SCHEMA = "smako-recipe-preparation-v2"
 MAX_GENERATIONS = 8
@@ -612,6 +613,15 @@ def _inventory_digest(products):
             _INVENTORY_DIGESTS.pop(next(iter(_INVENTORY_DIGESTS)))
         _INVENTORY_DIGESTS[id(products)] = (products, value)
     return value
+
+
+@on_retire
+def _drop_replaced_inventory(prepared) -> None:
+    """The entry keeps the whole product list alive (universe_retirement)."""
+    products = prepared.universe.products
+    for key, (held, _) in list(_INVENTORY_DIGESTS.items()):
+        if held is products:
+            _INVENTORY_DIGESTS.pop(key, None)
 
 
 def declaration_index(universe, facts, source_facts, *, verified_version=None):
