@@ -26,6 +26,7 @@ import hashlib
 import io
 import json
 import logging
+import math
 import os
 import pickle
 import threading
@@ -130,7 +131,7 @@ class _Pickler(pickle.Pickler):
         if kind in _SHARED_VALUE_TYPES:
             return self._shared(value)
         if kind is float:
-            return value if value != value else self._values.setdefault((float, repr(value)), value)
+            return value if math.isnan(value) else self._values.setdefault((float, repr(value)), value)
         if kind is tuple:
             shared = tuple(self._deep(item) for item in value)
             key = (tuple, *map(id, shared))
