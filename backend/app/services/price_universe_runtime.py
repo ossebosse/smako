@@ -1017,7 +1017,11 @@ class PreparedPriceUniverseManager:
         with self._lock:
             previous = self._active.get(scope)
             self._active[scope] = prepared
-            return previous
+        if previous is not None and previous is not prepared:
+            # Process caches drop the replaced universe now (universe_retirement).
+            from app.services.universe_retirement import retire
+            retire(previous)
+        return previous
 
     def load_and_activate(self, payload: str | bytes) -> PreparedPriceUniverse:
         """Validate a closed local artifact fully before an atomic swap."""

@@ -24,6 +24,7 @@ from threading import Lock, RLock
 from time import monotonic
 
 from app.services.personal_policy import ProductFacts
+from app.services.universe_retirement import on_retire
 
 FACTS_VERSION = "retained-catalog-facts-v14-store-allergens"
 _CACHE = {}
@@ -1265,6 +1266,18 @@ def cached_retained_facts(prepared):
             del _RETAINED_CACHE[min(_RETAINED_CACHE, key=lambda k: _RETAINED_CACHE[k][0])]
         _RETAINED_CACHE[key] = (now + ttl, facts)
     return facts
+
+
+@on_retire
+def _drop_replaced_facts(prepared) -> None:
+    """Facts of a replaced universe are not kept for the rest of the TTL (universe_retirement)."""
+    universe_id = getattr(prepared.universe, "universe_id", None)
+    with _RETAINED_LOCK:
+        for key in [k for k in _RETAINED_CACHE if k[0] == id(prepared) and k[1] == universe_id]:
+            del _RETAINED_CACHE[key]
+    with _LOCK:
+        for key in [k for k in _CACHE if len(k) > 2 and k[2] == universe_id]:
+            del _CACHE[key]
 
 
 def _facts_from_snapshot_or_sources(prepared):

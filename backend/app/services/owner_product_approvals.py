@@ -16,7 +16,9 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
-PATH = Path(__file__).parents[1] / "data/ingredients/owner-approved-products-20261130.json"
+from app.services.universe_retirement import on_retire
+
+PATH =Path(__file__).parents[1] / "data/ingredients/owner-approved-products-20261130.json"
 
 
 def _text(value):
@@ -109,6 +111,15 @@ def search_positions(prepared, canonical):
             _POSITIONS.clear()
         cached = _POSITIONS[id(products)] = (products, index)
     return set(cached[1].get(canonical, ()))
+
+
+@on_retire
+def _drop_replaced_positions(prepared):
+    """The entry keeps the whole product list alive (universe_retirement)."""
+    products = prepared.universe.products
+    for key, (held, _) in list(_POSITIONS.items()):
+        if held is products:
+            _POSITIONS.pop(key, None)
 
 
 def project_quantity(canonical, product, unit):

@@ -26,6 +26,7 @@ from collections import Counter, OrderedDict, defaultdict
 from pathlib import Path
 
 from app.services.pure_memo import pure_memo
+from app.services.universe_retirement import on_retire
 
 VERSION = "generic-items-v1"
 
@@ -393,3 +394,13 @@ def same_product_index(prepared) -> SameProductIndex:
         while len(_SAME) > 4:
             _SAME.popitem(last=False)
     return index
+
+
+@on_retire
+def _drop_replaced_indexes(prepared) -> None:
+    """Each index keeps its whole product list alive (universe_retirement)."""
+    products = prepared.universe.products
+    for cache in (_INDEXES, _SAME):
+        for key, index in list(cache.items()):
+            if index.products is products:
+                cache.pop(key, None)
