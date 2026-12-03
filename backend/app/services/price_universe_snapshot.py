@@ -26,6 +26,7 @@ import hashlib
 import io
 import json
 import logging
+import math
 import os
 import pickle
 import threading
@@ -112,7 +113,42 @@ class _Pickler(pickle.Pickler):
             return threading.Lock, ()
         if isinstance(obj, BaseModel):
             return self._model(obj)
+        params = getattr(type(obj), "__dataclass_params__", None)
+        if params is not None and params.frozen and not isinstance(obj, type):
+            return self._frozen_dataclass(obj)
         return NotImplemented
+
+    def _deep(self, value):
+        """One object per equal immutable value, nested tuples and dicts too.
+
+        Frozen dataclasses (product facts) hold their evidence as plain dicts
+        in tuples, never changed once built: 570 000 records with 100 000
+        distinct values in Malmö's facts. Dicts are shared only with the same
+        keys in the same order; floats by their exact text (0.0 and -0.0
+        stay apart); lists and other mutable values are left as they are.
+        """
+        kind = type(value)
+        if kind in _SHARED_VALUE_TYPES:
+            return self._shared(value)
+        if kind is float:
+            return value if math.isnan(value) else self._values.setdefault((float, repr(value)), value)
+        if kind is tuple:
+            shared = tuple(self._deep(item) for item in value)
+            key = (tuple, *map(id, shared))
+        elif kind is dict:
+            shared = {self._deep(k): self._deep(v) for k, v in value.items()}
+            key = (dict, *(id(part) for pair in shared.items() for part in pair))
+        else:
+            return value
+        # Keys hold ids of values kept alive here or by the object being written.
+        return self._values.setdefault(key, shared)
+
+    def _frozen_dataclass(self, obj):
+        reduced = obj.__reduce_ex__(self._protocol)
+        state = reduced[2] if len(reduced) > 2 else None
+        if type(state) is not dict:
+            return reduced
+        return (*reduced[:2], {key: self._deep(value) for key, value in state.items()}, *reduced[3:])
 
     def _model(self, obj):
         values = getattr(obj, "__dict__", None)
