@@ -132,3 +132,32 @@ async def test_snapshot_shares_equal_text_and_pooled_metadata_without_exposing_i
     assert type(loaded[1].__pydantic_fields_set__) is _FrozenSupplied
     assert loaded[0].store_name is loaded[1].store_name is loaded[2].store_name
     assert loaded[0].source_provenance.source_observed_at is loaded[1].source_provenance.source_observed_at
+
+
+def test_snapshot_shares_equal_evidence_inside_product_facts(tmp_path):
+    """2026-12-03: facts hold their evidence as dicts in tuples, written once each."""
+    from app.services.personal_policy import ProductFacts
+    from app.services.personal_source_facts import FactsCollection
+
+    def fact(n, *, order=("url", "kind")):
+        source = {name: {"url": "https://example.test/p", "kind": "declaration"}[name] for name in order}
+        return ProductFacts(source="s", source_product_id=f"p{n}", source_snapshot_id="snap",
+                            nutrition={"kcal": 100.0, "fat_g": -0.0 if n == 2 else 0.0},
+                            field_sources={"nutrition.kcal": (dict(source),), "nutrition.fat_g": (dict(source),)},
+                            conflicts=("a", "b"))
+
+    facts = FactsCollection({("store", f"p{n}"): fact(n) for n in range(3)})
+    facts[("store", "other")] = fact(3, order=("kind", "url"))
+    path = tmp_path / "facts.pickle"
+    snapshots.write(facts, path, source_sha256="b" * 64)
+    loaded = snapshots.read(path, source_sha256="b" * 64)
+
+    assert type(loaded) is FactsCollection and loaded == facts and loaded.version == facts.version
+    assert [vars(f) for f in loaded.values()] == [vars(f) for f in facts.values()]
+    first, second, minus_zero, reordered = loaded.values()
+    assert first.field_sources["nutrition.kcal"] is second.field_sources["nutrition.fat_g"]
+    assert first.conflicts is second.conflicts and first.nutrition is not minus_zero.nutrition
+    assert str(minus_zero.nutrition["fat_g"]) == "-0.0"
+    # Equal but in another key order: kept apart, so its JSON stays as it was.
+    assert list(reordered.field_sources["nutrition.kcal"][0]) == ["kind", "url"]
+    assert reordered.field_sources["nutrition.kcal"] is not first.field_sources["nutrition.kcal"]
