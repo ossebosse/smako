@@ -87,7 +87,7 @@ def shape_key(request) -> str:
         update["recipe_preferences"] = request.recipe_preferences.model_copy(
             update=defaults(request.recipe_preferences, _SEARCH_ONLY_PREFERENCE_FIELDS))
     update["personal"] = request.personal.model_copy(update={
-        **_SEARCH_ONLY_PERSONAL, "meals": [_qualification_meal(m) for m in request.personal.meals]})
+        **_SEARCH_ONLY_PERSONAL, "meals": [_qualification_meal(m) for m in request.personal.meals if m.count]})
     update["allowed_store_ids"] = tuple(sorted(request.allowed_store_ids or ()))
     return content_digest(request.model_copy(update=update).model_dump(mode="json"))
 

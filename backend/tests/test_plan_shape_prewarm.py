@@ -73,6 +73,9 @@ def test_search_only_choices_share_a_shape_and_stores_do_not():
 
     assert key(request_json()) == key(request_json(dinners=5, variation_seed=3, liked_recipes=["base:a"]))
     assert key(request_json()) == key(request_json(stores=("s2", "s1")))
+    breakfast_off = request_json()
+    breakfast_off["personal"]["meals"].append({"meal_type": "breakfast", "count": 0, "servings": 1, "diet": "mixed"})
+    assert key(request_json()) == key({**breakfast_off, "recipe_diversity_overrides": {"max_same_recipe_family": 3}})
     assert key(request_json()) != key(request_json(stores=("s1",)))
 
 
