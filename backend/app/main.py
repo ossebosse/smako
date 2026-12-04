@@ -94,6 +94,8 @@ def load_configured_price_universe(
 
 @asynccontextmanager
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+    from app.services import loop_watchdog
+    loop_watchdog.favour_event_loop()  # before the prewarm threads below start
     settings = get_settings()
     application.state.beta_settings = settings
     application.state.plan_store = PlanStore(settings.plan_store_path)
@@ -131,7 +133,6 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             schedule_plan_prewarm(application, settings, active)
     else:
         application.state.plan_prewarm = await prewarm_active_price_universe(settings)
-    from app.services import loop_watchdog
     loop_watchdog.start(application)
     try:
         yield

@@ -635,3 +635,15 @@ def test_a_busy_warm_process_finishes_its_plan_and_is_not_reused_after_a_new_uni
         assert not pp._warm_idle and not pp._warm_all
     finally:
         pp.retire_warm_processes()
+
+def test_forked_workers_use_the_default_thread_switch_interval():
+    # The web process shortens it for its event loop (loop_watchdog, 2026-12-04).
+    import sys
+    before = sys.getswitchinterval()
+    sys.setswitchinterval(0.0005)
+    try:
+        answers, missing = pp.run_in_processes(list(range(120)), lambda part: sys.getswitchinterval(),
+                                               timeout=30, workers=2)
+    finally:
+        sys.setswitchinterval(before)
+    assert missing == [] and answers and all(a == pytest.approx(0.005) for a in answers)

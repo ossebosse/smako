@@ -28,6 +28,31 @@ STALL_SECONDS = 10.0
 INTERVAL_SECONDS = 1.0
 LOGGED_LAG_SECONDS = 2.0
 
+# First finding (beta, 2026-12-04): the loop stopped for 21.5 s while the
+# source-facts prewarm thread ran Python code and the first request imported a
+# module. Every system call on the loop thread (a file stat, a socket read)
+# gives up the interpreter lock, and getting it back from a busy thread waits
+# for the switch interval: 5 ms by default, so an import's thousands of stats
+# took seconds. A shorter interval in the web process lets the loop back in
+# about ten times sooner; forked plan processes return to the default.
+DEFAULT_SWITCH_INTERVAL = 0.005
+WEB_SWITCH_INTERVAL = 0.0005
+
+
+def favour_event_loop() -> float:
+    """Shorter interpreter-lock turns in the web process; import what requests use."""
+    interval = WEB_SWITCH_INTERVAL
+    configured = os.getenv("SMAKO_SWITCH_INTERVAL_MS")
+    if configured:
+        with contextlib.suppress(ValueError):
+            interval = max(float(configured), 0.1) / 1000
+    sys.setswitchinterval(interval)
+    # anyio imports its asyncio backend on the first request (starlette's
+    # middleware); import it before any background thread starts.
+    with contextlib.suppress(ImportError):
+        import anyio._backends._asyncio  # noqa: F401
+    return interval
+
 
 def enabled() -> bool:
     return os.getenv("SMAKO_LOOP_WATCHDOG", "1") != "0"

@@ -34,3 +34,15 @@ async def test_a_running_loop_writes_nothing(tmp_path):
             await task
     await asyncio.sleep(0.6)  # the cancelled timer must not fire afterwards
     assert path.read_text() == ""
+
+def test_the_web_process_gives_its_event_loop_shorter_waits(monkeypatch):
+    import sys
+    before = sys.getswitchinterval()
+    try:
+        monkeypatch.delenv("SMAKO_SWITCH_INTERVAL_MS", raising=False)
+        assert loop_watchdog.favour_event_loop() == sys.getswitchinterval() == pytest.approx(0.0005)
+        assert "anyio._backends._asyncio" in sys.modules
+        monkeypatch.setenv("SMAKO_SWITCH_INTERVAL_MS", "5")
+        assert loop_watchdog.favour_event_loop() == pytest.approx(0.005)
+    finally:
+        sys.setswitchinterval(before)
