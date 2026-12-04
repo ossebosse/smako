@@ -237,6 +237,57 @@ def extra_interpret(payload: TextInput, request: Request, response: Response):
     }
 
 
+class LinkInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    url: str = Field(max_length=2000)
+
+
+_LINK_WINDOW_SECONDS = 600
+_LINK_LIMIT = 20
+_link_reads: dict[str, list[float]] = {}
+
+
+def _throttle_link_reads(owner: str) -> None:
+    """At most a few page reads per person; each one fetches another site."""
+    import time
+
+    now = time.monotonic()
+    recent = [t for t in _link_reads.get(owner, []) if now - t < _LINK_WINDOW_SECONDS]
+    if len(recent) >= _LINK_LIMIT:
+        raise HTTPException(429, "Du har hämtat många recept på kort tid. Försök igen om en stund.",
+                            headers={"Retry-After": str(_LINK_WINDOW_SECONDS)})
+    recent.append(now)
+    _link_reads[owner] = recent
+    if len(_link_reads) > 10000:
+        for key in [k for k, times in _link_reads.items() if not times or now - times[-1] >= _LINK_WINDOW_SECONDS]:
+            _link_reads.pop(key, None)
+
+
+@router.post("/recipe-from-link")
+def recipe_from_link(payload: LinkInput, request: Request, response: Response):
+    """A draft of a recipe on a recipe site: ingredients and portions, never the method."""
+    import logging
+
+    from app.services import recipe_link_import
+
+    _settings, _plans, owner = context(request, response)
+    try:
+        recipe_link_import.checked_url(payload.url)
+    except recipe_link_import.LinkImportError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    _throttle_link_reads(owner)
+    try:
+        draft = recipe_link_import.draft_from_link(payload.url)
+    except recipe_link_import.LinkImportError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    # Pilot measurement without the link or the person: site and line counts only.
+    logging.getLogger(__name__).info(
+        "recipe link draft site=%s lines=%d prefilled=%d counts=%s",
+        draft["source"]["site"], draft["lines"], draft["prefilled"], json.dumps(draft["counts"], sort_keys=True),
+    )
+    return draft
+
+
 @router.get("/pantry-use")
 def pantry_use(request: Request, response: Response, name: str = ""):
     """Which unit recipes use for a name, and whether a row typed with it is enough for them."""

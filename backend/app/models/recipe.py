@@ -164,6 +164,48 @@ class RecipeIngredient(BaseModel):
     scales_with: str | None = Field(default=None, min_length=3, max_length=160, exclude_if=lambda v: v is None)
 
 
+# Recipe sites a person may link a recipe from (docs/recipes/LINK-IMPORT.md).
+# Smako reads only the ingredient list and portions; the cooking method stays
+# on the site and the plan links to it. Exact hosts, with or without "www.".
+LINKED_RECIPE_SITES: dict[str, str] = {
+    "ica.se": "ICA",
+    "arla.se": "Arla",
+    "koket.se": "Köket",
+    "coop.se": "Coop",
+    "tasteline.com": "Tasteline",
+    "recepten.se": "Recepten.se",
+    "zeta.nu": "Zeta",
+    "mathem.se": "Mathem",
+}
+
+
+def linked_recipe_site(host: str | None) -> str | None:
+    """The site name for an allowed recipe host, otherwise None."""
+
+    if not isinstance(host, str):
+        return None
+    host = host.casefold().rstrip(".")
+    return LINKED_RECIPE_SITES.get(host.removeprefix("www."))
+
+
+class RecipeSource(BaseModel):
+    """Where a person's linked recipe comes from; the method is read there."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    url: str = Field(min_length=12, max_length=2000, pattern=r"^https://[^\s<>\"']+$")
+    site: str = Field(min_length=1, max_length=60)
+    retrieved_at: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+
+    @model_validator(mode="after")
+    def validate_site(self) -> RecipeSource:
+        from urllib.parse import urlsplit
+
+        site = linked_recipe_site(urlsplit(self.url).hostname)
+        if site is None or site != self.site:
+            raise ValueError("Länken går inte till en receptsida som Smako kan läsa.")
+        return self
+
+
 class Recipe(BaseModel):
     model_config = ConfigDict(frozen=True, allow_inf_nan=False)
 
@@ -173,6 +215,8 @@ class Recipe(BaseModel):
     instructions: list[str] = Field(min_length=1, max_length=40)
     preparation: RecipePreparation | None = Field(default=None, exclude_if=lambda v: v is None)
     design: RecipeDesign | None = Field(default=None, exclude_if=lambda v: v is None)
+    # A person's own recipe read from a link: the cooking method is on the site.
+    source: RecipeSource | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @model_validator(mode="after")
     def validate_instructions(self) -> Recipe:
