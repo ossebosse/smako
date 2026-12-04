@@ -660,9 +660,9 @@ def test_a_new_plans_own_variation_seed_reuses_the_qualified_rows(monkeypatch):
     facts = {(p.store_id, p.product_id): ProductFacts(source="synthetic_test_declaration", source_product_id=p.product_id,
         source_snapshot_id="v2-frozen", ingredients=(p.name,), ingredients_complete=True) for p in products}
 
-    def plan(**personal):
-        request = PlanRequest(recipes=1, servings=2, max_stores=1, recipe_preferences=prefs,
-                              personal=PersonalPlanning(meals=[MealSettings(count=1, servings=2)], **personal))
+    def plan(meals=(), request_fields=None, **personal):
+        request = PlanRequest(recipes=1, servings=2, max_stores=1, recipe_preferences=prefs, **(request_fields or {}),
+                              personal=PersonalPlanning(meals=[MealSettings(count=1, servings=2), *meals], **personal))
         planner = module.PersonalPlanner(request, Settings(complete_recipes_enabled=True), universe, state(),
                                          facts=facts, now=NOW)
         planner.create()
@@ -671,4 +671,8 @@ def test_a_new_plans_own_variation_seed_reuses_the_qualified_rows(monkeypatch):
     assert plan(variation_seed=1) == 0
     assert plan(variation_seed=2, avoid_recipes=["base:other"], liked_recipes=["base:liked"],
                 disliked_recipes=["base:disliked"]) > 0
+    # Neither does a meal type that is off, nor how alike a week's dinners may be.
+    assert plan(meals=[MealSettings(meal_type="breakfast", count=0, servings=1)],
+                request_fields={"recipe_diversity_overrides": {"max_same_recipe_family": 3},
+                                "max_same_carbohydrate_meals": 3}) > 0
     assert len(module._QUALIFICATION_MEMORY.rows) == 1
