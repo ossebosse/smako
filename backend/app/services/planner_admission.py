@@ -216,9 +216,9 @@ class PlannerAdmissionController:
                 task.add_done_callback(self._cleanups.discard)
 
     async def _reclaim_then_release(self) -> None:
-        from app.services.planner_memory import reclaim_and_freeze
+        from app.services.planner_memory import reclaim_after_job
         try:
-            await asyncio.to_thread(reclaim_and_freeze)
+            await asyncio.to_thread(reclaim_after_job)
         finally:
             self._capacity.release()
 

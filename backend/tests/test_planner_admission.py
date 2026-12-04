@@ -316,7 +316,7 @@ async def test_unreachable_search_state_is_collected_before_next_build(monkeypat
         controller = PlannerAdmissionController(max_concurrent=1)
         assert await controller.run('new-request', build) == 'same valid result'
         # Before the job only young objects are collected; the full collection
-        # ran after the previous job (reclaim_and_freeze).
+        # ran after the previous job (reclaim_after_job).
         assert events == [('collect', 1), 'build']
         assert planner_admission.memory_cleanup_seconds.get() == 0
         assert not consume_admission_cleanup()
@@ -332,13 +332,13 @@ async def test_the_full_collection_runs_after_the_result_and_before_the_next_job
     from app.services import planner_memory
 
     events = []
-    original = planner_memory.reclaim_and_freeze
+    original = planner_memory.reclaim_after_job
 
     def measured():
         events.append('reclaim')
         return original()
 
-    monkeypatch.setattr(planner_memory, 'reclaim_and_freeze', measured)
+    monkeypatch.setattr(planner_memory, 'reclaim_after_job', measured)
 
     async def job(name):
         events.append(name)
@@ -381,7 +381,7 @@ async def test_one_cold_plan_per_area_then_side_by_side(monkeypatch):
     # A slot comes back after the full collection that follows each plan. On
     # a CI worker with a large heap that took longer than the plans here, so
     # the two warm Malmö plans never overlapped (2026-11-18). Not under test.
-    monkeypatch.setattr(planner_memory, "reclaim_and_freeze", lambda: None)
+    monkeypatch.setattr(planner_memory, "reclaim_after_job", lambda: None)
     controller = PlannerAdmissionController(max_concurrent=3, max_queued=6)
     running, peak = {"malmö": 0, "lund": 0}, {"malmö": 0, "lund": 0}
 
