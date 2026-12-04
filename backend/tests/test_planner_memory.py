@@ -55,3 +55,30 @@ def test_nested_or_failed_scope_does_not_consume_or_leak_another_jobs_credit():
         assert planner_memory.consume_admission_cleanup()
         assert not planner_memory.consume_admission_cleanup()
     assert not planner_memory.consume_admission_cleanup()
+
+
+def test_after_a_job_the_frozen_state_is_not_collected_again_until_the_interval(monkeypatch):
+    """Owner report 2026-12-04: a full collection after every plan stopped the
+    app for 4-5 s. After a job only new objects are collected; the frozen state
+    once an hour (and after each price reload)."""
+    import gc
+    import time
+
+    from app.services import planner_memory
+
+    full = []
+    monkeypatch.setattr(planner_memory, "reclaim_and_freeze", lambda: full.append(1) or 0)
+    try:
+        monkeypatch.setattr(planner_memory, "_last_full_reclaim", time.monotonic())
+        young = [[] for _ in range(10)]
+        planner_memory.reclaim_after_job()
+        assert full == [] and gc.get_freeze_count() >= len(young)
+        monkeypatch.setattr(planner_memory, "_last_full_reclaim",
+                            time.monotonic() - planner_memory.FULL_RECLAIM_INTERVAL_SECONDS)
+        planner_memory.reclaim_after_job()
+        assert full == [1]
+        planner_memory.reclaim_after_job()  # the full one counts from now
+        assert full == [1]
+    finally:
+        gc.unfreeze()
+

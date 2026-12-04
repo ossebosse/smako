@@ -14,6 +14,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from functools import lru_cache
 from threading import Lock
+from time import monotonic
 
 from app.services.performance_trace import increment_performance_counter
 
@@ -81,6 +82,39 @@ def release_idle_memory(*, generation=2):
             "allocator_released": released}
 
 
+# Owner report 2026-12-04: the full collection after every plan stopped the
+# whole app for 4-5 s (measured on the beta: page requests waited that long
+# right after a plan). Plans now run in their own processes, so a job leaves
+# little in the app; and writing the collector's marks into every object of
+# the app copies each page it still shares with the warm plan processes.
+# After a job only what was created since the last freeze is collected; the
+# frozen state is collected in full after a price reload (price_universe_
+# runtime) and otherwise at most this often.
+FULL_RECLAIM_INTERVAL_SECONDS = 3600.0
+_last_full_reclaim = 0.0
+_reclaim_lock = Lock()
+
+
+def reclaim_after_job():
+    """Collect a finished job's garbage, then freeze what stays (see above)."""
+    global _last_full_reclaim
+    with _reclaim_lock:
+        now = monotonic()
+        full = now - _last_full_reclaim >= FULL_RECLAIM_INTERVAL_SECONDS
+        if full:
+            _last_full_reclaim = now
+    if full:
+        return reclaim_and_freeze()
+    collected = gc.collect()  # frozen objects are not scanned or written
+    function = _allocator_trim()
+    if function is not None:
+        function(0)
+    gc.freeze()
+    increment_performance_counter("planner_post_job_reclamations")
+    increment_performance_counter("planner_unreachable_objects_collected", collected)
+    return collected
+
+
 def reclaim_and_freeze():
     """Full collection after a planning job, then freeze the survivors.
 
@@ -93,6 +127,9 @@ def reclaim_and_freeze():
     longer than one job. Objects freed by reference counting are freed as
     before, frozen or not.
     """
+    global _last_full_reclaim
+    with _reclaim_lock:
+        _last_full_reclaim = monotonic()
     gc.unfreeze()
     collected = gc.collect()
     function = _allocator_trim()
