@@ -671,3 +671,38 @@ def test_a_connection_the_web_process_closes_is_closed_while_plan_processes_run(
         listener.close()
     answers, missing = result["answers"]
     assert missing == [] and sum(answers) == 120
+
+
+def test_a_plan_process_that_never_starts_is_forked_again(monkeypatch, tmp_path):
+    # Beta 2026-12-04: a copy forked while another thread was inside SQLite
+    # waited on its mutex forever, and the app waited for the copy.
+    _plan_env(monkeypatch)
+    monkeypatch.setattr(pp, "STUCK_AFTER_SECONDS", 0.5)
+    monkeypatch.setattr(pp, "STUCK_IDLE_SECONDS", 0.5)
+    first = tmp_path / "first"
+
+    def work():
+        if not first.exists():
+            first.write_text("x")
+            time.sleep(60)  # like a lock no thread of the copy will release
+        return os.getpid()
+
+    started = time.monotonic()
+    assert pp.run_plan_in_process(work) != os.getpid()
+    assert first.exists() and time.monotonic() - started < 15
+
+
+def test_the_app_stops_a_plan_process_past_its_time_limit(monkeypatch):
+    from app.services import plan_jobs
+
+    _plan_env(monkeypatch)
+    monkeypatch.setattr(pp, "DEADLINE_GUARD_SECONDS", 0.5)
+
+    def work():
+        plan_jobs.report_stage("searching")  # started, then never checks the limit
+        time.sleep(60)
+
+    started = time.monotonic()
+    with pytest.raises(plan_jobs.PlanningDeadlineExceeded), plan_jobs.planning_deadline(0.5):
+        pp.run_plan_in_process(work)
+    assert time.monotonic() - started < 10

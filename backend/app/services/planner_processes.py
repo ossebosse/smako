@@ -777,24 +777,28 @@ def run_plan_in_process(work: Callable[[], object]):
             slot = reserve_plan_process()
         if slot is None:
             return work()
-        read, write = os.pipe()
-        reply_read, reply_write = os.pipe()
-        try:
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore", DeprecationWarning)
-                pid = os.fork()
-        except OSError:
-            for fd in (read, write, reply_read, reply_write):
-                os.close(fd)
-            return work()
-        if pid == 0:  # child
-            _run_plan_child(work, read, write, reply_read, reply_write)
-        os.close(write)
-        os.close(reply_read)
-        try:
-            return _await_plan_child(work, pid, read, reply_write, plan_jobs, slot)
-        finally:
-            os.close(reply_write)
+        for attempt in range(1, _STUCK_STARTS + 1):
+            read, write = os.pipe()
+            reply_read, reply_write = os.pipe()
+            try:
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore", DeprecationWarning)
+                    pid = os.fork()
+            except OSError:
+                for fd in (read, write, reply_read, reply_write):
+                    os.close(fd)
+                return work()
+            if pid == 0:  # child
+                _run_plan_child(work, read, write, reply_read, reply_write)
+            os.close(write)
+            os.close(reply_read)
+            try:
+                return _await_plan_child(work, pid, read, reply_write, plan_jobs, slot)
+            except _ChildStuck:
+                logger.warning("plan_process_stuck_at_start attempt=%s of %s", attempt, _STUCK_STARTS)
+            finally:
+                os.close(reply_write)
+        raise RuntimeError("plan process did not start")
     finally:
         release_plan_process(slot)
         with _running_lock:
@@ -833,6 +837,7 @@ def _await_plan_child(work, pid, read, reply, plan_jobs, slot=None):
     buffer, final, sampled, held, grace = bytearray(), None, 0.0, 0, None
     stop = plan_jobs._work_cancellation.get()
     stage_reporter, engine_reporter = plan_jobs._stage_reporter.get(), plan_jobs._engine_reporter.get()
+    watch = _ChildWatch(pid, plan_jobs)
     try:
         while True:
             if stop is not None and stop.is_set() and final is None:
@@ -846,10 +851,17 @@ def _await_plan_child(work, pid, read, reply, plan_jobs, slot=None):
                 if time.monotonic() - sampled >= 1:
                     sampled = time.monotonic()
                     observe_plan_process(slot, pid)
+                    if final is None:
+                        problem = watch.problem()
+                        if problem is not None:
+                            _stop(pid)
+                            pid = None
+                            raise problem
                 continue
             chunk = os.read(read, 1 << 20)
             if not chunk:
                 break
+            watch.heard = True
             buffer.extend(chunk)
             for message in _frames(buffer):
                 if message[0] == "stage" and stage_reporter:
@@ -913,6 +925,55 @@ def _stop(pid) -> None:
         os.waitpid(pid, 0)
     except OSError:
         pass
+
+
+# Beta 2026-12-04: a plan process forked while another thread of the app was
+# inside SQLite waited forever on SQLite's own mutex, which no thread of the
+# copy would ever release (one thread, futex wait, 4.9 s CPU in 16 minutes).
+# The time limit is checked inside the plan process, so the app waited for
+# it forever. A process that has sent nothing yet and uses no CPU is stopped
+# and the plan forked again; past the time limit the app stops it itself.
+STUCK_AFTER_SECONDS = 10.0
+STUCK_IDLE_SECONDS = 5.0
+_STUCK_STARTS = 3
+DEADLINE_GUARD_SECONDS = 15.0
+
+
+class _ChildStuck(Exception):
+    """A plan process that never started (stopped; the plan is forked again)."""
+
+
+def _cpu_ticks(pid) -> int | None:
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as handle:
+            fields = handle.read().rsplit(b")", 1)[1].split()
+        return int(fields[11]) + int(fields[12])  # utime + stime
+    except (OSError, IndexError, ValueError):
+        return None
+
+
+class _ChildWatch:
+    def __init__(self, pid, plan_jobs):
+        self.pid, self.plan_jobs, self.heard = pid, plan_jobs, False
+        self.started = self.cpu_at = time.monotonic()
+        self.cpu, self.expired = None, None
+
+    def problem(self) -> BaseException | None:
+        now = time.monotonic()
+        if self.plan_jobs.remaining_planning_seconds() == 0.0:
+            self.expired = self.expired or now
+            if now - self.expired >= DEADLINE_GUARD_SECONDS:
+                logger.warning("plan_process_past_deadline seconds=%s", DEADLINE_GUARD_SECONDS)
+                return self.plan_jobs.PlanningDeadlineExceeded("The complete planning deadline expired")
+        if self.heard or now - self.started < STUCK_AFTER_SECONDS:
+            return None
+        cpu = _cpu_ticks(self.pid)
+        if cpu is None:
+            return None
+        if cpu != self.cpu:
+            self.cpu, self.cpu_at = cpu, now
+            return None
+        return _ChildStuck() if now - self.cpu_at >= STUCK_IDLE_SECONDS else None
 
 
 class SpeculativeWorkers:
@@ -1295,6 +1356,14 @@ def _warm_job(name, payload, context, write):  # pragma: no cover - runs in the 
 
 def run_plan_warm(name: str, payload, fallback: Callable[[], object]):
     """Run a registered plan in a warm process; otherwise as run_plan_in_process."""
+    try:
+        return _run_plan_warm(name, payload, fallback)
+    except _ChildStuck:
+        logger.warning("warm_plan_process_stuck; planning in a new process")
+        return run_plan_in_process(fallback)
+
+
+def _run_plan_warm(name: str, payload, fallback: Callable[[], object]):
     from app.services import plan_jobs
     from app.services.planning_diagnostics import DIAGNOSTIC_DETAIL
 
@@ -1361,6 +1430,7 @@ def _await_warm(worker, plan_jobs, slot):
     stage_reporter, engine_reporter = plan_jobs._stage_reporter.get(), plan_jobs._engine_reporter.get()
     read, reply, buffer = worker["results"], worker["reply"], worker["buffer"]
     held, sampled, grace = 0, 0.0, None
+    watch = _ChildWatch(worker["pid"], plan_jobs)
     try:
         while True:
             if stop is not None and stop.is_set():
@@ -1374,10 +1444,15 @@ def _await_warm(worker, plan_jobs, slot):
                 if time.monotonic() - sampled >= 1:
                     sampled = time.monotonic()
                     observe_plan_process(slot, worker["pid"])
+                    problem = watch.problem()
+                    if problem is not None:
+                        _warm_retire(worker)
+                        raise problem
                 continue
             chunk = os.read(read, 1 << 20)
             if not chunk:
                 return None, False
+            watch.heard = True
             buffer.extend(chunk)
             for message in _frames(buffer):
                 if message[0] == "stage" and stage_reporter:
