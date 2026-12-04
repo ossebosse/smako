@@ -951,6 +951,67 @@ async def test_reload_validates_projection_before_atomic_swap(warmup_error) -> N
 
 
 @pytest.mark.asyncio
+async def test_reload_loads_and_projects_outside_the_event_loop() -> None:
+    """Owner report 2026-12-04: requests waited for the whole reload."""
+    import asyncio
+    import threading
+    import time
+
+    loop_thread = threading.get_ident()
+    candidate = SimpleNamespace(universe=SimpleNamespace(universe_id="new", key=SimpleNamespace(scope_id="city:lund")))
+    threads: list[bool] = []
+
+    class Store:
+        def __init__(self, _root: Path) -> None:
+            pass
+
+        def resolve_active_artifact(self, city: str) -> Path:
+            return Path("candidate.json")
+
+    class Staging:
+        def load_file_and_activate(self, path: Path) -> Any:
+            threads.append(threading.get_ident() == loop_thread)
+            time.sleep(0.5)
+            return candidate
+
+    class Active:
+        def get_active(self, scope: str) -> Any:
+            return None
+
+        def activate(self, prepared: Any) -> Any:
+            threads.append(threading.get_ident() == loop_thread)
+            return None
+
+    def project(_settings: Settings, prepared: Any, *, manager: Any) -> Any:
+        threads.append(threading.get_ident() == loop_thread)
+        time.sleep(0.5)
+        return SimpleNamespace(status="miss_filled")
+
+    async def prewarm(_settings: Settings, *, manager: Any) -> Any:
+        return SimpleNamespace(status="complete")
+
+    ticks = 0
+
+    async def ticker() -> None:
+        nonlocal ticks
+        while True:
+            await asyncio.sleep(0.05)
+            ticks += 1
+
+    running = asyncio.create_task(ticker())
+    try:
+        await reload_active_price_universe(
+            SimpleNamespace(state=SimpleNamespace()), Settings(price_universe_required=False),
+            artifact_store_factory=Store, staging_manager_factory=Staging, projection_builder=project,
+            prewarm_runner=prewarm, source_facts_warmer=lambda *_: {"status": "scheduled"}, active_manager=Active())
+    finally:
+        running.cancel()
+    # Loading and projecting ran in a worker thread; the swap stays on the loop.
+    assert threads == [False, False, True]
+    assert ticks >= 10
+
+
+@pytest.mark.asyncio
 async def test_reload_failure_keeps_last_known_good_runtime() -> None:
     swaps: list[Any] = []
 
