@@ -107,3 +107,13 @@ def test_version_change_at_full_content_cache_recomputes_without_stale_reuse(tmp
     assert {p.name: p.read_bytes() for p in (tmp_path / 'content').glob('*.json')} == retained
     version[0] = 'first-source-version'
     assert artifacts.prepared('content', 'same-content', lambda: pytest.fail('valid old version remains readable')) == {'source': 'first'}
+
+
+def test_the_current_library_fits_the_shared_preparation_with_room_to_grow():
+    # 2026-12-04: 9 119 variants against a 4 096-file limit; the shared
+    # preparation failed on every start without anyone noticing.
+    from app.services.recipe_library import current_recipes
+
+    variants = len(current_recipes())
+    assert variants * 3 <= artifacts.CONTENT_LIMIT * 2
+    assert variants * 4200 * 3 <= artifacts.MAX_BYTES * 2  # about 4.2 kB per variant on the beta

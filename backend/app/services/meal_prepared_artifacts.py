@@ -22,8 +22,13 @@ from app.services.universe_retirement import on_retire
 
 SCHEMA = "smako-recipe-preparation-v2"
 MAX_GENERATIONS = 8
-MAX_BYTES = 32 * 1024 * 1024
-CONTENT_LIMIT = 4096
+# 2026-12-04: the current library has 9 119 content variants (one file each,
+# about 38 MB) and outgrew the earlier 4 096 files / 32 MB. Every write past
+# the limit failed, so the shared preparation never became ready (316
+# attempts on the beta) and every new process prepared the library itself.
+# test_preparation_cache_capacity keeps the library under two thirds of this.
+MAX_BYTES = 128 * 1024 * 1024
+CONTENT_LIMIT = 16384
 STATS = {"hits":0,"misses":0,"writes":0,"invalid":0}
 
 
