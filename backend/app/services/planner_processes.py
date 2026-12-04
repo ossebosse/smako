@@ -88,6 +88,10 @@ def _child_after_fork() -> None:
     _plan_children.clear()
     _last_run.update(worker=0, per_item=0.0)
     _parent_channel = None
+    # The web process shortens the interpreter's thread turns for its event
+    # loop (loop_watchdog); a plan process has no event loop to favour.
+    from app.services.loop_watchdog import DEFAULT_SWITCH_INTERVAL
+    sys.setswitchinterval(DEFAULT_SWITCH_INTERVAL)
     # Everything inherited stays out of this child's garbage collection: a
     # collection writes to every object it visits and so copies its memory.
     gc.freeze()
