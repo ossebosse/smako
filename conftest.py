@@ -106,6 +106,7 @@ def pytest_collection_modifyitems(config, items):
 # The nutrition prewarm runs a whole planner request in the background after
 # startup; tests that want it turn it on themselves.
 os.environ.setdefault("SMAKO_NUTRITION_PREWARM", "0")
+os.environ.setdefault("SMAKO_SHAPE_PREWARM", "0")  # plan_shape_prewarm, likewise
 # Tests reuse universe IDs between different synthetic universes.
 os.environ.setdefault("SMAKO_RETAINED_FACTS_TTL", "0")
 # Serial by default; tests of the worker processes turn them on themselves.
