@@ -123,14 +123,19 @@ def test_prepares_the_same_universe_and_facts_without_changing_them(monkeypatch)
     assert report["status"] == "ready" and len(facts) == 1
 
 
-def test_partial_persistence_is_reported_without_rejecting_the_universe():
+def test_partial_persistence_is_reported_without_rejecting_the_universe(caplog):
+    import logging
     prepared = _universe("retained-valid-prices")
-    report = schedule_source_facts_prewarm(_settings(), [prepared], loader=lambda p: {},
-        library_warmer=lambda: None, start=False,
-        preparer=lambda *args, **kwargs: {"ready": False, "persistence_failures": 1})
+    with caplog.at_level(logging.INFO, logger="uvicorn.error"):
+        report = schedule_source_facts_prewarm(_settings(), [prepared], loader=lambda p: {},
+            library_warmer=lambda: None, start=False,
+            preparer=lambda *args, **kwargs: {"ready": False, "persistence_failures": 1})
 
     assert report["status"] == "partial"
     assert report["universes"][0]["error_type"] == "RuntimeError"
+    # The server log names the reason (2026-12-04: a failure without one).
+    assert any("status=failed" in r.getMessage() and "error_type=RuntimeError" in r.getMessage()
+               and "persistence_failures=1" in r.getMessage() for r in caplog.records)
     assert prepared.universe.universe_id == "retained-valid-prices"
 
 

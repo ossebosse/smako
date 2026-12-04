@@ -114,6 +114,22 @@ async def _warm_when_idle(application, settings, prepared, manager, *, delay, at
         return "failed"
 
 
+async def _after_source_preparation(application, delay):
+    """Wait while the shared product-fact preparation (source_facts_prewarm) runs.
+
+    On the beta 2026-12-04 a round built Malmö's product facts itself, in a
+    stretch that never checks for a stop, while that preparation was still
+    running 3.5 minutes after the start and the first Malmö plans reached
+    their time limit. A round now starts once the preparation has finished
+    (whatever its outcome); the planner keeps its own fallback.
+    """
+    while True:
+        report = getattr(application.state, "source_facts_prewarm", None)
+        if not isinstance(report, dict) or report.get("status") not in {"scheduled", "running"}:
+            return
+        await asyncio.sleep(delay)
+
+
 async def _warm_attempts(application, settings, prepared, manager, *, delay, attempts):
     from app.services.planner_admission import PlannerAdmissionBusy
 
@@ -145,6 +161,7 @@ async def _warm_attempts(application, settings, prepared, manager, *, delay, att
     rounds = 0
     for _ in range(attempts):
         await asyncio.sleep(delay)
+        await _after_source_preparation(application, delay)
         if manager.get_active(scope) is not prepared:
             return "superseded"
         key = f"prewarm-nutrition:{scope}:{prepared.universe.universe_id}:{rounds}"

@@ -230,6 +230,37 @@ def test_a_round_that_does_not_stop_when_asked_logs_the_threads_once(monkeypatch
     assert len(logged) == 1 and len(calls) == 2
 
 
+def test_the_warm_up_waits_until_the_product_fact_preparation_has_finished(monkeypatch):
+    # 2026-12-04: a round built Malmö's facts itself while that preparation ran.
+    import asyncio
+    from types import SimpleNamespace
+
+    from app.services import nutrition_prewarm
+    from app.services.planner_admission import PlannerAdmissionController
+
+    monkeypatch.setenv("SMAKO_NUTRITION_PREWARM", "1")
+    rounds = []
+    monkeypatch.setattr(nutrition_prewarm, "warm_nutrition",
+                        lambda settings, prepared: rounds.append(1) or "complete")
+    universe = products()
+    manager = SimpleNamespace(get_active=lambda scope: universe)
+
+    async def scenario():
+        report = {"status": "running"}
+        app = SimpleNamespace(state=SimpleNamespace(
+            planner_admission=PlannerAdmissionController(max_concurrent=1, max_queued=2),
+            source_facts_prewarm=report))
+        nutrition_prewarm.schedule_nutrition_prewarm(app, Settings(), universe, manager, delay=0.01, attempts=3)
+        (task,) = app.state.nutrition_prewarm_tasks
+        await asyncio.sleep(0.3)  # longer than all three attempts' delays
+        waited = (len(rounds), task.done())
+        report["status"] = "partial"  # finished, whatever its outcome
+        return waited, await asyncio.wait_for(task, 5)
+
+    assert asyncio.run(scenario()) == ((0, False), "complete")
+    assert rounds == [1]
+
+
 def _yielding(warm, settings, prepared):
     import asyncio
     try:
