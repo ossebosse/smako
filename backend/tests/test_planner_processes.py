@@ -647,3 +647,27 @@ def test_forked_workers_use_the_default_thread_switch_interval():
     finally:
         sys.setswitchinterval(before)
     assert missing == [] and answers and all(a == pytest.approx(0.005) for a in answers)
+
+def test_a_connection_the_web_process_closes_is_closed_while_plan_processes_run():
+    # 2026-12-04: a warm plan process kept the proxy's keep-alive connections
+    # open after the app closed them; the proxy's next request was never read.
+    import socket
+    import threading
+    listener = socket.create_server(("127.0.0.1", 0))
+    client = socket.create_connection(listener.getsockname())
+    served, _ = listener.accept()
+    result = {}
+    worker = threading.Thread(target=lambda: result.update(answers=pp.run_in_processes(
+        list(range(120)), lambda part: time.sleep(3) or len(part), timeout=30, workers=2)))
+    worker.start()
+    try:
+        time.sleep(1.0)  # the plan processes are forked and still working
+        served.close()
+        client.settimeout(1.5)
+        assert client.recv(1) == b""  # the close reached the other end at once
+    finally:
+        worker.join(30)
+        client.close()
+        listener.close()
+    answers, missing = result["answers"]
+    assert missing == [] and sum(answers) == 120

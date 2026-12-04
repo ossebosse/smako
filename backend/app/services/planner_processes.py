@@ -80,6 +80,31 @@ _running_lock = threading.Lock()
 _parent_channel: tuple[int, int] | None = None
 
 
+def _close_inherited_sockets() -> None:
+    """Close the web process's sockets in a forked plan process (2026-12-04).
+
+    A forked child holds a copy of every connection that was open at the fork.
+    When the web process later closes an idle keep-alive connection, the copy
+    keeps it open: no FIN reaches the proxy, which sends its next request on
+    it, and nobody reads it (504 after 60 s; owner reports of plan starts and
+    page loads that never answered). Plan processes talk to their parent
+    through pipes and never use these sockets.
+    """
+    import stat
+    try:
+        fds = [int(name) for name in os.listdir("/proc/self/fd")]
+    except OSError:
+        return
+    for fd in fds:
+        if fd <= 2:
+            continue
+        try:
+            if stat.S_ISSOCK(os.fstat(fd).st_mode):
+                os.close(fd)
+        except OSError:  # the listing's own descriptor, already closed
+            pass
+
+
 def _child_after_fork() -> None:
     import gc
     global _running_lock, _running_plans, _slots_in_use, _parent_channel, _worker_slots, _worker_bytes
@@ -88,6 +113,7 @@ def _child_after_fork() -> None:
     _plan_children.clear()
     _last_run.update(worker=0, per_item=0.0)
     _parent_channel = None
+    _close_inherited_sockets()
     # The web process shortens the interpreter's thread turns for its event
     # loop (loop_watchdog); a plan process has no event loop to favour.
     from app.services.loop_watchdog import DEFAULT_SWITCH_INTERVAL
