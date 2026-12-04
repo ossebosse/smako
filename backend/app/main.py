@@ -131,9 +131,12 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             schedule_plan_prewarm(application, settings, active)
     else:
         application.state.plan_prewarm = await prewarm_active_price_universe(settings)
+    from app.services import loop_watchdog
+    loop_watchdog.start(application)
     try:
         yield
     finally:
+        await loop_watchdog.stop(application)
         background = getattr(application.state, 'background_plan_prewarm', None)
         if background is not None:
             await background.close()
