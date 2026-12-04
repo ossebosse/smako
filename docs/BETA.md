@@ -1,3 +1,12 @@
+# 2026-12-04 natt: Uppvärmning av valen som används
+
+Main `3796929`, releasegren `release/plan-stalls-20261204` (`698ba23`). App
+`app-698ba2341dea-44d18e50` (tre aktiveringar 19:59–21:46 UTC): en plan
+återanvänder andra planers receptkontroll (variationsfröet låg i nyckeln),
+valen som använts mest per område värms efter start, och en planprocess som
+fastnat vid start forkas igen. Veckosökningen över många butiker är nu det
+som tar tid. [Aktiveringsjournal](releases/plan-stalls-20261204/ACTIVATED.md).
+
 # 2026-12-04 kväll: Planstarter som inte svarade och första planen
 
 Main `571b35f`, releasegren `release/plan-stalls-20261204`. App
