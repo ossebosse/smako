@@ -1192,6 +1192,13 @@ def _retire_warm_on_new_universe(_previous) -> None:
 on_retire(_retire_warm_on_new_universe)
 
 
+def refresh_warm_processes() -> None:
+    """The app process has learned something (plan_shape_prewarm): warm
+    processes forked before lack it, so they are replaced as after a new
+    price universe and the next ones are forked with it."""
+    _retire_warm_on_new_universe(None)
+
+
 def _warm_take():
     workers, _, _ = _warm_settings()
     with _warm_lock:

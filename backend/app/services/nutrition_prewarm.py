@@ -114,18 +114,23 @@ async def _warm_when_idle(application, settings, prepared, manager, *, delay, at
         return "failed"
 
 
-async def _after_source_preparation(application, delay):
+async def _after_source_preparation(application, delay, *, after_shapes=True):
     """Wait while the shared product-fact preparation (source_facts_prewarm) runs.
 
     On the beta 2026-12-04 a round built Malmö's product facts itself, in a
     stretch that never checks for a stop, while that preparation was still
     running 3.5 minutes after the start and the first Malmö plans reached
     their time limit. A round now starts once the preparation has finished
-    (whatever its outcome); the planner keeps its own fallback.
+    (whatever its outcome); the planner keeps its own fallback. It also waits
+    for the warm-up of the choices people use (plan_shape_prewarm).
     """
+    from app.services.plan_shape_prewarm import running
+
     while True:
         report = getattr(application.state, "source_facts_prewarm", None)
-        if not isinstance(report, dict) or report.get("status") not in {"scheduled", "running"}:
+        preparing = isinstance(report, dict) and report.get("status") in {"scheduled", "running"}
+        # The ordinary plans (plan_shape_prewarm) go first, on all cores.
+        if not preparing and not (after_shapes and running(application)):
             return
         await asyncio.sleep(delay)
 

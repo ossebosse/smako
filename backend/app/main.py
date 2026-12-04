@@ -125,7 +125,10 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     # Nutrition evidence for the planner's shared cache (step 3, 2026-11-15),
     # only while the planner is idle; independent of the standard prewarm.
     from app.services.nutrition_prewarm import schedule_nutrition_prewarm
+    from app.services.plan_shape_prewarm import schedule_shape_prewarm
     for active in GLOBAL_PREPARED_PRICE_UNIVERSES.active_universes():
+        # The choices people use, first (owner decision 2026-12-04).
+        schedule_shape_prewarm(application, settings, active)
         schedule_nutrition_prewarm(application, settings, active)
     if settings.price_universe_prewarm_enabled:
         from app.services.plan_prewarm import schedule_plan_prewarm
@@ -142,6 +145,8 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         if background is not None:
             await background.close()
         from app.services.nutrition_prewarm import close_nutrition_prewarm
+        from app.services.plan_shape_prewarm import close_shape_prewarm
+        await close_shape_prewarm(application)
         await close_nutrition_prewarm(application)
         await application.state.plan_jobs.close()
         community_engine = getattr(application.state, "community_evidence_engine", None)
