@@ -1,3 +1,12 @@
+# 2026-12-04 kväll: Planstarter som inte svarade och första planen
+
+Main `571b35f`, releasegren `release/plan-stalls-20261204`. App
+`app-5fb59d374b2c-7dcbef9e` (sex aktiveringar 14:41–17:21 UTC): planprocesser
+stänger ärvda anslutningar (504 efter 60 s), receptförberedelsen ryms och blir
+klar, uppvärmningen väntar på den, kortare låsväntan för händelseloopen, vakt
+för loopstopp, plus förmiddagens rättningar för stopp och minne.
+[Aktiveringsjournal](releases/plan-stalls-20261204/ACTIVATED.md).
+
 # 2026-12-04 morgon: Små QA-rättningar
 
 Main `5ffe872`, releasegren `release/qa-small-fixes-20261204` (`f9edbdd`). App
