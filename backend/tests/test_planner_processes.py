@@ -559,3 +559,79 @@ def test_background_errors_reach_the_caller():
 
     with pytest.raises(ValueError, match="stopped"):
         pp.run_in_background_thread(work).result(timeout=10)
+
+
+# --- A plan at its time limit, and warm processes after a new price universe ---
+
+def test_a_plan_stopped_at_its_time_limit_keeps_what_its_process_learned(monkeypatch):
+    """Owner report 2026-12-04: the request's timeout stopped the plan process
+    before it could answer, so everything it qualified was lost. At the time
+    limit the process reaches the same limit and answers within moments."""
+    import threading
+
+    from app.services import plan_jobs
+    from app.services.personal_planner import _QualificationMemory
+
+    _plan_env(monkeypatch)
+    memory, stop = _QualificationMemory(), threading.Event()
+
+    def work():
+        memory.put("view", {"rows": {"r": 1}, "partial": True})
+        while True:
+            plan_jobs.check_cancelled()
+            time.sleep(0.2)  # the process notices its limit a little after the app
+
+    token = plan_jobs._work_cancellation.set(stop)
+    try:
+        with plan_jobs.planning_deadline(0.5):
+            threading.Timer(0.55, stop.set).start()  # the request's own timeout
+            with pytest.raises(plan_jobs.PlanningDeadlineExceeded):
+                pp.run_plan_in_process(work)
+    finally:
+        plan_jobs._work_cancellation.reset(token)
+    assert memory.get("view") == {"rows": {"r": 1}, "partial": True}
+
+
+def _warm_pid(payload):
+    time.sleep(payload or 0)
+    return os.getpid()
+
+
+def _warm_env(monkeypatch):
+    _plan_env(monkeypatch)
+    monkeypatch.setenv("SMAKO_WARM_PLAN_PROCESSES", "1")
+    pp.register_warm_runner("test_pid", _warm_pid)
+
+
+def test_warm_plan_processes_stop_when_a_price_universe_is_replaced(monkeypatch):
+    """A warm process keeps its own copy of a replaced universe for as long as
+    it lives (owner report 2026-12-04: memory grew after the night's reloads)."""
+    from app.services.universe_retirement import retire
+
+    _warm_env(monkeypatch)
+    try:
+        first = pp.run_plan_warm("test_pid", None, lambda: "here")
+        assert first != os.getpid() and pp.run_plan_warm("test_pid", None, lambda: "here") == first
+        (worker,) = pp._warm_idle
+        retire(object())
+        assert not pp._warm_idle and not pp._warm_all
+        with pytest.raises(ChildProcessError):
+            os.waitpid(worker["pid"], 0)  # stopped and collected
+        assert pp.run_plan_warm("test_pid", None, lambda: "here") not in {first, os.getpid(), "here"}
+    finally:
+        pp.retire_warm_processes()
+
+
+def test_a_busy_warm_process_finishes_its_plan_and_is_not_reused_after_a_new_universe(monkeypatch):
+    import threading
+
+    from app.services.universe_retirement import retire
+
+    _warm_env(monkeypatch)
+    try:
+        threading.Timer(0.3, retire, args=(object(),)).start()
+        busy = pp.run_plan_warm("test_pid", 1.0, lambda: "here")
+        assert busy != os.getpid() and busy != "here"
+        assert not pp._warm_idle and not pp._warm_all
+    finally:
+        pp.retire_warm_processes()
