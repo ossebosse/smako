@@ -637,3 +637,38 @@ def test_identical_qualification_context_reuses_rows_and_gives_the_same_plan():
     assert varied_hits > 0
     _capped, capped_hits = plan(max_stores=2)
     assert capped_hits == 0 and len(_QUALIFICATION_MEMORY.rows) == 2
+
+
+def test_a_new_plans_own_variation_seed_reuses_the_qualified_rows(monkeypatch):
+    """2026-12-04: every created plan has its own seed; with it in the digest no
+    plan reused another plan's rows. Seed, recent and rated dinners only choose
+    and score weeks (or candidates), never whether one recipe qualifies."""
+    from app.services import personal_planner as module
+    from app.services.personal_policy import ProductFacts
+    from app.services.recipe_library import candidates
+
+    from backend.tests.test_personal_planning_v2 import NOW, prepared, product, state
+
+    monkeypatch.setattr(module._QUALIFICATION_MEMORY, "rows", type(module._QUALIFICATION_MEMORY.rows)())
+    prefs = RecipePreferences(mode="complete", cuisines=["greek"], adaptation="products")
+    recipe = candidates(prefs, 2)[0]
+    products = [product(i.name, max(100, i.quantity), i.unit, 10).model_copy(update={
+        "category": "Kryddor" if i.form == "dry" else "Frukt & grönsaker" if i.form == "raw_edible" else "Mat",
+        "name": "Grekisk Yoghurt Naturell 10%" if i.name == "yoghurt naturell" else i.name + " Malen" if i.name == "spiskummin" else i.name,
+    }) for i in recipe.ingredients]
+    universe = prepared(*products)
+    facts = {(p.store_id, p.product_id): ProductFacts(source="synthetic_test_declaration", source_product_id=p.product_id,
+        source_snapshot_id="v2-frozen", ingredients=(p.name,), ingredients_complete=True) for p in products}
+
+    def plan(**personal):
+        request = PlanRequest(recipes=1, servings=2, max_stores=1, recipe_preferences=prefs,
+                              personal=PersonalPlanning(meals=[MealSettings(count=1, servings=2)], **personal))
+        planner = module.PersonalPlanner(request, Settings(complete_recipes_enabled=True), universe, state(),
+                                         facts=facts, now=NOW)
+        planner.create()
+        return planner.diagnostics.pools[0].get("qualification_cache_hits", 0)
+
+    assert plan(variation_seed=1) == 0
+    assert plan(variation_seed=2, avoid_recipes=["base:other"], liked_recipes=["base:liked"],
+                disliked_recipes=["base:disliked"]) > 0
+    assert len(module._QUALIFICATION_MEMORY.rows) == 1
