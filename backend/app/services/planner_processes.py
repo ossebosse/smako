@@ -91,6 +91,12 @@ def _close_inherited_sockets() -> None:
     through pipes and never use these sockets.
     """
     import stat
+    # The web process's event loop names one of these sockets as the signal
+    # wakeup descriptor; its number may be reused for a pipe in this child.
+    try:
+        signal.set_wakeup_fd(-1)
+    except (ValueError, OSError):  # not the main thread of this child
+        pass
     try:
         fds = [int(name) for name in os.listdir("/proc/self/fd")]
     except OSError:
