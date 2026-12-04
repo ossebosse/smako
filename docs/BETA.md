@@ -1,3 +1,9 @@
+# 2026-12-04 morgon: Små QA-rättningar
+
+Main `5ffe872`, releasegren `release/qa-small-fixes-20261204` (`f9edbdd`). App
+`app-f9edbdd6d4db-e92def4b`: ingrediensgränser, felrutan, planens ort, ordval,
+inloggningsfältet. [Aktiveringsjournal](releases/qa-small-fixes-20261204/ACTIVATED.md).
+
 # 2026-12-03 natt: Mindre minne i appen
 
 Main `97f2403`, releasegren `release/memory-20261203` (`a26f4be`). App
