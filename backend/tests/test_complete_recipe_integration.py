@@ -555,6 +555,53 @@ def test_conflicting_fat_is_never_product_class_evidence(conflicts, expected):
     assert compatible(["creme_fraiche"], creme, fact(32)) is expected
 
 
+def test_rows_qualified_before_a_stop_are_kept_for_the_next_plan(monkeypatch):
+    """Owner report 2026-12-04: warm-up rounds and a first plan that reached
+    their time limit left no qualification rows, so every later round and plan
+    started over. The rows finished before the stop are kept."""
+    from app.services import personal_planner as module
+    from app.services.plan_jobs import PlanningDeadlineExceeded
+    from app.services.recipe_library import candidates
+
+    from backend.tests.test_personal_planning_v2 import NOW, prepared, product, state
+
+    monkeypatch.setattr(module._QUALIFICATION_MEMORY, "rows", type(module._QUALIFICATION_MEMORY.rows)())
+    monkeypatch.setattr(module.PersonalPlanner, "_qualify_in_processes",
+                        lambda self, meal, given, rows, fixed: rows)  # serial here, on every platform
+    prefs = RecipePreferences(mode="complete", cuisines=["greek"], adaptation="products")
+    assert len(candidates(prefs, 2)) > 3
+    universe = prepared(product("pasta", 500, "g", 10))
+    original, cleaned = module.PersonalPlanner.clean_recipe, []
+
+    def stopping(self, recipe, meal):
+        cleaned.append(recipe)
+        if len(cleaned) == 3:
+            raise PlanningDeadlineExceeded("The complete planning deadline expired")
+        return original(self, recipe, meal)
+
+    def plan():
+        request = PlanRequest(recipes=1, servings=2, max_stores=1, recipe_preferences=prefs,
+                              personal=PersonalPlanning(meals=[MealSettings(count=1, servings=2)]))
+        planner = module.PersonalPlanner(request, Settings(complete_recipes_enabled=True), universe, state(),
+                                         facts={}, now=NOW)
+        try:
+            planner.create()
+        except (PolicyConflict, ValueError):
+            pass  # nothing can be bought here; only the rows matter
+        return planner.diagnostics.pools[0].get("qualification_cache_hits", 0)
+
+    monkeypatch.setattr(module.PersonalPlanner, "clean_recipe", stopping)
+    with pytest.raises(PlanningDeadlineExceeded):
+        plan()
+    (kept,) = module._QUALIFICATION_MEMORY.rows.values()
+    assert kept["partial"] is True and 1 <= len(kept["rows"]) <= 2
+
+    monkeypatch.setattr(module.PersonalPlanner, "clean_recipe", original)
+    assert plan() >= len(kept["rows"])
+    (complete,) = module._QUALIFICATION_MEMORY.rows.values()
+    assert "partial" not in complete and len(complete["rows"]) > len(kept["rows"])
+
+
 def test_identical_qualification_context_reuses_rows_and_gives_the_same_plan():
     from app.services.personal_planner import _QUALIFICATION_MEMORY, PersonalPlanner
     from app.services.personal_policy import ProductFacts

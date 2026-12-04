@@ -3244,130 +3244,141 @@ class PersonalPlanner:
             stored_rows = self._qualify_in_processes(meal, candidates, stored_rows, fixed_slots)
         qualified_rows = {}
         qualification_hits = 0
-        for completed, recipe in enumerate(candidates):
-            check_cancelled()
-            if completed % 25 == 0:
-                report_stage("candidate_qualification", completed=completed, total=len(candidates), unit="recipes")
-            issued_key = _recipe_digest(recipe) if reuse else None
-            cached = stored_rows.get(issued_key)
-            # The recipe registry supplies exact canonical, scaled values. A
-            # noncanonical input cannot bypass clean_recipe using a cache hit.
-            if (not isinstance(cached, dict) or cached.get("status") not in {"passed", "rejected"}
-                    or any(i.canonical_name != canonicalize_ingredient_name(i.name) for i in recipe.ingredients)):
-                cached = None
-            self.product_trace.recipe(recipe)
-            stage = "policy_taste"
-            try:
-                if cached is not None and cached["status"] == "rejected":
-                    if (isinstance(cached.get("reason"), str) and isinstance(cached.get("code"), str)
-                            and isinstance(cached.get("stage"), str)):
-                        qualification_hits += 1
-                        raise PolicyConflict(cached["reason"], code=cached["code"], stage=cached["stage"])
+        try:
+            for completed, recipe in enumerate(candidates):
+                check_cancelled()
+                if completed % 25 == 0:
+                    report_stage("candidate_qualification", completed=completed, total=len(candidates), unit="recipes")
+                issued_key = _recipe_digest(recipe) if reuse else None
+                cached = stored_rows.get(issued_key)
+                # The recipe registry supplies exact canonical, scaled values. A
+                # noncanonical input cannot bypass clean_recipe using a cache hit.
+                if (not isinstance(cached, dict) or cached.get("status") not in {"passed", "rejected"}
+                        or any(i.canonical_name != canonicalize_ingredient_name(i.name) for i in recipe.ingredients)):
                     cached = None
-                if meal.distribution and capacity[self._protein_category(recipe)] <= 0:
-                    raise PolicyConflict("Kategorin ryms inte i din valda måltidsfördelning.", stage="policy_taste")
-                profile = merged_profile(self.spec.profile, meal.profile)
-                if not recipe_respects_diet(
-                    recipe,
-                    preference=meal.diet,
-                    avoid_ingredients=profile.exclusions + profile.allergies,
-                ):
-                    raise PolicyConflict("Passar inte ditt kostval eller det du har valt bort.")
-                stage = "preparation"
-                if self.spec.allow_nutrition_estimates and requested_nutrients(meal.limits):
-                    calculation_basis(recipe, allow_estimates=True)
-                stage = "product_qualification"
-                if cached is None:
-                    recipe = self.clean_recipe(recipe, meal)
-                # Sealed authored designs have their own ingredient, portion,
-                # method and timeline validation in clean_recipe. Their actual
-                # product nutrition is qualified by basket below. The legacy
-                # coarse taxonomy estimator lacks these new foods and cannot
-                # veto source-qualified meals merely for incomplete coverage.
-                quality = (
-                    self.service._nutrition_for(self.request).validate_recipes([recipe])
-                    if meal.meal_type == "dinner" and not self.complete
-                    else None
-                )
-                if quality and not quality.is_valid:
-                    from dataclasses import asdict
-
-                    self.diagnostics.reject(
-                        "nutrition",
-                        recipe,
-                        f"Befintlig strukturell måltidskontroll (inte ditt valda proteinmål): {asdict(quality.results[0])}",
-                    )
-                    continue
-                if cached is not None:
-                    from app.services.stable_candidate_pool import VariantSearchEvidence
-                    try:
-                        evidence = cached.get("evidence")
-                        if recipe.design:
-                            evidence = VariantSearchEvidence(evidence["paid"],
-                                tuple((k, v) for k, v in evidence["nutrients"]),
-                                frozenset(tuple(k) for k in evidence["packages"]))
-                            remember_bounded(self.variant_search_evidence,
-                                (meal.meal_type, self._recipe_id(recipe)), evidence, evidence_limit)
-                        self.diagnostics.singleton_passed += 1
-                        qualification_hits += 1
-                    except (KeyError, TypeError, ValueError):
+                self.product_trace.recipe(recipe)
+                stage = "policy_taste"
+                try:
+                    if cached is not None and cached["status"] == "rejected":
+                        if (isinstance(cached.get("reason"), str) and isinstance(cached.get("code"), str)
+                                and isinstance(cached.get("stage"), str)):
+                            qualification_hits += 1
+                            raise PolicyConflict(cached["reason"], code=cached["code"], stage=cached["stage"])
                         cached = None
+                    if meal.distribution and capacity[self._protein_category(recipe)] <= 0:
+                        raise PolicyConflict("Kategorin ryms inte i din valda måltidsfördelning.", stage="policy_taste")
+                    profile = merged_profile(self.spec.profile, meal.profile)
+                    if not recipe_respects_diet(
+                        recipe,
+                        preference=meal.diet,
+                        avoid_ingredients=profile.exclusions + profile.allergies,
+                    ):
+                        raise PolicyConflict("Passar inte ditt kostval eller det du har valt bort.")
+                    stage = "preparation"
+                    if self.spec.allow_nutrition_estimates and requested_nutrients(meal.limits):
+                        calculation_basis(recipe, allow_estimates=True)
+                    stage = "product_qualification"
+                    if cached is None:
                         recipe = self.clean_recipe(recipe, meal)
-                if cached is None and (meal.limits.active or self.complete):
-                    # Qualify every meal type before menu branching. Previously
-                    # only depth-one dinners were independently checked; failed
-                    # breakfasts/snacks could remain hidden behind dinner search.
-                    qualified = self.basket(
-                        [
-                            MealSlot(
-                                id=f"{meal.meal_type}-1",
-                                day=1,
-                                meal_type=meal.meal_type,
-                                recipe=recipe,
-                            )
-                        ],
-                        final=False,
+                    # Sealed authored designs have their own ingredient, portion,
+                    # method and timeline validation in clean_recipe. Their actual
+                    # product nutrition is qualified by basket below. The legacy
+                    # coarse taxonomy estimator lacks these new foods and cannot
+                    # veto source-qualified meals merely for incomplete coverage.
+                    quality = (
+                        self.service._nutrition_for(self.request).validate_recipes([recipe])
+                        if meal.meal_type == "dinner" and not self.complete
+                        else None
                     )
-                    if qualified_results is not None:
-                        key = ((f"{meal.meal_type}-1", self._recipe_id(recipe)),)
-                        remember_bounded(qualified_results, key, qualified, 256)
-                    if recipe.design:
+                    if quality and not quality.is_valid:
+                        from dataclasses import asdict
+
+                        self.diagnostics.reject(
+                            "nutrition",
+                            recipe,
+                            f"Befintlig strukturell måltidskontroll (inte ditt valda proteinmål): {asdict(quality.results[0])}",
+                        )
+                        continue
+                    if cached is not None:
                         from app.services.stable_candidate_pool import VariantSearchEvidence
-                        items = [i for s in qualified["basket"].stores for i in s.items]
-                        nutrition = self._check_nutrition(
-                            [MealSlot(id=f"{meal.meal_type}-1", day=1, meal_type=meal.meal_type, recipe=recipe)],
-                            {i.ingredient: i for i in items}, qualified["trace_inputs"][1], qualified["allocations"])
-                        remember_bounded(self.variant_search_evidence,
-                            (meal.meal_type, self._recipe_id(recipe)),
-                            VariantSearchEvidence(qualified["basket"].total,
-                                tuple(sorted(nutrition[0]["values"].items())),
-                                frozenset((i.store_id, i.product_id) for i in items)), evidence_limit)
-                    self.diagnostics.singleton_passed += 1
-                valid.append(recipe)
-                if reuse:
-                    from dataclasses import asdict
-                    evidence = self.variant_search_evidence.get((meal.meal_type, self._recipe_id(recipe)))
-                    qualified_rows[issued_key] = {"status": "passed",
-                        "evidence": asdict(evidence) if evidence is not None else None}
-                if recipe.design and recipe.design.content_source:
-                    self._supplement_qualified = True
-                    from app.services.meal_library_content import identity
-                    if self._prior_recipe_ids is not None and identity(recipe) not in self._prior_recipe_ids:
-                        self._expanded_cohort_qualified = True
-            except (PolicyConflict, ValueError) as exc:
-                if recipe.design:  # read by _with_needed_scaled
-                    self.__dict__.setdefault("_qualification_codes", {})[
-                        (recipe.design.base_id, recipe.design.variant_id)] = getattr(exc, "code", None)
-                # A content-filter rejection belongs to these filters, which the
-                # shared rows do not hold; it is decided again each time.
-                if reuse and getattr(exc, "code", None) != "RECIPE_CHOICES_CONFLICT":
-                    qualified_rows[issued_key] = {"status": "rejected", "reason": str(exc),
-                        "stage": getattr(exc, "stage", None) or stage,
-                        "code": getattr(exc, "code", "CONFLICT")}
-                self.product_trace.recipe(recipe, getattr(exc, "stage", None) or stage, str(exc))
-                self.diagnostics.reject(getattr(exc, "stage", None) or stage, recipe, str(exc))
-                if len(local_conflicts) < 10:
-                    local_conflicts.append(exc)
+                        try:
+                            evidence = cached.get("evidence")
+                            if recipe.design:
+                                evidence = VariantSearchEvidence(evidence["paid"],
+                                    tuple((k, v) for k, v in evidence["nutrients"]),
+                                    frozenset(tuple(k) for k in evidence["packages"]))
+                                remember_bounded(self.variant_search_evidence,
+                                    (meal.meal_type, self._recipe_id(recipe)), evidence, evidence_limit)
+                            self.diagnostics.singleton_passed += 1
+                            qualification_hits += 1
+                        except (KeyError, TypeError, ValueError):
+                            cached = None
+                            recipe = self.clean_recipe(recipe, meal)
+                    if cached is None and (meal.limits.active or self.complete):
+                        # Qualify every meal type before menu branching. Previously
+                        # only depth-one dinners were independently checked; failed
+                        # breakfasts/snacks could remain hidden behind dinner search.
+                        qualified = self.basket(
+                            [
+                                MealSlot(
+                                    id=f"{meal.meal_type}-1",
+                                    day=1,
+                                    meal_type=meal.meal_type,
+                                    recipe=recipe,
+                                )
+                            ],
+                            final=False,
+                        )
+                        if qualified_results is not None:
+                            key = ((f"{meal.meal_type}-1", self._recipe_id(recipe)),)
+                            remember_bounded(qualified_results, key, qualified, 256)
+                        if recipe.design:
+                            from app.services.stable_candidate_pool import VariantSearchEvidence
+                            items = [i for s in qualified["basket"].stores for i in s.items]
+                            nutrition = self._check_nutrition(
+                                [MealSlot(id=f"{meal.meal_type}-1", day=1, meal_type=meal.meal_type, recipe=recipe)],
+                                {i.ingredient: i for i in items}, qualified["trace_inputs"][1], qualified["allocations"])
+                            remember_bounded(self.variant_search_evidence,
+                                (meal.meal_type, self._recipe_id(recipe)),
+                                VariantSearchEvidence(qualified["basket"].total,
+                                    tuple(sorted(nutrition[0]["values"].items())),
+                                    frozenset((i.store_id, i.product_id) for i in items)), evidence_limit)
+                        self.diagnostics.singleton_passed += 1
+                    valid.append(recipe)
+                    if reuse:
+                        from dataclasses import asdict
+                        evidence = self.variant_search_evidence.get((meal.meal_type, self._recipe_id(recipe)))
+                        qualified_rows[issued_key] = {"status": "passed",
+                            "evidence": asdict(evidence) if evidence is not None else None}
+                    if recipe.design and recipe.design.content_source:
+                        self._supplement_qualified = True
+                        from app.services.meal_library_content import identity
+                        if self._prior_recipe_ids is not None and identity(recipe) not in self._prior_recipe_ids:
+                            self._expanded_cohort_qualified = True
+                except (PolicyConflict, ValueError) as exc:
+                    if recipe.design:  # read by _with_needed_scaled
+                        self.__dict__.setdefault("_qualification_codes", {})[
+                            (recipe.design.base_id, recipe.design.variant_id)] = getattr(exc, "code", None)
+                    # A content-filter rejection belongs to these filters, which the
+                    # shared rows do not hold; it is decided again each time.
+                    if reuse and getattr(exc, "code", None) != "RECIPE_CHOICES_CONFLICT":
+                        qualified_rows[issued_key] = {"status": "rejected", "reason": str(exc),
+                            "stage": getattr(exc, "stage", None) or stage,
+                            "code": getattr(exc, "code", "CONFLICT")}
+                    self.product_trace.recipe(recipe, getattr(exc, "stage", None) or stage, str(exc))
+                    self.diagnostics.reject(getattr(exc, "stage", None) or stage, recipe, str(exc))
+                    if len(local_conflicts) < 10:
+                        local_conflicts.append(exc)
+        except BaseException:
+            # Stopped (deadline, a person's plan, shutdown): every row finished
+            # so far is a complete per-recipe outcome; keep them, so the next
+            # round or plan continues here instead of starting over (owner
+            # report 2026-12-04: three warm-up rounds and a first plan that
+            # reached 1,050 of 1,709 recipes left nothing behind).
+            if memory_reuse and _rows_only is None and qualified_rows:
+                _QUALIFICATION_MEMORY.put(view_key, {"rows": {**stored_rows, **qualified_rows},
+                                                     "partial": True})
+            raise
         if _rows_only is not None:
             return qualified_rows
         if reuse:
