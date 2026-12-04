@@ -61,6 +61,8 @@ from collections import deque
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 
+from app.services.universe_retirement import on_retire
+
 _MIN_ITEMS_PER_WORKER = 24
 _MEMORY_HEADROOM = 0.75  # share of the memory available now that children may use
 logger = logging.getLogger(__name__)
@@ -792,15 +794,17 @@ def _run_plan_child(work, read, write, reply_read, reply_write):  # pragma: no c
 
 
 def _await_plan_child(work, pid, read, reply, plan_jobs, slot=None):
-    buffer, final, sampled, held = bytearray(), None, 0.0, 0
+    buffer, final, sampled, held, grace = bytearray(), None, 0.0, 0, None
     stop = plan_jobs._work_cancellation.get()
     stage_reporter, engine_reporter = plan_jobs._stage_reporter.get(), plan_jobs._engine_reporter.get()
     try:
         while True:
-            if stop is not None and stop.is_set():
-                _stop(pid)
-                pid = None
-                plan_jobs.check_cancelled()  # raises the cancellation
+            if stop is not None and stop.is_set() and final is None:
+                grace = _stop_grace(grace, plan_jobs)
+                if time.monotonic() >= grace:
+                    _stop(pid)
+                    pid = None
+                    plan_jobs.check_cancelled()  # raises the cancellation
             ready, _, _ = select.select([read], [], [], 0.25)
             if not ready:
                 if time.monotonic() - sampled >= 1:
@@ -840,14 +844,31 @@ def _await_plan_child(work, pid, read, reply, plan_jobs, slot=None):
             except OSError:
                 pass
     if final is None or final[0] == "lost":
-        logger.warning("plan_process lost=%s; planning in the request thread", "answer" if final else "child")
         if final is not None:
             absorb_warm(final[2])
+        plan_jobs.check_cancelled()  # a stopped plan is never planned again here
+        logger.warning("plan_process lost=%s; planning in the request thread", "answer" if final else "child")
         return work()
     absorb_warm(final[2])
     if final[0] == "error":
         raise final[1]
     return final[1]
+
+
+# A plan stopped at its time limit reaches the same limit in its own process
+# (the deadline travels with it) and answers within moments. Waiting that long
+# keeps a warm process and its caches (rows qualified so far included) instead
+# of killing it; a fresh process's caches are absorbed as after any answer.
+# Any other stop (a closed connection, shutdown) ends the process at once.
+_DEADLINE_STOP_GRACE_SECONDS = 3.0
+
+
+def _stop_grace(grace, plan_jobs) -> float:
+    if grace is not None:
+        return grace
+    if plan_jobs.remaining_planning_seconds() == 0.0:
+        return time.monotonic() + _DEADLINE_STOP_GRACE_SECONDS
+    return time.monotonic()
 
 
 def _stop(pid) -> None:
@@ -1117,6 +1138,24 @@ def retire_warm_processes() -> None:
         _warm_retire(worker)
 
 
+# Bumped when a price universe is replaced (universe_retirement). A warm process
+# forked before keeps its own copy of the replaced universe for as long as it
+# lives: the app released it, so its pages are the warm process's alone (owner
+# report 2026-12-04: memory grew after each night's reloads). Idle ones stop
+# at once; a busy one finishes its plan and is not reused.
+_warm_generation = 0
+
+
+def _retire_warm_on_new_universe(_previous) -> None:
+    global _warm_generation
+    with _warm_lock:
+        _warm_generation += 1
+    retire_warm_processes()
+
+
+on_retire(_retire_warm_on_new_universe)
+
+
 def _warm_take():
     workers, _, _ = _warm_settings()
     with _warm_lock:
@@ -1135,6 +1174,7 @@ def _warm_take():
 
 
 def _warm_fork():
+    generation = _warm_generation  # before the fork: what the process will hold
     jobs_read, jobs_write = os.pipe()
     results_read, results_write = os.pipe()
     reply_read, reply_write = os.pipe()
@@ -1151,7 +1191,7 @@ def _warm_fork():
     for fd in (jobs_read, results_write, reply_read):
         os.close(fd)
     return {"pid": pid, "jobs": jobs_write, "results": results_read, "reply": reply_write,
-            "plans": 0, "buffer": bytearray()}
+            "plans": 0, "buffer": bytearray(), "generation": generation}
 
 
 def _warm_main(jobs_read, jobs_write, results_read, results_write, reply_read, reply_write):  # pragma: no cover
@@ -1248,6 +1288,7 @@ def run_plan_warm(name: str, payload, fallback: Callable[[], object]):
         final, keep = _await_warm(worker, plan_jobs, slot)
         worker["plans"] += 1
         if final is None or final[0] in {"lost", "stale"}:
+            plan_jobs.check_cancelled()  # a stopped plan is never planned again here
             if final is not None and final[0] == "stale":
                 logger.info("warm_plan_process stale; retiring idle warm processes")
                 retire_warm_processes()
@@ -1260,7 +1301,8 @@ def run_plan_warm(name: str, payload, fallback: Callable[[], object]):
         if worker is not None:
             _, plans, limit = _warm_settings()
             size = _private_dirty(worker["pid"]) if keep else None
-            if keep and worker["plans"] < plans and size is not None and size < limit:
+            current = worker.get("generation") == _warm_generation
+            if keep and current and worker["plans"] < plans and size is not None and size < limit:
                 with _warm_lock:
                     _warm_idle.append(worker)
             else:
@@ -1275,13 +1317,15 @@ def _await_warm(worker, plan_jobs, slot):
     stop = plan_jobs._work_cancellation.get()
     stage_reporter, engine_reporter = plan_jobs._stage_reporter.get(), plan_jobs._engine_reporter.get()
     read, reply, buffer = worker["results"], worker["reply"], worker["buffer"]
-    held, sampled = 0, 0.0
+    held, sampled, grace = 0, 0.0, None
     try:
         while True:
             if stop is not None and stop.is_set():
-                _warm_retire(worker)  # its plan is half done: never reuse it
-                plan_jobs.check_cancelled()
-                return None, False
+                grace = _stop_grace(grace, plan_jobs)
+                if time.monotonic() >= grace:
+                    _warm_retire(worker)  # its plan is half done: never reuse it
+                    plan_jobs.check_cancelled()
+                    return None, False
             ready, _, _ = select.select([read], [], [], 0.25)
             if not ready:
                 if time.monotonic() - sampled >= 1:
