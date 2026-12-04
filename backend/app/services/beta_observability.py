@@ -7,6 +7,7 @@ product-data system.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import ipaddress
@@ -1127,7 +1128,11 @@ async def reload_active_price_universe(
     if artifact is None:
         raise RuntimeError("active PriceUniverse artifact is unavailable")
     staging_manager = staging_manager_factory()
-    candidate = staging_manager.load_file_and_activate(artifact)
+    # Owner report 2026-12-04: loading (tens of seconds for Malmö, minutes for
+    # the first load after a release) and the projection below ran inside the
+    # event loop, so every request of the app waited for the whole reload.
+    # Both build only the candidate; the swap stays here.
+    candidate = await asyncio.to_thread(staging_manager.load_file_and_activate, artifact)
     current = active_manager.get_active(candidate.universe.key.scope_id)
     if current is not None and current.universe.universe_id == candidate.universe.universe_id:
         # The disk candidate has passed hash/schema validation. Preserve the
@@ -1139,7 +1144,8 @@ async def reload_active_price_universe(
             "pricing_projection": "already_active",
             "plan_prewarm": "already_active",
         }
-    projection = projection_builder(
+    projection = await asyncio.to_thread(
+        projection_builder,
         settings,
         candidate,
         manager=staging_manager,
