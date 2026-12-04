@@ -13,6 +13,7 @@ No price, scope, qualification or freshness rule is changed here.
 
 from __future__ import annotations
 
+import logging
 import threading
 from time import perf_counter
 from typing import Any
@@ -98,15 +99,22 @@ def schedule_source_facts_prewarm(settings, universes, *, loader=None, start=Tru
                 facts = loader(prepared)
                 if prepare_sources:
                     shared = preparer(prepared, facts if facts is not None else {}, portions=(1, 2, 3, 4))
-                    if not shared["ready"] or shared["persistence_failures"]:
-                        raise RuntimeError("Shared recipe preparation did not complete")
                     row["shared_preparation"] = {name: shared.get(name) for name in
                         ("ready", "content_variants", "portion_views", "persistence_failures")}
+                    if not shared["ready"] or shared["persistence_failures"]:
+                        raise RuntimeError("Shared recipe preparation did not complete")
                 row.update(status="ready", fact_rows=len(facts or {}))
             except Exception as exc:  # noqa: BLE001 - a failed warm-up must never affect serving.
                 row.update(status="failed", error_type=type(exc).__name__)
             row["seconds"] = round(perf_counter() - started, 3)
             report["universes"].append(row)
+            # Server log only (the public status omits error details): on the
+            # beta 2026-12-04 Lund's preparation failed with no recorded reason.
+            shared = row.get("shared_preparation") or {}
+            logging.getLogger("uvicorn.error").info(
+                "source_facts_prewarm universe=%s status=%s seconds=%s error_type=%s persistence_failures=%s",
+                row["universe_id"], row["status"], row["seconds"], row.get("error_type"),
+                shared.get("persistence_failures"))
         report["status"] = ("ready" if report["library"]["status"] == "ready"
                             and all(r["status"] == "ready" for r in report["universes"]) else "partial")
 
