@@ -27,6 +27,20 @@ WARM_SECONDS = 45.0
 # for an idle planner again, so people always go first.
 WARM_ROUNDS = 3
 _YIELD_POLL_SECONDS = 0.25
+# 2026-12-04 on the beta: a round asked to stop for a person's plan ran on for
+# 22 s, to its own deadline, while that plan ran. If a round has not stopped
+# this long after being asked, the log gets every thread's stack once (frames
+# only, no values) to show the stretch that never checks for a stop.
+SLOW_YIELD_SECONDS = 5.0
+
+
+def _log_slow_yield(scope) -> None:
+    import faulthandler
+    import sys
+
+    logging.getLogger("uvicorn.error").warning("nutrition_prewarm_slow_yield scope=%s seconds=%s", scope, SLOW_YIELD_SECONDS)
+    with contextlib.suppress(AttributeError, OSError, ValueError):
+        faulthandler.dump_traceback(file=sys.__stderr__, all_threads=True)
 
 
 def warm_request(prepared):
@@ -117,10 +131,15 @@ async def _warm_attempts(application, settings, prepared, manager, *, delay, att
         future = asyncio.wrap_future(run_in_background_thread(
             lambda: warm_nutrition(settings, prepared), name="smako-nutrition-prewarm", stop=stop))
         others = getattr(admission, "others_in_flight", None)
+        asked = None
         while not future.done():
             await asyncio.wait({future}, timeout=_YIELD_POLL_SECONDS)
-            if others is not None and others(key):
+            if others is not None and others(key) and not stop.is_set():
                 stop.set()
+                asked = asyncio.get_running_loop().time()
+            if asked is not None and asyncio.get_running_loop().time() - asked >= SLOW_YIELD_SECONDS:
+                _log_slow_yield(scope)
+                asked = None  # once per round
         return future.result()
 
     rounds = 0
