@@ -53,6 +53,12 @@ RAW = {
     "fläskkött",
     "lax",
     "fisk",
+    # Named white fish keep their kind in the normalizer (2026-12-05) and are
+    # raw like "fisk"; cured or breaded products still never qualify.
+    "torskfilé",
+    "sej",
+    "sejfilé",
+    "kolja",
     "nötfärs",
     "blandfärs",
     "ägg",

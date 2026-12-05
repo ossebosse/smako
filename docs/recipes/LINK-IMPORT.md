@@ -248,10 +248,11 @@ Kvar överst bland raderna utan vara: salladslök (17), schalottenlök (13),
 äggula, färsk timjan och rosmarin (som tidigare felaktigt blev Smakos torkade),
 5-minuterssill, apelsin, saffran och rostade sesamfrön.
 
-**Äldre regler i normaliseringen som påverkar alla recept.** ”passerade
-tomater” och ”soltorkade tomater” blir ”tomat” (färsk), och ”torsk” blir
-”fisk”. Länkimporten går runt det, men Smakos egna recept med de namnen
-påverkas och bör rättas för sig.
+**Äldre regler i normaliseringen.** ”passerade tomater” och ”soltorkade
+tomater” blev ”tomat” (färsk), och ”torsk” blev ”fisk”. Det gällde fritext
+och varunamn, inte Smakos bibliotek (där har varje ingrediens eget namn och
+form). Rättat samma kväll; se ”Formen i normaliseringen” i
+`docs/PLANNING-ARCHITECTURE.md`.
 
 ### Egna middagar i biblioteksläget
 

@@ -863,9 +863,30 @@ En person som själv lägger in ett recept, skrivet eller från en länk
 - **Formen följer med.** Ett skrivet ord om form ger aldrig en annan form:
   färsk timjan, rosmarin och oregano blir inte Smakos torkade, och passerade,
   soltorkade, rökta, inlagda eller torkade varor blir inte den färska
-  varan. (Normaliseringen gör i dag ”passerade tomater” och ”soltorkade
-  tomater” till ”tomat” och ”torsk” till ”fisk” för alla recept; länkimporten
-  går runt det, men regeln är äldre och bör rättas för sig.)
+  varan.
+- **Formen i normaliseringen (alla namn).** `canonicalize_ingredient_name`
+  nådde tidigare ett enkelt namn genom vilket ord som helst i namnet:
+  ”passerade tomater” och ”soltorkade tomater” blev färsk ”tomat”, ”gravad
+  lax” rå ”lax”, varan ”Kyckling Grillad” rå ”kyckling”, ”Rostad Lök” gul
+  lök, och ”torsk”, ”sej” och ”kolja” blev ”fisk”. Nu stoppar ett formord
+  (passerad, soltorkad, torkad, rostad, rökt, gravad, inlagd, marinerad,
+  grillad, stekt, friterad, panerad, konserverad, picklad, syltad) den
+  vägen, utom när aliaset självt nämner formen (”linser på burk”) eller
+  Smakos egen vara är torkad (”torkade kikärtor”). ”torsk” betyder
+  torskfilé (granskade varor), ”sej” och ”kolja” behåller sina namn, ”gröna
+  bönor” är haricots verts och ”hela tomater”/”tomater på burk” är inte
+  färsk tomat. Smakos bibliotek och måltidspaket påverkas inte: deras
+  ingredienser har eget `canonical_name` och form. Det som ändras är fritext
+  (egna recept, länkar, inköpslistans rader) och varunamn i prisindexet;
+  369 av 89 458 varor i den frysta referensen räknas inte längre som den
+  enkla varan (`backend/tests/test_ingredient_forms.py`). Rimmad, lättsaltad
+  och halstrad räknas också som former; ”saltat” gör det inte (saltat smör är
+  vanligt smör). Kost, allergier och Ät inte läser i stället
+  `diet_ingredient_names`, som ger både den nya formen och det enkla namnet
+  (grillad kyckling är fortfarande kyckling för den som äter vegetariskt,
+  torsk och sej fortfarande fisk). Den är medvetet bredare och används aldrig
+  för att välja varor. Torskfilé, sej och kolja är råa insatser som ”fisk”,
+  så rimmad eller panerad fisk ger aldrig näringsvärden för rå fisk.
 - **Granskningsverktyg och kö av val.** `scripts/review_linked_names.py`
   samlar kandidatvaror för ett namn ur den frysta referensen i ett blad som en
   person läser; bara rader markerade ”ja”, med enhet och motivering, blir
