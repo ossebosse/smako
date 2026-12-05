@@ -838,7 +838,7 @@ En person som själv lägger in ett recept, skrivet eller från en länk
   sesamolja, sambal oelek, ketchup, risnudlar och färska kantareller. Bara
   naturell vara av samma slag; smaksatt, lätt, vegansk, fryst eller annan
   form ingår inte, och en vara vars enhet skiljer sig stoppas av planeraren.
-  Två omgångar till 2026-12-05/06 (26 och 34 namn) se
+  Två omgångar till 2026-12-05/06 (26 och 33 namn) se
   `docs/recipes/LINK-IMPORT.md`. Ett godkännande utan GTIN kan nu också ange
   märke (tomt för omärkt frukt och grönt) och förpackning: samma kedja säljer
   färsk ”Timjan” i ask och torkad ”Timjan” i burk. Godkännanden för namn som

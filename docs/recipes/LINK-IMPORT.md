@@ -272,7 +272,7 @@ form). Rättat samma kväll; se ”Formen i normaliseringen” i
 - **Granskade varor.** Omgång 3: 26 namn (salladslök, schalottenlök,
   saffran, passerade och soltorkade tomater, färsk timjan och rosmarin,
   rött och vitt matlagningsvin, filmjölk, banan, päron, rucola, kålrot,
-  hela pepparkorn med flera). Omgång 4: 34 namn (malen vit- och
+  hela pepparkorn med flera). Omgång 4: 33 namn (malen vit- och
   kryddpeppar, gula och bruna senapsfrön, naturella, saltade och rostade
   cashewnötter, saltade jordnötter, hel kyckling, klubbor, ben, vingar,
   innerfiléer och färs av kyckling, kanelstång, torkad och färsk dragon,
