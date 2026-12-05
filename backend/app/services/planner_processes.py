@@ -339,6 +339,13 @@ def reserve_processes(wanted: int, items: int = 0, plan: object | None = None) -
         return 0
     unlimited = os.environ.get("SMAKO_PLANNER_MEMORY_CHECK", "1") == "0"
     available = _available_bytes()
+    # While a price refresh runs, the memory it may still take is not free
+    # (2026-12-05: a refresh grew to 6 GB and the app was restarted). Only
+    # extra workers are held back; a plan's own process is not.
+    from app.services.refresh_activity import reserve_bytes
+    held_back = 0 if unlimited or not available else reserve_bytes()
+    if held_back:
+        available = max(1, available - held_back)
     with _running_lock:
         cores = min(wanted, cpu_budget() - _slots_in_use)
     if unlimited:
@@ -360,8 +367,9 @@ def reserve_processes(wanted: int, items: int = 0, plan: object | None = None) -
         _worker_bytes += granted * child
     if items and not unlimited:
         logging.getLogger("uvicorn.error").info("planner_workers wanted=%d cores=%d granted=%d items=%d each_mb=%d available_mb=%d "
-                    "promised_mb=%d per_recipe_kb=%d", wanted, cores, granted, items, child >> 20,
-                    (available or 0) >> 20, _promised_bytes(exclude=plan) >> 20, int(_observed_per_item) >> 10)
+                    "promised_mb=%d per_recipe_kb=%d refresh_reserve_mb=%d", wanted, cores, granted, items, child >> 20,
+                    (available or 0) >> 20, _promised_bytes(exclude=plan) >> 20, int(_observed_per_item) >> 10,
+                    held_back >> 20)
     return granted
 
 

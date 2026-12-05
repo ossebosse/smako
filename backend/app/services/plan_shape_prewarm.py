@@ -174,6 +174,7 @@ def warm_one(settings, prepared, request, *, seconds=WARM_SECONDS):
 
 async def warm_shapes(application, settings, prepared, manager, *, delay, attempts=ATTEMPTS):
     """Warm each request once, when the planner is idle. Returns the statuses."""
+    from app.services.nutrition_prewarm import _after_source_preparation
     from app.services.planner_admission import PlannerAdmissionBusy
     from app.services.planner_processes import refresh_warm_processes, run_in_background_thread
 
@@ -198,6 +199,8 @@ async def warm_shapes(application, settings, prepared, manager, *, delay, attemp
     for number, request in enumerate(requests, start=1):
         status = "busy"
         for attempt in range(attempts):
+            # A price refresh that started meanwhile goes first (refresh_activity).
+            await _after_source_preparation(application, delay, after_shapes=False)
             if manager.get_active(scope) is not prepared:
                 return [*statuses, "superseded"]
             key = f"prewarm-shape:{scope}:{prepared.universe.universe_id}:{number}:{attempt}"
