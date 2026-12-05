@@ -74,8 +74,51 @@ behöver att personen skriver in vikten. Nästa steg som kräver ägarbeslut är
 om granskade densiteter och styckvikter får räkna om inköpsmängder för
 länkade recept.
 
+### Mot Smakos produktmatchning, 2026-12-05
+
+`scripts/link_recipe_pilot.py` hämtade 38 middagsrecept (ICA 9, Arla 10,
+Köket 9, Tasteline 10; Coop bygger sina sidor i webbläsaren och gav inga
+länkar) och körde varje rad genom den ordinarie resolvern på den frysta
+täckningsreferensen (Malmö, prisdata 23 oktober, uppskattat läge, samma
+uppställning och klocka som CI). Utkasten ligger i `.local/link-recipes/` och
+checkas aldrig in.
+
+| Utfall | Rader | Andel |
+| --- | ---: | ---: |
+| Hittar köpbara varor som raden fylls i | 130 | 30 % |
+| Hittar varor när personen skriver mängden i Smakos enhet | 203 | 46 % |
+| Hittar ingen vara | 105 | 24 % |
+
+Dessutom 60 rader utan mängd (salt, peppar, olja till stekning) och 17 rader
+kranvatten som inte köps. 3 av 38 recept har alla rader lösbara; 19 har högst
+två olösta rader.
+
+Olösta rader har tre slags orsaker:
+
+- **Namn som Smako inte känner**: ”torkad timjan” (”timjan” går), ”olja”
+  (”rapsolja” går), ”kinesisk soja”, ”körsbärstomater” (”körsbärstomat” går),
+  buljongtärningar, ”kalvfond”, ”mat- och baksmör”. Att koppla sådana namn är
+  granskade alias eller receptversioner, aldrig en automatisk ersättning.
+- **Varor som saknas i referensens sortiment eller matchning**: citron,
+  salladslök, cashewnötter, saffran med flera. Referensen är från oktober och
+  är inte dagens beta.
+- **Enhet**: namn som Smakos recept inte använder får ingen känd enhet, så
+  utkastet vet inte om gram, milliliter eller styck behövs.
+
+### Hinder: middagar i biblioteksläget
+
+`/personal` planerar alltid i biblioteksläget och skickar `recipe_choices`.
+Då kräver `matches_meal` och `_check_final` ett författat `design` för varje
+middag. Ett eget recept, inskrivet eller från länk, saknar det och avvisas med
+”Receptet stämmer inte med dina val av matkök, antal ingredienser eller tid”.
+Det är avsiktligt: val som tid och matkök kan inte kontrolleras för ett eget
+recept och ska inte släppas tyst. Tidigare kraschade planeraren i stället
+(`design.base_id` på `None`); det är rättat så att personen får meddelandet.
+Hur egna recept ska förhålla sig till dessa val kräver ett ägarbeslut.
+
 ## Tester
 
 `backend/tests/test_recipe_link_import.py`: radtolkning, JSON-LD, länkar och
-omdirigeringar, privata adresser, API:t med begränsning, att länken sparas och
-att planeraren behåller den.
+omdirigeringar, privata adresser, API:t med begränsning, kranvatten och
+varumärken, att länken sparas och att planeraren behåller den, och att en egen
+middag i biblioteksläget avvisas med meddelande i stället för att krascha.

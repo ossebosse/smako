@@ -269,3 +269,47 @@ def test_found_on_real_pages(monkeypatch):
     assert (parse("15 dl vetemjöl").unit, parse("15 dl vetemjöl").status) == ("ml", "unit_differs")
     assert parse("malen kryddpeppar").name == "kryddpeppar"
     assert parse("800 g fläskkotlett, benfri").name == "fläskkotletter"
+
+
+@pytest.mark.parametrize("text", ["2 dl vatten", "1 msk kokhett vatten", "varmt vatten", "3 dl kallt kranvatten"])
+def test_tap_water_is_not_bought(text):
+    line = parse(text)
+    assert (line.status, line.quantity) == ("not_bought", None)
+
+
+def test_bottled_water_and_brand_words(monkeypatch):
+    monkeypatch.setitem(KNOWN, "gräddfil", "ml")
+    assert parse("5 dl kolsyrat vatten").status == "unknown"
+    cream = parse("3 dl Arla Ko® Gräddfil")
+    assert (cream.name, cream.quantity, cream.unit, cream.status) == ("gräddfil", 300, "ml", "matched")
+    assert parse("150 g Svenskt Smör från Arla®").name == "smör"
+    assert parse("1 tsk nymalen svartpeppar").name == "nymalen svartpeppar"
+
+
+def test_own_dinner_with_meal_choices_is_refused_clearly_not_crashed():
+    # /personal plans in library mode send recipe_choices. A person's own dinner
+    # has no authored design, so those choices cannot be checked: refused with
+    # a message (owner decision pending), never an AttributeError.
+    from app.config import Settings
+    from app.models.personal import MealSettings, MealSlot
+    from app.services.personal_planner import PersonalPlanner
+    from app.services.personal_policy import PolicyConflict
+
+    from backend.tests.test_personal_planning_v2 import (
+        NOW,
+        prepared,
+        product,
+        recipe,
+        request,
+        state,
+    )
+
+    meal = MealSettings.model_validate({"meal_type": "dinner", "count": 1, "servings": 1,
+                                        "recipe_choices": {"min_ingredients": 1, "max_ingredients": 40}})
+    req = request(slots=[MealSlot(id="d", day=1, meal_type="dinner", recipe=recipe())], meals=[meal])
+    planner = PersonalPlanner(req, Settings(price_provider="mock", complete_recipes_enabled=True),
+                              prepared(product("mjölk", 1000, "ml", 20), product("bröd", 500, "g", 25)),
+                              state(), now=NOW)
+    with pytest.raises(PolicyConflict) as refused:
+        planner.create()
+    assert refused.value.code == "RECIPE_CHOICES_CONFLICT"

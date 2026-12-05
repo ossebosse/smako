@@ -5000,7 +5000,9 @@ class PersonalPlanner:
             if len({self._recipe_id(r) for r in dinners}) != len(dinners):
                 self.diagnostics.branch(len(chosen), "variation")
                 return False
-            if self.complete and len({r.design.base_id for r in dinners}) != len(dinners):
+            # One dish per authored base; a person's own recipes have no base.
+            bases = [r.design.base_id for r in dinners if r.design]
+            if self.complete and len(set(bases)) != len(bases):
                 self.diagnostics.branch(len(chosen), "variation")
                 return False
             # Repeated breakfasts/snacks are permitted. Dinner variation follows

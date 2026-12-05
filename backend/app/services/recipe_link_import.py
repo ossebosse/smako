@@ -192,7 +192,12 @@ _PACKS = {
 _PREPARED = {"färsk", "färska", "fryst", "frysta", "hackad", "hackade", "finhackad", "finhackade", "grovhackad",
              "grovhackade", "grovskuren", "grovskurna", "skivad", "skivade", "tärnad", "tärnade", "malen", "mald",
              "malda", "kokhett", "kokande", "varmt", "varm", "kallt", "kall", "rumsvarmt", "rumsvarm", "smält",
-             "smälta", "pressad", "pressade"}
+             "smälta", "pressad", "pressade", "nymalen", "nymald", "grovmalen", "finmalen", "grovmald",
+             "svensk", "svenskt", "svenska"}
+# Tap water is never on a shopping list. Bottled or sparkling water is.
+_TAP_WATER = re.compile(r"(?:(?:kallt|varmt|ljummet|kokande|kokhett|hett|ljumt)\s+)?(?:kran)?vatten", re.IGNORECASE)
+# Brand words in ingredient lines ("Arla Ko® Gräddfil", "Smör från Arla®").
+_BRAND = re.compile(r"\s*\bfrån\s+\S*[®™]\S*|\S*[®™]\S*|\bArla(?:\s+Ko)?\b", re.IGNORECASE)
 _LINE = re.compile(
     rf"^(?:ca\.?\s+|cirka\s+|ungefär\s+)?(?P<q>{_NUMBER})"
     rf"(?:\s*(?:-|–|—|till)\s*(?P<q2>{_NUMBER}))?"
@@ -231,7 +236,7 @@ class IngredientLine:
     name: str
     quantity: float | None
     unit: str | None
-    status: str  # matched | unit_differs | unknown | needs_amount | no_amount | heading
+    status: str  # matched | unit_differs | unknown | needs_amount | no_amount | not_bought | heading
     note: str = ""
     recipe_unit: str | None = None
 
@@ -250,6 +255,7 @@ def _name_and_note(rest: str) -> tuple[str, list[str]]:
             notes.append(part.strip())
     name = re.sub(r"\([^)]*\)", " ", rest)
     name = re.sub(r"\s(?:à|á)\s.*$", " ", name)
+    name = _BRAND.sub(" ", name)
     serving = _SERVING_NOTE.search(name)
     if serving:
         notes.append(serving[0].strip())
@@ -317,6 +323,9 @@ def parse_line(text: str, *, library_use=None) -> IngredientLine:
         first, _, rest = original.partition(" ")
         bare = rest if rest and (_UNITS.get(first.casefold().rstrip(".")) or first.casefold() in _PACKS) else original
         name, notes = _name_and_note(bare)
+        if _TAP_WATER.fullmatch(name):
+            return IngredientLine(text=original, name=name, quantity=None, unit=None, status="not_bought",
+                                  note="kranvatten köps inte")
         known, _ = library_use(name) if name else (None, None)
         return IngredientLine(text=original, name=known or name, quantity=None, unit=None,
                               status="no_amount", note="; ".join(notes))
@@ -350,6 +359,10 @@ def parse_line(text: str, *, library_use=None) -> IngredientLine:
         amount, unit = _base(quantity, unit_key or "st")
     if not name:
         return IngredientLine(text=original, name="", quantity=None, unit=None, status="needs_amount")
+    if _TAP_WATER.fullmatch(name):
+        notes.append("kranvatten köps inte")
+        return IngredientLine(text=original, name=name, quantity=None, unit=None, status="not_bought",
+                              note="; ".join(notes))
     if not 0 < amount <= 100000:
         return IngredientLine(text=original, name=name, quantity=None, unit=None, status="needs_amount")
     known, recipe_unit = library_use(name)
