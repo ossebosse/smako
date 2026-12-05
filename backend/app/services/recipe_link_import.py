@@ -8,7 +8,10 @@ existing recipe dialog. Nothing here enters the shared recipe library.
 
 Every line keeps its original text. A line is prefilled only when its amount
 is plain from the text; pack words without a stated weight, ranges and names
-Smako's recipes do not use are flagged rather than guessed.
+Smako's recipes do not use are flagged rather than guessed. Owner decision
+2026-12-05: a volume or piece amount is converted to the grams Smako's recipes
+count with a reviewed food-specific weight (data/link_import), and reviewed
+names map recipe-site wording to Smako's names. Both are shown to the person.
 """
 
 from __future__ import annotations
@@ -21,15 +24,20 @@ import re
 import socket
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
+from functools import lru_cache
+from pathlib import Path
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 from app.models.recipe import LINKED_RECIPE_SITES, linked_recipe_site
-from app.services.ingredient_normalizer import normalize_quantity
+from app.services.ingredient_normalizer import canonicalize_ingredient_name, normalize_quantity
 
 MAX_PAGE_BYTES = 3_000_000
 MAX_REDIRECTS = 4
 MAX_LINES = 60
 USER_AGENT = "Smako/1.0 (recipe link added by a user)"
+DATA = Path(__file__).resolve().parents[1] / "data" / "link_import"
+CONVERSIONS_FILE = DATA / "amount-conversions-20261205.json"
+ALIASES_FILE = DATA / "name-aliases.json"
 
 
 class LinkImportError(ValueError):
@@ -193,7 +201,7 @@ _PREPARED = {"färsk", "färska", "fryst", "frysta", "hackad", "hackade", "finha
              "grovhackade", "grovskuren", "grovskurna", "skivad", "skivade", "tärnad", "tärnade", "malen", "mald",
              "malda", "kokhett", "kokande", "varmt", "varm", "kallt", "kall", "rumsvarmt", "rumsvarm", "smält",
              "smälta", "pressad", "pressade", "nymalen", "nymald", "grovmalen", "finmalen", "grovmald",
-             "svensk", "svenskt", "svenska"}
+             "svensk", "svenskt", "svenska", "riven", "rivna", "rivet"}
 # Tap water is never on a shopping list. Bottled or sparkling water is.
 _TAP_WATER = re.compile(r"(?:(?:kallt|varmt|ljummet|kokande|kokhett|hett|ljumt)\s+)?(?:kran)?vatten", re.IGNORECASE)
 # Brand words in ingredient lines ("Arla Ko® Gräddfil", "Smör från Arla®").
@@ -236,7 +244,8 @@ class IngredientLine:
     name: str
     quantity: float | None
     unit: str | None
-    status: str  # matched | unit_differs | unknown | needs_amount | no_amount | not_bought | heading
+    # matched | converted | unit_differs | unknown | needs_amount | no_amount | not_bought | heading
+    status: str
     note: str = ""
     recipe_unit: str | None = None
 
@@ -310,6 +319,58 @@ def _library_use(name: str) -> tuple[str | None, str | None]:
     return None, None
 
 
+@lru_cache(maxsize=1)
+def name_aliases() -> dict:
+    return json.loads(ALIASES_FILE.read_text(encoding="utf-8"))["aliases"]
+
+
+@lru_cache(maxsize=1)
+def amount_conversions() -> dict:
+    return json.loads(CONVERSIONS_FILE.read_text(encoding="utf-8"))["foods"]
+
+
+def _lookup(name: str, library_use) -> tuple[str | None, str | None, str]:
+    """Smako's name and unit for this name, then through a reviewed alias, with a note."""
+
+    if not name:
+        return None, None, ""
+    known, unit = library_use(name)
+    if known is not None:
+        return known, unit, ""
+    aliases = name_aliases()
+    for candidate in _candidates(name):
+        alias = aliases.get(candidate)
+        if alias:
+            known, unit = library_use(alias["name"])
+            if known is not None:
+                return known, unit, f"Smako använder namnet {known}. {alias['basis']}"
+    return None, None, ""
+
+
+def _converted(known: str, amount: float, unit: str, recipe_unit: str | None, *,
+               clove: bool = False) -> tuple[float, str] | None:
+    """Grams for a volume or piece amount from a reviewed weight; None when there is none."""
+
+    if recipe_unit != "g" or unit not in ("ml", "st"):
+        return None
+    canonical = canonicalize_ingredient_name(known)
+    if canonical == "ägg" and unit == "st":
+        from app.services.official_product_facts import EGG_STANDARD_EDIBLE_G
+
+        grams, note = amount * EGG_STANDARD_EDIBLE_G["m"], "räknat som medelstora ägg"
+    else:
+        food = amount_conversions().get(canonical)
+        if not food:
+            return None
+        per = (food.get("g_per_ml") if unit == "ml"
+               else food.get("clove_g") if clove else food.get("piece_g"))
+        if not per:
+            return None
+        grams, note = amount * per, "ungefärlig vikt enligt Matvaretabellen, ändra om du vet vikten"
+    grams = round(grams) if grams >= 10 else round(grams, 1)
+    return (grams, note) if grams > 0 else None
+
+
 def parse_line(text: str, *, library_use=None) -> IngredientLine:
     library_use = library_use or _library_use
     original = _text(text)[:300]
@@ -326,7 +387,8 @@ def parse_line(text: str, *, library_use=None) -> IngredientLine:
         if _TAP_WATER.fullmatch(name):
             return IngredientLine(text=original, name=name, quantity=None, unit=None, status="not_bought",
                                   note="kranvatten köps inte")
-        known, _ = library_use(name) if name else (None, None)
+        known, _, alias_note = _lookup(name, library_use)
+        notes.extend([alias_note] if alias_note else [])
         return IngredientLine(text=original, name=known or name, quantity=None, unit=None,
                               status="no_amount", note="; ".join(notes))
     try:
@@ -352,7 +414,14 @@ def parse_line(text: str, *, library_use=None) -> IngredientLine:
             each, base = _base(float(weight["q"].replace(",", ".")), weight["unit"].casefold())
             amount, unit = round(each * quantity, 3), base
         else:
-            known, recipe_unit = library_use(name) if name else (None, None)
+            known, recipe_unit, alias_note = _lookup(name, library_use)
+            notes.extend([alias_note] if alias_note else [])
+            clove = _converted(known, quantity, "st", recipe_unit, clove=True) if (
+                known and raw_unit in ("klyfta", "klyftor")) else None
+            if clove:
+                notes.append(f"{match['q']} {raw_unit}, {clove[1]}")
+                return IngredientLine(text=original, name=known, quantity=clove[0], unit="g", status="converted",
+                                      note="; ".join(notes), recipe_unit=recipe_unit)
             return IngredientLine(text=original, name=known or name, quantity=None, unit=None,
                                   status="needs_amount", note="; ".join(notes), recipe_unit=recipe_unit)
     else:
@@ -365,7 +434,8 @@ def parse_line(text: str, *, library_use=None) -> IngredientLine:
                               note="; ".join(notes))
     if not 0 < amount <= 100000:
         return IngredientLine(text=original, name=name, quantity=None, unit=None, status="needs_amount")
-    known, recipe_unit = library_use(name)
+    known, recipe_unit, alias_note = _lookup(name, library_use)
+    notes.extend([alias_note] if alias_note else [])
     if known is not None and recipe_unit and recipe_unit != unit and raw_unit not in _PACKS:
         # The recipe itself may also state the amount in Smako's unit
         # ("15 dl vetemjöl, 900 g"). Use that; never convert by density here.
@@ -379,6 +449,10 @@ def parse_line(text: str, *, library_use=None) -> IngredientLine:
         status = "unknown"
     elif recipe_unit and recipe_unit != unit:
         status = "unit_differs"
+        converted = _converted(known, amount, unit, recipe_unit, clove="klyft" in name.casefold())
+        if converted:
+            amount, unit, status = converted[0], recipe_unit, "converted"
+            notes.append(converted[1])
     else:
         status = "matched"
     return IngredientLine(text=original, name=known or name, quantity=amount, unit=unit, status=status,
@@ -386,6 +460,29 @@ def parse_line(text: str, *, library_use=None) -> IngredientLine:
 
 
 # --- Draft ------------------------------------------------------------------
+
+
+_DURATION = re.compile(r"^P(?:(?P<d>\d+)D)?(?:T(?:(?P<h>\d+)H)?(?:(?P<m>\d+)M)?(?:\d+S)?)?$", re.IGNORECASE)
+
+
+def minutes_from(value) -> int | None:
+    """Minutes from an ISO 8601 duration ("PT1H30M"); None when absent or odd."""
+
+    match = _DURATION.match(_text(value).strip()) if isinstance(value, str) else None
+    if not match or not any(match.groupdict().values()):
+        return None
+    minutes = int(match["d"] or 0) * 1440 + int(match["h"] or 0) * 60 + int(match["m"] or 0)
+    return minutes if 1 <= minutes <= 1440 else None
+
+
+def total_minutes(node: dict) -> int | None:
+    total = minutes_from(node.get("totalTime"))
+    if total is None:
+        parts = [minutes_from(node.get(key)) for key in ("prepTime", "cookTime")]
+        if any(parts):
+            total = sum(p or 0 for p in parts)
+            total = total if total <= 1440 else None
+    return total
 
 
 def draft_from_page(page: str, url: str, *, today: str | None = None, library_use=None) -> dict:
@@ -412,6 +509,7 @@ def draft_from_page(page: str, url: str, *, today: str | None = None, library_us
             "url": final_url,
             "site": site,
             "retrieved_at": today or datetime.now(UTC).date().isoformat(),
+            **({"total_minutes": minutes} if (minutes := total_minutes(node)) else {}),
         },
         "ingredients_sha256": digest,
         "counts": counts,

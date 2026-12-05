@@ -15,7 +15,8 @@ from app.services import recipe_link_import as link
 from pydantic import ValidationError
 
 KNOWN = {"nötfärs": "g", "gul lök": "g", "krossade tomater": "g", "olivolja": "ml", "mjölk": "ml",
-         "smör": "g", "vitlök": "g", "potatis": "g", "ägg": "g", "riven ost": "g", "rapsolja": "ml"}
+         "smör": "g", "vitlök": "g", "potatis": "g", "ägg": "g", "riven ost": "g", "rapsolja": "ml",
+         "salt": "g"}
 
 
 def library_use(name):
@@ -45,6 +46,7 @@ RECIPE = {
         "2 klyftor vitlök", "Salt och peppar", "Sås:", "1 1/2 dl <b>mjölk</b>", "1 st drakfrukt",
     ],
     "recipeInstructions": [{"@type": "HowToStep", "text": "Bryn färsen i en het panna."}],
+    "totalTime": "PT45M",
 }
 
 
@@ -60,8 +62,13 @@ RECIPE = {
     ("250 g smör, rumsvarmt", "smör", 250, "g", "matched"),
     ("1 burk krossade tomater à 400 g", "krossade tomater", 400, "g", "matched"),
     ("2 burkar krossade tomater (à 400 g)", "krossade tomater", 800, "g", "matched"),
-    ("2 gula lökar", "gul lök", 2, "st", "unit_differs"),
-    ("3 ägg", "ägg", 3, "st", "unit_differs"),
+    # Owner decision 2026-12-05: reviewed piece and volume weights.
+    ("2 gula lökar", "gul lök", 320, "g", "converted"),
+    ("3 ägg", "ägg", 153, "g", "converted"),
+    ("1 tsk salt", "salt", 6.5, "g", "converted"),
+    ("2 dl riven ost", "riven ost", 80, "g", "converted"),
+    # No reviewed weight: the person types the amount.
+    ("4 potatisar", "potatis", 4, "st", "unit_differs"),
     ("1 st drakfrukt", "drakfrukt", 1, "st", "unknown"),
 ])
 def test_amounts_that_are_plain_from_the_text(text, name, quantity, unit, status):
@@ -76,7 +83,7 @@ def test_a_range_counts_the_larger_amount_and_says_so():
     assert "räknat med 3" in line.note
 
 
-@pytest.mark.parametrize("text", ["2 klyftor vitlök", "1 kruka basilika", "1 paket pasta", "4 portioner ris"])
+@pytest.mark.parametrize("text", ["1 kruka basilika", "1 paket pasta", "4 portioner ris"])
 def test_pack_and_piece_words_without_weight_are_never_guessed(text):
     line = parse(text)
     assert line.status == "needs_amount"
@@ -86,7 +93,8 @@ def test_pack_and_piece_words_without_weight_are_never_guessed(text):
 def test_lines_without_an_amount_and_headings():
     assert parse("Salt och peppar").status == "no_amount"
     oil = parse("olja till stekning")
-    assert (oil.status, oil.name, oil.note) == ("no_amount", "olja", "till stekning")
+    assert (oil.status, oil.name) == ("no_amount", "rapsolja")
+    assert oil.note.startswith("till stekning; Smako använder namnet rapsolja.")
     assert parse("Sås:").status == "heading"
     assert parse("TILL SERVERING").status == "heading"
 
@@ -97,14 +105,13 @@ def test_draft_reads_name_portions_lines_and_links_to_the_method():
     assert draft["name"] == "Köttfärssås & pasta"
     assert draft["servings"] == 4
     assert draft["source"] == {"url": "https://www.ica.se/recept/kottfarssas-123/", "site": "ICA",
-                               "retrieved_at": "2026-12-04"}
+                               "retrieved_at": "2026-12-04", "total_minutes": 45}
     assert draft["instructions"] == ["Tillagningen finns i originalreceptet på ICA."]
     # The cooking method on the page is never copied into the draft.
     assert "färsen" not in json.dumps(draft, ensure_ascii=False)
     assert "Hacka" not in json.dumps(draft, ensure_ascii=False)
-    assert draft["lines"] == 8 and draft["prefilled"] == 6
-    assert draft["counts"] == {"matched": 4, "unit_differs": 1, "needs_amount": 1, "no_amount": 1,
-                               "heading": 1, "unknown": 1}
+    assert draft["lines"] == 8 and draft["prefilled"] == 7
+    assert draft["counts"] == {"matched": 4, "converted": 2, "no_amount": 1, "heading": 1, "unknown": 1}
     milk = next(line for line in draft["ingredients"] if line["name"] == "mjölk")
     assert milk["text"] == "1 1/2 dl mjölk" and milk["quantity"] == 150
 
@@ -265,8 +272,10 @@ def test_found_on_real_pages(monkeypatch):
     flour = parse("ca 15 dl vetemjöl, 900 g")
     assert (flour.quantity, flour.unit, flour.status) == (900, "g", "matched")
     assert "receptets vikt" in flour.note
-    # Without a stated weight a volume stays a volume: no density conversion.
-    assert (parse("15 dl vetemjöl").unit, parse("15 dl vetemjöl").status) == ("ml", "unit_differs")
+    # Without a stated weight the reviewed weight of 1 dl is used.
+    flour = parse("15 dl vetemjöl")
+    assert (flour.quantity, flour.unit, flour.status) == (825, "g", "converted")
+    assert "Matvaretabellen" in flour.note
     assert parse("malen kryddpeppar").name == "kryddpeppar"
     assert parse("800 g fläskkotlett, benfri").name == "fläskkotletter"
 
@@ -286,14 +295,14 @@ def test_bottled_water_and_brand_words(monkeypatch):
     assert parse("1 tsk nymalen svartpeppar").name == "nymalen svartpeppar"
 
 
-def test_own_dinner_with_meal_choices_is_refused_clearly_not_crashed():
-    # /personal plans in library mode send recipe_choices. A person's own dinner
-    # has no authored design, so those choices cannot be checked: refused with
-    # a message (owner decision pending), never an AttributeError.
+def test_own_dinner_is_accepted_whatever_the_meal_choices():
+    # Owner decision 2026-12-05: /personal plans in library mode with
+    # recipe_choices. A person's own dinner (typed or from a link) is accepted
+    # as chosen even when it has more ingredients or takes longer than the
+    # choices allow; those choices apply to Smako's library only.
     from app.config import Settings
     from app.models.personal import MealSettings, MealSlot
     from app.services.personal_planner import PersonalPlanner
-    from app.services.personal_policy import PolicyConflict
 
     from backend.tests.test_personal_planning_v2 import (
         NOW,
@@ -305,11 +314,67 @@ def test_own_dinner_with_meal_choices_is_refused_clearly_not_crashed():
     )
 
     meal = MealSettings.model_validate({"meal_type": "dinner", "count": 1, "servings": 1,
-                                        "recipe_choices": {"min_ingredients": 1, "max_ingredients": 40}})
-    req = request(slots=[MealSlot(id="d", day=1, meal_type="dinner", recipe=recipe())], meals=[meal])
+                                        "recipe_choices": {"min_ingredients": 5, "max_ingredients": 6,
+                                                           "max_active_minutes": 5}})
+    own = recipe()
+    req = request(slots=[MealSlot(id="d", day=1, meal_type="dinner", recipe=own)], meals=[meal])
     planner = PersonalPlanner(req, Settings(price_provider="mock", complete_recipes_enabled=True),
                               prepared(product("mjölk", 1000, "ml", 20), product("bröd", 500, "g", 25)),
                               state(), now=NOW)
-    with pytest.raises(PolicyConflict) as refused:
-        planner.create()
-    assert refused.value.code == "RECIPE_CHOICES_CONFLICT"
+    result = planner.create()
+    planned = next(slot for slot in result.personal.slots if slot.id == "d").recipe
+    assert planned.name == own.name and planned.design is None
+    assert result.optimized_basket.total == 45
+
+
+def test_garlic_cloves_use_the_clove_weight(monkeypatch):
+    monkeypatch.setitem(KNOWN, "vitlöksklyfta", "g")
+    for text in ("2 klyftor vitlök", "2 vitlöksklyftor", "2 st vitlöksklyftor"):
+        line = parse(text)
+        assert (line.quantity, line.unit, line.status) == (6, "g", "converted"), text
+    head = parse("1 vitlök")
+    assert (head.quantity, head.unit, head.status) == (45, "g", "converted")
+
+
+@pytest.mark.parametrize(("text", "name", "unit"), [
+    ("1 tsk torkad timjan", "timjan", "g"),
+    ("3 dl vispgrädde", "grädde", "ml"),
+    ("2 msk japansk soja", "sojasås", "ml"),
+    ("1 dl Lantmjölk", "mjölk", "ml"),
+])
+def test_reviewed_names(monkeypatch, text, name, unit):
+    for known, known_unit in (("timjan", "g"), ("grädde", "ml"), ("sojasås", "ml")):
+        monkeypatch.setitem(KNOWN, known, known_unit)
+    line = parse(text)
+    assert line.name == name and line.status in ("matched", "converted")
+    assert line.unit == unit
+    assert f"Smako använder namnet {name}." in line.note
+
+
+def test_torkad_basil_is_not_fresh_basil(monkeypatch):
+    # Smako's basilika is fresh: no alias, no stripping of "torkad".
+    monkeypatch.setitem(KNOWN, "basilika", "g")
+    assert parse("1 tsk torkad basilika").status == "unknown"
+
+
+def test_reviewed_weights_and_names_fit_smakos_library():
+    from app.services.ingredient_normalizer import canonicalize_ingredient_name
+    from app.services.pantry_usage import usual_recipe_use
+
+    for name, food in link.amount_conversions().items():
+        assert canonicalize_ingredient_name(name) == name
+        use = usual_recipe_use(name)
+        assert use["used_in_recipes"] and use["unit"] == "g", name
+        assert food.get("g_per_ml", 1) > 0 and food.get("piece_g", 1) > 0 and food["food_id"]
+    for alias, target in link.name_aliases().items():
+        assert usual_recipe_use(target["name"])["used_in_recipes"], alias
+        assert not usual_recipe_use(alias)["used_in_recipes"], alias
+        assert target["basis"].endswith(".")
+
+
+@pytest.mark.parametrize(("node", "minutes"), [
+    ({"totalTime": "PT1H30M"}, 90), ({"totalTime": "PT45M"}, 45), ({"prepTime": "PT10M", "cookTime": "PT20M"}, 30),
+    ({"totalTime": "P0D"}, None), ({"totalTime": "45 min"}, None), ({}, None), ({"totalTime": "P2D"}, None),
+])
+def test_cooking_time_from_the_page(node, minutes):
+    assert link.total_minutes(node) == minutes

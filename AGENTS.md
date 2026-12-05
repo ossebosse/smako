@@ -135,6 +135,12 @@
   innehålla") and City Gross's GS1 allergen list (`store_allergens.py`).
   Fish and vegetarian dinners have at least one fish (or shellfish) dinner
   with 2–3 dinners and two with 4 or more, as far as the library allows.
+- Owner decisions 2026-12-05: a person's own recipe (typed or from a link)
+  is accepted as chosen; cuisine, time and ingredient-count choices apply to
+  the library only, while diet, allergies and Ät inte still apply. Linked
+  recipes may convert dl/msk/pieces to grams with reviewed weights and use
+  reviewed same-food names, always shown to the person. See
+  docs/PLANNING-ARCHITECTURE.md and docs/recipes/LINK-IMPORT.md.
 - PriceUniverse is shared and source-driven, and `USER_SPECIFIC` offers must
   never enter the shared artifact. Owner decision 2026-11-24: items and store
   prices learned from members' receipts (`member_rewards.py`) may be planned.

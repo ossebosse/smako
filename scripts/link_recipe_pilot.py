@@ -137,7 +137,7 @@ def resolve(args):
                                   "result": status})
                 continue
             # What the dialog prefills: the line's own amount, except a unit Smako cannot use.
-            prefill = status in ("matched", "unknown") and line["quantity"] is not None
+            prefill = status in ("matched", "converted", "unknown") and line["quantity"] is not None
             ok_prefill = detail = None
             if prefill:
                 ok_prefill, detail = _resolves(planner, meal, recipe, line["name"], line["quantity"], line["unit"])

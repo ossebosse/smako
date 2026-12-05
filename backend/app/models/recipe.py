@@ -195,6 +195,10 @@ class RecipeSource(BaseModel):
     url: str = Field(min_length=12, max_length=2000, pattern=r"^https://[^\s<>\"']+$")
     site: str = Field(min_length=1, max_length=60)
     retrieved_at: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    # The page's own stated time (schema.org totalTime), shown on the plan card.
+    # Owner decision 2026-12-05: a person's own recipe is not checked against
+    # the plan's time choices.
+    total_minutes: int | None = Field(default=None, ge=1, le=1440, exclude_if=lambda v: v is None)
 
     @model_validator(mode="after")
     def validate_site(self) -> RecipeSource:

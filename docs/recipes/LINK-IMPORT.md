@@ -35,16 +35,35 @@ och går aldrig in i det gemensamma receptbiblioteket.
   angiven vikt, ”1 burk … à 400 g”). Ett intervall räknas med det större
   värdet och det står på raden. Förpackningar och bitar utan vikt (”2 klyftor
   vitlök”, ”1 kruka basilika”) lämnas tomma.
-- **Ingen omräkning mellan volym, styck och vikt.** Om Smakos egna recept
-  räknar en vara i gram och länken anger dl, msk eller styck lämnas mängden
-  tom med enheten gram, eftersom planen annars stoppas (”Vi hittar ingen vara
-  att köpa …”). Anger receptet själv vikten på samma rad (”15 dl vetemjöl,
-  900 g”) används den. Densitetstabellen i `recipe_volume_nutrition.py` gäller
-  bara näringsuppskattning och används inte för inköpsmängder.
+- **Omräkning till gram med granskade vikter (ägarbeslut 2026-12-05).** Om
+  Smakos recept räknar en vara i gram och länken anger dl, msk, tsk, krm eller
+  styck räknas mängden om med en granskad vikt för just det livsmedlet:
+  Matvaretabellens publicerade vikt för 1 dl, 1 msk, 1 tsk, en hel bit eller
+  en vitlöksklyfta (`backend/app/data/link_import/amount-conversions-20261205.json`,
+  skapad av `scripts/import_link_amount_conversions.py` med källa, tid och
+  hash). Ägg räknas som medelstora ägg med Smakos standardvikt. Raden får
+  status `converted` och notisen ”ungefärlig vikt enligt Matvaretabellen”;
+  personen ser mängden och kan ändra den. Anger receptet själv vikten på samma
+  rad (”15 dl vetemjöl, 900 g”) går den först. Saknas en granskad vikt (till
+  exempel potatis i styck) lämnas mängden tom som tidigare. Styckvikterna
+  gäller en hel bit; Smakos ätbara mängd kan därför bli något för stor, aldrig
+  för liten. Omräkningen gäller bara utkast från länk, inte Smakos egna recept
+  eller näringsberäkningen.
 - **Namn.** Namnet slås upp bland de namn Smakos egna recept använder, också
-  i enkel singular/plural och utan ord som ”färsk”, ”malen” och ”grovskuren”.
-  Det är ett förslag som personen ser och kan ändra; produkterna väljs sedan
-  som för alla egna recept. Okända namn markeras.
+  i enkel singular/plural och utan ord som ”färsk”, ”malen”, ”riven” och
+  ”grovskuren”. Finns det inte där används granskade namn
+  (`backend/app/data/link_import/name-aliases.json`, ägarbeslut 2026-12-05):
+  samma livsmedel i samma form, till exempel ”torkad timjan” → timjan
+  (Smakos timjan är torkad), ”vispgrädde” → grädde, ”japansk soja” →
+  sojasås, och ”olja” → rapsolja som förslag. Torkad basilika kopplas inte,
+  eftersom Smakos basilika är färsk. Det är ett förslag som personen ser och
+  kan ändra; produkterna väljs sedan som för alla egna recept. Okända namn
+  markeras.
+- **Egna recept och planens val (ägarbeslut 2026-12-05).** Personen har valt
+  rätten själv, så den tas med även om den inte stämmer med valen av matkök,
+  tid och antal ingredienser; de valen gäller Smakos bibliotek. Kost,
+  allergier och Ät inte kontrolleras som vanligt. Kortet visar tiden som
+  receptsidan anger (`totalTime`) och att receptet inte jämförs med valen.
 - **Juridik.** Ingredienslistor är i huvudsak fakta. Webbplatsens recepttext
   och dess samling (katalogskydd, upphovsrättslagen 49 §) används inte: en
   sida hämtas bara när en person själv klistrar in den, och receptet stannar i
@@ -105,20 +124,41 @@ Olösta rader har tre slags orsaker:
 - **Enhet**: namn som Smakos recept inte använder får ingen känd enhet, så
   utkastet vet inte om gram, milliliter eller styck behövs.
 
-### Hinder: middagar i biblioteksläget
+### Efter ägarbesluten, 2026-12-05
+
+Samma 38 recept och samma referens, med omräkning, granskade namn och egna
+middagar tillåtna (`resolution-20261205-c.json`, lokalt):
+
+| Utfall | Före | Efter |
+| --- | ---: | ---: |
+| Hittar köpbara varor som raden fylls i | 130 (30 %) | 300 (68 %) |
+| Hittar varor när personen skriver mängden | 203 (46 %) | 54 (12 %) |
+| Hittar ingen vara | 105 (24 %) | 84 (19 %) |
+| Recept där alla rader hittar varor | 3 | 6 |
+| Recept med högst två olösta rader | 19 | 26 |
+| Hela inköpslistor som klarar kontrollen | 0 | 6 |
+
+163 rader räknades om till gram. De sex inköpslistorna (54–146 kr, Malmö,
+oktoberdata) klarade planerarens slutkontroll; tidigare stoppades alla av
+regeln för egna middagar. Kvar som olösta är främst namn som saknar ett
+granskat motsvarande namn: buljongtärningar, kalvfond, ”mat- och baksmör”,
+cocktail- och körsbärstomater, torkad basilika, vitt vin och
+matlagningsyoghurt.
+
+### Egna middagar i biblioteksläget
 
 `/personal` planerar alltid i biblioteksläget och skickar `recipe_choices`.
-Då kräver `matches_meal` och `_check_final` ett författat `design` för varje
-middag. Ett eget recept, inskrivet eller från länk, saknar det och avvisas med
-”Receptet stämmer inte med dina val av matkök, antal ingredienser eller tid”.
-Det är avsiktligt: val som tid och matkök kan inte kontrolleras för ett eget
-recept och ska inte släppas tyst. Tidigare kraschade planeraren i stället
-(`design.base_id` på `None`); det är rättat så att personen får meddelandet.
-Hur egna recept ska förhålla sig till dessa val kräver ett ägarbeslut.
+Tidigare avvisades varje eget recept där med ”Receptet stämmer inte med dina
+val …”, och ännu tidigare kraschade planeraren (`design.base_id` på `None`).
+Sedan ägarbeslutet 2026-12-05 hoppar `clean_recipe` och `_check_final` över
+valkontrollen för recept utan författat `design`; se
+`docs/PLANNING-ARCHITECTURE.md`.
 
 ## Tester
 
 `backend/tests/test_recipe_link_import.py`: radtolkning, JSON-LD, länkar och
 omdirigeringar, privata adresser, API:t med begränsning, kranvatten och
-varumärken, att länken sparas och att planeraren behåller den, och att en egen
-middag i biblioteksläget avvisas med meddelande i stället för att krascha.
+varumärken, omräkning och granskade namn (och att tabellerna stämmer med
+Smakos bibliotek), tid från sidan, att länken sparas och att planeraren
+behåller den, och att en egen middag planeras trots planens val av tid och
+antal ingredienser.
