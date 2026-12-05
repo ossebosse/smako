@@ -36,7 +36,7 @@ MAX_REDIRECTS = 4
 MAX_LINES = 60
 USER_AGENT = "Smako/1.0 (recipe link added by a user)"
 DATA = Path(__file__).resolve().parents[1] / "data" / "link_import"
-CONVERSIONS_FILE = DATA / "amount-conversions-20261205.json"
+CONVERSIONS_FILE = DATA / "amount-conversions-20261205b.json"
 ALIASES_FILE = DATA / "name-aliases.json"
 
 
@@ -178,8 +178,10 @@ def servings_from(value) -> int | None:
 
 # --- Ingredient lines -------------------------------------------------------
 
-_FRACTIONS = {"½": 0.5, "¼": 0.25, "¾": 0.75, "⅓": 1 / 3, "⅔": 2 / 3, "⅛": 0.125}
-_NUMBER = r"(?:\d+\s*[½¼¾⅓⅔⅛]|\d+\s+\d+/\d+|\d+/\d+|\d+(?:[.,]\d+)?|[½¼¾⅓⅔⅛])"
+_FRACTIONS = {"½": 0.5, "¼": 0.25, "¾": 0.75, "⅓": 1 / 3, "⅔": 2 / 3, "⅛": 0.125, "⅜": 0.375, "⅝": 0.625,
+              "⅞": 0.875, "⅕": 0.2, "⅖": 0.4, "⅗": 0.6, "⅘": 0.8, "⅙": 1 / 6, "⅚": 5 / 6}
+_FRACTION_CHARS = "".join(_FRACTIONS)
+_NUMBER = rf"(?:\d+\s*[{_FRACTION_CHARS}]|\d+\s+\d+/\d+|\d+/\d+|\d+(?:[.,]\d+)?|[{_FRACTION_CHARS}])"
 
 # Units that convert exactly to g, ml or st.
 _UNITS = {
@@ -208,7 +210,7 @@ _TAP_WATER = re.compile(r"(?:(?:kallt|varmt|ljummet|kokande|kokhett|hett|ljumt)\
 _BRAND = re.compile(r"\s*\bfrån\s+\S*[®™]\S*|\S*[®™]\S*|\bArla(?:\s+Ko)?\b", re.IGNORECASE)
 _LINE = re.compile(
     rf"^(?:ca\.?\s+|cirka\s+|ungefär\s+)?(?P<q>{_NUMBER})"
-    rf"(?:\s*(?:-|–|—|till)\s*(?P<q2>{_NUMBER}))?"
+    rf"(?:\s*(?:-|–|—|till)\s*(?:ca\.?\s+|cirka\s+)?(?P<q2>{_NUMBER}))?"
     r"\s*(?P<unit>[A-Za-zÅÄÖåäö]+\.?)?(?=\s|$)\s*(?P<rest>.*)$",
     re.IGNORECASE,
 )
@@ -227,7 +229,7 @@ def _number(text: str) -> float:
     text = text.strip()
     if text in _FRACTIONS:
         return _FRACTIONS[text]
-    match = re.fullmatch(r"(\d+)\s*([½¼¾⅓⅔⅛])", text)
+    match = re.fullmatch(rf"(\d+)\s*([{_FRACTION_CHARS}])", text)
     if match:
         return int(match[1]) + _FRACTIONS[match[2]]
     match = re.fullmatch(r"(?:(\d+)\s+)?(\d+)/(\d+)", text)
@@ -344,6 +346,15 @@ def _lookup(name: str, library_use) -> tuple[str | None, str | None, str]:
             known, unit = library_use(alias["name"])
             if known is not None:
                 return known, unit, f"Smako använder namnet {known}. {alias['basis']}"
+    # "halloumi eller grillost": the recipe itself allows either; the first one
+    # Smako knows is used, and the person sees which.
+    parts = [part.strip() for part in re.split(r"\s+eller\s+", name) if part.strip()]
+    if len(parts) > 1:
+        for part in parts:
+            known, unit, note = _lookup(part, library_use)
+            if known is not None:
+                chosen = f"Receptet anger {' eller '.join(parts)}; Smako räknar med {known}."
+                return known, unit, f"{chosen} {note}".strip()
     return None, None, ""
 
 

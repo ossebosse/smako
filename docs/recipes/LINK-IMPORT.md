@@ -39,7 +39,7 @@ och går aldrig in i det gemensamma receptbiblioteket.
   Smakos recept räknar en vara i gram och länken anger dl, msk, tsk, krm eller
   styck räknas mängden om med en granskad vikt för just det livsmedlet:
   Matvaretabellens publicerade vikt för 1 dl, 1 msk, 1 tsk, en hel bit eller
-  en vitlöksklyfta (`backend/app/data/link_import/amount-conversions-20261205.json`,
+  en vitlöksklyfta (`backend/app/data/link_import/amount-conversions-20261205b.json`,
   skapad av `scripts/import_link_amount_conversions.py` med källa, tid och
   hash). Ägg räknas som medelstora ägg med Smakos standardvikt. Raden får
   status `converted` och notisen ”ungefärlig vikt enligt Matvaretabellen”;
@@ -144,6 +144,24 @@ regeln för egna middagar. Kvar som olösta är främst namn som saknar ett
 granskat motsvarande namn: buljongtärningar, kalvfond, ”mat- och baksmör”,
 cocktail- och körsbärstomater, torkad basilika, vitt vin och
 matlagningsyoghurt.
+
+### Fler vikter och tolkningar, 2026-12-05
+
+Vikter för ytterligare elva livsmedel (parmesan, färska örter, ingefära, ris,
+pasta, rismjöl, krossade tomater), fler bråktecken (”1⅖ kg”), ”600 – ca 700 g”
+och ”X eller Y”, där den första varan Smako känner används och raden säger
+det (`resolution-20261205-d.json`): 306 rader (69 %) hittar varor som de fylls
+i, 49 (11 %) när personen skriver mängden och fortfarande 84 (19 %) ingen
+vara. Tolkningen av raderna är alltså nära taket. Av de 84 är 74 namn som
+Smakos 345 receptnamn inte har, och 10 namn Smako har men saknar varor för i
+referensdatan (saffran, salladslök, ostronsås, cashewnötter med flera).
+
+En provkörning där namnen matchades som en fri rad i inköpslistan (namn och
+butikens kategori) hittade varor för 28 av 84 rader, men flera var fel vara:
+”vitt vin” gav alkoholfritt vin, ”ättika” även rengöringsättika, ”citroner”
+även citronyoghurt och ”frysta eller färska kycklingklubbor” frysta
+dumplings. Okända namn får därför inte kopplas automatiskt; de kräver att
+personen väljer varan eller att namnet granskas in i Smakos katalog.
 
 ### Egna middagar i biblioteksläget
 

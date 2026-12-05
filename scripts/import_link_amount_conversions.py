@@ -54,6 +54,17 @@ FOODS = {
     "yoghurt naturell": "01.011",  # Yoghurt, naturell
     "senap": "12.008",           # Sennep
     "purjolök": "06.284",        # Purreløk, rå
+    "parmesan": "01.200",        # Parmesan, Parmigiano Reggiano (volume of grated cheese)
+    "basilika": "06.111",        # Basilikum, rå (fresh, like Smako's basilika)
+    "koriander": "06.121",       # Koriander, rå (fresh leaves)
+    "gräslök": "06.034",         # Gressløk, rå
+    "persilja": "06.050",        # Persille, rå
+    "ingefära": "06.108",        # Ingefærrot, rå (fresh, like Smako's ingefära)
+    "ris": "05.212",             # Ris, polert, langkornet, tørr
+    "risottoris": "05.384",      # Ris, arborio, risottoris, tørr
+    "pasta": "05.016",           # Pasta, naturell, tørr
+    "rismjöl": "05.223",         # Rismel
+    "krossade tomater": "06.070",  # Tomat, hermetisk (volume only; a can is never guessed)
 }
 # Foods a recipe counts in pieces; other piece portions (a sugar cube) are not used.
 PIECES = {"gul lök", "vitlök", "gurka", "tomat", "morot", "paprika", "salladslök", "fänkål", "purjolök"}

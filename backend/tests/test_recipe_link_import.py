@@ -83,6 +83,29 @@ def test_a_range_counts_the_larger_amount_and_says_so():
     assert "räknat med 3" in line.note
 
 
+@pytest.mark.parametrize(("text", "quantity"), [("ca 1⅖ kg nötfärs", 1400), ("600 - ca 700 g nötfärs", 700),
+                                               ("⅗ dl mjölk", 60)])
+def test_more_fractions_and_ca_inside_a_range(text, quantity):
+    line = parse(text)
+    assert line.name in ("nötfärs", "mjölk") and line.quantity == pytest.approx(quantity)
+
+
+def test_either_or_uses_the_first_food_smako_knows_and_says_so():
+    line = parse("250 g fläskytterfilé eller nötfärs")
+    assert (line.name, line.quantity, line.status) == ("nötfärs", 250, "matched")
+    assert "Receptet anger fläskytterfilé eller nötfärs; Smako räknar med nötfärs." in line.note
+    assert parse("250 g halloumi eller grillost").status == "unknown"
+
+
+def test_herbs_grains_and_grated_cheese_use_reviewed_volume_weights(monkeypatch):
+    for known in ("parmesan", "persilja", "ris", "ingefära"):
+        monkeypatch.setitem(KNOWN, known, "g")
+    for text, name, grams in (("1 1/2 dl riven parmesan", "parmesan", 60), ("1 dl bladpersilja", "persilja", 12),
+                              ("2 dl ris", "ris", 160), ("2 msk riven ingefära", "ingefära", 18)):
+        line = parse(text)
+        assert (line.name, line.quantity, line.unit, line.status) == (name, grams, "g", "converted"), text
+
+
 @pytest.mark.parametrize("text", ["1 kruka basilika", "1 paket pasta", "4 portioner ris"])
 def test_pack_and_piece_words_without_weight_are_never_guessed(text):
     line = parse(text)
