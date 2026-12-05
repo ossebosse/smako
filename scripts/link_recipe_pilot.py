@@ -26,16 +26,33 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "backend"), str(ROOT), str(ROOT / "scripts/recipe_layer")]
 
 CLOCK = "2026-10-23T06:00:02.869273+00:00"  # ci/coverage-reference.json
+# Listing pages per site and the shape of a recipe link on them. Coop's listing
+# is drawn by script and has no links to read; its recipes can still be pasted.
 LISTINGS = {
-    "ICA": (["https://www.ica.se/recept/middag/", "https://www.ica.se/recept/"],
-            r"https://www\.ica\.se/recept/[a-z0-9-]+-\d+/"),
-    "Arla": (["https://www.arla.se/recept/samling/middag/", "https://www.arla.se/recept/"],
-             r"/recept/[a-z0-9-]{6,}/"),
-    "Köket": (["https://www.koket.se/recept", "https://www.koket.se/"], r"/[a-z0-9]+(?:-[a-z0-9]+){2,}"),
-    "Tasteline": (["https://www.tasteline.com/", "https://www.tasteline.com/recept/"],
+    "ICA": ([f"https://www.ica.se/recept/{path}/" for path in (
+        "middag", "kyckling", "vegetarisk", "enkel", "under-30-minuter", "lax/i-ugn", "pasta", "fisk", "kottfars",
+        "soppa", "gryta")] + ["https://www.ica.se/recept/"],
+            r"(?:https://www\.ica\.se)?/recept/[a-z0-9-]+-\d+/"),
+    "Arla": ([f"https://www.arla.se/recept/samling/{path}/" for path in (
+        "middag", "grytor", "snabb-middag", "billig", "kyckling", "pasta", "vardag", "helg", "lax-i-ugn", "soppa",
+        "vegetariskt", "fisk")] + ["https://www.arla.se/recept/"],
+             r"/recept/(?!samling/)[a-z0-9-]{6,}/"),
+    "Köket": (["https://www.koket.se/recept", "https://www.koket.se/", "https://www.koket.se/24-snabba-middagstips",
+               "https://www.koket.se/mat/huvudratter", "https://www.koket.se/mat/kott", "https://www.koket.se/mat/fisk"],
+              r"/[a-z0-9]+(?:-[a-z0-9]+){2,}(?=\")"),
+    "Tasteline": (["https://www.tasteline.com/", "https://www.tasteline.com/recept/",
+                   "https://www.tasteline.com/kategori/varmratter/", "https://www.tasteline.com/kategori/middag/",
+                   "https://www.tasteline.com/kosthallning/max-500-kcal/"],
                   r"https://www\.tasteline\.com/recept/[a-z0-9-]{6,}/"),
+    "Zeta": (["https://www.zeta.nu/recept/", "https://www.zeta.nu/recept/pasta/",
+              "https://www.zeta.nu/recept/huvudratt/", "https://www.zeta.nu/recept/vardagsmiddag/"],
+             r"/recept/[a-z0-9]+(?:-[a-z0-9]+)+/"),
+    "Recepten.se": (["https://www.recepten.se/", "https://www.recepten.se/hitta-recept"],
+                    r"/recept/[a-z0-9_]+\.html"),
+    "Mathem": (["https://www.mathem.se/se/recipes/", "https://www.mathem.se/se/recipes/plans/nya-recept/"],
+               r"/se/recipes/\d+-[a-z0-9-]+/"),
 }
-SKIP = re.compile(r"kaka|bulle|tårta|kakor|glass|dessert|fudge|godis|pepparkak|saffran|smet|kladd|chokladboll|"
+SKIP = re.compile(r"cookie|cheesecake|tiramisu|kola|lussekatt|pepparkak|kaka|bulle|tårta|kakor|glass|dessert|fudge|godis|saffran|smet|kladd|chokladboll|"
                   r"artiklar|samling|tema|tv-|program|halsa|livsstil", re.IGNORECASE)
 
 
@@ -54,7 +71,7 @@ def collect(args):
             host = "https://" + base.split("/")[2]
             for href in re.findall(pattern, page):
                 url = href if href.startswith("http") else host + href
-                if url not in found and not SKIP.search(url) and url.rstrip("/") != host + "/recept":
+                if url not in found and not SKIP.search(url) and url.rstrip("/") not in (host + "/recept", host + "/se/recipes"):
                     found.append(url)
             time.sleep(args.pause)
         ok = 0
@@ -103,12 +120,13 @@ def resolve(args):
     from dataclasses import asdict
 
     from app.models.personal import MealSlot
+    from app.services.generic_items import one_package
     from app.services.official_product_facts import shell_egg_quantity_proofs
     from app.services.personal_policy import ProductFacts
     from app.services.personal_source_facts import FactsCollection
     from app.services.plan_jobs import PlanningDeadlineExceeded, planning_deadline
     from app.services.price_universe_runtime import PreparedPriceUniverseArtifact
-    from app.services.recipe_link_import import parse_line
+    from app.services.recipe_link_import import fill_packs, parse_line
     from coverage_reference import planner_for, request_for
 
     drafts = json.loads(args.drafts.read_text(encoding="utf-8"))
@@ -130,8 +148,12 @@ def resolve(args):
         for saved in draft["ingredients"]:
             # Re-read the saved line with the current parser: no new page fetch.
             line = asdict(parse_line(saved["text"])) if saved["text"] else saved
+            # "1 burk": one package of the food in the reference area, as the dialog does.
+            fill_packs({"ingredients": [line]}, lambda name, smallest: one_package(prepared, name, smallest=smallest))
             status = line["status"]
-            if status in ("heading", "no_amount", "not_bought"):
+            if line.get("optional") and status in ("no_amount", "unknown", "needs_amount", "unit_differs"):
+                status = "optional"
+            if status in ("heading", "no_amount", "not_bought", "pantry", "optional"):
                 outcome[status] += 1
                 lines_out.append({"site": draft["source"]["site"], "text": line["text"], "status": status,
                                   "result": status})
@@ -161,7 +183,7 @@ def resolve(args):
                               "name": line["name"], "result": result,
                               "detail": detail if prefill and not ok_prefill and not ok_typed else typed_detail})
         basket = "not_checked"
-        food_lines = sum(v for k, v in outcome.items() if k not in ("heading", "no_amount"))
+        food_lines = sum(v for k, v in outcome.items() if k not in ("heading", "no_amount", "pantry", "optional"))
         if prefilled and outcome["not_resolved"] == 0:
             rows = prefilled + as_typed
             try:
