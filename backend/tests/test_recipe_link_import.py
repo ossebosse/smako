@@ -375,19 +375,22 @@ def test_reviewed_names(monkeypatch, text, name, unit):
 
 
 def test_torkad_basil_is_not_fresh_basil(monkeypatch):
-    # Smako's basilika is fresh: no alias, no stripping of "torkad".
+    # Smako's basilika is fresh: no alias, no stripping of "torkad". Dried
+    # basil is its own name in the reviewed catalogue.
     monkeypatch.setitem(KNOWN, "basilika", "g")
-    assert parse("1 tsk torkad basilika").status == "unknown"
+    line = parse("1 tsk torkad basilika")
+    assert (line.name, line.quantity, line.unit, line.status) == ("torkad basilika", 1, "g", "converted")
 
 
 def test_reviewed_weights_and_names_fit_smakos_library():
     from app.services.ingredient_normalizer import canonicalize_ingredient_name
     from app.services.pantry_usage import usual_recipe_use
 
+    catalogue = {name: unit for name, unit in link.reviewed_catalogue().values()}
     for name, food in link.amount_conversions().items():
         assert canonicalize_ingredient_name(name) == name
         use = usual_recipe_use(name)
-        assert use["used_in_recipes"] and use["unit"] == "g", name
+        assert (use["used_in_recipes"] and use["unit"] == "g") or catalogue.get(name) == "g", name
         assert food.get("g_per_ml", 1) > 0 and food.get("piece_g", 1) > 0 and food["food_id"]
     for alias, target in link.name_aliases().items():
         assert usual_recipe_use(target["name"])["used_in_recipes"], alias
@@ -471,7 +474,67 @@ def test_portions_of_rice_use_the_published_uncooked_portion(monkeypatch):
     assert "portionsvikt enligt Matvaretabellen" in line.note
 
 
-@pytest.mark.parametrize(("text", "packs"), [("1 burk krossade tomater", 1), ("2 tärningar kycklingbuljong", 2)])
-def test_pack_words_keep_the_count_for_the_picked_product(text, packs):
+@pytest.mark.parametrize(("text", "packs"), [("1 burk krossade tomater", 1), ("2 påsar riven ost", 2),
+                                           ("2 skivor ost", None), ("1 bit ingefära", None)])
+def test_package_words_keep_the_count_for_the_picked_product(text, packs):
+    # A cube, a piece or a slice is not the package the person picks.
     line = parse(text)
     assert line.status == "needs_amount" and line.quantity is None and line.packs == packs
+
+
+def test_reviewed_catalogue_names_from_linked_recipes():
+    from app.services.ingredient_normalizer import canonicalize_ingredient_name
+    from app.services.owner_product_approvals import LINKED_RECIPE_PATH, ingredients_with_approvals
+
+    document = json.loads(LINKED_RECIPE_PATH.read_text(encoding="utf-8"))
+    for approval in document["approvals"]:
+        name = approval["ingredient"]
+        assert canonicalize_ingredient_name(name) == name and name in ingredients_with_approvals()
+        assert approval["unit"] in ("g", "ml") and approval["rationale"] and approval["products"]
+        for product in approval["products"]:
+            assert product["name"] and (product.get("gtin") or product.get("chain")), product
+    for text, name, quantity, unit in (("2 dl kalvfond", "kalvfond", 200, "ml"), ("1 citron", "citron", 80, "g"),
+                                       ("2 lime", "lime", 130, "g"), ("1 tsk farinsocker", "farinsocker", 3.5, "g"),
+                                       ("1 påse taco kryddmix", "taco kryddmix", None, None),
+                                       ("250 g cocktailtomater", "cocktailtomater", 250, "g")):
+        line = link.parse_line(text)
+        assert (line.name, line.quantity, line.unit) == (name, quantity, unit), text
+
+
+def test_mat_och_baksmor_is_butter():
+    line = link.parse_line("50 g mat- och baksmör")
+    assert line.name == "smör" and "smör blandat med rapsolja" in line.note
+
+
+def test_a_reviewed_catalogue_product_is_bought_without_picking():
+    from app.config import Settings
+    from app.models.personal import MealSettings, MealSlot
+    from app.models.recipe import RecipeIngredient
+    from app.services.personal_planner import PersonalPlanner
+
+    from backend.tests.test_personal_planning_v2 import (
+        NOW,
+        prepared,
+        product,
+        recipe,
+        request,
+        state,
+    )
+
+    own = recipe(ingredients=[RecipeIngredient(name="mjölk", quantity=200, unit="ml"),
+                              RecipeIngredient(name="kalvfond", quantity=180, unit="ml")])
+    req = request(slots=[MealSlot(id="d", day=1, meal_type="dinner", recipe=own)],
+                  meals=[MealSettings(meal_type="dinner", count=1, servings=1)])
+    p = prepared(product("mjölk", 1000, "ml", 20, store="willys"),
+                 product("Kalvfond", 180, "ml", 39, identity="kalvfond", store="willys"))
+    result = PersonalPlanner(req, Settings(price_provider="mock", complete_recipes_enabled=True), p, state(),
+                             now=NOW).create()
+    assert result.optimized_basket.total == 59
+
+
+@pytest.mark.parametrize(("text", "name", "ml"), [("1 tärning grönsaksbuljong", "grönsaksbuljong", 500),
+                                                  ("2 kycklingbuljongtärningar", "kycklingbuljong", 1000)])
+def test_a_stock_cube_is_five_decilitres_of_broth(text, name, ml):
+    line = parse(text)
+    assert (line.name, line.quantity, line.unit) == (name, ml, "ml")
+    assert "5 dl buljong per tärning" in line.note

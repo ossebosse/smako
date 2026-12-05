@@ -19,6 +19,10 @@ from pathlib import Path
 from app.services.universe_retirement import on_retire
 
 PATH =Path(__file__).parents[1] / "data/ingredients/owner-approved-products-20261130.json"
+# Owner decision 2026-12-05: the commonest names in linked recipes, each bound to
+# reviewed products (recipe_link_import reads the same file for the names).
+LINKED_RECIPE_PATH = PATH.with_name("owner-approved-products-20261205.json")
+PATHS = (PATH, LINKED_RECIPE_PATH)
 
 
 def _text(value):
@@ -35,10 +39,13 @@ def _chain(product):
 
 @lru_cache(maxsize=1)
 def approvals():
-    document = json.loads(PATH.read_bytes())
-    assert document["schema_version"] == "owner-approved-products-v1"
     by_gtin, by_loose = {}, {}
-    for approval in document["approvals"]:
+    approvals_in = []
+    for path in PATHS:
+        document = json.loads(path.read_bytes())
+        assert document["schema_version"] == "owner-approved-products-v1"
+        approvals_in.extend(document["approvals"])
+    for approval in approvals_in:
         assert approval["ingredient"] and approval["forms"] and approval["rationale"]
         conversion = approval.get("conversion")
         if conversion:

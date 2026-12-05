@@ -39,7 +39,7 @@ och går aldrig in i det gemensamma receptbiblioteket.
   Smakos recept räknar en vara i gram och länken anger dl, msk, tsk, krm eller
   styck räknas mängden om med en granskad vikt för just det livsmedlet:
   Matvaretabellens publicerade vikt för 1 dl, 1 msk, 1 tsk, en hel bit eller
-  en vitlöksklyfta (`backend/app/data/link_import/amount-conversions-20261205c.json`,
+  en vitlöksklyfta (`backend/app/data/link_import/amount-conversions-20261205d.json`,
   skapad av `scripts/import_link_amount_conversions.py` med källa, tid och
   hash). Ägg räknas som medelstora ägg med Smakos standardvikt. Raden får
   status `converted` och notisen ”ungefärlig vikt enligt Matvaretabellen”;

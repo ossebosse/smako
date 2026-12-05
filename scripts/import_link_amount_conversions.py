@@ -65,9 +65,19 @@ FOODS = {
     "pasta": "05.016",           # Pasta, naturell, tørr
     "rismjöl": "05.223",         # Rismel
     "krossade tomater": "06.070",  # Tomat, hermetisk (volume only; a can is never guessed)
+    # Names in Smako's reviewed catalogue for linked recipes (owner decision 2026-12-05).
+    "torkad basilika": "06.151",   # Basilikum, tørket
+    "citron": "06.550",            # Sitron, rå
+    "lime": "06.603",              # Lime, rå
+    "röd chili": "06.115",         # Chili, rød, rå
+    "farinsocker": "09.001",       # Sukker, brunt
+    "isbergssallad": "06.059",     # Isbergsalat, rå
+    "sockerärtor": "06.031",       # Sukkererter, rå
+    "matlagningsyoghurt": "01.335",  # Yoghurt, naturell, 10 % fett, gresk/tyrkisk
 }
 # Foods a recipe counts in pieces; other piece portions (a sugar cube) are not used.
-PIECES = {"gul lök", "vitlök", "gurka", "tomat", "morot", "paprika", "salladslök", "fänkål", "purjolök"}
+PIECES = {"gul lök", "vitlök", "gurka", "tomat", "morot", "paprika", "salladslök", "fänkål", "purjolök",
+          "citron", "lime", "röd chili", "isbergssallad", "sockerärtor"}
 # Foods a recipe counts in portions ("4 port ris"): Matvaretabellen's published
 # uncooked portion. Owner decision 2026-12-05.
 PORTIONS = {"ris", "pasta"}

@@ -801,7 +801,7 @@ En person som själv lägger in ett recept, skrivet eller från en länk
   jämförs med valen av tid, matkök och antal ingredienser.
 - **Omräkning till gram för länkade recept.** En mängd i dl, msk, tsk, krm
   eller styck får räknas om till de gram Smakos recept räknar med en granskad
-  vikt per livsmedel (`data/link_import/amount-conversions-20261205c.json`,
+  vikt per livsmedel (`data/link_import/amount-conversions-20261205d.json`,
   Matvaretabellens publicerade hushållsmått; `ägg` med Smakos
   standardvikt för medelstora ägg). Raden får status `converted`, personen
   ser den omräknade mängden med en notis och kan ändra den. Gäller bara
@@ -811,6 +811,30 @@ En person som själv lägger in ett recept, skrivet eller från en länk
   timjan → timjan, vispgrädde → grädde, olja → rapsolja som förslag) föreslås
   i dialogen med en notis. Bara samma livsmedel i samma form; inga
   ersättningar (torkad basilika är inte färsk basilika).
+- **Personen väljer varan.** För en rad i sitt eget recept kan personen välja
+  varan i butikernas sortiment (”Välj vara”, samma sökning som inköpslistan).
+  Raden får `RecipeIngredient.product_keys` (en vara exakt, flera som
+  antingen–eller) och `product_label`; planeraren köper dem som ett exakt val
+  på inköpslistan (`resolve_choices`). Den valda identiteten är matchningen;
+  allergier, kost och Ät inte läses fortfarande från varornas egna uppgifter.
+  Fältet sätts aldrig i Smakos gemensamma bibliotek. Okända namn kopplas
+  aldrig automatiskt till varor med liknande namn.
+- **Förpackningar och portioner.** ”1 burk”, ”1 påse” eller ”1 kruka” betyder
+  en förpackning av den vara personen väljer; mängden blir förpackningens
+  innehåll gånger antalet. En tärning, bit eller skiva är inte en förpackning.
+  ”4 port ris” och pasta räknas med Matvaretabellens okokta portionsvikt.
+- **Systembolaget.** Vin och sprit säljs inte i matbutikerna. Sådana rader
+  köps inte; dialogen säger att de köps på Systembolaget. Matlagningsvin,
+  vinäger och alkoholfritt är matvaror.
+- **Granskad katalog för vanliga namn.** De vanligaste namnen i länkade recept
+  som Smakos recept inte har (kalvfond, kyckling-, svamp- och fiskfond,
+  cocktailtomater, torkad basilika, citron, lime, röd chili, farinsocker,
+  isbergssallad, sockerärtor, tacokryddmix, vitvinsvinäger och
+  matlagningsyoghurt) är bundna till granskade varor i
+  `data/ingredients/owner-approved-products-20261205.json`, samma mekanism som
+  ägarens godkända varor 2026-11-30. Buljong ingår inte: normaliseringen slår
+  i dag ihop kyckling- och grönsaksbuljong till ”buljong”, så den måste delas
+  upp först.
 
 ## Statisk prioritet i den kompletta menysökningen
 

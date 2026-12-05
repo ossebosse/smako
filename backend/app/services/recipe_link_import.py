@@ -36,7 +36,7 @@ MAX_REDIRECTS = 4
 MAX_LINES = 60
 USER_AGENT = "Smako/1.0 (recipe link added by a user)"
 DATA = Path(__file__).resolve().parents[1] / "data" / "link_import"
-CONVERSIONS_FILE = DATA / "amount-conversions-20261205c.json"
+CONVERSIONS_FILE = DATA / "amount-conversions-20261205d.json"
 ALIASES_FILE = DATA / "name-aliases.json"
 
 
@@ -198,6 +198,10 @@ _PACKS = {
     "bit", "bitar", "ask", "askar", "flaska", "flaskor", "kvist", "kvistar", "blad", "näve", "nävar",
     "tetra", "pkt.", "sats", "tärning", "tärningar", "kub", "kuber", "ark", "rulle", "rullar", "portion", "portioner", "port", "stjälk", "stjälkar", "huvud",
 }
+# Pack words that are one bought package ("1 burk", "1 kruka basilika"); a picked
+# product's package then gives the amount. A cube, slice or clove is not a package.
+_PACKAGES = {"burk", "burkar", "förp", "förpackning", "förpackningar", "paket", "pkt", "pkt.", "påse", "påsar",
+             "ask", "askar", "flaska", "flaskor", "tetra", "kruka", "krukor", "knippe", "knippen", "huvud"}
 # Preparation words before a food's name; the name is also looked up without them.
 _PREPARED = {"färsk", "färska", "fryst", "frysta", "hackad", "hackade", "finhackad", "finhackade", "grovhackad",
              "grovhackade", "grovskuren", "grovskurna", "skivad", "skivade", "tärnad", "tärnade", "malen", "mald",
@@ -350,6 +354,19 @@ def name_aliases() -> dict:
 
 
 @lru_cache(maxsize=1)
+def reviewed_catalogue() -> dict[str, tuple[str, str]]:
+    """Recipe spellings -> (Smako's name, unit) for names bound to reviewed products."""
+
+    from app.services.owner_product_approvals import LINKED_RECIPE_PATH
+
+    names = {}
+    for approval in json.loads(LINKED_RECIPE_PATH.read_text(encoding="utf-8"))["approvals"]:
+        for spelling in (approval["ingredient"], *approval["recipe_names"]):
+            names[spelling.casefold()] = (approval["ingredient"], approval["unit"])
+    return names
+
+
+@lru_cache(maxsize=1)
 def amount_conversions() -> dict:
     return json.loads(CONVERSIONS_FILE.read_text(encoding="utf-8"))["foods"]
 
@@ -369,6 +386,10 @@ def _lookup(name: str, library_use) -> tuple[str | None, str | None, str]:
             known, unit = library_use(alias["name"])
             if known is not None:
                 return known, unit, f"Smako använder namnet {known}. {alias['basis']}"
+    catalogue = reviewed_catalogue()
+    for candidate in _candidates(name):
+        if candidate in catalogue:
+            return *catalogue[candidate], ""
     # "halloumi eller grillost": the recipe itself allows either; the first one
     # Smako knows is used, and the person sees which.
     parts = [part.strip() for part in re.split(r"\s+eller\s+", name) if part.strip()]
@@ -403,6 +424,26 @@ def _converted(known: str, amount: float, unit: str, recipe_unit: str | None, *,
         grams, note = amount * per, "ungefärlig vikt enligt Matvaretabellen, ändra om du vet vikten"
     grams = round(grams) if grams >= 10 else round(grams, 1)
     return (grams, note) if grams > 0 else None
+
+
+# Swedish stock cubes are made for 5 dl of water each (Knorr: 6 cubes, 3 litres;
+# the packs are sold by the broth they make). Owner decision 2026-12-05.
+STOCK_CUBE_ML = 500
+_STOCK_CUBE = re.compile(r"^(?P<stock>\w*buljong)(?:tärning|tärningar|tärn)?$", re.IGNORECASE)
+
+
+def _stock_cubes(original: str, name: str, cubes: float, notes: list[str], library_use) -> IngredientLine | None:
+    """"2 kycklingbuljongtärningar" or "1 tärning grönsaksbuljong": millilitres of broth."""
+
+    match = _STOCK_CUBE.match(name.strip())
+    if not match or not 0 < cubes <= 20:
+        return None
+    stock = match["stock"].casefold()
+    known, _unit, alias_note = _lookup(stock, library_use)
+    notes = [*notes, *([alias_note] if alias_note else []),
+             f"{cubes:g} tärning{'ar' if cubes != 1 else ''}, räknat som 5 dl buljong per tärning"]
+    return IngredientLine(text=original, name=known or stock, quantity=cubes * STOCK_CUBE_ML, unit="ml",
+                          status="converted" if known else "unknown", note="; ".join(notes))
 
 
 def _portion(known: str, portions: float, recipe_unit: str | None) -> tuple[float, str] | None:
@@ -462,6 +503,9 @@ def parse_line(text: str, *, library_use=None) -> IngredientLine:
                 notes.append(reason)
                 return IngredientLine(text=original, name=name, quantity=None, unit=None, status="not_bought",
                                       note="; ".join(notes))
+            if raw_unit in ("tärning", "tärningar") and (cubes := _stock_cubes(original, name, quantity, notes,
+                                                                                 library_use)):
+                return cubes
             known, recipe_unit, alias_note = _lookup(name, library_use)
             notes.extend([alias_note] if alias_note else [])
             portion = _portion(known, quantity, recipe_unit) if (
@@ -478,7 +522,7 @@ def parse_line(text: str, *, library_use=None) -> IngredientLine:
                                       note="; ".join(notes), recipe_unit=recipe_unit)
             return IngredientLine(text=original, name=known or name, quantity=None, unit=None,
                                   status="needs_amount", note="; ".join(notes), recipe_unit=recipe_unit,
-                                  packs=quantity if raw_unit not in ("port", "portion", "portioner") else None)
+                                  packs=quantity if raw_unit in _PACKAGES else None)
     else:
         amount, unit = _base(quantity, unit_key or "st")
     if not name:
@@ -489,6 +533,9 @@ def parse_line(text: str, *, library_use=None) -> IngredientLine:
                               note="; ".join(notes))
     if not 0 < amount <= 100000:
         return IngredientLine(text=original, name=name, quantity=None, unit=None, status="needs_amount")
+    if unit == "st" and "tärning" in name.casefold() and (cubes := _stock_cubes(original, name, amount, notes,
+                                                                               library_use)):
+        return cubes
     known, recipe_unit, alias_note = _lookup(name, library_use)
     notes.extend([alias_note] if alias_note else [])
     if known is not None and recipe_unit and recipe_unit != unit and raw_unit not in _PACKS:

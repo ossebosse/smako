@@ -139,7 +139,11 @@
   is accepted as chosen; cuisine, time and ingredient-count choices apply to
   the library only, while diet, allergies and Ät inte still apply. Linked
   recipes may convert dl/msk/pieces to grams with reviewed weights and use
-  reviewed same-food names, always shown to the person. See
+  reviewed same-food names, always shown to the person. The person may pick
+  the product for a row of their own recipe (`product_keys`); a pack word
+  means one package of it; rice/pasta portions use Matvaretabellen; wine and
+  spirits are not bought (Systembolaget); common linked names are bound to
+  reviewed products (owner-approved-products-20261205.json). See
   docs/PLANNING-ARCHITECTURE.md and docs/recipes/LINK-IMPORT.md.
 - PriceUniverse is shared and source-driven, and `USER_SPECIFIC` offers must
   never enter the shared artifact. Owner decision 2026-11-24: items and store
