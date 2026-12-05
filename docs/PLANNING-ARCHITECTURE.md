@@ -801,7 +801,7 @@ En person som själv lägger in ett recept, skrivet eller från en länk
   jämförs med valen av tid, matkök och antal ingredienser.
 - **Omräkning till gram för länkade recept.** En mängd i dl, msk, tsk, krm
   eller styck får räknas om till de gram Smakos recept räknar med en granskad
-  vikt per livsmedel (`data/link_import/amount-conversions-20261205d.json`,
+  vikt per livsmedel (`data/link_import/amount-conversions-20261205e.json`,
   Matvaretabellens publicerade hushållsmått; `ägg` med Smakos
   standardvikt för medelstora ägg). Raden får status `converted`, personen
   ser den omräknade mängden med en notis och kan ändra den. Gäller bara
@@ -832,9 +832,47 @@ En person som själv lägger in ett recept, skrivet eller från en länk
   isbergssallad, sockerärtor, tacokryddmix, vitvinsvinäger och
   matlagningsyoghurt) är bundna till granskade varor i
   `data/ingredients/owner-approved-products-20261205.json`, samma mekanism som
-  ägarens godkända varor 2026-11-30. Buljong ingår inte: normaliseringen slår
-  i dag ihop kyckling- och grönsaksbuljong till ”buljong”, så den måste delas
-  upp först.
+  ägarens godkända varor 2026-11-30. Den 5 december lades 25 namn till från
+  ett större urval (249 recept från sju sajter): bland annat dijonsenap,
+  majonnäs, gräddfil, grekisk yoghurt, bacon, torskfilé, fläskfilé, oxfilé,
+  sesamolja, sambal oelek, ketchup, risnudlar och färska kantareller. Bara
+  naturell vara av samma slag; smaksatt, lätt, vegansk, fryst eller annan
+  form ingår inte, och en vara vars enhet skiljer sig stoppas av planeraren.
+- **Buljong per sort.** Normaliseringen behåller kyckling-, höns-, grönsaks-,
+  kött-, ox-, kalv-, fisk- och svampbuljong som egna namn (”chicken stock”
+  blir kycklingbuljong); bara ”buljong” utan sort är det gamla breda namnet,
+  som Smakos bibliotek och måltidspaket använder. Varje sort har granskade
+  tärningar och buljong i förpackning angiven i ml färdig buljong. Fond i
+  flaska (koncentrat), buljong i gram, smaksättning och soppa ingår inte.
+- **Rader utan mängd, valfria rader och rubriker.** Rader som bara nämner
+  baslivsmedel ur ”Har du hemma?” (salt, peppar, olja med flera, även
+  tillsammans: ”salt, peppar och olivolja”) får status `pantry`: de köps inte
+  och dialogen säger att de räknas som något personen har hemma. En annan
+  vara utan mängd blir en rad där personen fyller i mängden. ”ev.”, ”gärna”,
+  ”valfritt”, ”till servering” och ”efter smak” markerar raden som valfri;
+  valfria rader utan mängd listas i dialogen men läggs inte till. Rubriker
+  (”Sås:”, ”Till servering”, en rad som upprepar receptets namn) är inte
+  ingredienser.
+- **En förpackning när receptet bara anger förpackningen.** ”1 burk
+  krossade tomater” fylls i med den vanligaste förpackningsstorleken av den
+  varan i personens område (postnumret skickas med), ”1 kruka basilika”
+  eller ”1 knippe dill” med den minsta, så att varan köps en gång
+  (`generic_items.one_package`, `recipe_link_import.fill_packs`). Bara
+  förpackade varor; raden säger vilken storlek som räknats och personen kan
+  ändra den eller välja exakt vara.
+- **Formen följer med.** Ett skrivet ord om form ger aldrig en annan form:
+  färsk timjan, rosmarin och oregano blir inte Smakos torkade, och passerade,
+  soltorkade, rökta, inlagda eller torkade varor blir inte den färska
+  varan. (Normaliseringen gör i dag ”passerade tomater” och ”soltorkade
+  tomater” till ”tomat” och ”torsk” till ”fisk” för alla recept; länkimporten
+  går runt det, men regeln är äldre och bör rättas för sig.)
+- **Granskningsverktyg och kö av val.** `scripts/review_linked_names.py`
+  samlar kandidatvaror för ett namn ur den frysta referensen i ett blad som en
+  person läser; bara rader markerade ”ja”, med enhet och motivering, blir
+  godkännanden. `scripts/linked_pick_queue.py` läser sparade planer skrivskyddat
+  och räknar hur många olika personer som valt samma varor för samma namn
+  (minst två, standard tre); inget godkänns automatiskt och inga planer eller
+  personer namnges.
 
 ## Statisk prioritet i den kompletta menysökningen
 

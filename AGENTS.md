@@ -143,7 +143,11 @@
   the product for a row of their own recipe (`product_keys`); a pack word
   means one package of it; rice/pasta portions use Matvaretabellen; wine and
   spirits are not bought (Systembolaget); common linked names are bound to
-  reviewed products (owner-approved-products-20261205.json). See
+  reviewed products (owner-approved-products-20261205.json; add more with
+  scripts/review_linked_names.py, never automatically). Stock kinds keep
+  their own names; staples without an amount are "Har du hemma?"; a pack
+  word without a picked product uses one package in the person's area; a
+  written form (färsk, passerad, soltorkad) is never given another. See
   docs/PLANNING-ARCHITECTURE.md and docs/recipes/LINK-IMPORT.md.
 - PriceUniverse is shared and source-driven, and `USER_SPECIFIC` offers must
   never enter the shared artifact. Owner decision 2026-11-24: items and store

@@ -39,7 +39,7 @@ och går aldrig in i det gemensamma receptbiblioteket.
   Smakos recept räknar en vara i gram och länken anger dl, msk, tsk, krm eller
   styck räknas mängden om med en granskad vikt för just det livsmedlet:
   Matvaretabellens publicerade vikt för 1 dl, 1 msk, 1 tsk, en hel bit eller
-  en vitlöksklyfta (`backend/app/data/link_import/amount-conversions-20261205d.json`,
+  en vitlöksklyfta (`backend/app/data/link_import/amount-conversions-20261205e.json`,
   skapad av `scripts/import_link_amount_conversions.py` med källa, tid och
   hash). Ägg räknas som medelstora ägg med Smakos standardvikt. Raden får
   status `converted` och notisen ”ungefärlig vikt enligt Matvaretabellen”;
@@ -187,7 +187,71 @@ den matchar i dag all buljong i referensen: kött, fisk, grönsak och även
 ICA:s köttfärssås) köper kycklingbuljong den vägen; två (chili con carne,
 köttfärslimpa) har köttbuljong vars 19 träffar inte är granskade. Regeln är
 äldre än länkimporten och påverkar alla recept med de namnen. Den behöver
-rättas i normaliseringen innan buljong kan få granskade varor.
+rättas i normaliseringen innan buljong kan få granskade varor. (Rättat
+samma dag, se nästa avsnitt.)
+
+### Åtta åtgärder mot de största hindren, 2026-12-05
+
+1. **Buljong per sort.** Kyckling-, höns-, grönsaks-, kött-, ox-, kalv-,
+   fisk- och svampbuljong behåller sina namn och har granskade tärningar och
+   buljong i ml färdig buljong. ”buljong” utan sort är oförändrat.
+2. **Fler vikter.** Matvaretabellens vikter för 88 livsmedel (40 nya), cm
+   ingefära, stjälk selleri och ark nori. Körsbärstomater ingår inte:
+   butikerna säljer bara konserverade under det namnet. ”En nypa” är inte
+   definierad; det är ett ägarbeslut.
+3. **Billiga namn.** Olivolja classico/fruttato, jungfruolivolja,
+   paprikakrydda, ”honung flytande” och turkisk yoghurt (som
+   matlagningsyoghurt).
+4. **Granskade varor.** `scripts/review_linked_names.py` samlade kandidater
+   för 38 namn; 25 namn med 165 varor godkändes (naturell vara av samma slag;
+   smaksatt, lätt, vegansk, sojabaserad, fryst eller i annan form uteslöts).
+   Ej godkända: passerade och soltorkade tomater (normaliseringen gör dem
+   till färsk ”tomat”, se nedan), shiitake (bara torkad finns), oxfond (bara
+   med rödvin), matlagningsvin (färgen saknas i receptraden), naanbröd och
+   vaniljstång (räknas i styck), och namn utan varor i referensen.
+5. **Rubriker, radbrytningar och valfria rader.** ”ev.”, ”gärna”, ”till
+   servering”, ”X - anteckning”, hopskrivna ord (”nymalensvartpeppar”) och
+   ”bland-, vego- eller nötfärs”.
+6. **Rader utan mängd.** Baslivsmedel (salt, peppar, olja …) räknas som
+   ”Har du hemma?”; andra blir rader där personen skriver mängden. Rättelse
+   av en tidigare uppgift: rader utan mängd tappades inte tyst, dialogen
+   listade dem i en notis. Nu blir de rader i stället. ”1 burk” utan vald
+   vara får den vanliga förpackningen i personens område, ”1 kruka” den
+   minsta.
+7. **Kö av personers val.** `scripts/linked_pick_queue.py` räknar, skrivskyddat,
+   hur många olika personer som valt samma varor för ett namn (minst två).
+   Underlag för granskning, aldrig ett automatiskt godkännande.
+8. **Större urval.** 249 recept från ICA, Arla, Köket, Tasteline, Zeta,
+   Mathem och Recepten.se (`drafts-20261205-large.json`, lokalt). Coops
+   receptlista ritas med skript och kunde inte samlas.
+
+Samma referens (Malmö, oktoberdata); ”före” är koden före åtgärderna:
+
+| 249 recept | Före | Efter |
+| --- | ---: | ---: |
+| Rader som hittar varor som de fylls i | 1 566 | 1 821 |
+| Rader som hittar varor när personen skriver mängden | 434 | 311 |
+| Rader utan mängd som personen måste fylla i | 411 | 202 |
+| Räknas som ”Har du hemma?” / valfria | – | 183 / 10 |
+| Rader där ingen vara hittas automatiskt | 648 | 511 |
+| Recept där alla rader hittar varor (och listan klarar kontrollen) | 37 | 47 |
+| Recept klara utan att personen skriver något | 8 | 15 |
+
+| De första 38 recepten | Förra mätningen | Nu |
+| --- | ---: | ---: |
+| Rader som hittar varor som de fylls i | 337 | 355 |
+| Rader utan vara automatiskt | 54 | 49 |
+| Hela inköpslistor som klarar kontrollen | 11 | 13 |
+| Recept klara utan att personen skriver något | 3 | 7 |
+
+Kvar överst bland raderna utan vara: salladslök (17), schalottenlök (13),
+äggula, färsk timjan och rosmarin (som tidigare felaktigt blev Smakos torkade),
+5-minuterssill, apelsin, saffran och rostade sesamfrön.
+
+**Äldre regler i normaliseringen som påverkar alla recept.** ”passerade
+tomater” och ”soltorkade tomater” blir ”tomat” (färsk), och ”torsk” blir
+”fisk”. Länkimporten går runt det, men Smakos egna recept med de namnen
+påverkas och bör rättas för sig.
 
 ### Egna middagar i biblioteksläget
 
@@ -205,4 +269,8 @@ omdirigeringar, privata adresser, API:t med begränsning, kranvatten och
 varumärken, omräkning och granskade namn (och att tabellerna stämmer med
 Smakos bibliotek), tid från sidan, att länken sparas och att planeraren
 behåller den, och att en egen middag planeras trots planens val av tid och
-antal ingredienser.
+antal ingredienser. Sedan 2026-12-05 även buljong per sort, baslivsmedel
+hemma, valfria rader och rubriker, en förpackning i området, formord och de
+granskade namnen från det större urvalet.
+`backend/tests/test_link_review_tools.py`: en förpackning av en vara,
+granskningsbladet och kön av personers val.
