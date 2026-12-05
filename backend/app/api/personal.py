@@ -25,9 +25,9 @@ from app.models.personal import (
     PersonalPlanning,
     ProductGenericQuery,
     ProfileWrite,
-    VariationWrite,
     ShoppingWrite,
     TasteProfile,
+    VariationWrite,
 )
 from app.services.personal_planner import PersonalPlanner
 from app.services.personal_policy import (
@@ -240,6 +240,8 @@ def extra_interpret(payload: TextInput, request: Request, response: Response):
 class LinkInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     url: str = Field(max_length=2000)
+    # The person's area: "1 burk" is counted from the packages sold there.
+    postal_code: str | None = Field(default=None, pattern=r"^\d{3}\s?\d{2}$")
 
 
 _LINK_WINDOW_SECONDS = 600
@@ -280,6 +282,15 @@ def recipe_from_link(payload: LinkInput, request: Request, response: Response):
         draft = recipe_link_import.draft_from_link(payload.url)
     except recipe_link_import.LinkImportError as exc:
         raise HTTPException(422, str(exc)) from exc
+    if payload.postal_code:
+        from app.services.generic_items import one_package
+
+        try:
+            prepared = GLOBAL_PREPARED_PRICE_UNIVERSES.get_for_request(payload.postal_code.replace(" ", ""), {})
+        except ValueError:
+            prepared = None
+        if prepared is not None:
+            recipe_link_import.fill_packs(draft, lambda name, smallest: one_package(prepared, name, smallest=smallest))
     # Pilot measurement without the link or the person: site and line counts only.
     logging.getLogger(__name__).info(
         "recipe link draft site=%s lines=%d prefilled=%d counts=%s",

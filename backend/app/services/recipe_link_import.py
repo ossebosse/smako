@@ -26,8 +26,10 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from functools import lru_cache
 from pathlib import Path
+from typing import get_args
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
+from app.models.personal import Staple
 from app.models.recipe import LINKED_RECIPE_SITES, linked_recipe_site
 from app.services.ingredient_normalizer import canonicalize_ingredient_name, normalize_quantity
 
@@ -36,7 +38,7 @@ MAX_REDIRECTS = 4
 MAX_LINES = 60
 USER_AGENT = "Smako/1.0 (recipe link added by a user)"
 DATA = Path(__file__).resolve().parents[1] / "data" / "link_import"
-CONVERSIONS_FILE = DATA / "amount-conversions-20261205d.json"
+CONVERSIONS_FILE = DATA / "amount-conversions-20261205e.json"
 ALIASES_FILE = DATA / "name-aliases.json"
 
 
@@ -197,17 +199,36 @@ _PACKS = {
     "kruka", "krukor", "knippe", "knippen", "klyfta", "klyftor", "skiva", "skivor", "nypa", "nypor",
     "bit", "bitar", "ask", "askar", "flaska", "flaskor", "kvist", "kvistar", "blad", "näve", "nävar",
     "tetra", "pkt.", "sats", "tärning", "tärningar", "kub", "kuber", "ark", "rulle", "rullar", "portion", "portioner", "port", "stjälk", "stjälkar", "huvud",
+    "cm", "frp",
 }
 # Pack words that are one bought package ("1 burk", "1 kruka basilika"); a picked
 # product's package then gives the amount. A cube, slice or clove is not a package.
 _PACKAGES = {"burk", "burkar", "förp", "förpackning", "förpackningar", "paket", "pkt", "pkt.", "påse", "påsar",
-             "ask", "askar", "flaska", "flaskor", "tetra", "kruka", "krukor", "knippe", "knippen", "huvud"}
+             "ask", "askar", "flaska", "flaskor", "tetra", "kruka", "krukor", "knippe", "knippen", "huvud", "frp"}
 # Preparation words before a food's name; the name is also looked up without them.
 _PREPARED = {"färsk", "färska", "fryst", "frysta", "hackad", "hackade", "finhackad", "finhackade", "grovhackad",
              "grovhackade", "grovskuren", "grovskurna", "skivad", "skivade", "tärnad", "tärnade", "malen", "mald",
              "malda", "kokhett", "kokande", "varmt", "varm", "kallt", "kall", "rumsvarmt", "rumsvarm", "smält",
              "smälta", "pressad", "pressade", "nymalen", "nymald", "grovmalen", "finmalen", "grovmald",
-             "svensk", "svenskt", "svenska", "riven", "rivna", "rivet"}
+             "svensk", "svenskt", "svenska", "riven", "rivna", "rivet", "liten", "stor", "stora", "medelstor",
+             "medelstora", "strimlad", "strimlade"}
+# Words after a food's name that only say how it is cut or sold ("bacon skivor").
+_TRAILING = {"skivor", "skivad", "skivade", "strimlad", "strimlade", "tärnad", "tärnade", "naturell", "naturella",
+             "färsk", "färska", "fryst", "frysta", "hackad", "hackade"}
+# Smako's recipes count these herbs dried; "färsk timjan" is not the same food.
+_DRIED_IN_SMAKO = {"timjan", "rosmarin", "oregano"}
+# Processed forms that Smako's general name rules fold into the raw food
+# ("passerade tomater" -> tomat). A linked line keeps them apart.
+_PROCESSED = {"passerad", "passerade", "soltorkad", "soltorkade", "rökt", "rökta", "inlagd", "inlagda", "picklad",
+              "picklade", "syltad", "syltade", "torkad", "torkade"}
+# Staples the person usually has at home ("Har du hemma?"). A line without an
+# amount for one of them is "efter smak", not a missing purchase.
+_STAPLES = set(get_args(Staple))
+# Lines that are only a heading for the lines after them.
+_HEADINGS = {"ingredienser", "till servering", "servering", "garnering", "till garnering", "pensling", "till pensling",
+             "topping", "fyllning", "deg", "sås", "gräddsås", "marinad", "glasyr", "smet", "tillbehör", "botten",
+             "dressing", "kryddblandning", "till stekning", "stekning"}
+_OPTIONAL = re.compile(r"^(?:ev\.?|eventuellt|gärna)\s+|\s*\(?(?:valfritt|om du vill)\)?$", re.IGNORECASE)
 # Tap water is never on a shopping list. Bottled or sparkling water is.
 _TAP_WATER = re.compile(r"(?:(?:kallt|varmt|ljummet|kokande|kokhett|hett|ljumt)\s+)?(?:kran)?vatten", re.IGNORECASE)
 # Owner decision 2026-12-05: wine and spirits are sold only at Systembolaget, not
@@ -231,7 +252,9 @@ def _not_bought(name: str) -> str | None:
 
 
 # Brand words in ingredient lines ("Arla Ko® Gräddfil", "Smör från Arla®").
-_BRAND = re.compile(r"\s*\bfrån\s+\S*[®™]\S*|\S*[®™]\S*|\bArla(?:\s+Ko)?\b", re.IGNORECASE)
+# Zeta and Casa di Luca are the Zeta site's own brands on its lines ("Zeta fetaost").
+_BRAND = re.compile(r"\s*\bfrån\s+\S*[®™]\S*|\S*[®™]\S*|\bArla(?:\s+Ko)?\b|^\s*zeta\b|\bcasa di luca\b",
+                    re.IGNORECASE)
 _LINE = re.compile(
     rf"^(?:ca\.?\s+|cirka\s+|ungefär\s+)?(?P<q>{_NUMBER})"
     rf"(?:\s*(?:-|–|—|till)\s*(?:ca\.?\s+|cirka\s+)?(?P<q2>{_NUMBER}))?"
@@ -239,7 +262,7 @@ _LINE = re.compile(
     re.IGNORECASE,
 )
 _PACK_WEIGHT = re.compile(
-    r"(?:à|á|a|om|ca\.?|cirka)?\s*(?P<q>\d+(?:[.,]\d+)?)\s*(?P<unit>kg|g|hg|ml|cl|dl|l)\b",
+    r"(?:à|á|a|om|ca\.?|cirka)?\s*(?P<q>\d+(?:[.,]\d+)?)\s*(?P<unit>kg|kilo|gram|g|hg|ml|cl|dl|l)\b",
     re.IGNORECASE,
 )
 _SERVING_NOTE = re.compile(
@@ -277,9 +300,12 @@ class IngredientLine:
     # "1 burk", "2 tärningar": how many packages the recipe names. The person
     # picks the product; its package then gives the amount (owner decision 2026-12-05).
     packs: float | None = None
+    # "ev. bröd", "salt efter smak": the recipe does not need it to be bought.
+    optional: bool = False
 
 
 def _base(quantity: float, unit: str) -> tuple[float, str]:
+    unit = {"kilo": "kg", "gram": "g"}.get(unit, unit)
     if unit == "hg":
         return quantity * 100, "g"
     value, base = normalize_quantity(quantity, unit)
@@ -298,7 +324,13 @@ def _name_and_note(rest: str) -> tuple[str, list[str]]:
     if serving:
         notes.append(serving[0].strip())
         name = name[: serving.start()]
-    if "," in name:
+    # "persilja - färsk", "citron - eko": what follows the dash is a note.
+    if " - " in name:
+        name, extra = name.split(" - ", 1)
+        if extra.strip():
+            notes.append(extra.strip())
+    # "bland-, vego- eller nötfärs" is one either/or name, not a name and a note.
+    if "," in name and not re.search(r"\w-\s*,", name):
         name, extra = name.split(",", 1)
         if extra.strip():
             notes.append(extra.strip())
@@ -318,6 +350,10 @@ def _candidates(name: str) -> list[str]:
     """
 
     words = name.casefold().split()
+    if len(words) > 2 and words[-2] == "i" and words[-1] in _TRAILING:
+        words = words[:-2]
+    while len(words) > 1 and words[-1] in _TRAILING:
+        words.pop()
     if not words:
         return []
     words = [_ADJECTIVES.get(w, w) for w in words[:-1]] + [words[-1]]
@@ -341,11 +377,28 @@ def _library_use(name: str) -> tuple[str | None, str | None]:
 
     from app.services.pantry_usage import usual_recipe_use
 
+    written = set(name.casefold().split())
     for candidate in _candidates(name):
+        if not _same_form(written, candidate):
+            continue
         use = usual_recipe_use(candidate)
         if use.get("used_in_recipes"):
             return candidate, use.get("unit")
     return None, None
+
+
+def _same_form(written: set[str], candidate: str) -> bool:
+    """False when Smako's name for the candidate is another form of the food.
+
+    "färsk timjan" is not Smako's dried timjan; "passerade tomater" is not the
+    fresh tomato Smako's general name rules fold it into.
+    """
+
+    canonical = canonicalize_ingredient_name(candidate)
+    if written & {"färsk", "färska"} and canonical in _DRIED_IN_SMAKO:
+        return False
+    processed = written & _PROCESSED
+    return not processed or bool(processed & set(canonical.split()))
 
 
 @lru_cache(maxsize=1)
@@ -376,6 +429,17 @@ def _lookup(name: str, library_use) -> tuple[str | None, str | None, str]:
 
     if not name:
         return None, None, ""
+    if expanded := _suspended(name, library_use):
+        return _lookup(expanded, library_use)
+    # "halloumi eller grillost": the recipe itself allows either; the first one
+    # Smako knows is used, and the person sees which.
+    parts = [part.strip() for part in re.split(r"\s+eller\s+", name) if part.strip()]
+    if len(parts) > 1:
+        for part in parts:
+            known, unit, note = _lookup(part, library_use)
+            if known is not None:
+                chosen = f"Receptet anger {' eller '.join(parts)}; Smako räknar med {known}."
+                return known, unit, f"{chosen} {note}".strip()
     known, unit = library_use(name)
     if known is not None:
         return known, unit, ""
@@ -390,16 +454,37 @@ def _lookup(name: str, library_use) -> tuple[str | None, str | None, str]:
     for candidate in _candidates(name):
         if candidate in catalogue:
             return *catalogue[candidate], ""
-    # "halloumi eller grillost": the recipe itself allows either; the first one
-    # Smako knows is used, and the person sees which.
-    parts = [part.strip() for part in re.split(r"\s+eller\s+", name) if part.strip()]
-    if len(parts) > 1:
-        for part in parts:
-            known, unit, note = _lookup(part, library_use)
-            if known is not None:
-                chosen = f"Receptet anger {' eller '.join(parts)}; Smako räknar med {known}."
-                return known, unit, f"{chosen} {note}".strip()
+    # Words a page ran together ("nymalensvartpeppar", "färsktimjan").
+    glued = _GLUED.match(name.casefold().strip())
+    if glued:
+        return _lookup(f"{glued[1]} {glued[2]}", library_use)
     return None, None, ""
+
+
+_GLUED = re.compile(r"^(nymalen|nymald|grovmalen|finmalen|torkad|torkade|färsk|färska|finhackad|hackad|riven)"
+                    r"([^\W\d_]{4,})$")
+_SUSPENDED = re.compile(r"^((?:[^\W\d_]+-\s*,?\s*)+)(?:och|eller)\s+([^\W\d_]+)$")
+
+
+def _suspended(name: str, library_use) -> str | None:
+    """"bland-, vego- eller nötfärs" -> "blandfärs eller vegofärs eller nötfärs".
+
+    The shared ending is taken from the last word only when it makes a name
+    Smako knows; otherwise the line stays as written.
+    """
+
+    match = _SUSPENDED.match(name.casefold().strip())
+    if not match:
+        return None
+    heads = re.findall(r"([^\W\d_]+)-", match[1])
+    last = match[2]
+    catalogue = reviewed_catalogue()
+    for size in range(len(last) - 2, 2, -1):
+        tail = last[-size:]
+        names = [head + tail for head in heads]
+        if any(library_use(n)[0] is not None or n in catalogue for n in names):
+            return " eller ".join([*names, last])
+    return None
 
 
 def _converted(known: str, amount: float, unit: str, recipe_unit: str | None, *,
@@ -446,6 +531,25 @@ def _stock_cubes(original: str, name: str, cubes: float, notes: list[str], libra
                           status="converted" if known else "unknown", note="; ".join(notes))
 
 
+def _per_cm(known: str, cm: float, recipe_unit: str | None) -> tuple[float, str] | None:
+    """Grams for "4 cm ingefära" from Matvaretabellen's published weight of 1 cm of root."""
+
+    food = amount_conversions().get(canonicalize_ingredient_name(known))
+    if recipe_unit != "g" or not food or not food.get("cm_g") or not 0 < cm <= 50:
+        return None
+    grams = round(cm * food["cm_g"], 1)
+    return grams, "ungefärlig vikt enligt Matvaretabellen, ändra om du vet vikten"
+
+
+def _per_stalk(known: str, stalks: float, recipe_unit: str | None) -> tuple[float, str] | None:
+    """Grams for "2 stjälkar selleri" from Matvaretabellen's published weight of one stalk."""
+
+    food = amount_conversions().get(canonicalize_ingredient_name(known))
+    if recipe_unit != "g" or not food or not food.get("stalk_g") or not 0 < stalks <= 30:
+        return None
+    return round(stalks * food["stalk_g"]), "ungefärlig vikt enligt Matvaretabellen, ändra om du vet vikten"
+
+
 def _portion(known: str, portions: float, recipe_unit: str | None) -> tuple[float, str] | None:
     """Uncooked grams for "4 port ris" from Matvaretabellen's published portion."""
 
@@ -456,6 +560,9 @@ def _portion(known: str, portions: float, recipe_unit: str | None) -> tuple[floa
     return (grams, "okokt portionsvikt enligt Matvaretabellen, ändra om du vet vikten") if grams > 0 else None
 
 
+PANTRY_NOTE = "efter smak; Smako räknar med att du har det hemma (Har du hemma?)"
+
+
 def parse_line(text: str, *, library_use=None) -> IngredientLine:
     library_use = library_use or _library_use
     original = _text(text)[:300]
@@ -463,11 +570,39 @@ def parse_line(text: str, *, library_use=None) -> IngredientLine:
         return IngredientLine(text="", name="", quantity=None, unit=None, status="heading")
     if original.endswith(":") or (original.isupper() and len(original.split()) <= 3 and not re.search(r"\d", original)):
         return IngredientLine(text=original, name="", quantity=None, unit=None, status="heading")
-    match = _LINE.match(original)
+    bare = re.sub(r"\s*\(.*?\)\s*", " ", original).strip(" .:").casefold()
+    if bare in _HEADINGS:
+        return IngredientLine(text=original, name="", quantity=None, unit=None, status="heading")
+    optional = bool(_OPTIONAL.search(original))
+    body = _OPTIONAL.sub("", original).strip() or original
+    line = _parse_line(original, body, library_use)
+    taste = re.search(r"efter smak|till servering|att strö över", original, re.IGNORECASE)
+    if line.status in ("no_amount", "unit_differs", "matched") and line.name and (
+            line.status == "no_amount" or line.unit == "st") and _staples_only(line.name, library_use):
+        # "salt", "1 st salt", "olja att steka i": the staple is usually at home.
+        line.status, line.quantity, line.unit = "pantry", None, None
+        line.note = "; ".join(filter(None, [line.note, PANTRY_NOTE]))
+    line.optional = optional or bool(taste and line.status in ("no_amount", "pantry"))
+    return line
+
+
+def _staples_only(name: str, library_use) -> bool:
+    """"salt", "salt och peppar": only staples, none counted in pieces."""
+
+    parts = [part for part in re.split(r"\s+(?:och|&)\s+|\s*,\s*", name) if part.strip()]
+    for part in parts:
+        known = part if canonicalize_ingredient_name(part) in _STAPLES else _lookup(part, library_use)[0]
+        if not known or canonicalize_ingredient_name(known) not in _STAPLES or _converted(known, 1, "st", "g"):
+            return False
+    return bool(parts)
+
+
+def _parse_line(original: str, body: str, library_use) -> IngredientLine:
+    match = _LINE.match(body)
     if not match:
         # A unit without a number ("st svartpeppar") is no amount either.
-        first, _, rest = original.partition(" ")
-        bare = rest if rest and (_UNITS.get(first.casefold().rstrip(".")) or first.casefold() in _PACKS) else original
+        first, _, rest = body.partition(" ")
+        bare = rest if rest and (_UNITS.get(first.casefold().rstrip(".")) or first.casefold() in _PACKS) else body
         name, notes = _name_and_note(bare)
         if reason := _not_bought(name):
             return IngredientLine(text=original, name=name, quantity=None, unit=None, status="not_bought",
@@ -519,6 +654,15 @@ def parse_line(text: str, *, library_use=None) -> IngredientLine:
             if clove:
                 notes.append(f"{match['q']} {raw_unit}, {clove[1]}")
                 return IngredientLine(text=original, name=known, quantity=clove[0], unit="g", status="converted",
+                                      note="; ".join(notes), recipe_unit=recipe_unit)
+            # "4 cm ingefära" (published weight per cm of root), "2 ark nori" (one sheet is one piece).
+            measured = (_per_cm(known, quantity, recipe_unit) if raw_unit == "cm"
+                        else _converted(known, quantity, "st", recipe_unit) if raw_unit == "ark"
+                        else _per_stalk(known, quantity, recipe_unit) if raw_unit in ("stjälk", "stjälkar")
+                        else None) if known else None
+            if measured:
+                notes.append(f"{match['q']} {raw_unit}, {measured[1]}")
+                return IngredientLine(text=original, name=known, quantity=measured[0], unit="g", status="converted",
                                       note="; ".join(notes), recipe_unit=recipe_unit)
             return IngredientLine(text=original, name=known or name, quantity=None, unit=None,
                                   status="needs_amount", note="; ".join(notes), recipe_unit=recipe_unit,
@@ -597,12 +741,14 @@ def draft_from_page(page: str, url: str, *, today: str | None = None, library_us
     lines = [parse_line(line, library_use=library_use) for line in raw_lines[:MAX_LINES] if isinstance(line, str)]
     lines = [line for line in lines if line.status != "heading" or line.text]
     name = _text(node.get("name"))[:150] or "Recept från " + site
-    counts: dict[str, int] = {}
     for line in lines:
-        counts[line.status] = counts.get(line.status, 0) + 1
+        # A part's own name ("Annas saftiga lussebullar" in "… med kesella") heads its lines.
+        words = line.text.casefold().split()
+        if line.status == "no_amount" and len(words) >= 2 and name.casefold().startswith(line.text.casefold()):
+            line.status, line.name, line.note = "heading", "", ""
     ingredient_lines = [line for line in lines if line.status != "heading"]
     digest = hashlib.sha256("\n".join(line.text for line in ingredient_lines).encode()).hexdigest()
-    return {
+    draft = {
         "name": name,
         "servings": servings_from(node.get("recipeYield")),
         "ingredients": [asdict(line) for line in lines],
@@ -614,10 +760,52 @@ def draft_from_page(page: str, url: str, *, today: str | None = None, library_us
             **({"total_minutes": minutes} if (minutes := total_minutes(node)) else {}),
         },
         "ingredients_sha256": digest,
-        "counts": counts,
-        "prefilled": sum(1 for line in ingredient_lines if line.quantity is not None),
-        "lines": len(ingredient_lines),
     }
+    _recount(draft)
+    return draft
+
+
+def _recount(draft: dict) -> None:
+    counts: dict[str, int] = {}
+    for line in draft["ingredients"]:
+        counts[line["status"]] = counts.get(line["status"], 0) + 1
+    ingredient_lines = [line for line in draft["ingredients"] if line["status"] != "heading"]
+    draft["counts"] = counts
+    draft["prefilled"] = sum(1 for line in ingredient_lines if line["quantity"] is not None)
+    draft["lines"] = len(ingredient_lines)
+
+
+# Pack words where the package size varies a lot (a pot of basil, a bunch of
+# dill): the smallest package, so the product Smako picks is bought once.
+_SMALLEST_PACKAGE = {"kruka", "krukor", "knippe", "knippen", "huvud"}
+
+
+def fill_packs(draft: dict, one_package) -> dict:
+    """"1 burk krossade tomater": the amount in one usual package of the food.
+
+    Owner decision 2026-12-05. ``one_package(name, smallest=...)`` gives a size
+    from the products of that name in the person's area, or None. Only lines
+    whose food Smako knows, in Smako's unit; the person sees the amount and the
+    note, and can change it or pick the exact product instead.
+    """
+
+    for line in draft["ingredients"]:
+        if line["status"] != "needs_amount" or not line.get("packs") or not line.get("recipe_unit"):
+            continue
+        pack_word = _LINE.match(_OPTIONAL.sub("", line["text"]).strip())
+        smallest = bool(pack_word and (pack_word["unit"] or "").casefold().rstrip(".") in _SMALLEST_PACKAGE)
+        found = one_package(line["name"], smallest=smallest)
+        if not found or found["unit"] != line["recipe_unit"] or not found["quantity"] > 0:
+            continue
+        packs = line["packs"]
+        size = f"{found['quantity']:g} {found['unit']}"
+        kind = "minsta" if smallest else "vanliga"
+        explained = (f"räknat som {packs:g} förpackningar à {size} (den {kind} storleken)" if packs != 1 else
+                     f"räknat som en förpackning à {size} (den {kind} storleken)")
+        line.update(quantity=round(packs * found["quantity"], 3), unit=found["unit"], status="converted",
+                    note="; ".join(filter(None, [line["note"], f"{explained}, ändra om din är en annan"])))
+    _recount(draft)
+    return draft
 
 
 def draft_from_link(url: str) -> dict:

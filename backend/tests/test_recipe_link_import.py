@@ -16,7 +16,7 @@ from pydantic import ValidationError
 
 KNOWN = {"nötfärs": "g", "gul lök": "g", "krossade tomater": "g", "olivolja": "ml", "mjölk": "ml",
          "smör": "g", "vitlök": "g", "potatis": "g", "ägg": "g", "riven ost": "g", "rapsolja": "ml",
-         "salt": "g"}
+         "salt": "g", "svartpeppar": "g"}
 
 
 def library_use(name):
@@ -114,10 +114,14 @@ def test_pack_and_piece_words_without_weight_are_never_guessed(text):
 
 
 def test_lines_without_an_amount_and_headings():
-    assert parse("Salt och peppar").status == "no_amount"
+    # Staples without an amount are "efter smak": the person has them at home.
+    assert parse("Salt och peppar").status == "pantry"
     oil = parse("olja till stekning")
-    assert (oil.status, oil.name) == ("no_amount", "rapsolja")
+    assert (oil.status, oil.name) == ("pantry", "rapsolja")
     assert oil.note.startswith("till stekning; Smako använder namnet rapsolja.")
+    assert link.PANTRY_NOTE in oil.note
+    # A food that is not a staple still needs an amount from the person.
+    assert parse("parmesan").status == "no_amount"
     assert parse("Sås:").status == "heading"
     assert parse("TILL SERVERING").status == "heading"
 
@@ -134,7 +138,7 @@ def test_draft_reads_name_portions_lines_and_links_to_the_method():
     assert "färsen" not in json.dumps(draft, ensure_ascii=False)
     assert "Hacka" not in json.dumps(draft, ensure_ascii=False)
     assert draft["lines"] == 8 and draft["prefilled"] == 7
-    assert draft["counts"] == {"matched": 4, "converted": 2, "no_amount": 1, "heading": 1, "unknown": 1}
+    assert draft["counts"] == {"matched": 4, "converted": 2, "pantry": 1, "heading": 1, "unknown": 1}
     milk = next(line for line in draft["ingredients"] if line["name"] == "mjölk")
     assert milk["text"] == "1 1/2 dl mjölk" and milk["quantity"] == 150
 
@@ -290,7 +294,7 @@ def test_found_on_real_pages(monkeypatch):
     encoded = page(RECIPE).replace("type='application/ld+json'", 'type="application/ld&#x2B;json"')
     assert link.recipe_data(encoded)["name"] == RECIPE["name"]
     pepper = parse("st svartpeppar")
-    assert (pepper.status, pepper.name) == ("no_amount", "svartpeppar")
+    assert (pepper.status, pepper.name) == ("pantry", "svartpeppar")
     assert parse("4 port ris").status == "needs_amount"
     flour = parse("ca 15 dl vetemjöl, 900 g")
     assert (flour.quantity, flour.unit, flour.status) == (900, "g", "matched")
@@ -315,7 +319,7 @@ def test_bottled_water_and_brand_words(monkeypatch):
     cream = parse("3 dl Arla Ko® Gräddfil")
     assert (cream.name, cream.quantity, cream.unit, cream.status) == ("gräddfil", 300, "ml", "matched")
     assert parse("150 g Svenskt Smör från Arla®").name == "smör"
-    assert parse("1 tsk nymalen svartpeppar").name == "nymalen svartpeppar"
+    assert parse("1 tsk nymalen svartpeppar").name == "svartpeppar"
 
 
 def test_own_dinner_is_accepted_whatever_the_meal_choices():
@@ -538,3 +542,142 @@ def test_a_stock_cube_is_five_decilitres_of_broth(text, name, ml):
     line = parse(text)
     assert (line.name, line.quantity, line.unit) == (name, ml, "ml")
     assert "5 dl buljong per tärning" in line.note
+
+
+# ---- Lever 1-8, 2026-12-05 (docs/recipes/LINK-IMPORT.md) ----------------------
+
+def test_stock_kinds_keep_their_name_and_plain_stock_stays_buljong():
+    from app.services.ingredient_normalizer import canonicalize_ingredient_name as canonical
+
+    for name in ("kycklingbuljong", "hönsbuljong", "grönsaksbuljong", "köttbuljong", "fiskbuljong"):
+        assert canonical(name) == name
+    assert canonical("chicken stock") == "kycklingbuljong"
+    assert canonical("buljong") == "buljong"
+    assert canonical("1 tärning buljong") == "buljong"
+
+
+def test_a_stock_cube_pack_is_bought_for_chicken_stock():
+    from app.config import Settings
+    from app.models.personal import MealSettings, MealSlot
+    from app.models.recipe import RecipeIngredient
+    from app.services.personal_planner import PersonalPlanner
+
+    from backend.tests.test_personal_planning_v2 import (
+        NOW,
+        prepared,
+        product,
+        recipe,
+        request,
+        state,
+    )
+
+    own = recipe(ingredients=[RecipeIngredient(name="mjölk", quantity=200, unit="ml"),
+                              RecipeIngredient(name="kycklingbuljong", quantity=500, unit="ml")])
+    # /personal plans with recipe_choices, where reviewed products are found by identity.
+    meal = MealSettings.model_validate({"meal_type": "dinner", "count": 1, "servings": 1,
+                                        "recipe_choices": {"min_ingredients": 2, "max_ingredients": 6}})
+    req = request(slots=[MealSlot(id="d", day=1, meal_type="dinner", recipe=own)], meals=[meal])
+    p = prepared(product("mjölk", 1000, "ml", 20, store="willys"),
+                 product("Buljong Kyckling", 3000, "ml", 25, identity="kycklingbuljong", store="willys"))
+    result = PersonalPlanner(req, Settings(price_provider="mock", complete_recipes_enabled=True), p, state(),
+                             now=NOW).create()
+    assert result.optimized_basket.total == 45
+
+
+@pytest.mark.parametrize(("text", "name", "grams"), [
+    ("2 cm färsk ingefära", "ingefära", 6), ("2 stjälkar selleri", "selleri", 66), ("1 ark nori", "nori", 3),
+    ("1 krm nymalensvartpeppar", "svartpeppar", 0.6),
+])
+def test_centimetres_stalks_sheets_and_glued_words(monkeypatch, text, name, grams):
+    for known in ("ingefära", "selleri", "nori"):
+        monkeypatch.setitem(KNOWN, known, "g")
+    line = parse(text)
+    assert (line.name, line.quantity, line.unit, line.status) == (name, grams, "g", "converted")
+
+
+def test_frp_is_a_package_and_a_dash_starts_a_note(monkeypatch):
+    assert parse("2 frp krossade tomater").packs == 2
+    monkeypatch.setitem(KNOWN, "citron", "g")
+    lemon = parse("1 citron - pressad")
+    assert lemon.name == "citron" and lemon.note.startswith("pressad")
+
+
+def test_a_suspended_compound_is_read_as_alternatives(monkeypatch):
+    monkeypatch.setitem(KNOWN, "blandfärs", "g")
+    line = parse("400 g bland-, vego- eller nötfärs")
+    assert (line.name, line.quantity, line.status) == ("blandfärs", 400, "matched")
+    assert "blandfärs eller vegofärs eller nötfärs" in line.note
+
+
+@pytest.mark.parametrize(("text", "name"), [
+    ("2 kvistar färsk timjan", "färsk timjan"), ("2 kvistar färsk rosmarin", "färsk rosmarin"),
+    ("2 dl passerade tomater", "passerade tomater"), ("50 g soltorkade tomater", "soltorkade tomater"),
+])
+def test_a_written_form_is_never_given_another_form(text, name):
+    # Smako's timjan and rosmarin are dried, and its tomat is fresh: fresh
+    # herbs and processed tomatoes keep their own name (real library).
+    assert link.parse_line(text).name == name
+
+
+def test_optional_lines_and_lines_for_serving():
+    cheese = parse("ev. 1 dl riven ost")
+    assert cheese.optional and (cheese.name, cheese.quantity, cheese.unit) == ("riven ost", 40, "g")
+    basil = parse("Gärna färsk basilika till servering")
+    assert basil.optional and basil.status == "no_amount"
+    assert parse("Ingredienser").status == "heading"
+    assert parse("Till servering:").status == "heading"
+
+
+def test_staples_named_together_are_at_home():
+    line = parse("salt, peppar och olivolja")
+    assert line.status == "pantry" and link.PANTRY_NOTE in line.note
+    # A food that is not a staple keeps the line a purchase.
+    assert parse("salt och parmesan").status != "pantry"
+
+
+def test_a_heading_that_repeats_the_recipe_name_is_not_an_ingredient():
+    draft = link.draft_from_page(page({**RECIPE, "name": "Pasta med köttfärssås",
+                                       "recipeIngredient": ["Pasta med köttfärssås", "400 g nötfärs"]}),
+                                 "https://www.ica.se/recept/x/", today="2026-12-05", library_use=library_use)
+    assert [line["status"] for line in draft["ingredients"]] == ["heading", "matched"]
+
+
+def test_a_package_word_is_filled_from_one_package_in_the_area():
+    draft = link.draft_from_page(page({**RECIPE, "recipeIngredient": ["2 burkar krossade tomater",
+                                                                      "1 kruka basilika", "1 burk drakfrukt"]}),
+                                 "https://www.ica.se/recept/x/", today="2026-12-05",
+                                 library_use=lambda name: {"krossade tomater": ("krossade tomater", "g"),
+                                                           "basilika": ("basilika", "g")}.get(name, (None, None)))
+    asked = []
+
+    def one_package(name, *, smallest):
+        asked.append((name, smallest))
+        return {"krossade tomater": {"quantity": 400.0, "unit": "g"},
+                "basilika": {"quantity": 20.0, "unit": "g"}}.get(name)
+
+    lines = {line["name"]: line for line in link.fill_packs(draft, one_package)["ingredients"]}
+    assert (lines["krossade tomater"]["quantity"], lines["krossade tomater"]["status"]) == (800, "converted")
+    assert "2 förpackningar à 400 g (den vanliga storleken)" in lines["krossade tomater"]["note"]
+    assert (lines["basilika"]["quantity"], lines["basilika"]["status"]) == (20, "converted")
+    assert "den minsta storleken" in lines["basilika"]["note"]
+    assert ("basilika", True) in asked and ("krossade tomater", False) in asked
+    assert lines["drakfrukt"]["status"] != "converted"
+
+
+@pytest.mark.parametrize(("text", "name", "unit"), [
+    ("100 g bacon i skivor", "bacon", "g"), ("2 dl gräddfil", "gräddfil", "ml"),
+    ("1 msk dijonsenap", "dijonsenap", "g"), ("2 msk sesamolja", "sesamolja", "ml"),
+    ("1 msk extra jungfruolivolja classico", "olivolja", "ml"), ("1 tsk paprikakrydda", "paprikapulver", "g"),
+    ("2 dl turkisk yoghurt", "matlagningsyoghurt", "g"), ("500 g torskfilé", "torskfilé", "g"),
+])
+def test_reviewed_names_from_the_large_sample(text, name, unit):
+    line = link.parse_line(text)
+    assert (line.name, line.unit) == (name, unit) and line.status in ("matched", "converted"), line
+
+
+def test_link_input_takes_a_postal_code():
+    from app.api.personal import LinkInput
+
+    assert LinkInput(url="https://www.ica.se/recept/x", postal_code="211 22").postal_code == "211 22"
+    with pytest.raises(ValidationError):
+        LinkInput(url="https://www.ica.se/recept/x", postal_code="Lund")

@@ -6,7 +6,8 @@ Owner decision 2026-12-05: a linked recipe's amount in dl, msk, tsk, krm or
 pieces may be converted to the grams Smako's recipes count, using a reviewed
 food-specific weight. The person sees the converted amount and can change it.
 Source: Matvaretabellen's published household portions (weight of 1 dl, 1 msk,
-1 tsk, one piece, one garlic clove and, for rice and pasta, one uncooked portion). The mapping below names exactly the
+1 tsk, one piece, one garlic clove, one stalk of celery, one cm of ginger root and, for rice, pasta and
+couscous, one uncooked portion). The mapping below names exactly the
 same food on both sides; it was reviewed by hand against Smako's library names
 (their canonical name, form and unit). Never used for nutrition or for
 Smako's own recipes. Retains food IDs, portions, URL, retrieval time and the
@@ -74,13 +75,59 @@ FOODS = {
     "isbergssallad": "06.059",     # Isbergsalat, rå
     "sockerärtor": "06.031",       # Sukkererter, rå
     "matlagningsyoghurt": "01.335",  # Yoghurt, naturell, 10 % fett, gresk/tyrkisk
+    # Third batch (2026-12-05): names from the larger link sample with an exact
+    # published counterpart. Ground spices where Smako's recipes use them ground.
+    "vitpeppar": "06.166",         # Pepper, hvit
+    "cayennepeppar": "06.165",     # Pepper, cayenne, rød
+    "kanel": "06.156",             # Kanel, malt
+    "kardemumma": "06.157",        # Kardemomme, malt
+    "muskot": "06.161",            # Muskat, malt
+    "gurkmeja": "06.153",          # Gurkemeie, malt
+    "sesamfrön": "05.147",         # Sesamfrø, uten skall
+    "kakao": "09.011",             # Kakaopulver
+    "havregryn": "05.003",         # Havregryn
+    "russin": "06.549",            # Rosiner
+    "kapris": "06.129",            # Kapers, hermetisk
+    "pinjenötter": "06.614",       # Pinjekjerner
+    "cashewnötter": "06.582",      # Cashewnøtter
+    "jordnötter": "06.557",        # Peanøtter
+    "bulgur": "05.233",            # Bulgurgryn, tørr
+    "couscous": "05.225",          # Couscous, tørr
+    "tahini": "06.702",            # Sesampostei/-pasta, tahini
+    "dill": "06.120",              # Dill, rå
+    "schalottenlök": "06.124",     # Sjalottløk, rå (the published small piece)
+    "nori": "06.139",              # Nori, tørket tang (one sheet)
+    "ketchup": "06.079",           # Ketchup, tomatketchup
+    "apelsin": "06.520",           # Appelsin, rå
+    "banan": "06.525",             # Banan, rå
+    "zucchini": "06.085",          # Squash, zucchini, rå
+    "palsternacka": "06.049",      # Pastinakk, rå
+    "äggula": "02.003",            # Eggeplomme, rå
+    "äggvita": "02.002",           # Eggehvite, rå
+    "spiskummin": "06.266",        # Spisskummen, malt
+    "valnötter": "06.560",         # Valnøtter
+    "florsocker": "09.004",        # Melis
+    "potatismjöl": "05.020",       # Potetmel, potetstivelse
+    "bikarbonat": "10.133",        # Natron
+    "selleri": "06.280",           # Stangselleri, rå (one stalk)
+    "sötpotatis": "06.136",        # Søtpotet, rå
+    "mango": "06.542",             # Mango, rå
+    "äpple": "06.758",             # Eple, uspesifisert, rå (the published medium apple)
+    "rotselleri": "06.060",        # Sellerirot, rå
+    "dijonsenap": "12.008",        # Sennep (Matvaretabellen has one mustard; same paste, same weight per spoon)
+    "majonnäs": "08.009",          # Majones, ekte
+    "gula senapsfrön": "06.170",   # Sennepsfrø
 }
 # Foods a recipe counts in pieces; other piece portions (a sugar cube) are not used.
 PIECES = {"gul lök", "vitlök", "gurka", "tomat", "morot", "paprika", "salladslök", "fänkål", "purjolök",
-          "citron", "lime", "röd chili", "isbergssallad", "sockerärtor"}
+          "citron", "lime", "röd chili", "isbergssallad", "sockerärtor", "schalottenlök", "nori",
+          "kapris", "apelsin", "banan", "zucchini", "palsternacka", "äggula", "äggvita", "sötpotatis", "mango",
+          "äpple", "rotselleri"}
+# Where a food publishes only a small and a large piece, the piece Smako counts.
+PIECE_PORTION = {"schalottenlök": "stk_liten", "äpple": "stk_middels"}
 # Foods a recipe counts in portions ("4 port ris"): Matvaretabellen's published
 # uncooked portion. Owner decision 2026-12-05.
-PORTIONS = {"ris", "pasta"}
+PORTIONS = {"ris", "pasta", "couscous"}
 # Published spoon sizes: 1 dl = 100 ml, spiseskje 15 ml, teskje 5 ml.
 VOLUME = (("dl", 100.0), ("spiseskje", 15.0), ("teskje", 5.0))
 
@@ -94,8 +141,15 @@ def entry(name, food):
         pid, ml = volume
         result["g_per_ml"] = round(portions[pid]["quantity"] / ml, 4)
         result["volume_basis"] = f"published weight of 1 {portions[pid]['portionName']} ({ml:g} ml)"
-    if "stk" in portions and name in PIECES:
-        result["piece_g"] = portions["stk"]["quantity"]
+    piece = PIECE_PORTION.get(name, "stk")
+    if piece in portions and name in PIECES:
+        result["piece_g"] = portions[piece]["quantity"]
+        if piece != "stk":
+            result["piece_basis"] = f"published weight of one {portions[piece]['portionName']}"
+    if "cm_rot" in portions:
+        result["cm_g"] = portions["cm_rot"]["quantity"]
+    if "stilk" in portions:
+        result["stalk_g"] = portions["stilk"]["quantity"]
     if "porsjon" in portions and name in PORTIONS:
         result["portion_g"] = portions["porsjon"]["quantity"]
     if "fedd" in portions:
@@ -125,7 +179,8 @@ def main():
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(result, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-    print(json.dumps({k: [v.get("g_per_ml"), v.get("piece_g"), v.get("clove_g"), v.get("portion_g")] for k, v in result["foods"].items()},
+    print(json.dumps({k: [v.get("g_per_ml"), v.get("piece_g"), v.get("clove_g"), v.get("portion_g"), v.get("cm_g")]
+                      for k, v in result["foods"].items()},
                      ensure_ascii=False))
 
 
