@@ -105,6 +105,11 @@ def _resolves(planner, meal, recipe, name, quantity, unit):
     from app.services.ingredient_normalizer import canonicalize_ingredient_name, normalize_quantity
 
     quantity, unit = normalize_quantity(quantity, unit)
+    # The recipe holds the line itself, as a saved recipe does (an egg yolk is
+    # separated from whole eggs only for a recipe that asks for the yolk).
+    from app.models.recipe import RecipeIngredient
+
+    recipe = recipe.model_copy(update={"ingredients": [RecipeIngredient(name=name, quantity=quantity, unit=unit)]})
     try:
         found = planner.resolve(canonicalize_ingredient_name(name), quantity, unit,
                                 profile=planner._merged_profile(meal), organic_animals=False, recipe=recipe)
