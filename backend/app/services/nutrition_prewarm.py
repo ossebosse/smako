@@ -114,6 +114,10 @@ async def _warm_when_idle(application, settings, prepared, manager, *, delay, at
         return "failed"
 
 
+# A refresh that runs longer than this no longer holds the warm-ups back.
+REFRESH_WAIT_SECONDS = 3 * 3600
+
+
 async def _after_source_preparation(application, delay, *, after_shapes=True):
     """Wait while the shared product-fact preparation (source_facts_prewarm) runs.
 
@@ -123,14 +127,22 @@ async def _after_source_preparation(application, delay, *, after_shapes=True):
     their time limit. A round now starts once the preparation has finished
     (whatever its outcome); the planner keeps its own fallback. It also waits
     for the warm-up of the choices people use (plan_shape_prewarm).
+
+    Both warm-ups also wait while a price refresh runs on this machine
+    (refresh_activity, 2026-12-05: the app was restarted when memory ran out
+    during the morning refresh), for at most REFRESH_WAIT_SECONDS.
     """
     from app.services.plan_shape_prewarm import running
+    from app.services.refresh_activity import running_now
 
+    loop = asyncio.get_running_loop()
+    began = loop.time()
     while True:
         report = getattr(application.state, "source_facts_prewarm", None)
         preparing = isinstance(report, dict) and report.get("status") in {"scheduled", "running"}
+        refreshing = loop.time() - began < REFRESH_WAIT_SECONDS and await asyncio.to_thread(running_now)
         # The ordinary plans (plan_shape_prewarm) go first, on all cores.
-        if not preparing and not (after_shapes and running(application)):
+        if not preparing and not refreshing and not (after_shapes and running(application)):
             return
         await asyncio.sleep(delay)
 
