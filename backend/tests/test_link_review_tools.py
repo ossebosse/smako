@@ -124,3 +124,55 @@ def test_pick_queue_never_lists_one_persons_choice(monkeypatch, tmp_path):
                                      "--min-people", "1"])
     with pytest.raises(SystemExit, match="at least 2"):
         queue.main()
+
+
+def test_a_loose_approval_can_name_the_brand():
+    # Fresh "Timjan" (no brand) and dried "Timjan" (Santa Maria) share a shelf name.
+    from app.services.owner_product_approvals import approval_for
+
+    from backend.tests.test_personal_planning_v2 import product
+
+    fresh = product("Timjan", 15, "g", 25, store="willys").model_copy(update={"brand": None})
+    dried = product("Timjan", 20, "g", 25, store="hemkop").model_copy(update={"brand": "Santa Maria"})
+    assert approval_for("färsk timjan", fresh, "raw_edible") is not None
+    assert approval_for("färsk timjan", dried, "raw_edible") is None
+
+
+def test_reviewed_batch_of_2026_12_05_keeps_forms_apart():
+    import json
+
+    from app.services.owner_product_approvals import LINKED_RECIPE_PATH
+
+    approvals = {a["ingredient"]: a for a in json.loads(LINKED_RECIPE_PATH.read_text(encoding="utf-8"))["approvals"]}
+    shelf = {name: {p["name"] for p in a["products"]} for name, a in approvals.items()}
+    assert not any("Svarta" in n or "Oskalade" in n for n in shelf["sesamfrön"])
+    assert not any("Örtmarinad" in n or "Klass 1" in n for n in shelf["soltorkade tomater"])
+    assert not any("Rustica" in n or "Krossade" in n for n in shelf["passerade tomater"])
+    assert not shelf["rött matlagningsvin"] & shelf["vitt matlagningsvin"]
+    assert all(p.get("brand") == "" for p in approvals["färsk timjan"]["products"])
+    # Not on the shelves of the reference: never replaced by another form.
+    assert not {"oxfond", "shiitake", "rostade sesamfrön"} & approvals.keys()
+
+
+def test_reviewed_batch_of_2026_12_06_keeps_forms_apart():
+    import json
+
+    from app.services.owner_product_approvals import LINKED_RECIPE_PATH
+
+    approvals = {a["ingredient"]: a for a in json.loads(LINKED_RECIPE_PATH.read_text(encoding="utf-8"))["approvals"]}
+    shelf = {name: {p["name"] for p in a["products"]} for name, a in approvals.items()}
+    assert all("Malen" in n for n in shelf["vitpeppar"] | shelf["kryddpeppar"])
+    assert not shelf["senapsfrön"] & shelf["bruna senapsfrön"]
+    assert not shelf["cashewnötter"] & (shelf["saltade cashewnötter"] | shelf["rostade cashewnötter"])
+    assert not any("Marinerade" in n for n in shelf["kycklingben"])
+    assert not any(w in n for n in shelf["kycklingvingar"] for w in ("Buffalo", "Heta", "Krispy"))
+    assert not any(w in n for n in shelf["pesto"] for w in ("Rosso", "Nötfri", "Calabrese", "Tofu"))
+    assert not any("Tärnat" in n for n in shelf["bacon"]) and all("Tärnat" in n for n in shelf["tärnat bacon"])
+    assert all(p.get("brand") == "" for name in ("färsk oregano", "färsk dragon", "färsk körvel", "färsk spenat")
+               for p in approvals[name]["products"])
+    assert all(p.get("brand") for p in approvals["dragon"]["products"])
+    # Ättika is 24 %, ättiksprit 12 %; ättika for cleaning is neither.
+    assert all(p.get("brand", "").casefold() != "häxan" for p in approvals["ättika"]["products"])
+    assert not shelf["ättika"] & shelf["ättiksprit"]
+    # Not on the shelves of the reference, or not one food: never approved.
+    assert not {"körsbärstomater", "köttfärs", "äppelcidervinäger", "blåmusslor", "forellrom"} & approvals.keys()

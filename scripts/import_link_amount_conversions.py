@@ -117,12 +117,35 @@ FOODS = {
     "dijonsenap": "12.008",        # Sennep (Matvaretabellen has one mustard; same paste, same weight per spoon)
     "majonnäs": "08.009",          # Majones, ekte
     "gula senapsfrön": "06.170",   # Sennepsfrø
+    # Fourth batch (2026-12-05): fresh herbs kept apart from Smako's dried ones, and passata,
+    # which is sieved canned tomato (the volume of canned tomato; a pack is never guessed).
+    "färsk timjan": "06.171",      # Timian, rå
+    "färsk rosmarin": "06.168",    # Rosmarin, rå
+    "passerade tomater": "06.070",  # Tomat, hermetisk
+    # Fifth batch (2026-12-05). Pears and avocados publish only a large and a small
+    # piece, so no piece weight is chosen for them.
+    "torkade aprikoser": "06.523",  # Aprikos, tørket
+    "torkade fikon": "06.535",     # Fiken, tørket
+    "kålrot": "06.041",            # Kålrot, kålrabi, norsk, rå
+    "rucola": "06.100",            # Ruccolasalat, rå
+    "inlagda rödbetor": "06.077",  # Rødbeter, syltede
+    "böngroddar": "06.145",        # Mungbønnespirer, rå
+    "sötmandel": "06.107",         # Mandler
+    # Sixth batch (2026-12-06). Mustard seed is published without a colour; one seed weighs
+    # the same, so the spoon weight serves both. Allspice, fresh oregano and carnaroli have none.
+    "senapsfrön": "06.170",        # Sennepsfrø
+    "bruna senapsfrön": "06.170",  # Sennepsfrø
+    "saltade jordnötter": "06.558",  # Peanøtter, saltet
+    "saltade cashewnötter": "06.618",  # Cashewnøtter, saltet
+    "pesto": "06.144",             # Pesto, grønn, kjøpt
+    "grötris": "05.307",           # Ris, grøtris, 5-25 min koketid, tørr
+    "färsk spenat": "06.064",      # Spinat, rå
 }
 # Foods a recipe counts in pieces; other piece portions (a sugar cube) are not used.
 PIECES = {"gul lök", "vitlök", "gurka", "tomat", "morot", "paprika", "salladslök", "fänkål", "purjolök",
           "citron", "lime", "röd chili", "isbergssallad", "sockerärtor", "schalottenlök", "nori",
           "kapris", "apelsin", "banan", "zucchini", "palsternacka", "äggula", "äggvita", "sötpotatis", "mango",
-          "äpple", "rotselleri"}
+          "äpple", "rotselleri", "torkade aprikoser", "torkade fikon", "kålrot", "sötmandel"}
 # Where a food publishes only a small and a large piece, the piece Smako counts.
 PIECE_PORTION = {"schalottenlök": "stk_liten", "äpple": "stk_middels"}
 # Foods a recipe counts in portions ("4 port ris"): Matvaretabellen's published

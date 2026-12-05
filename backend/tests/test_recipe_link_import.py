@@ -65,7 +65,8 @@ RECIPE = {
     # Owner decision 2026-12-05: reviewed piece and volume weights.
     ("2 gula lökar", "gul lök", 320, "g", "converted"),
     ("3 ägg", "ägg", 153, "g", "converted"),
-    ("1 tsk salt", "salt", 6.5, "g", "converted"),
+    ("1 tsk salt", "salt", None, None, "pantry"),  # owner decision 2026-12-06
+    ("1 tsk svartpeppar", "svartpeppar", 3, "g", "converted"),
     ("2 dl riven ost", "riven ost", 80, "g", "converted"),
     # No reviewed weight: the person types the amount.
     ("4 potatisar", "potatis", 4, "st", "unit_differs"),
@@ -681,3 +682,89 @@ def test_link_input_takes_a_postal_code():
     assert LinkInput(url="https://www.ica.se/recept/x", postal_code="211 22").postal_code == "211 22"
     with pytest.raises(ValidationError):
         LinkInput(url="https://www.ica.se/recept/x", postal_code="Lund")
+
+
+@pytest.mark.parametrize(("text", "name", "status"), [
+    ("1 nypa salt", "salt", "pantry"), ("1 nypa socker", "socker", "no_amount"),
+])
+def test_a_pinch_is_to_taste(text, name, status):
+    line = parse(text)
+    assert (line.name, line.quantity, line.status) == (name, None, status)
+
+
+def test_a_colour_after_a_comma_names_the_wine_but_never_another_food():
+    assert parse("2 dl matlagningsvin, rött").name == "rött matlagningsvin"
+    assert parse("1 dl matlagningsvin, vitt").name == "vitt matlagningsvin"
+    assert parse("2 dl matlagningsvin").name == "matlagningsvin"
+    assert parse("1 rödlök, röd").name == "rödlök"
+
+
+@pytest.mark.parametrize(("text", "name", "grams"), [
+    ("2 msk hackad färsk timjan", "färsk timjan", 6), ("1 tsk färsk rosmarin", "färsk rosmarin", 1),
+    ("5 dl passerade tomater", "passerade tomater", 500), ("2 äggulor", "äggula", 36),
+])
+def test_fresh_herbs_passata_and_yolks_are_weighed(monkeypatch, text, name, grams):
+    monkeypatch.setitem(KNOWN, "äggula", "g")
+    line = parse(text)
+    assert (line.name, line.quantity, line.unit, line.status) == (name, grams, "g", "converted")
+
+
+def test_an_own_recipe_separates_eggs_for_a_yolk():
+    from app.models.recipe import Recipe, RecipeIngredient
+    from app.services.egg_preparation import component
+
+    own = Recipe(name="Carbonara", servings=2, instructions=["Se länken."],
+                 ingredients=[RecipeIngredient(name="äggula", quantity=36, unit="g")])
+    assert component(own, "äggula") == "äggula"
+    assert component(own.model_copy(update={"ingredients": [RecipeIngredient(name="äggula", quantity=2, unit="st")]}),
+                     "äggula") is None
+
+
+def test_a_coop_link_says_why_it_cannot_be_read():
+    with pytest.raises(link.LinkImportError, match="Coops receptsidor"):
+        link.checked_url("https://www.coop.se/recept/adasi-iransk-linssoppa/")
+    with pytest.raises(link.LinkImportError) as error:
+        link.checked_url("https://example.com/recept/x/")
+    assert "Coop" not in str(error.value)
+    assert RecipeSource(url="https://www.coop.se/recept/x/", site="Coop", retrieved_at="2026-12-05").site == "Coop"
+
+
+@pytest.mark.parametrize(("text", "name", "quantity", "unit", "status"), [
+    # Batch of 2026-12-06: glued preparation words, run-together capitals and cheese age.
+    ("2 finhackadeschalottenlökar", "schalottenlök", 26, "g", "converted"),
+    ("1 tsk färsktimjan", "färsk timjan", 1, "g", "converted"),
+    ("30 g Parmigiano Reggiano 22 mån", "parmesan", 30, "g", "matched"),
+    ("1 msk finrivenParmigiano Reggiano, 22 mån", "parmesan", 6, "g", "converted"),
+    ("2 dl Zeta Parmigiano Reggiano D.O.P. 14 månader", "parmesan", 80, "g", "converted"),
+    ("4 st Sill, inlagd", "inlagd sill", 4, "st", "unit_differs"),
+    ("1 handfull bladpersilja", "bladpersilja", None, None, "needs_amount"),
+    ("3 dl salta jordnötter", "saltade jordnötter", 180, "g", "converted"),
+    ("65 g Färsk bladspenat", "färsk spenat", 65, "g", "matched"),
+    ("400 g Körsbärstomater Konserverade", "konserverade körsbärstomater", 400, "g", "matched"),
+    ("2 msk ättika, (24 %)", "ättika", 30, "ml", "matched"),
+    ("140 g tärnat bacon", "tärnat bacon", 140, "g", "matched"),
+])
+def test_names_of_the_2026_12_06_batch(monkeypatch, text, name, quantity, unit, status):
+    monkeypatch.setitem(KNOWN, "parmesan", "g")
+    line = parse(text)
+    assert (line.name, line.quantity, line.unit, line.status) == (name, quantity, unit, status)
+
+
+def test_a_cheese_age_and_a_form_after_a_comma_are_never_another_food():
+    assert parse("2 tsk sill, rökt").name == "sill"  # no "rökt sill" is reviewed: the note stays
+    assert "22 mån" in parse("30 g Parmigiano Reggiano 22 mån").note
+    assert parse("1 gullök").name == "gul lök"
+
+
+@pytest.mark.parametrize("text", ["1 tsk salt", "2 krm havssalt", "1 msk grovt salt", "10 g salt", "1 tsk flingsalt",
+                                  "1/2 tsk salt och peppar", "1 tsk salt efter smak", "salt efter smak"])
+def test_salt_is_at_home_whatever_the_amount(text):
+    # Owner decision 2026-12-06: salt is never bought for a linked recipe.
+    line = parse(text)
+    assert (line.status, line.quantity, line.unit) == ("pantry", None, None)
+    assert "hemma" in line.note and line.note.count("efter smak") <= 1
+
+
+def test_flavoured_salt_and_other_lines_with_salt_are_bought():
+    assert parse("1 tsk örtsalt").status != "pantry"
+    assert parse("2 dl grädde efter smak").quantity == 200

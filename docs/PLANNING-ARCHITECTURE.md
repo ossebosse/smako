@@ -801,7 +801,7 @@ En person som själv lägger in ett recept, skrivet eller från en länk
   jämförs med valen av tid, matkök och antal ingredienser.
 - **Omräkning till gram för länkade recept.** En mängd i dl, msk, tsk, krm
   eller styck får räknas om till de gram Smakos recept räknar med en granskad
-  vikt per livsmedel (`data/link_import/amount-conversions-20261205e.json`,
+  vikt per livsmedel (`data/link_import/amount-conversions-20261206.json`,
   Matvaretabellens publicerade hushållsmått; `ägg` med Smakos
   standardvikt för medelstora ägg). Raden får status `converted`, personen
   ser den omräknade mängden med en notis och kan ändra den. Gäller bara
@@ -838,6 +838,28 @@ En person som själv lägger in ett recept, skrivet eller från en länk
   sesamolja, sambal oelek, ketchup, risnudlar och färska kantareller. Bara
   naturell vara av samma slag; smaksatt, lätt, vegansk, fryst eller annan
   form ingår inte, och en vara vars enhet skiljer sig stoppas av planeraren.
+  Två omgångar till 2026-12-05/06 (26 och 34 namn) se
+  `docs/recipes/LINK-IMPORT.md`. Ett godkännande utan GTIN kan nu också ange
+  märke (tomt för omärkt frukt och grönt) och förpackning: samma kedja säljer
+  färsk ”Timjan” i ask och torkad ”Timjan” i burk. Godkännanden för namn som
+  Smakos bibliotek redan har (vitpeppar, kryddpeppar, senapsfrön,
+  cashewnötter, hel kyckling, banan, päron, rucola, kålrot med flera) gäller
+  också bibliotekets recept, som då får fler godkända varor.
+- **Ägarbeslut 2026-12-05 om radtolkning.** ”En nypa” har ingen vikt; raden
+  räknas som efter smak (baslivsmedel hemma, annars en rad att fylla i).
+  Ägarbeslut 2026-12-06: salt (också havssalt, flingsalt, grovt salt, och
+  ”salt och peppar”) räknas alltid som något personen har hemma, vilken mängd
+  receptet än anger; raden säger mängden i receptet. Smaksatt salt (örtsalt,
+  vitlökssalt) är en annan vara. En
+  färg eller form efter komma (”matlagningsvin, rött”, ”sill, inlagd”) hör
+  till namnet bara när det namnet är granskat; annars blir den en notis.
+  Ålder på ost (”22 mån”) är en notis. Coops receptsidor går inte att läsa
+  (ingredienserna hämtas med skript) och länken ger ett meddelande om det.
+- **Äggula och äggvita i egna recept.** `egg_preparation.component` delar
+  hela ägg för äggula eller äggvita i gram också i en persons eget recept
+  (skrivet eller från länk), med samma granskade uppskattning som Smakos
+  recept. Anpassade recept (`preparation`) gör det inte, och en mängd i styck
+  räknas inte om.
 - **Buljong per sort.** Normaliseringen behåller kyckling-, höns-, grönsaks-,
   kött-, ox-, kalv-, fisk- och svampbuljong som egna namn (”chicken stock”
   blir kycklingbuljong); bara ”buljong” utan sort är det gamla breda namnet,

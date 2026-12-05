@@ -23,7 +23,12 @@ och går aldrig in i det gemensamma receptbiblioteket.
 
 - **Bara tillåtna receptsidor.** `LINKED_RECIPE_SITES` i
   `backend/app/models/recipe.py`: ICA, Arla, Köket, Coop, Tasteline,
-  Recepten.se, Zeta och Mathem. Endast https; omdirigeringar måste stanna på
+  Recepten.se, Zeta och Mathem. Coop står kvar som källa för sparade recept,
+  men en Coop-länk ger meddelandet att sidan inte går att läsa
+  (`UNREADABLE_SITES`): kontrollerat 2026-12-05 har Coops receptsidor bara ett
+  recept-id i HTML:en och hämtar ingredienserna med skript. Coops
+  webbplatskarta listar 9 246 receptsidor, men sidorna har samma uppbyggnad.
+  Endast https; omdirigeringar måste stanna på
   listan; adresser som pekar på privata nät avvisas. Sidan får vara högst
   3 MB och hämtningen tar högst cirka 10 sekunder. Högst 20 hämtningar per
   person och 10 minuter.
@@ -35,11 +40,17 @@ och går aldrig in i det gemensamma receptbiblioteket.
   angiven vikt, ”1 burk … à 400 g”). Ett intervall räknas med det större
   värdet och det står på raden. Förpackningar och bitar utan vikt (”2 klyftor
   vitlök”, ”1 kruka basilika”) lämnas tomma.
+- **Salt finns hemma (ägarbeslut 2026-12-06).** En rad med salt köps aldrig,
+  vilken mängd receptet än anger (”1 tsk salt”, ”2 krm havssalt”, ”salt och
+  peppar”). Den får status `pantry` och notisen ”1 tsk salt i receptet; Smako
+  räknar med att du har salt hemma”. Smaksatt salt (örtsalt, vitlökssalt)
+  köps som andra varor. ”En nypa” av något annat räknas som efter smak
+  (ägarbeslut 2026-12-05).
 - **Omräkning till gram med granskade vikter (ägarbeslut 2026-12-05).** Om
   Smakos recept räknar en vara i gram och länken anger dl, msk, tsk, krm eller
   styck räknas mängden om med en granskad vikt för just det livsmedlet:
   Matvaretabellens publicerade vikt för 1 dl, 1 msk, 1 tsk, en hel bit eller
-  en vitlöksklyfta (`backend/app/data/link_import/amount-conversions-20261205e.json`,
+  en vitlöksklyfta (`backend/app/data/link_import/amount-conversions-20261206.json`,
   skapad av `scripts/import_link_amount_conversions.py` med källa, tid och
   hash). Ägg räknas som medelstora ägg med Smakos standardvikt. Raden får
   status `converted` och notisen ”ungefärlig vikt enligt Matvaretabellen”;
@@ -253,6 +264,62 @@ tomater” blev ”tomat” (färsk), och ”torsk” blev ”fisk”. Det gäll
 och varunamn, inte Smakos bibliotek (där har varje ingrediens eget namn och
 form). Rättat samma kväll; se ”Formen i normaliseringen” i
 `docs/PLANNING-ARCHITECTURE.md`.
+
+### Ägarbesluten och två granskade omgångar, 2026-12-05/06
+
+Ägaren godkände förslagen för de största hindren:
+
+- **Granskade varor.** Omgång 3: 26 namn (salladslök, schalottenlök,
+  saffran, passerade och soltorkade tomater, färsk timjan och rosmarin,
+  rött och vitt matlagningsvin, filmjölk, banan, päron, rucola, kålrot,
+  hela pepparkorn med flera). Omgång 4: 34 namn (malen vit- och
+  kryddpeppar, gula och bruna senapsfrön, naturella, saltade och rostade
+  cashewnötter, saltade jordnötter, hel kyckling, klubbor, ben, vingar,
+  innerfiléer och färs av kyckling, kanelstång, torkad och färsk dragon,
+  färsk oregano, körvel och spenat, körsbärstomater på burk, ättika 24 %,
+  carnaroli- och grötris, prosciutto crudo, grön pesto, salsiccia,
+  snabbnudlar med kycklingsmak, Tabasco, laxsida, svensk ansjovis, jäst för
+  söta degar och tärnat bacon). Ett godkännande utan GTIN kan ange märke och
+  förpackning, så att färsk och torkad vara med samma namn hålls isär.
+- **Radtolkning.** ”En nypa” är efter smak. Färg eller form efter komma
+  (”matlagningsvin, rött”, ”sill, inlagd”) hör till namnet när det namnet
+  är granskat. Ostens ålder (”22 mån”, ”D.O.P. 14 månader”) är en notis.
+  Hopskrivna ord (”finhackadevitlöksklyftor”, ”finrivenParmigiano”),
+  ”handfull”, ”gullök” och ”torkade lasagneplattor” tolkas. Salt finns
+  alltid hemma (ägarbeslut 2026-12-06).
+- **Äggula** räknas ur hela ägg (cirka 17 g per medelstort ägg) också i
+  egna recept.
+- **Vikter.** 17 nya livsmedel från Matvaretabellen, bland andra färsk
+  timjan och rosmarin, passerade tomater, pesto, grötris och färsk spenat
+  (`amount-conversions-20261206.json`, samma källhash som förut).
+- **Coop** ger ett meddelande om att sidan inte går att läsa.
+- **Dialogen** klickades igenom i Edge: hämtning, ifyllda rader och sparad
+  källa. Raderna ”I receptet: …” får full bredd och omräkningsnotisen visas
+  inte två gånger.
+
+| 249 recept, samma referens | Efter förra omgången | Efter omgång 3 | Efter omgång 4 och salt |
+| --- | ---: | ---: | ---: |
+| Rader som hittar varor som de fylls i | 1 821 | 1 923 | 1 864 |
+| Hittar varor när personen skriver mängden | 311 | 358 | 359 |
+| Rader där ingen vara hittas automatiskt | 511 | 355 | 276 |
+| ”Har du hemma?” | 183 | 190 | 345 |
+| Recept där alla rader hittar varor | 47 | 79 | 102 |
+| Recept klara utan att personen skriver något | 15 | 22 | 29 |
+
+Ifyllda rader sjunker i sista kolumnen eftersom 155 saltrader nu räknas som
+hemma i stället för att köpas (utan saltregeln: 1 982 ifyllda, 277 utan
+vara, 101 hela recept).
+
+**Inte godkänt** (finns inte i referensens sortiment, eller är inte ett
+livsmedel): färska körsbärstomater (bara konserverade säljs under namnet),
+äppelcidervinäger, blåmusslor, forellrom, inläggningssill, grovkornig
+dijonsenap, ren oxfond (bara med rödvin), färsk shiitake, rostade
+sesamfrön (att använda orostade vore en ersättning), röd currypasta (bara
+Panang), citronskal, ”färska örter” och ”blandad svamp”. ”Köttfärs” kan
+vara bland- eller nötfärs och kräver ett ägarbeslut. Vaniljstång, naanbröd,
+päron och avokado i styck saknar publicerad vikt per styck; raden fylls i
+när personen skriver vikten. Matlagningsvin utan färg och kokosolja (säljs
+i ml, recepten räknar gram) stoppas fortfarande.
 
 ### Egna middagar i biblioteksläget
 
