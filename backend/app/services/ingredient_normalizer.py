@@ -168,17 +168,10 @@ CANONICAL_ALIASES: dict[str, tuple[str, ...]] = {
     "vitlök": ("vitlök", "vitlok", "vitlöksklyfta", "vitloksklyfta"),
     "majs": ("majs", "majskorn", "sockermajs"),
     "oliver": ("oliv", "oliver", "olive", "olives"),
-    "buljong": (
-        "buljong",
-        "kycklingbuljong",
-        "kyckling buljong",
-        "grönsaksbuljong",
-        "gronsaksbuljong",
-        "chicken broth",
-        "vegetable broth",
-        "chicken stock",
-        "vegetable stock",
-    ),
+    # A stock of a named kind is its own ingredient (2026-12-05): chicken stock
+    # is not beef or fish stock. Only a recipe that says plain "buljong" may
+    # take any stock. See _PRECISE_NAMES for the named kinds.
+    "buljong": ("buljong",),
     "tomatpuré": ("tomatpuré", "tomatpure"),
 }
 
@@ -225,6 +218,23 @@ _PRECISE_NAMES = {
     )
 }
 _PRECISE_NAMES.update({"farsk koriander": "koriander", "radisor": "rädisa"})
+# Named stocks keep their kind; "kyckling buljong" would otherwise reach the
+# generic "buljong" through its last word (owner decision 2026-12-05).
+_PRECISE_NAMES.update({
+    _search_text(spelling): name
+    for name, spellings in {
+        "kycklingbuljong": ("kycklingbuljong", "kyckling buljong", "chicken broth", "chicken stock"),
+        "hönsbuljong": ("hönsbuljong", "höns buljong"),
+        "grönsaksbuljong": ("grönsaksbuljong", "grönsaks buljong", "grönsak buljong", "vegetable broth",
+                            "vegetable stock"),
+        "köttbuljong": ("köttbuljong", "kött buljong", "beef broth", "beef stock"),
+        "oxbuljong": ("oxbuljong", "ox buljong"),
+        "kalvbuljong": ("kalvbuljong", "kalv buljong"),
+        "fiskbuljong": ("fiskbuljong", "fisk buljong", "fish stock"),
+        "svampbuljong": ("svampbuljong", "svamp buljong"),
+    }.items()
+    for spelling in spellings
+})
 
 
 def _presented_canonical_from_query(query: str) -> str:
