@@ -163,6 +163,32 @@ butikens kategori) hittade varor för 28 av 84 rader, men flera var fel vara:
 dumplings. Okända namn får därför inte kopplas automatiskt; de kräver att
 personen väljer varan eller att namnet granskas in i Smakos katalog.
 
+### Efter de fyra ägarbesluten om varor, 2026-12-05
+
+Granskad katalog för femton namn, ”mat- och baksmör” som smör, portioner,
+buljongtärning som 5 dl buljong och vin/sprit som Systembolaget
+(`resolution-20261205-f.json`, samma 38 recept och referens):
+
+| Utfall | Förra mätningen | Nu |
+| --- | ---: | ---: |
+| Hittar varor som raden fylls i | 306 | 337 |
+| Hittar varor när personen skriver mängden | 49 | 44 |
+| Hittar ingen vara automatiskt | 84 | 54 |
+| Köps på Systembolaget eller är kranvatten | 17 | 21 |
+| Hela inköpslistor som klarar kontrollen | 6 | 11 |
+
+Mätningen kan inte välja varor åt personen. De 54 raderna utan vara är
+just de rader där personen nu kan trycka ”Välj vara” och välja i butikens
+sortiment; en ”1 burk”-rad får då förpackningens mängd.
+
+**Buljong.** Smakos normalisering gör ”kycklingbuljong” till ”buljong”, och
+den matchar i dag all buljong i referensen: kött, fisk, grönsak och även
+”Buljong Grädde”. Tre av de elva listorna (kycklinggryta, Marry me chicken,
+ICA:s köttfärssås) köper kycklingbuljong den vägen; två (chili con carne,
+köttfärslimpa) har köttbuljong vars 19 träffar inte är granskade. Regeln är
+äldre än länkimporten och påverkar alla recept med de namnen. Den behöver
+rättas i normaliseringen innan buljong kan få granskade varor.
+
 ### Egna middagar i biblioteksläget
 
 `/personal` planerar alltid i biblioteksläget och skickar `recipe_choices`.
