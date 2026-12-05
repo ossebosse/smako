@@ -63,16 +63,17 @@ def approvals():
 def _matches(product, entry):
     if _text(product.name) != _text(entry["name"]):
         return False
-    if entry.get("gtin"):
-        if str(getattr(product, "gtin", None) or "") != entry["gtin"]:
-            return False
-        if _text(getattr(product, "brand", None)) != _text(entry.get("brand")):
-            return False
-        if entry.get("package_quantity") is not None and (
-                product.package_quantity != entry["package_quantity"] or product.package_unit != entry["package_unit"]):
-            return False
-        return True
-    return _chain(product) == entry["chain"]
+    gtin = entry.get("gtin")
+    if gtin and str(getattr(product, "gtin", None) or "") != gtin:
+        return False
+    # A GTIN entry always names the brand. A loose entry may (empty for unbranded
+    # produce): the same chain sells fresh "Timjan" and a dried spice "Timjan".
+    if (gtin or "brand" in entry) and _text(getattr(product, "brand", None)) != _text(entry.get("brand")):
+        return False
+    if entry.get("package_quantity") is not None and (
+            product.package_quantity != entry["package_quantity"] or product.package_unit != entry["package_unit"]):
+        return False
+    return bool(gtin) or _chain(product) == entry["chain"]
 
 
 def approval_for(canonical, product, form=None):
