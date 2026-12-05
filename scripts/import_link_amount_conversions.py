@@ -1,0 +1,107 @@
+"""Import reviewed volume and piece weights for recipes read from links.
+
+Usage: python scripts/import_link_amount_conversions.py --output path.json
+
+Owner decision 2026-12-05: a linked recipe's amount in dl, msk, tsk, krm or
+pieces may be converted to the grams Smako's recipes count, using a reviewed
+food-specific weight. The person sees the converted amount and can change it.
+Source: Matvaretabellen's published household portions (weight of 1 dl, 1 msk,
+1 tsk, one piece and one garlic clove). The mapping below names exactly the
+same food on both sides; it was reviewed by hand against Smako's library names
+(their canonical name, form and unit). Never used for nutrition or for
+Smako's own recipes. Retains food IDs, portions, URL, retrieval time and the
+raw response hash.
+"""
+
+import argparse
+import hashlib
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+
+import httpx
+
+URL = "https://www.matvaretabellen.no/api/nb/foods.json"
+# Smako canonical name -> Matvaretabellen food. Same food, raw or as sold,
+# matching the form Smako's recipes use (dry herbs for timjan/oregano/rosmarin).
+FOODS = {
+    "salt": "12.022",            # Salt, bordsalt
+    "svartpeppar": "12.111",     # Pepper, sort (malen)
+    "gul lök": "06.042",         # Løk, gul, rå
+    "vitlök": "06.038",          # Hvitløk, rå (stk = whole head, fedd = clove)
+    "tomatpuré": "06.080",       # Tomatpuré
+    "vetemjöl": "05.010",        # Hvetemel, siktet
+    "strösocker": "09.002",      # Sukker, hvitt
+    "smör": "08.005",            # Smør
+    "gurka": "06.010",           # Agurk, rå
+    "paprikapulver": "06.164",   # Paprikapulver
+    "crème fraiche": "01.089",   # Crème fraîche
+    "tomat": "06.754",           # Tomat, uspesifisert, rå
+    "morot": "06.036",           # Gulrot, rå
+    "paprika": "06.048",         # Paprika, rød, rå
+    "ost": "01.219",             # Pizzaost, revet (volume of grated cheese)
+    "honung": "09.003",          # Honning
+    "majsstärkelse": "05.015",   # Maisstivelse
+    "salladslök": "06.113",      # Vårløk, rå
+    "fänkål": "06.112",          # Fennikel, rå
+    "bakpulver": "12.018",       # Bakepulver
+    "malen ingefära": "06.155",  # Ingefær, malt
+    "oregano": "06.163",         # Oregano, tørket
+    "timjan": "06.172",          # Timian, tørket
+    "rosmarin": "06.169",        # Rosmarin, tørket
+    "kokosolja": "08.001",       # Kokosfett
+    "kvarg": "01.226",           # Kvarg
+    "yoghurt naturell": "01.011",  # Yoghurt, naturell
+    "senap": "12.008",           # Sennep
+    "purjolök": "06.284",        # Purreløk, rå
+}
+# Foods a recipe counts in pieces; other piece portions (a sugar cube) are not used.
+PIECES = {"gul lök", "vitlök", "gurka", "tomat", "morot", "paprika", "salladslök", "fänkål", "purjolök"}
+# Published spoon sizes: 1 dl = 100 ml, spiseskje 15 ml, teskje 5 ml.
+VOLUME = (("dl", 100.0), ("spiseskje", 15.0), ("teskje", 5.0))
+
+
+def entry(name, food):
+    portions = {p["id"]: p for p in food.get("portions", []) if p.get("unit") == "g"}
+    volume = next(((pid, ml) for pid, ml in VOLUME if pid in portions), None)
+    result = {"food_id": food["foodId"], "description": food["foodName"], "source_url": food.get("uri") or URL,
+              "portions": [portions[k] for k in sorted(portions)]}
+    if volume:
+        pid, ml = volume
+        result["g_per_ml"] = round(portions[pid]["quantity"] / ml, 4)
+        result["volume_basis"] = f"published weight of 1 {portions[pid]['portionName']} ({ml:g} ml)"
+    if "stk" in portions and name in PIECES:
+        result["piece_g"] = portions["stk"]["quantity"]
+    if "fedd" in portions:
+        result["clove_g"] = portions["fedd"]["quantity"]
+    if not ({"g_per_ml", "piece_g"} & result.keys()):
+        raise SystemExit(f"{food['foodId']} has no volume or piece weight")
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    if args.output.exists():
+        raise SystemExit("Refusing to replace a retained reference version. Choose a new path.")
+    response = httpx.get(URL, timeout=120, follow_redirects=True)
+    response.raise_for_status()
+    foods = {f["foodId"]: f for f in response.json()["foods"]}
+    result = {
+        "attribution": "Matvaretabellen 2026. Mattilsynet. www.matvaretabellen.no",
+        "license_url": "https://www.mattilsynet.no/mat-og-drikke/matvaretabellen/opphavsrett",
+        "acquisition": {"url": str(response.url), "status": response.status_code,
+                        "sha256": hashlib.sha256(response.content).hexdigest(),
+                        "observed_at": datetime.now(UTC).isoformat()},
+        "decision": "Owner decision 2026-12-05: linked recipes only; shown to the person, who can change it.",
+        "foods": {name: entry(name, foods[food_id]) for name, food_id in FOODS.items()},
+    }
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(json.dumps(result, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    print(json.dumps({k: [v.get("g_per_ml"), v.get("piece_g"), v.get("clove_g")] for k, v in result["foods"].items()},
+                     ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()

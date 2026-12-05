@@ -1228,7 +1228,12 @@ class PersonalPlanner:
         if cache_key in self.clean_recipe_cache:
             self.clean_recipe_cache.move_to_end(cache_key)
             return self.clean_recipe_cache[cache_key]
-        if self.complete and (meal.meal_type == "dinner" or meal.recipe_choices is not None):
+        # Owner decision 2026-12-05: a person's own recipe (typed or from a
+        # link) has no authored design and is accepted as chosen; cuisine,
+        # time and ingredient-count choices apply to Smako's library only.
+        # Diet, allergies and Ät inte are still checked on its ingredients.
+        if (self.complete and recipe.design is not None
+                and (meal.meal_type == "dinner" or meal.recipe_choices is not None)):
             from app.services.recipe_library import matches_meal
             if not matches_meal(recipe, meal, self.request.recipe_preferences):
                 raise PolicyConflict("Receptet stämmer inte med dina val av matkök, antal ingredienser eller tid. Välj ett annat recept.", code="RECIPE_CHOICES_CONFLICT")
@@ -2690,8 +2695,8 @@ class PersonalPlanner:
         for category, meal in self.meals.items():
             recipes = [s.recipe for s in slots if s.meal_type == category and s.recipe]
             if meal.recipe_choices is not None and any(
-                    not r.design or not matches_meal(r, meal, self.request.recipe_preferences)
-                    for r in recipes):
+                    r.design and not matches_meal(r, meal, self.request.recipe_preferences)
+                    for r in recipes):  # own recipes: see clean_recipe
                 raise PolicyConflict("Ett recept strider mot måltidstypens val.", code="RECIPE_CHOICES_CONFLICT")
             counts = Counter(r.design.base_id if r.design else self._recipe_id(r) for r in recipes)
             if meal.max_same_base_meals is not None and any(
@@ -5019,7 +5024,9 @@ class PersonalPlanner:
             if len({self._recipe_id(r) for r in dinners}) != len(dinners):
                 self.diagnostics.branch(len(chosen), "variation")
                 return False
-            if self.complete and len({r.design.base_id for r in dinners}) != len(dinners):
+            # One dish per authored base; a person's own recipes have no base.
+            bases = [r.design.base_id for r in dinners if r.design]
+            if self.complete and len(set(bases)) != len(bases):
                 self.diagnostics.branch(len(chosen), "variation")
                 return False
             # Repeated breakfasts/snacks are permitted. Dinner variation follows

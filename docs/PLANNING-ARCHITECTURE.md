@@ -809,6 +809,33 @@ matplanen, inköpslistan, "Jag har handlat" och skafferiets valda varor.
 - Mätt mot den frysta Malmö-referensen: kikärtor, vita/svarta/kidneybönor,
   kapris och tonfisk får 8–22 nya godkända butiksrader var (Willys, Hemköp).
 
+## Egna recept och recept från länk (ägarbeslut 2026-12-05)
+
+En person som själv lägger in ett recept, skrivet eller från en länk
+(`docs/recipes/LINK-IMPORT.md`), har valt rätten. Smako tar med den.
+
+- **Valen gäller biblioteket.** Ett eget recept saknar författat `design`.
+  Matkök, middagsnivå, antal ingredienser, tid och fiskval
+  (`matches_meal`) prövas därför bara för Smakos egna recept; `clean_recipe`
+  och `_check_final` hoppar över dem för egna recept. Kost, allergier och
+  Ät inte kontrolleras som vanligt på ingredienserna och varorna. Varje eget
+  recept räknas som en egen rätt i upprepningsgränsen.
+- **Synligt.** Planens kort visar länken, tiden som receptsidan själv anger
+  (`RecipeSource.total_minutes`, från `totalTime`) och att egna recept inte
+  jämförs med valen av tid, matkök och antal ingredienser.
+- **Omräkning till gram för länkade recept.** En mängd i dl, msk, tsk, krm
+  eller styck får räknas om till de gram Smakos recept räknar med en granskad
+  vikt per livsmedel (`data/link_import/amount-conversions-20261205.json`,
+  Matvaretabellens publicerade hushållsmått; `ägg` med Smakos
+  standardvikt för medelstora ägg). Raden får status `converted`, personen
+  ser den omräknade mängden med en notis och kan ändra den. Gäller bara
+  utkast från länk; Smakos egna recept och näringsberäkningen ändras inte.
+- **Granskade namn.** Receptsidornas namn som betyder samma livsmedel som ett
+  av Smakos namn (`data/link_import/name-aliases.json`, till exempel torkad
+  timjan → timjan, vispgrädde → grädde, olja → rapsolja som förslag) föreslås
+  i dialogen med en notis. Bara samma livsmedel i samma form; inga
+  ersättningar (torkad basilika är inte färsk basilika).
+
 ## Statisk prioritet i den kompletta menysökningen
 
 Den befintliga kompletta V2-sökningen räknar singletonprioriteten en gång

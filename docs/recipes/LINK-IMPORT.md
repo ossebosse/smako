@@ -1,0 +1,164 @@
+# Recept från en länk (pilot)
+
+Ägarbeslut 2026-12-04: börja med alternativ 1, en persons eget recept från en
+länk. Smako läser ingrediensraderna och portionerna från receptsidan och
+länkar till sidan för tillagningen. Receptet ligger kvar i personens egen plan
+och går aldrig in i det gemensamma receptbiblioteket.
+
+## Så fungerar det
+
+1. I dialogen **Välj recept / Redigera recept** klistrar personen in en länk
+   och väljer **Hämta ingredienserna**.
+2. `POST /api/personal/recipe-from-link` (`backend/app/api/personal.py`)
+   hämtar sidan och returnerar ett utkast (`recipe_link_import.py`). Inget
+   sparas.
+3. Dialogen fylls i. Varje rad visar receptets originaltext och, vid behov,
+   vad personen ska göra. Personen granskar och sparar med den vanliga
+   ändringen `edit`; planen räknas om som för andra egna recept.
+4. Receptet får `source` (`RecipeSource`: länk, webbplats, hämtdatum). Planens
+   kort visar länken **Så lagar du rätten: <webbplats>**. Tillagningssteget är
+   en enda mening om att tillagningen finns i originalreceptet.
+
+## Avgränsningar
+
+- **Bara tillåtna receptsidor.** `LINKED_RECIPE_SITES` i
+  `backend/app/models/recipe.py`: ICA, Arla, Köket, Coop, Tasteline,
+  Recepten.se, Zeta och Mathem. Endast https; omdirigeringar måste stanna på
+  listan; adresser som pekar på privata nät avvisas. Sidan får vara högst
+  3 MB och hämtningen tar högst cirka 10 sekunder. Högst 20 hämtningar per
+  person och 10 minuter.
+- **Bara strukturerade data.** Smako läser schema.org `Recipe` i JSON-LD:
+  `name`, `recipeYield` och `recipeIngredient`. Tillagningstext, bilder och
+  betyg kopieras aldrig. Sidans HTML sparas inte.
+- **Ingen gissad mängd.** En rad fylls i bara när mängden står i texten
+  (g, kg, hg, ml, cl, dl, l, msk, tsk, krm, st, eller en förpackning med
+  angiven vikt, ”1 burk … à 400 g”). Ett intervall räknas med det större
+  värdet och det står på raden. Förpackningar och bitar utan vikt (”2 klyftor
+  vitlök”, ”1 kruka basilika”) lämnas tomma.
+- **Omräkning till gram med granskade vikter (ägarbeslut 2026-12-05).** Om
+  Smakos recept räknar en vara i gram och länken anger dl, msk, tsk, krm eller
+  styck räknas mängden om med en granskad vikt för just det livsmedlet:
+  Matvaretabellens publicerade vikt för 1 dl, 1 msk, 1 tsk, en hel bit eller
+  en vitlöksklyfta (`backend/app/data/link_import/amount-conversions-20261205.json`,
+  skapad av `scripts/import_link_amount_conversions.py` med källa, tid och
+  hash). Ägg räknas som medelstora ägg med Smakos standardvikt. Raden får
+  status `converted` och notisen ”ungefärlig vikt enligt Matvaretabellen”;
+  personen ser mängden och kan ändra den. Anger receptet själv vikten på samma
+  rad (”15 dl vetemjöl, 900 g”) går den först. Saknas en granskad vikt (till
+  exempel potatis i styck) lämnas mängden tom som tidigare. Styckvikterna
+  gäller en hel bit; Smakos ätbara mängd kan därför bli något för stor, aldrig
+  för liten. Omräkningen gäller bara utkast från länk, inte Smakos egna recept
+  eller näringsberäkningen.
+- **Namn.** Namnet slås upp bland de namn Smakos egna recept använder, också
+  i enkel singular/plural och utan ord som ”färsk”, ”malen”, ”riven” och
+  ”grovskuren”. Finns det inte där används granskade namn
+  (`backend/app/data/link_import/name-aliases.json`, ägarbeslut 2026-12-05):
+  samma livsmedel i samma form, till exempel ”torkad timjan” → timjan
+  (Smakos timjan är torkad), ”vispgrädde” → grädde, ”japansk soja” →
+  sojasås, och ”olja” → rapsolja som förslag. Torkad basilika kopplas inte,
+  eftersom Smakos basilika är färsk. Det är ett förslag som personen ser och
+  kan ändra; produkterna väljs sedan som för alla egna recept. Okända namn
+  markeras.
+- **Egna recept och planens val (ägarbeslut 2026-12-05).** Personen har valt
+  rätten själv, så den tas med även om den inte stämmer med valen av matkök,
+  tid och antal ingredienser; de valen gäller Smakos bibliotek. Kost,
+  allergier och Ät inte kontrolleras som vanligt. Kortet visar tiden som
+  receptsidan anger (`totalTime`) och att receptet inte jämförs med valen.
+- **Juridik.** Ingredienslistor är i huvudsak fakta. Webbplatsens recepttext
+  och dess samling (katalogskydd, upphovsrättslagen 49 §) används inte: en
+  sida hämtas bara när en person själv klistrar in den, och receptet stannar i
+  personens plan. Att ta in länkade recept i det gemensamma biblioteket kräver
+  ett nytt ägarbeslut och en granskning av webbplatsernas villkor eller ett
+  avtal.
+
+## Mätning
+
+Loggen skriver per hämtning webbplats, antal rader, antal ifyllda rader och
+antal per status, utan länk eller person (`recipe link draft site=…`).
+
+Första mätningen 2026-12-04, en sida vardera från ICA, Arla, Köket och
+Tasteline, 55 rader:
+
+| Status | Rader | Betydelse |
+| --- | ---: | --- |
+| `matched` | 15 | Mängd och enhet som Smakos recept använder |
+| `unit_differs` | 18 | Känd vara, men i dl/msk/st där Smako räknar gram eller ml |
+| `unknown` | 6 | Namnet används inte i Smakos recept |
+| `no_amount` | 13 | Ingen mängd i receptet (salt, peppar, smör till stekning) |
+| `needs_amount` | 3 | Förpackning eller bit utan vikt |
+
+Alla fyra sidor publicerade JSON-LD (Arla med kodat `type`-attribut, som
+hanteras). Den största luckan är `unit_differs`: en tredjedel av raderna
+behöver att personen skriver in vikten. Nästa steg som kräver ägarbeslut är
+om granskade densiteter och styckvikter får räkna om inköpsmängder för
+länkade recept.
+
+### Mot Smakos produktmatchning, 2026-12-05
+
+`scripts/link_recipe_pilot.py` hämtade 38 middagsrecept (ICA 9, Arla 10,
+Köket 9, Tasteline 10; Coop bygger sina sidor i webbläsaren och gav inga
+länkar) och körde varje rad genom den ordinarie resolvern på den frysta
+täckningsreferensen (Malmö, prisdata 23 oktober, uppskattat läge, samma
+uppställning och klocka som CI). Utkasten ligger i `.local/link-recipes/` och
+checkas aldrig in.
+
+| Utfall | Rader | Andel |
+| --- | ---: | ---: |
+| Hittar köpbara varor som raden fylls i | 130 | 30 % |
+| Hittar varor när personen skriver mängden i Smakos enhet | 203 | 46 % |
+| Hittar ingen vara | 105 | 24 % |
+
+Dessutom 60 rader utan mängd (salt, peppar, olja till stekning) och 17 rader
+kranvatten som inte köps. 3 av 38 recept har alla rader lösbara; 19 har högst
+två olösta rader.
+
+Olösta rader har tre slags orsaker:
+
+- **Namn som Smako inte känner**: ”torkad timjan” (”timjan” går), ”olja”
+  (”rapsolja” går), ”kinesisk soja”, ”körsbärstomater” (”körsbärstomat” går),
+  buljongtärningar, ”kalvfond”, ”mat- och baksmör”. Att koppla sådana namn är
+  granskade alias eller receptversioner, aldrig en automatisk ersättning.
+- **Varor som saknas i referensens sortiment eller matchning**: citron,
+  salladslök, cashewnötter, saffran med flera. Referensen är från oktober och
+  är inte dagens beta.
+- **Enhet**: namn som Smakos recept inte använder får ingen känd enhet, så
+  utkastet vet inte om gram, milliliter eller styck behövs.
+
+### Efter ägarbesluten, 2026-12-05
+
+Samma 38 recept och samma referens, med omräkning, granskade namn och egna
+middagar tillåtna (`resolution-20261205-c.json`, lokalt):
+
+| Utfall | Före | Efter |
+| --- | ---: | ---: |
+| Hittar köpbara varor som raden fylls i | 130 (30 %) | 300 (68 %) |
+| Hittar varor när personen skriver mängden | 203 (46 %) | 54 (12 %) |
+| Hittar ingen vara | 105 (24 %) | 84 (19 %) |
+| Recept där alla rader hittar varor | 3 | 6 |
+| Recept med högst två olösta rader | 19 | 26 |
+| Hela inköpslistor som klarar kontrollen | 0 | 6 |
+
+163 rader räknades om till gram. De sex inköpslistorna (54–146 kr, Malmö,
+oktoberdata) klarade planerarens slutkontroll; tidigare stoppades alla av
+regeln för egna middagar. Kvar som olösta är främst namn som saknar ett
+granskat motsvarande namn: buljongtärningar, kalvfond, ”mat- och baksmör”,
+cocktail- och körsbärstomater, torkad basilika, vitt vin och
+matlagningsyoghurt.
+
+### Egna middagar i biblioteksläget
+
+`/personal` planerar alltid i biblioteksläget och skickar `recipe_choices`.
+Tidigare avvisades varje eget recept där med ”Receptet stämmer inte med dina
+val …”, och ännu tidigare kraschade planeraren (`design.base_id` på `None`).
+Sedan ägarbeslutet 2026-12-05 hoppar `clean_recipe` och `_check_final` över
+valkontrollen för recept utan författat `design`; se
+`docs/PLANNING-ARCHITECTURE.md`.
+
+## Tester
+
+`backend/tests/test_recipe_link_import.py`: radtolkning, JSON-LD, länkar och
+omdirigeringar, privata adresser, API:t med begränsning, kranvatten och
+varumärken, omräkning och granskade namn (och att tabellerna stämmer med
+Smakos bibliotek), tid från sidan, att länken sparas och att planeraren
+behåller den, och att en egen middag planeras trots planens val av tid och
+antal ingredienser.
