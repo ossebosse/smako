@@ -36,7 +36,7 @@ MAX_REDIRECTS = 4
 MAX_LINES = 60
 USER_AGENT = "Smako/1.0 (recipe link added by a user)"
 DATA = Path(__file__).resolve().parents[1] / "data" / "link_import"
-CONVERSIONS_FILE = DATA / "amount-conversions-20261205b.json"
+CONVERSIONS_FILE = DATA / "amount-conversions-20261205c.json"
 ALIASES_FILE = DATA / "name-aliases.json"
 
 
@@ -196,7 +196,7 @@ _PACKS = {
     "burk", "burkar", "förp", "förpackning", "förpackningar", "paket", "pkt", "påse", "påsar",
     "kruka", "krukor", "knippe", "knippen", "klyfta", "klyftor", "skiva", "skivor", "nypa", "nypor",
     "bit", "bitar", "ask", "askar", "flaska", "flaskor", "kvist", "kvistar", "blad", "näve", "nävar",
-    "tetra", "pkt.", "sats", "rulle", "rullar", "portion", "portioner", "port", "stjälk", "stjälkar", "huvud",
+    "tetra", "pkt.", "sats", "tärning", "tärningar", "kub", "kuber", "ark", "rulle", "rullar", "portion", "portioner", "port", "stjälk", "stjälkar", "huvud",
 }
 # Preparation words before a food's name; the name is also looked up without them.
 _PREPARED = {"färsk", "färska", "fryst", "frysta", "hackad", "hackade", "finhackad", "finhackade", "grovhackad",
@@ -206,6 +206,26 @@ _PREPARED = {"färsk", "färska", "fryst", "frysta", "hackad", "hackade", "finha
              "svensk", "svenskt", "svenska", "riven", "rivna", "rivet"}
 # Tap water is never on a shopping list. Bottled or sparkling water is.
 _TAP_WATER = re.compile(r"(?:(?:kallt|varmt|ljummet|kokande|kokhett|hett|ljumt)\s+)?(?:kran)?vatten", re.IGNORECASE)
+# Owner decision 2026-12-05: wine and spirits are sold only at Systembolaget, not
+# by the grocery stores Smako prices. Such a line is not bought and says where to
+# buy it. Cooking wine, vinegar and alcohol-free drinks are grocery goods.
+_SYSTEMBOLAGET = re.compile(
+    r"(?:(?:torrt?|halvtorrt?|sött?|vitt|rött|rosé|mousserande|kraftigt|fruktigt|friskt)\s+)*"
+    r"(?:vitt\s+vin|rött\s+vin|rosévin|rödvin|vitvin|vin|portvin|sherry|marsala|madeira|"
+    r"cognac|konjak|brandy|vodka|whisky|(?:mörk|ljus)\s+rom|calvados|grappa|likör|amaretto|sake|mirin\s+med\s+alkohol)",
+    re.IGNORECASE,
+)
+SYSTEMBOLAGET_NOTE = "köps på Systembolaget och ingår inte i inköpslistan"
+
+
+def _not_bought(name: str) -> str | None:
+    if _TAP_WATER.fullmatch(name):
+        return "kranvatten köps inte"
+    if _SYSTEMBOLAGET.fullmatch(name) and not re.search(r"alkoholfri|matlagning", name, re.IGNORECASE):
+        return SYSTEMBOLAGET_NOTE
+    return None
+
+
 # Brand words in ingredient lines ("Arla Ko® Gräddfil", "Smör från Arla®").
 _BRAND = re.compile(r"\s*\bfrån\s+\S*[®™]\S*|\S*[®™]\S*|\bArla(?:\s+Ko)?\b", re.IGNORECASE)
 _LINE = re.compile(
@@ -250,6 +270,9 @@ class IngredientLine:
     status: str
     note: str = ""
     recipe_unit: str | None = None
+    # "1 burk", "2 tärningar": how many packages the recipe names. The person
+    # picks the product; its package then gives the amount (owner decision 2026-12-05).
+    packs: float | None = None
 
 
 def _base(quantity: float, unit: str) -> tuple[float, str]:
@@ -382,6 +405,16 @@ def _converted(known: str, amount: float, unit: str, recipe_unit: str | None, *,
     return (grams, note) if grams > 0 else None
 
 
+def _portion(known: str, portions: float, recipe_unit: str | None) -> tuple[float, str] | None:
+    """Uncooked grams for "4 port ris" from Matvaretabellen's published portion."""
+
+    food = amount_conversions().get(canonicalize_ingredient_name(known))
+    if recipe_unit != "g" or not food or not food.get("portion_g"):
+        return None
+    grams = round(portions * food["portion_g"])
+    return (grams, "okokt portionsvikt enligt Matvaretabellen, ändra om du vet vikten") if grams > 0 else None
+
+
 def parse_line(text: str, *, library_use=None) -> IngredientLine:
     library_use = library_use or _library_use
     original = _text(text)[:300]
@@ -395,9 +428,9 @@ def parse_line(text: str, *, library_use=None) -> IngredientLine:
         first, _, rest = original.partition(" ")
         bare = rest if rest and (_UNITS.get(first.casefold().rstrip(".")) or first.casefold() in _PACKS) else original
         name, notes = _name_and_note(bare)
-        if _TAP_WATER.fullmatch(name):
+        if reason := _not_bought(name):
             return IngredientLine(text=original, name=name, quantity=None, unit=None, status="not_bought",
-                                  note="kranvatten köps inte")
+                                  note=reason)
         known, _, alias_note = _lookup(name, library_use)
         notes.extend([alias_note] if alias_note else [])
         return IngredientLine(text=original, name=known or name, quantity=None, unit=None,
@@ -425,8 +458,18 @@ def parse_line(text: str, *, library_use=None) -> IngredientLine:
             each, base = _base(float(weight["q"].replace(",", ".")), weight["unit"].casefold())
             amount, unit = round(each * quantity, 3), base
         else:
+            if reason := _not_bought(name):
+                notes.append(reason)
+                return IngredientLine(text=original, name=name, quantity=None, unit=None, status="not_bought",
+                                      note="; ".join(notes))
             known, recipe_unit, alias_note = _lookup(name, library_use)
             notes.extend([alias_note] if alias_note else [])
+            portion = _portion(known, quantity, recipe_unit) if (
+                known and raw_unit in ("port", "portion", "portioner")) else None
+            if portion:
+                notes.append(f"{match['q']} {raw_unit}, {portion[1]}")
+                return IngredientLine(text=original, name=known, quantity=portion[0], unit="g", status="converted",
+                                      note="; ".join(notes), recipe_unit=recipe_unit)
             clove = _converted(known, quantity, "st", recipe_unit, clove=True) if (
                 known and raw_unit in ("klyfta", "klyftor")) else None
             if clove:
@@ -434,13 +477,14 @@ def parse_line(text: str, *, library_use=None) -> IngredientLine:
                 return IngredientLine(text=original, name=known, quantity=clove[0], unit="g", status="converted",
                                       note="; ".join(notes), recipe_unit=recipe_unit)
             return IngredientLine(text=original, name=known or name, quantity=None, unit=None,
-                                  status="needs_amount", note="; ".join(notes), recipe_unit=recipe_unit)
+                                  status="needs_amount", note="; ".join(notes), recipe_unit=recipe_unit,
+                                  packs=quantity if raw_unit not in ("port", "portion", "portioner") else None)
     else:
         amount, unit = _base(quantity, unit_key or "st")
     if not name:
         return IngredientLine(text=original, name="", quantity=None, unit=None, status="needs_amount")
-    if _TAP_WATER.fullmatch(name):
-        notes.append("kranvatten köps inte")
+    if reason := _not_bought(name):
+        notes.append(reason)
         return IngredientLine(text=original, name=name, quantity=None, unit=None, status="not_bought",
                               note="; ".join(notes))
     if not 0 < amount <= 100000:

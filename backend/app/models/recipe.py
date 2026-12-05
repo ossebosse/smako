@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
 
 from app.models.compact import CompactFrozenModel as BaseModel
-from pydantic import ConfigDict, Field, model_validator
+from pydantic import ConfigDict, Field, StringConstraints, model_validator
 
 RecipeUnit = Literal["g", "kg", "ml", "l", "dl", "cl", "st"]
 
@@ -162,6 +162,13 @@ class RecipeIngredient(BaseModel):
     # Owner decision 2026-11-25: a seasoning, marinade or cooking fat that goes with a
     # scalable main ingredient ("canonical|form") scales with it (scalable_recipes.py).
     scales_with: str | None = Field(default=None, min_length=3, max_length=160, exclude_if=lambda v: v is None)
+    # Owner decision 2026-12-05: in a person's own recipe, the products the person
+    # picked for this ingredient (one, or several as either/or). The chosen identity
+    # is the match evidence; allergy, diet and the other checks still read the
+    # products' own facts. Never set in Smako's shared library.
+    product_keys: tuple[Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{32}$")], ...] | None = Field(
+        default=None, min_length=1, max_length=8, exclude_if=lambda v: v is None)
+    product_label: str | None = Field(default=None, max_length=200, exclude_if=lambda v: v is None)
 
 
 # Recipe sites a person may link a recipe from (docs/recipes/LINK-IMPORT.md).

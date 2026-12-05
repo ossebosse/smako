@@ -261,6 +261,25 @@ def _qualification_meal(meal):
     return meal.model_copy(update=update)
 
 
+
+def _chosen_products(recipe) -> dict:
+    """Products a person picked for ingredients of their own recipe, by canonical name."""
+
+    chosen = {}
+    for source in recipe.ingredients:
+        if source.product_keys:
+            chosen.setdefault(canonicalize_ingredient_name(source.name), source.product_keys)
+    return chosen
+
+
+def _choice_fields(keys) -> dict:
+    """Owner decision 2026-12-05: one picked product is exact; several are either/or."""
+
+    keys = list(keys or ())
+    if len(keys) > 1:
+        return {"product_key": None, "alternatives": keys}
+    return {"product_key": keys[0] if keys else None}
+
 class _QualificationMemory:
     """Process-local, bounded LRU of qualification rows by exact context digest."""
 
@@ -1263,11 +1282,13 @@ class PersonalPlanner:
             raise PolicyConflict(
                 f"{recipe.name} passar inte ditt kostval eller det du har valt bort.", stage="policy_taste"
             )
+        chosen = _chosen_products(recipe)
         for ingredient in self.service.normalizer.normalize_and_aggregate([recipe]):
-            self.resolve(
+            self.resolve_choices(
                 ingredient.canonical_name,
                 ingredient.required_quantity,
                 ingredient.unit,
+                **_choice_fields(chosen.get(ingredient.canonical_name)),
                 profile=profile,
                 organic_animals=self.spec.organic_animals or meal.organic_animals,
                 recipe=recipe,
@@ -1314,7 +1335,7 @@ class PersonalPlanner:
                         "source": slot.id,
                         "food": True,
                         "use_pantry": True,
-                        "product_key": None,
+                        **_choice_fields(getattr(source_ingredient, "product_keys", None)),
                         "properties": [],
                         "profile": profile,
                         "organic_animals": self.spec.organic_animals or meal.organic_animals,

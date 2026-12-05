@@ -6,7 +6,7 @@ Owner decision 2026-12-05: a linked recipe's amount in dl, msk, tsk, krm or
 pieces may be converted to the grams Smako's recipes count, using a reviewed
 food-specific weight. The person sees the converted amount and can change it.
 Source: Matvaretabellen's published household portions (weight of 1 dl, 1 msk,
-1 tsk, one piece and one garlic clove). The mapping below names exactly the
+1 tsk, one piece, one garlic clove and, for rice and pasta, one uncooked portion). The mapping below names exactly the
 same food on both sides; it was reviewed by hand against Smako's library names
 (their canonical name, form and unit). Never used for nutrition or for
 Smako's own recipes. Retains food IDs, portions, URL, retrieval time and the
@@ -68,6 +68,9 @@ FOODS = {
 }
 # Foods a recipe counts in pieces; other piece portions (a sugar cube) are not used.
 PIECES = {"gul lök", "vitlök", "gurka", "tomat", "morot", "paprika", "salladslök", "fänkål", "purjolök"}
+# Foods a recipe counts in portions ("4 port ris"): Matvaretabellen's published
+# uncooked portion. Owner decision 2026-12-05.
+PORTIONS = {"ris", "pasta"}
 # Published spoon sizes: 1 dl = 100 ml, spiseskje 15 ml, teskje 5 ml.
 VOLUME = (("dl", 100.0), ("spiseskje", 15.0), ("teskje", 5.0))
 
@@ -83,6 +86,8 @@ def entry(name, food):
         result["volume_basis"] = f"published weight of 1 {portions[pid]['portionName']} ({ml:g} ml)"
     if "stk" in portions and name in PIECES:
         result["piece_g"] = portions["stk"]["quantity"]
+    if "porsjon" in portions and name in PORTIONS:
+        result["portion_g"] = portions["porsjon"]["quantity"]
     if "fedd" in portions:
         result["clove_g"] = portions["fedd"]["quantity"]
     if not ({"g_per_ml", "piece_g"} & result.keys()):
@@ -110,7 +115,7 @@ def main():
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(result, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-    print(json.dumps({k: [v.get("g_per_ml"), v.get("piece_g"), v.get("clove_g")] for k, v in result["foods"].items()},
+    print(json.dumps({k: [v.get("g_per_ml"), v.get("piece_g"), v.get("clove_g"), v.get("portion_g")] for k, v in result["foods"].items()},
                      ensure_ascii=False))
 
 

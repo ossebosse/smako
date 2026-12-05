@@ -401,3 +401,77 @@ def test_reviewed_weights_and_names_fit_smakos_library():
 ])
 def test_cooking_time_from_the_page(node, minutes):
     assert link.total_minutes(node) == minutes
+
+
+def _own_dinner_with(ingredient, *products):
+    from app.models.personal import MealSettings, MealSlot
+    from app.models.recipe import RecipeIngredient
+
+    from backend.tests.test_personal_planning_v2 import prepared, product, recipe, request
+
+    p = prepared(product("mjölk", 1000, "ml", 20), *products)
+    own = recipe(ingredients=[RecipeIngredient(name="mjölk", quantity=200, unit="ml"), ingredient(p)])
+    return p, request(slots=[MealSlot(id="d", day=1, meal_type="dinner", recipe=own)],
+                      meals=[MealSettings(meal_type="dinner", count=1, servings=1)])
+
+
+def test_a_product_the_person_picks_is_bought_for_their_own_recipe():
+    # Owner decision 2026-12-05: a name Smako does not know is bought as the
+    # product the person picked; the picked identity is the match evidence.
+    from app.models.recipe import RecipeIngredient
+    from app.services.personal_policy import PolicyConflict
+
+    from backend.tests.test_personal_planning_v2 import key_for, product, run
+
+    fond = product("Fond de Veau Mörk", 180, "ml", 39, identity="fond")
+
+    p, req = _own_dinner_with(lambda p: RecipeIngredient(name="kalvfond", quantity=180, unit="ml"), fond)
+    with pytest.raises(PolicyConflict):
+        run(p, req)
+
+    p, req = _own_dinner_with(lambda p: RecipeIngredient(
+        name="kalvfond", quantity=180, unit="ml", product_keys=[key_for(p, "Fond de Veau Mörk")],
+        product_label="Fond de Veau Mörk · 180 ml"), fond)
+    result = run(p, req)
+    assert result.optimized_basket.total == 59
+    assert "Fond de Veau Mörk" in {row.product_name for g in result.optimized_basket.stores for row in g.items}
+    planned = next(slot for slot in result.personal.slots if slot.id == "d").recipe
+    assert planned.ingredients[1].product_label == "Fond de Veau Mörk · 180 ml"
+
+
+def test_several_picked_products_are_either_or():
+    from app.models.recipe import RecipeIngredient
+
+    from backend.tests.test_personal_planning_v2 import key_for, product, run
+
+    dear = product("Kalvfond Premium", 180, "ml", 60, identity="dear")
+    cheap = product("Fond Kalv", 180, "ml", 30, identity="cheap")
+    p, req = _own_dinner_with(lambda p: RecipeIngredient(
+        name="kalvfond", quantity=180, unit="ml",
+        product_keys=[key_for(p, "Kalvfond Premium"), key_for(p, "Fond Kalv")]), dear, cheap)
+    assert run(p, req).optimized_basket.total == 50
+
+
+@pytest.mark.parametrize("text", ["2 dl vitt vin", "1 flaska rött vin", "1 dl torrt vitt vin", "rödvin", "2 cl mörk rom"])
+def test_wine_and_spirits_are_bought_at_systembolaget(text):
+    line = parse(text)
+    assert line.status == "not_bought" and line.note.endswith(link.SYSTEMBOLAGET_NOTE)
+
+
+@pytest.mark.parametrize("text", ["2 dl vitt matlagningsvin", "1 dl alkoholfritt vitt vin", "1 msk vitvinsvinäger",
+                                  "1 dl rom"])
+def test_cooking_wine_vinegar_and_roe_are_grocery_goods(text):
+    assert parse(text).status != "not_bought"
+
+
+def test_portions_of_rice_use_the_published_uncooked_portion(monkeypatch):
+    monkeypatch.setitem(KNOWN, "ris", "g")
+    line = parse("4 port ris")
+    assert (line.name, line.quantity, line.unit, line.status) == ("ris", 220, "g", "converted")
+    assert "portionsvikt enligt Matvaretabellen" in line.note
+
+
+@pytest.mark.parametrize(("text", "packs"), [("1 burk krossade tomater", 1), ("2 tärningar kycklingbuljong", 2)])
+def test_pack_words_keep_the_count_for_the_picked_product(text, packs):
+    line = parse(text)
+    assert line.status == "needs_amount" and line.quantity is None and line.packs == packs

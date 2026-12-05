@@ -801,7 +801,7 @@ En person som själv lägger in ett recept, skrivet eller från en länk
   jämförs med valen av tid, matkök och antal ingredienser.
 - **Omräkning till gram för länkade recept.** En mängd i dl, msk, tsk, krm
   eller styck får räknas om till de gram Smakos recept räknar med en granskad
-  vikt per livsmedel (`data/link_import/amount-conversions-20261205b.json`,
+  vikt per livsmedel (`data/link_import/amount-conversions-20261205c.json`,
   Matvaretabellens publicerade hushållsmått; `ägg` med Smakos
   standardvikt för medelstora ägg). Raden får status `converted`, personen
   ser den omräknade mängden med en notis och kan ändra den. Gäller bara
