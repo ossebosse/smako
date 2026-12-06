@@ -207,7 +207,7 @@ _UNITS = {
 _PACKS = {
     "burk", "burkar", "förp", "förpackning", "förpackningar", "paket", "pkt", "påse", "påsar",
     "kruka", "krukor", "knippe", "knippen", "klyfta", "klyftor", "skiva", "skivor", "nypa", "nypor",
-    "bit", "bitar", "ask", "askar", "flaska", "flaskor", "kvist", "kvistar", "blad", "näve", "nävar",
+    "bit", "bitar", "ask", "askar", "flaska", "flaskor", "kvist", "kvistar", "blad", "näve", "nävar", "krukar",
     "handfull", "handfullar",
     "tetra", "pkt.", "sats", "tärning", "tärningar", "kub", "kuber", "ark", "rulle", "rullar", "portion", "portioner", "port", "stjälk", "stjälkar", "huvud",
     "cm", "frp",
@@ -215,14 +215,15 @@ _PACKS = {
 # Pack words that are one bought package ("1 burk", "1 kruka basilika"); a picked
 # product's package then gives the amount. A cube, slice or clove is not a package.
 _PACKAGES = {"burk", "burkar", "förp", "förpackning", "förpackningar", "paket", "pkt", "pkt.", "påse", "påsar",
-             "ask", "askar", "flaska", "flaskor", "tetra", "kruka", "krukor", "knippe", "knippen", "huvud", "frp"}
+             "ask", "askar", "flaska", "flaskor", "tetra", "kruka", "krukor", "krukar", "knippe", "knippen", "huvud", "frp"}
 # Preparation words before a food's name; the name is also looked up without them.
 _PREPARED = {"färsk", "färska", "fryst", "frysta", "hackad", "hackade", "finhackad", "finhackade", "grovhackad",
              "grovhackade", "grovskuren", "grovskurna", "skivad", "skivade", "tärnad", "tärnade", "malen", "mald",
              "malda", "kokhett", "kokande", "varmt", "varm", "kallt", "kall", "rumsvarmt", "rumsvarm", "smält",
              "smälta", "pressad", "pressade", "nymalen", "nymald", "grovmalen", "finmalen", "grovmald",
              "svensk", "svenskt", "svenska", "riven", "rivna", "rivet", "finriven", "finrivet", "finrivna", "grovriven", "liten", "stor", "stora", "medelstor",
-             "medelstora", "strimlad", "strimlade"}
+             "medelstora", "strimlad", "strimlade", "finstrimlad", "finstrimlade", "tinad", "tinade", "grovt",
+             "tjockskuren", "tjockskurna", "tunnskuren", "tunnskurna"}
 # Words after a food's name that only say how it is cut or sold ("bacon skivor").
 _TRAILING = {"skivor", "skivad", "skivade", "skivat", "strimlad", "strimlade", "tärnad", "tärnade", "naturell", "naturella",
              "färsk", "färska", "fryst", "frysta", "hackad", "hackade"}
@@ -252,6 +253,13 @@ _SYSTEMBOLAGET = re.compile(
     re.IGNORECASE,
 )
 SYSTEMBOLAGET_NOTE = "köps på Systembolaget och ingår inte i inköpslistan"
+# Things a recipe uses that are not food ("4 trägrillspett", "rökflis"): never on the shopping list.
+_NOT_FOOD = re.compile(
+    r"(?:trä|bambu|metall)?(?:grill)?spett|rökflis|steksnöre|bakplåtspapper|plastfolie|aluminiumfolie|"
+    r"glasspinnar|tandpetare|muffinsformar|bakformar",
+    re.IGNORECASE,
+)
+NOT_FOOD_NOTE = "är inte mat och ingår inte i inköpslistan"
 
 
 def _not_bought(name: str) -> str | None:
@@ -259,6 +267,8 @@ def _not_bought(name: str) -> str | None:
         return "kranvatten köps inte"
     if _SYSTEMBOLAGET.fullmatch(name) and not re.search(r"alkoholfri|matlagning", name, re.IGNORECASE):
         return SYSTEMBOLAGET_NOTE
+    if _NOT_FOOD.fullmatch(name):
+        return NOT_FOOD_NOTE
     return None
 
 
@@ -268,7 +278,7 @@ _BRAND = re.compile(r"\s*\bfrån\s+\S*[®™]\S*|\S*[®™]\S*|\bArla(?:\s+Ko)?\
                     re.IGNORECASE)
 _LINE = re.compile(
     rf"^(?:ca\.?\s+|cirka\s+|ungefär\s+)?(?P<q>{_NUMBER})"
-    rf"(?:\s*(?:-|–|—|till)\s*(?:ca\.?\s+|cirka\s+)?(?P<q2>{_NUMBER}))?"
+    rf"(?:\s*(?:-|–|—|till)\s*(?:ca\.?\s+|cirka\s+|ev\.?\s+|eventuellt\s+)?(?P<q2>{_NUMBER}))?"
     r"\s*(?P<unit>[A-Za-zÅÄÖåäö]+\.?)?(?=\s|$)\s*(?P<rest>.*)$",
     re.IGNORECASE,
 )
@@ -370,12 +380,21 @@ def _name_and_note(rest: str) -> tuple[str, list[str]]:
     notes: list[str] = []
     # "finrivenParmigiano Reggiano": a page ran two words together.
     rest = re.sub(r"(?<=[a-zåäö])(?=[A-ZÅÄÖ][a-zåäö])", " ", rest)
+    # "shiitakesvamp(ar)": a plural ending in brackets is part of the word, not a note.
+    rest = re.sub(r"(?<=[^\W\d_])\((?:ar|er|or|r|n|na)\)", "", rest)
     for part in re.findall(r"\(([^)]*)\)", rest):
         if part.strip():
             notes.append(part.strip())
     name = re.sub(r"\([^)]*\)", " ", rest)
     name = re.sub(r"\s(?:à|á)\s.*$", " ", name)
     name = _BRAND.sub(" ", name)
+    # "rödvin eller motsvarande mängd matlagningsvin": the same amount of the other food.
+    name = re.sub(r"\bmotsvarande\s+mängd\s+", "", name, flags=re.IGNORECASE)
+    # "Eko Gräddfil": the person's own choice of organic share decides, not the recipe.
+    organic = re.match(r"\s*(?:eko|ekologisk|ekologiska|ekologiskt)\s+(?=\S)", name, re.IGNORECASE)
+    if organic:
+        name = name[organic.end():]
+        notes.append(ORGANIC_NOTE)
     serving = _SERVING_NOTE.search(name)
     if serving:
         notes.append(serving[0].strip())
@@ -399,6 +418,8 @@ def _name_and_note(rest: str) -> tuple[str, list[str]]:
     return name[:120], notes
 
 
+ORGANIC_NOTE = "receptet anger ekologisk; hur mycket ekologiskt du köper följer dina val"
+_SPRIG = re.compile(r"([^\W\d_]{3,}?)kvist(?:ar|en|arna)?", re.IGNORECASE)
 _AGED = re.compile(r"\s+(?:d\.?o\.?p\.?\s*)?\d+\s*(?:mån|månader|månaders)\.?\s*$", re.IGNORECASE)
 
 
@@ -767,6 +788,14 @@ def _parse_line(original: str, body: str, library_use) -> IngredientLine:
         # "1 burk körsbärstomater" is the canned food, never the fresh one.
         name = _CANNED[fresh]
     notes.extend(name_notes)
+    if unit_key in (None, "st") and raw_unit not in _PACKS and (sprig := _SPRIG.fullmatch(name)):
+        # "2 timjankvistar" is two sprigs: a pack word, never a guessed weight.
+        name, raw_unit = sprig[1].casefold(), "kvist"
+        if name.endswith("e") and not _lookup(name, library_use)[0]:
+            name = name[:-1] + "a"  # "persiljekvist" -> persilja
+    if raw_unit in ("kvist", "kvistar") and _lookup(f"färsk {name.casefold()}", library_use)[0]:
+        # A sprig is the fresh herb; Smako's plain "timjan" is dried.
+        name = f"färsk {name.casefold()}"
     if raw_unit in ("nypa", "nypor") and not _not_bought(name):
         # Owner decision 2026-12-05: a pinch has no defined weight. It is "efter
         # smak": a staple goes to "Har du hemma?", anything else is a row to fill in.
@@ -923,7 +952,7 @@ def _recount(draft: dict) -> None:
 
 # Pack words where the package size varies a lot (a pot of basil, a bunch of
 # dill): the smallest package, so the product Smako picks is bought once.
-_SMALLEST_PACKAGE = {"kruka", "krukor", "knippe", "knippen", "huvud"}
+_SMALLEST_PACKAGE = {"kruka", "krukor", "krukar", "knippe", "knippen", "huvud"}
 
 
 def fill_packs(draft: dict, one_package) -> dict:

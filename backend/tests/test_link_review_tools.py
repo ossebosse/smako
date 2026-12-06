@@ -174,8 +174,9 @@ def test_reviewed_batch_of_2026_12_06_keeps_forms_apart():
     # Ättika is 24 %, ättiksprit 12 %; ättika for cleaning is neither.
     assert all(p.get("brand", "").casefold() != "häxan" for p in approvals["ättika"]["products"])
     assert not shelf["ättika"] & shelf["ättiksprit"]
-    # Not on the shelves of the reference, or not one food: never approved.
-    assert not {"köttfärs", "äppelcidervinäger", "blåmusslor", "forellrom"} & approvals.keys()
+    # Not on the shelves of the reference, or not one food: never approved. (Forellrom
+    # is sold as regnbågsrom; it was approved in the batch of 2026-12-06.)
+    assert not {"köttfärs", "äppelcidervinäger", "blåmusslor"} & approvals.keys()
 
 
 def test_owner_decisions_of_2026_12_06_on_tomatoes_and_oxfond():
@@ -190,3 +191,24 @@ def test_owner_decisions_of_2026_12_06_on_tomatoes_and_oxfond():
     assert not shelf["körsbärstomater"] & shelf["konserverade körsbärstomater"]
     # Swedish shops sell oxfond as "Oxfond med Rödvin"; a stock concentrate sold as diluted litres is not it.
     assert shelf["oxfond"] == {"Oxfond med Rödvin"}
+
+
+def test_sixth_reviewed_batch_keeps_forms_apart():
+    import json
+
+    from app.services.owner_product_approvals import LINKED_RECIPE_PATH
+
+    approvals = {a["ingredient"]: a for a in json.loads(LINKED_RECIPE_PATH.read_text(encoding="utf-8"))["approvals"]}
+    shelf = {name: {p["name"] for p in a["products"]} for name, a in approvals.items()}
+    assert shelf["forellrom"] == {"Regnbågsrom"}
+    assert not shelf["mandelspån"] & shelf["rostade mandelspån"]
+    assert not shelf["pancetta"] & shelf["tärnad pancetta"]
+    assert all("Rök" in n or "rök" in n for n in shelf["rökt sidfläsk"])
+    assert all("Nöt" in n for n in shelf["grytbitar av nöt"])
+    assert shelf["minimarshmallows"] == {"Marshmallows Mini Vit"}
+    assert not any("Färsk" not in n for n in shelf["ankbröst"])
+    assert not any(w in n for n in shelf["fransyska"] for w in ("Lövbit", "Skivad"))
+    assert all("Surdeg" in n and "Cereal" not in n for n in shelf["surdegsbaguette"])
+    assert "soltorkade tomater i olja" in approvals["soltorkade tomater"]["recipe_names"]
+    # Not in the reference: never approved from this batch.
+    assert not {"rostade sesamfrön", "pistagenötter", "vörtbröd", "svartvinbärssaft"} & approvals.keys()

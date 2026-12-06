@@ -803,3 +803,44 @@ def test_a_choice_in_the_recipe_is_asked_not_made(monkeypatch):
     line = parse("200 g nötfärs eller drakfärs")
     assert (line.name, line.choices) == ("nötfärs", None)
     assert parse("500 g nötfärs").choices is None
+
+
+def test_wording_of_the_2026_12_06_blockers(monkeypatch):
+    for known in ("persilja", "färsk timjan", "jordnötter", "lingon", "gräddfil", "grön chili"):
+        monkeypatch.setitem(KNOWN, known, "g")
+    # A sprig is a pack word; written as one word it is still the herb, fresh where Smako has that.
+    line = parse("1 - 2 timjankvistar")
+    assert (line.name, line.status, line.quantity) == ("färsk timjan", "needs_amount", None)
+    assert parse("2 persiljekvistar").name == "persilja"
+    assert parse("1 kvist timjan").name == "färsk timjan"
+    assert parse("1/2 krukar persilja").status == "needs_amount"
+    # "ev" before the upper amount; preparation words that only say how it is cut or thawed.
+    line = parse("1/2 - ev 1 dl grovhackad persilja")
+    assert line.name == "persilja" and "räknat med 1" in line.note
+    assert parse("3 msk finstrimlad persilja").name == "persilja"
+    assert parse("1 dl grovt hackade jordnötter").name == "jordnötter"
+    assert parse("225 g tinade frysta lingon").name == "lingon"
+    # "Eko" is the person's own organic choice, never another food.
+    line = parse("3 dl Arla Ko® Eko Gräddfil")
+    assert line.name == "gräddfil" and "ekologisk" in line.note
+    assert parse("1 grön chilifrukt").name == "grön chili"
+    assert parse("2 msk Zeta Extrajungfru Olivolja Classico").name == "olivolja"
+    assert parse("250 g shiitakesvamp(ar), eller portabello").name == "shiitakesvamp"
+    assert "motsvarande" not in parse("3 dl rödvin eller motsvarande mängd matlagningsvin").name
+    # Things that are not food are never bought.
+    for text in ("4 trägrillspett", "ca 1 1/2 dl rökflis", "steksnöre"):
+        line = parse(text)
+        assert (line.status, line.note) == ("not_bought", link.NOT_FOOD_NOTE), text
+
+
+def test_names_of_the_sixth_reviewed_batch():
+    for text, name in (("250 g pärllökar", "pärllök"), ("1½ kg fransyska", "fransyska"),
+                       ("3 msk forellrom", "forellrom"), ("1 kg tjockskurna revbensspjäll", "revbensspjäll"),
+                       ("1 dl skivad inlagd jalapeño", "inlagd jalapeño"), ("1 kg grytbitar av nöt", "grytbitar av nöt"),
+                       ("50 g rostade mandelspån", "rostade mandelspån"), ("50 g mandelspån", "mandelspån"),
+                       ("1 förp strimlade soltorkade tomater i olja (à 200 g)", "soltorkade tomater"),
+                       ("ca 1 förp marinerade kronärtskockor (à ca 190 g)", "marinerade kronärtskockor"),
+                       ("ca 440 g dumlekola (två påsar)", "dumlekola"), ("1 förp kyld pajdeg (à 250 g)", "pajdeg")):
+        assert parse(text).name == name, text
+    line = parse("200 g rökt sidfläsk eller pancetta")
+    assert [choice["name"] for choice in line.choices] == ["rökt sidfläsk", "pancetta"]

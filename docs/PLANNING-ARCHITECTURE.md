@@ -859,6 +859,10 @@ En person som själv lägger in ett recept, skrivet eller från en länk
   skal räknat lågt (citron 2 tsk, lime 1 tsk, apelsin 1 msk per frukt). En
   färg eller form efter komma (”matlagningsvin, rött”, ”sill, inlagd”) hör
   till namnet bara när det namnet är granskat; annars blir den en notis.
+  Sjätte omgången (2026-12-06): en kvist är ett förpackningsord också ihopskriven
+  (”timjankvistar”) och betyder färsk ört; ”Eko” före namnet är en notis, eftersom
+  andelen ekologiskt följer personens val; saker som inte är mat (grillspett,
+  rökflis) köps inte.
   Ålder på ost (”22 mån”) är en notis. Coops receptsidor går inte att läsa
   (ingredienserna hämtas med skript) och länken ger ett meddelande om det.
 - **Äggula och äggvita i egna recept.** `egg_preparation.component` delar

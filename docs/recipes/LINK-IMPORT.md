@@ -348,6 +348,52 @@ stoppas fortfarande.
   184 → 175, recept där varje matrad löses 102 → 108 och recept klara utan
   att skriva något 29 → 30.
 
+### Sjätte granskade omgången, 2026-12-06
+
+De 264 rader som inte löstes hade 246 olika namn: ingen enskild vara
+stoppade mycket. Två slags hinder återstod, ordalydelse och varor utan
+granskning.
+
+**Ordalydelse.**
+- En kvist är ett förpackningsord även när den skrivs ihop med örten
+  (”2 timjankvistar”, ”persiljekvistar”). En kvist är färsk ört där Smako
+  har den, också ”1 kvist timjan”.
+- ”krukar” räknas som kruka.
+- ”1/2 - ev 1 dl” räknas som spannet 1/2–1.
+- Fler beredningsord som bara säger hur varan är skuren eller tinad:
+  finstrimlad, tinade, grovt (hackade), tjock- och tunnskurna.
+- ”Eko” före namnet är en notis; hur mycket ekologiskt personen köper
+  följer personens egna val.
+- ”eller motsvarande mängd” stryks.
+- Pluraländelser inom parentes (”shiitakesvamp(ar)”) hör till ordet.
+- Saker som inte är mat (grillspett, rökflis, steksnöre, bakplåtspapper)
+  köps inte, och raden säger det.
+- Granskade namn: extrajungfru olivolja (också ”Classico”) är olivolja,
+  och en grön chilifrukt är en grön chili.
+
+**Granskade varor** (`review-b6.csv`, `review-b6b.csv`): pärllök,
+mandelspån och rostade mandelspån (två varor), fransyska (inte lövbiff),
+färskt ankbröst, röd stenbitsrom, forellrom, skånsk senap, kvarngryn, kyld
+pajdeg, vita minimarshmallows, malen ingefära, hel spiskummin, vitost,
+pancetta och tärnad pancetta (två varor), rökt sidfläsk, grytbitar av nöt,
+marinerade kronärtskockor, inlagd jalapeño, tikka masala-kryddmix,
+revbensspjäll, surdegsbaguette och dumlekola. ”Soltorkade tomater i olja”
+är Smakos soltorkade tomater, som redan är de på burk.
+
+Rättelse: forellrom stod tidigare som inte godkänd. Butikerna säljer den som
+regnbågsrom, rom från regnbågsforell, och den är nu granskad. Revbensspjäll
+säljs som revben.
+
+**Mätt på samma 249 recept** (`resolution-large-m.json`): rader som inte
+löses 264 → 230, ifyllda och lösta 1 885 → 1 910, lösta när mängden skrivs
+359 → 366, recept där varje matrad löses 108 → 119 och recept klara utan att
+skriva något 30 → 33. Ingen rad blev sämre.
+
+**Fortfarande inte i referensens sortiment:** äppelcidervinäger, rostade
+sesamfrön, pistagenötter (bara saltade eller hackade), vörtbröd, koncentrerad
+svartvinbärssaft, Tabascos gröna och chipotle-sås, blåmusslor med skal,
+hel grillad kyckling och färsk shiitake.
+
 ### Egna middagar i biblioteksläget
 
 `/personal` planerar alltid i biblioteksläget och skickar `recipe_choices`.
