@@ -53,6 +53,12 @@ RAW = {
     "fläskkött",
     "lax",
     "fisk",
+    # Named white fish keep their kind in the normalizer (2026-12-05) and are
+    # raw like "fisk"; cured or breaded products still never qualify.
+    "torskfilé",
+    "sej",
+    "sejfilé",
+    "kolja",
     "nötfärs",
     "blandfärs",
     "ägg",
@@ -428,7 +434,8 @@ def input_evidence(recipe, product, name, unit, qualified, fact, *, recipe_cache
         and not {"kcal", "protein_g", "fat_g", "carbs_g"} <= fact.nutrition.keys()
         and product_reference(product, name, fact) is not None
     )
-    from app.services.loose_food_reference import incomplete_table, identity as loose_identity
+    from app.services.loose_food_reference import identity as loose_identity
+    from app.services.loose_food_reference import incomplete_table
 
     loose_partial = incomplete_table(fact) and loose_identity(name, product.name) is not None
     if evidence is None:

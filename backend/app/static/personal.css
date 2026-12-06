@@ -36,7 +36,7 @@ html {scroll-behavior:auto;}
 .personal-app dialog {color:#173e35; width:min(720px,calc(100% - 24px)); max-height:calc(100dvh - 24px); padding:20px; border:0; border-radius:18px; overflow:auto; box-sizing:border-box;}
 .personal-app dialog::backdrop {background:#153e3580;}
 .ingredient-edit {display:grid; grid-template-columns:minmax(100px,2fr) 1fr 1fr 44px; gap:6px; align-items:center;}
-.personal-app .ingredient-edit input {padding:8px;}
+.personal-app .ingredient-edit input {padding:8px;} .ingredient-edit-hint {grid-column:1/-1; margin:0 0 6px; font-size:.9rem;} .ingredient-choice {grid-column:1/-1; display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin:0 0 6px;} .ingredient-choice p {flex-basis:100%; margin:0;}
 .personal-app video {width:100%; max-height:50dvh; object-fit:cover;}
 .personal-app .small {font-size:.8rem; color:#55685b;}
 .personal-app .choices-primary {border-color:#a9c2b1; background:#fffef9;}

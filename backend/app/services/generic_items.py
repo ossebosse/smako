@@ -313,8 +313,7 @@ def generic_search_positions(prepared, query: str) -> frozenset[int]:
     return frozenset(positions)
 
 
-def usual_amount(prepared, query: str) -> dict | None:
-    """The package size most products of this generic are sold in, for a one-tap add."""
+def _package_sizes(prepared, query: str, *, loose: bool) -> Counter:
     index = generic_item_index(prepared)
     sizes = Counter()
     for position in generic_search_positions(prepared, query):
@@ -324,13 +323,42 @@ def usual_amount(prepared, query: str) -> dict | None:
         if not index.accepts(query, position):
             continue
         if str(getattr(product.sale_model, "value", product.sale_model)) in {"sold_by_weight", "variable_weight_package"}:
-            # Loose goods have no package; half a kilo is the usual first amount.
-            sizes[(500.0, "g")] += 1
+            if loose:
+                # Loose goods have no package; half a kilo is the usual first amount.
+                sizes[(500.0, "g")] += 1
         else:
             sizes[(float(product.package_quantity), product.package_unit)] += 1
+    return sizes
+
+
+def usual_amount(prepared, query: str) -> dict | None:
+    """The package size most products of this generic are sold in, for a one-tap add."""
+    sizes = _package_sizes(prepared, query, loose=True)
     if not sizes:
         return None
     (quantity, unit), _count = max(sizes.items(), key=lambda row: (row[1], -row[0][0]))
+    return {"quantity": quantity, "unit": unit}
+
+
+def one_package(prepared, query: str, *, smallest: bool) -> dict | None:
+    """One package of this generic for a recipe's "1 burk" or "1 kruka" (linked recipes).
+
+    Packaged goods only. ``smallest`` gives the smallest package, so that any
+    product the planner picks is bought once (herb pots and bunches vary a lot);
+    otherwise the size most products are sold in (a can of tomatoes).
+    """
+    sizes = _package_sizes(prepared, query, loose=False)
+    if not sizes:
+        return None
+    units = Counter()
+    for (_quantity, unit), count in sizes.items():
+        units[unit] += count
+    unit = units.most_common(1)[0][0]
+    same = {size: count for size, count in sizes.items() if size[1] == unit}
+    if smallest:
+        quantity = min(size[0] for size in same)
+    else:
+        quantity = max(same.items(), key=lambda row: (row[1], -row[0][0]))[0][0]
     return {"quantity": quantity, "unit": unit}
 
 

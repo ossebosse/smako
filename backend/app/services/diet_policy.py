@@ -12,7 +12,7 @@ from collections.abc import Iterable
 from app.models.plan import DietPreference
 from app.models.recipe import Recipe
 from app.services.economic_ingredient_selector import EconomicIngredientPool
-from app.services.ingredient_normalizer import canonicalize_ingredient_name
+from app.services.ingredient_normalizer import canonicalize_ingredient_name, diet_ingredient_names
 from app.services.product_semantics import semantic_requirement
 
 _MEAT_OR_FISH = frozenset(
@@ -169,7 +169,12 @@ _OTHER_ANIMAL_FAMILIES = frozenset({"dairy", "egg"})
 
 
 def _excluded_by_diet(name: str, preference: DietPreference) -> bool:
-    canonical = canonicalize_ingredient_name(name)
+    # Every reading of the name (diet_ingredient_names): "grillad kyckling" is
+    # bought as grilled chicken but is still chicken for a vegetarian.
+    return any(_excluded_canonical_by_diet(canonical, preference) for canonical in diet_ingredient_names(name))
+
+
+def _excluded_canonical_by_diet(canonical: str, preference: DietPreference) -> bool:
     family = semantic_requirement(canonical).food_family
     if preference is DietPreference.PESCETARIAN:
         return canonical in _MEAT or family in _MEAT_FAMILIES
@@ -188,14 +193,17 @@ def _excluded_by_diet(name: str, preference: DietPreference) -> bool:
 def recipe_contains_fish(recipe: Recipe) -> bool:
     """Preserve sealed legacy flags and also check explicit culinary identities."""
     return bool(recipe.design and recipe.design.fish) or any(
-        canonicalize_ingredient_name(i.canonical_name or i.name) in FINFISH_INGREDIENTS | FISH_FLAVOURINGS
+        diet_ingredient_names(i.canonical_name or i.name) & (FINFISH_INGREDIENTS | FISH_FLAVOURINGS)
         for i in recipe.ingredients)
 
 
 def ingredient_is_excluded(name: str, exclusions: Iterable[str]) -> bool:
     """Explicit fish excludes the existing fish family, not only the generic name."""
-    canonical = canonicalize_ingredient_name(name)
     exclusions = tuple(exclusions)
+    return any(_canonical_is_excluded(canonical, exclusions) for canonical in diet_ingredient_names(name))
+
+
+def _canonical_is_excluded(canonical: str, exclusions: tuple) -> bool:
     excluded = {canonicalize_ingredient_name(v) for v in exclusions if str(v).strip()}
     return canonical in excluded or bool(_REVIEWED_MEAT_COMPONENTS.get(canonical, frozenset()) & excluded) or any(
         names_food(food, canonical) for term in excluded for food in IMPLIED_BY_EXCLUSION.get(term, ())) or (
@@ -321,10 +329,10 @@ def recipe_respects_diet(
 __all__ = [
     "IMPLIED_BY_EXCLUSION",
     "MEAT_DISHES",
-    "implied_by_exclusion",
-    "names_food",
     "excluded_ingredients",
     "filter_economic_pool",
+    "implied_by_exclusion",
     "is_meat_dish",
+    "names_food",
     "recipe_respects_diet",
 ]

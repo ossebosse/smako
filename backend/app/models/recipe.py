@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
 
 from app.models.compact import CompactFrozenModel as BaseModel
-from pydantic import ConfigDict, Field, model_validator
+from pydantic import ConfigDict, Field, StringConstraints, model_validator
 
 RecipeUnit = Literal["g", "kg", "ml", "l", "dl", "cl", "st"]
 
@@ -162,6 +162,71 @@ class RecipeIngredient(BaseModel):
     # Owner decision 2026-11-25: a seasoning, marinade or cooking fat that goes with a
     # scalable main ingredient ("canonical|form") scales with it (scalable_recipes.py).
     scales_with: str | None = Field(default=None, min_length=3, max_length=160, exclude_if=lambda v: v is None)
+    # Owner decision 2026-12-05: in a person's own recipe, the products the person
+    # picked for this ingredient (one, or several as either/or). The chosen identity
+    # is the match evidence; allergy, diet and the other checks still read the
+    # products' own facts. Never set in Smako's shared library.
+    product_keys: tuple[Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{32}$")], ...] | None = Field(
+        default=None, min_length=1, max_length=8, exclude_if=lambda v: v is None)
+    product_label: str | None = Field(default=None, max_length=200, exclude_if=lambda v: v is None)
+
+
+# Recipe sites a person may link a recipe from (docs/recipes/LINK-IMPORT.md).
+# Smako reads only the ingredient list and portions; the cooking method stays
+# on the site and the plan links to it. Exact hosts, with or without "www.".
+LINKED_RECIPE_SITES: dict[str, str] = {
+    "ica.se": "ICA",
+    "arla.se": "Arla",
+    "koket.se": "Köket",
+    "coop.se": "Coop",
+    "tasteline.com": "Tasteline",
+    "recepten.se": "Recepten.se",
+    "zeta.nu": "Zeta",
+    "mathem.se": "Mathem",
+}
+
+
+def linked_recipe_site(host: str | None) -> str | None:
+    """The site name for an allowed recipe host, otherwise None."""
+
+    if not isinstance(host, str):
+        return None
+    host = host.casefold().rstrip(".")
+    return LINKED_RECIPE_SITES.get(host.removeprefix("www."))
+
+
+class RecipeSource(BaseModel):
+    """Where a person's linked recipe comes from; the method is read there."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    url: str = Field(min_length=12, max_length=2000, pattern=r"^https://[^\s<>\"']+$")
+    site: str = Field(min_length=1, max_length=60)
+    retrieved_at: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    # The page's own stated time (schema.org totalTime), shown on the plan card.
+    # Owner decision 2026-12-05: a person's own recipe is not checked against
+    # the plan's time choices.
+    total_minutes: int | None = Field(default=None, ge=1, le=1440, exclude_if=lambda v: v is None)
+
+    @model_validator(mode="after")
+    def validate_site(self) -> RecipeSource:
+        from urllib.parse import urlsplit
+
+        site = linked_recipe_site(urlsplit(self.url).hostname)
+        if site is None or site != self.site:
+            raise ValueError("Länken går inte till en receptsida som Smako kan läsa.")
+        return self
+
+
+class UnpricedIngredient(BaseModel):
+    """A line of a linked recipe that Smako cannot buy: no amount, or no known food.
+
+    Owner decision 2026-12-06: the recipe is added anyway; the line is on the shopping
+    list with an unknown price, as the recipe wrote it.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    name: str = Field(min_length=1, max_length=120)
+    text: str = Field(default="", max_length=300)
 
 
 class Recipe(BaseModel):
@@ -173,9 +238,16 @@ class Recipe(BaseModel):
     instructions: list[str] = Field(min_length=1, max_length=40)
     preparation: RecipePreparation | None = Field(default=None, exclude_if=lambda v: v is None)
     design: RecipeDesign | None = Field(default=None, exclude_if=lambda v: v is None)
+    # A person's own recipe read from a link: the cooking method is on the site.
+    source: RecipeSource | None = Field(default=None, exclude_if=lambda v: v is None)
+    # Lines of a linked recipe Smako cannot buy (UnpricedIngredient).
+    unpriced: tuple[UnpricedIngredient, ...] | None = Field(default=None, max_length=40,
+                                                             exclude_if=lambda v: not v)
 
     @model_validator(mode="after")
     def validate_instructions(self) -> Recipe:
+        if self.unpriced and self.source is None:
+            raise ValueError("Bara ett recept från en länk kan ha ingredienser med okänt pris.")
         if any(not instruction.strip() for instruction in self.instructions):
             raise ValueError("instructions may not contain empty steps")
         if any(len(instruction) > 2000 for instruction in self.instructions):
