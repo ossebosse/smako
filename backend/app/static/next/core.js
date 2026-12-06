@@ -886,6 +886,9 @@
     const update = () => { progress.textContent = `${done.size} av ${plural(count, "vara", "varor")} plockade`; try { localStorage.setItem(pickedKey(), JSON.stringify([...done])); } catch (_) { /* kept for this visit */ } };
     const missing = S.plan?.plan?.personal?.checks?.missing_extras || [];
     if (missing.length) box.append(el("p", `Hittade ingen vara för ${missing.map(m => m.name).join(", ")}. Resten av listan är räknad. Prova ett annat ord för ${missing.length > 1 ? "dem" : "den"}.`, "notice", { role: "status" }));
+    // Owner decision 2026-12-06: what a recipe from a link names but Smako cannot buy.
+    const unpriced = S.plan?.plan?.personal?.checks?.unpriced_ingredients || [];
+    if (unpriced.length) box.append(el("p", `Okänt pris – köp själv: ${unpriced.map(u => u.quantity ? `${u.name} ${u.quantity} ${u.unit}` : (u.text || u.name)).join(", ")}. Totalen räknas utan ${unpriced.length > 1 ? "dem" : "den"}.`, "notice", { role: "status" }));
     box.append(progress);
     const offers = b.stores.flatMap(s => s.items).filter(onOffer), saved = offers.reduce((n, row) => n + offerSaving(row), 0);
     if (offers.length) box.append(el("p", `${plural(offers.length, "vara", "varor")} på kampanj${saved >= 1 ? `, du sparar minst ${money(saved)}` : ""}. De är märkta Kampanj eller Medlemspris i listan.`, "offer-summary"));

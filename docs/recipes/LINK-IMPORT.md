@@ -18,6 +18,18 @@ och går aldrig in i det gemensamma receptbiblioteket.
 4. Receptet får `source` (`RecipeSource`: länk, webbplats, hämtdatum). Planens
    kort visar länken **Så lagar du rätten: <webbplats>**. Tillagningssteget är
    en enda mening om att tillagningen finns i originalreceptet.
+5. **Ägarbeslut 2026-12-06: ett recept från en länk läggs alltid till.** En
+   rad som personen lämnar utan mängd sparas i `Recipe.unpriced`
+   (`UnpricedIngredient`: namn och receptets originaltext, högst 40). En rad
+   med mängd vars livsmedel ingen vald butik säljer (`DATA_BLOCKED`) hoppas
+   över i `clean_recipe` och `basket` i stället för att stoppa planen. Båda
+   står i `checks.unpriced_ingredients` (pass, recept, namn, mängd eller
+   text). Planens kort säger direkt efter sparandet **Okänt pris: …**, och
+   inköpslistan har efter totalen blocket **Okänt pris – köp själv**;
+   totalen räknas utan dem. Bara recept med `source` får detta; ett eget
+   recept utan länk behöver fortfarande en vara och en mängd på varje rad.
+   Kost, allergier och Ät inte prövas som förut på de rader Smako känner;
+   en rad med okänt pris har ingen vara Smako kan kontrollera.
 
 ## Avgränsningar
 

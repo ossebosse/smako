@@ -410,6 +410,9 @@ class PersonalPlanner:
         self.plan_id = plan_id
         self._extra_ids = frozenset(extra.id for extra in self.spec.extras)
         self.missing_extras = {}
+        # Owner decision 2026-12-06: an ingredient of a recipe added from a link that
+        # no shop sells is listed with an unknown price; the plan is made without it.
+        self.unpriced_ingredients = {}
         from app.services.personal_source_facts import FactsCollection, cached_retained_facts
 
         needs_facts = (
@@ -1284,15 +1287,20 @@ class PersonalPlanner:
             )
         chosen = _chosen_products(recipe)
         for ingredient in self.service.normalizer.normalize_and_aggregate([recipe]):
-            self.resolve_choices(
-                ingredient.canonical_name,
-                ingredient.required_quantity,
-                ingredient.unit,
-                **_choice_fields(chosen.get(ingredient.canonical_name)),
-                profile=profile,
-                organic_animals=self.spec.organic_animals or meal.organic_animals,
-                recipe=recipe,
-            )
+            try:
+                self.resolve_choices(
+                    ingredient.canonical_name,
+                    ingredient.required_quantity,
+                    ingredient.unit,
+                    **_choice_fields(chosen.get(ingredient.canonical_name)),
+                    profile=profile,
+                    organic_animals=self.spec.organic_animals or meal.organic_animals,
+                    recipe=recipe,
+                )
+            except PolicyConflict as exc:
+                # A recipe from a link is planned without what no shop sells (basket()).
+                if exc.code != "DATA_BLOCKED" or getattr(recipe, "source", None) is None:
+                    raise
         remember_bounded(self.clean_recipe_cache, cache_key, recipe, 512)
         return recipe
 
@@ -1590,10 +1598,16 @@ class PersonalPlanner:
             except PolicyConflict as exc:
                 # One own item nobody sells must not take the whole list with it:
                 # the rest is bought and the item is named as not found.
-                if row["source"] not in self._extra_ids or exc.code != "DATA_BLOCKED":
+                linked = getattr(recipe, "source", None) is not None
+                if exc.code != "DATA_BLOCKED" or (row["source"] not in self._extra_ids and not linked):
                     raise
-                self.missing_extras[row["source"]] = {"id": row["source"], "name": row["name"],
-                    "quantity": row["original_quantity"], "unit": row["unit"], "reason": str(exc)}
+                if row["source"] in self._extra_ids:
+                    self.missing_extras[row["source"]] = {"id": row["source"], "name": row["name"],
+                        "quantity": row["original_quantity"], "unit": row["unit"], "reason": str(exc)}
+                else:
+                    self.unpriced_ingredients[(row["source"], row["name"], row["unit"])] = {
+                        "slot_id": row["source"], "recipe": recipe.name, "name": row["name"],
+                        "quantity": row["original_quantity"], "unit": row["unit"]}
                 skipped.append(exc)
                 continue
             meal = meals_by_slot.get(row["source"])
@@ -1930,6 +1944,16 @@ class PersonalPlanner:
         if final and skipped:
             checks["missing_extras"] = [self.missing_extras[source] for source in dict.fromkeys(
                 row["source"] for row in rows if row["source"] in self.missing_extras)]
+        if final:
+            unpriced = [self.unpriced_ingredients[key] for key in dict.fromkeys(
+                (row["source"], row["name"], row["unit"]) for row in rows)
+                if key in self.unpriced_ingredients]
+            # Lines of a linked recipe the person saved without an amount or a known food.
+            unpriced += [{"slot_id": slot.id, "recipe": slot.recipe.name, "name": item.name, "text": item.text,
+                          "quantity": None, "unit": None}
+                         for slot in slots if slot.recipe is not None for item in (slot.recipe.unpriced or ())]
+            if unpriced:
+                checks["unpriced_ingredients"] = unpriced
         return {
             "trace_inputs": (candidate_map, rows),
             "basket": basket,
@@ -3610,7 +3634,7 @@ class PersonalPlanner:
         # The copy shares the optimizer's pure store-subset memo.
         other.optimizer = copy.copy(self.optimizer)
         for name in ("lookup_cache", "queries", "_resolution_trace", "_json_memo", "_merged_profile_memo",
-                     "missing_extras"):
+                     "missing_extras", "unpriced_ingredients"):
             setattr(other, name, {})
         for name in ("lookup_failures", "nutrition_cache", "candidate_sequences", "ecological_results",
                      "variant_search_evidence", "normalized_recipe_rows", "qualified_nutrition_candidates",

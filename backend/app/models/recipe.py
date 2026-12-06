@@ -217,6 +217,18 @@ class RecipeSource(BaseModel):
         return self
 
 
+class UnpricedIngredient(BaseModel):
+    """A line of a linked recipe that Smako cannot buy: no amount, or no known food.
+
+    Owner decision 2026-12-06: the recipe is added anyway; the line is on the shopping
+    list with an unknown price, as the recipe wrote it.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    name: str = Field(min_length=1, max_length=120)
+    text: str = Field(default="", max_length=300)
+
+
 class Recipe(BaseModel):
     model_config = ConfigDict(frozen=True, allow_inf_nan=False)
 
@@ -228,9 +240,14 @@ class Recipe(BaseModel):
     design: RecipeDesign | None = Field(default=None, exclude_if=lambda v: v is None)
     # A person's own recipe read from a link: the cooking method is on the site.
     source: RecipeSource | None = Field(default=None, exclude_if=lambda v: v is None)
+    # Lines of a linked recipe Smako cannot buy (UnpricedIngredient).
+    unpriced: tuple[UnpricedIngredient, ...] | None = Field(default=None, max_length=40,
+                                                             exclude_if=lambda v: not v)
 
     @model_validator(mode="after")
     def validate_instructions(self) -> Recipe:
+        if self.unpriced and self.source is None:
+            raise ValueError("Bara ett recept från en länk kan ha ingredienser med okänt pris.")
         if any(not instruction.strip() for instruction in self.instructions):
             raise ValueError("instructions may not contain empty steps")
         if any(len(instruction) > 2000 for instruction in self.instructions):

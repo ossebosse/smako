@@ -799,6 +799,12 @@ En person som själv lägger in ett recept, skrivet eller från en länk
 - **Synligt.** Planens kort visar länken, tiden som receptsidan själv anger
   (`RecipeSource.total_minutes`, från `totalTime`) och att egna recept inte
   jämförs med valen av tid, matkök och antal ingredienser.
+- **Okänt pris (ägarbeslut 2026-12-06).** Ett recept från en länk planeras
+  även när en rad saknar mängd (`Recipe.unpriced`) eller ingen butik säljer
+  livsmedlet (`DATA_BLOCKED` i `clean_recipe`/`basket`). Raderna står i
+  `checks.unpriced_ingredients`, på planens kort och sist i inköpslistan med
+  okänt pris; totalen räknas utan dem. Andra konflikter (kost, allergi, Ät
+  inte) stoppar som förut, och recept utan länk är oförändrade.
 - **Omräkning till gram för länkade recept.** En mängd i dl, msk, tsk, krm
   eller styck får räknas om till de gram Smakos recept räknar med en granskad
   vikt per livsmedel (`data/link_import/amount-conversions-20261206c.json`,

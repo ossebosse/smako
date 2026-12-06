@@ -965,3 +965,49 @@ def test_kinds_of_beef_roe_vinegar_and_root_vegetables_are_asked():
     line = link.parse_line("ca 800 g blandade rotfrukter (t ex rotselleri, rödbetor, palsternacka, morot och potatis)")
     assert [c["name"] for c in line.choices] == ["rotselleri", "rödbeta", "palsternacka", "morot", "potatis"]
     assert link.parse_line("4 cl ljus rom").status == "not_bought"
+
+
+def _linked(recipe):
+    from app.models.recipe import RecipeSource
+
+    return recipe.model_copy(update={"source": RecipeSource(
+        url="https://www.ica.se/recept/kalvfond-1/", site="ICA", retrieved_at="2026-12-06")})
+
+
+def test_a_linked_recipe_is_planned_with_an_ingredient_nobody_sells():
+    # Owner decision 2026-12-06: a recipe added from a link always reaches the plan. An
+    # ingredient Smako finds no product for is on the shopping list with an unknown price.
+    from app.models.personal import MealSettings, MealSlot
+    from app.models.recipe import RecipeIngredient
+
+    from backend.tests.test_personal_planning_v2 import prepared, product, recipe, request, run
+
+    p = prepared(product("mjölk", 1000, "ml", 20))
+    own = _linked(recipe(ingredients=[RecipeIngredient(name="mjölk", quantity=200, unit="ml"),
+                                      RecipeIngredient(name="kalvfond", quantity=180, unit="ml")]))
+    req = request(slots=[MealSlot(id="d", day=1, meal_type="dinner", recipe=own)],
+                  meals=[MealSettings(meal_type="dinner", count=1, servings=1)])
+    result = run(p, req)
+    assert result.optimized_basket.total == 20
+    unpriced = result.personal.checks["unpriced_ingredients"]
+    assert [(u["name"], u["quantity"], u["unit"], u["recipe"]) for u in unpriced] == [
+        ("kalvfond", 180, "ml", own.name)]
+
+
+def test_lines_without_an_amount_are_kept_with_the_linked_recipe():
+    from app.models.personal import MealSettings, MealSlot
+    from app.models.recipe import Recipe, UnpricedIngredient
+
+    from backend.tests.test_personal_planning_v2 import prepared, product, recipe, request, run
+
+    own = _linked(recipe()).model_copy(update={"unpriced": (UnpricedIngredient(name="saffran", text="1 kuvert saffran"),)})
+    assert Recipe.model_validate(own.model_dump()).unpriced[0].text == "1 kuvert saffran"
+    with pytest.raises(ValueError):
+        Recipe.model_validate({**recipe().model_dump(), "unpriced": [{"name": "saffran"}]})
+    p = prepared(product("mjölk", 1000, "ml", 20), product("bröd", 500, "g", 25))
+    req = request(slots=[MealSlot(id="d", day=1, meal_type="dinner", recipe=own)],
+                  meals=[MealSettings(meal_type="dinner", count=1, servings=1)])
+    result = run(p, req)
+    assert result.optimized_basket.total == 45
+    assert result.personal.checks["unpriced_ingredients"] == [
+        {"slot_id": "d", "recipe": own.name, "name": "saffran", "text": "1 kuvert saffran", "quantity": None, "unit": None}]
