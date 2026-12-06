@@ -151,7 +151,7 @@ def test_reviewed_batch_of_2026_12_05_keeps_forms_apart():
     assert not shelf["rött matlagningsvin"] & shelf["vitt matlagningsvin"]
     assert all(p.get("brand") == "" for p in approvals["färsk timjan"]["products"])
     # Not on the shelves of the reference: never replaced by another form.
-    assert not {"oxfond", "shiitake", "rostade sesamfrön"} & approvals.keys()
+    assert not {"shiitake", "rostade sesamfrön"} & approvals.keys()
 
 
 def test_reviewed_batch_of_2026_12_06_keeps_forms_apart():
@@ -175,4 +175,18 @@ def test_reviewed_batch_of_2026_12_06_keeps_forms_apart():
     assert all(p.get("brand", "").casefold() != "häxan" for p in approvals["ättika"]["products"])
     assert not shelf["ättika"] & shelf["ättiksprit"]
     # Not on the shelves of the reference, or not one food: never approved.
-    assert not {"körsbärstomater", "köttfärs", "äppelcidervinäger", "blåmusslor", "forellrom"} & approvals.keys()
+    assert not {"köttfärs", "äppelcidervinäger", "blåmusslor", "forellrom"} & approvals.keys()
+
+
+def test_owner_decisions_of_2026_12_06_on_tomatoes_and_oxfond():
+    import json
+
+    from app.services.owner_product_approvals import LINKED_RECIPE_PATH
+
+    approvals = {a["ingredient"]: a for a in json.loads(LINKED_RECIPE_PATH.read_text(encoding="utf-8"))["approvals"]}
+    shelf = {name: {p["name"] for p in a["products"]} for name, a in approvals.items()}
+    # Fresh cherry tomatoes go by körsbärs-, cocktail-, vinbärs- or babyplommon-; never canned or large plum.
+    assert all("Cocktail" in n or "Cockt" in n or "abyplommon" in n for n in shelf["körsbärstomater"])
+    assert not shelf["körsbärstomater"] & shelf["konserverade körsbärstomater"]
+    # Swedish shops sell oxfond as "Oxfond med Rödvin"; a stock concentrate sold as diluted litres is not it.
+    assert shelf["oxfond"] == {"Oxfond med Rödvin"}
