@@ -258,3 +258,44 @@ def test_grocery_already_in_scheduler_stays_at_the_app_image_version(release, mo
     args.workdir = args.workdir.parent / "out3"
     with pytest.raises(ValueError, match="grocery_data/app/data.json"):
         module.prepare(args)
+
+
+def test_whole_files_replace_app_and_grocery_files_bound_to_live_hashes(release, monkeypatch):
+    # Owner decision 2026-12-06: the app image may be made exactly the commit's files.
+    import hashlib
+
+    module, args, source, git = release
+    grocery = source.parents[2] / "grocery_data/app/normalization.py"
+    grocery.parent.mkdir(parents=True)
+    grocery.write_text("def food_identity():\n    return None\n", encoding="utf8")
+    git("add", ".")
+    git("commit", "-qm", "grocery")
+    args.commit = git("rev-parse", "HEAD")
+    args.whole_files = True
+    old = hashlib.sha256(b"value = 1\n").hexdigest()
+    committed = module.blob(args.commit, "grocery_data/app/normalization.py")
+    same = hashlib.sha256(committed).hexdigest()
+
+    def remote(_host, code):
+        assert "grocery_data" in code
+        return json.dumps({"image": "sha256:" + "b" * 64, "files": {
+            "backend/app/example.py": old, "grocery_data/app/normalization.py": "0" * 64}}).encode()
+
+    monkeypatch.setattr(module, "remote", remote)
+    module.prepare(args)
+    review = json.loads((args.workdir / "review.json").read_text(encoding="utf8"))["review"]
+    assert review["whole_files"] is True
+    assert review["files"]["backend/app/example.py"]["before"] == old
+    assert review["files"]["grocery_data/app/normalization.py"]["after"] == same
+    with zipfile.ZipFile(args.workdir / "candidate.zip") as archive:
+        assert archive.read("backend/app/example.py") == b"value = 2\n"
+        assert archive.read("grocery_data/app/normalization.py") == committed
+
+
+def test_whole_files_stop_on_a_runtime_file_the_commit_does_not_have(release, monkeypatch):
+    module, args, _source, _git = release
+    args.whole_files = True
+    monkeypatch.setattr(module, "remote", lambda *_: json.dumps({"image": "sha256:" + "b" * 64, "files": {
+        "backend/app/example.py": "0" * 64, "backend/app/gone.py": "0" * 64}}).encode())
+    with pytest.raises(ValueError, match="gone.py"):
+        module.prepare(args)

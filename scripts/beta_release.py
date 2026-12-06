@@ -23,12 +23,15 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKERS = ROOT / "scripts/beta_release_workers"
 
 
-def valid_path(path):
+def valid_path(path, *, whole=False):
+    # --whole-files also replaces the app image's own grocery_data copy.
+    roots = ("backend/app/", "grocery_data/") if whole else ("backend/app/",)
     return (
         re.fullmatch(r"[A-Za-z0-9_./-]+", path) is not None
         and not PurePosixPath(path).is_absolute()
         and ".." not in PurePosixPath(path).parts
-        and path.startswith("backend/app/")
+        and path.startswith(roots)
+        and "tests" not in PurePosixPath(path).parts
         and "__pycache__" not in path
         and not path.endswith((".pyc", ".sqlite", ".sqlite3", ".db"))
     )
@@ -102,12 +105,62 @@ def imports_only_unchanged(old, new, modules):
     return uses(old) == uses(new)
 
 
+WHOLE_ROOTS = ("backend/app", "grocery_data")
+_INVENTORY = """import subprocess,json
+code="import hashlib,json;from pathlib import Path;r=Path('/srv/app');print(json.dumps({str(p.relative_to(r)):hashlib.sha256(p.read_bytes()).hexdigest() for d in ROOTS for p in (r/d).rglob('*') if p.is_file() and '__pycache__' not in p.parts and 'tests' not in p.parts and p.suffix!='.pyc'}))"
+x=json.loads(subprocess.check_output(['docker','inspect','smako-app-1']))[0]
+files=json.loads(subprocess.check_output(['docker','exec','smako-app-1','python','-c',code]))
+print(json.dumps({'image':x['Image'],'files':files}))
+"""
+
+
+def prepare_whole(args, before, commit):
+    """The app image's backend/app and grocery_data become exactly the commit's files.
+
+    Owner decision 2026-12-06 ("Beta should run main"): the app image keeps an
+    older grocery copy, and main's app code needs main's grocery code. Every
+    runtime file that differs is replaced by the committed bytes; its live hash
+    is the build's precondition. Dependencies and the Dockerfile still stop, and
+    so does a runtime file the commit does not have.
+    """
+    boundary = [p for p in git("diff", "--name-only", before, commit, "--", "Dockerfile",
+                                 "*requirements*").splitlines()
+                if not (p.startswith("backend/app/") and p.endswith(".py"))
+                and not dev_only_change(p, before, commit)]
+    if boundary:
+        raise ValueError("Dependencies changed: use a separately reviewed full release: "
+                         + "\n".join(boundary))
+    live = json.loads(remote(args.host, _INVENTORY.replace("ROOTS", repr(list(WHOLE_ROOTS)))))
+    wanted = {p for p in git("ls-tree", "-r", "--name-only", commit, "--", *WHOLE_ROOTS).splitlines()
+              if valid_path(p, whole=True) and not p.endswith((".pyc",))}
+    extra = sorted(p for p in live["files"] if p not in wanted)
+    if extra:
+        raise ValueError("Runtime files the commit does not have (deletions need a full release): "
+                         + ", ".join(extra[:20]))
+    files, hashes = {}, {}
+    for path in sorted(wanted):
+        mode = git("ls-tree", commit, "--", path).split(" ", 1)[0]
+        if mode not in ("100644", "100755"):
+            raise ValueError("Symlinks require a separate release: " + path)
+        new = blob(commit, path)
+        if live["files"].get(path) == sha(new):
+            continue
+        files[path] = new
+        hashes[path] = {"before": live["files"].get(path), "after": sha(new)}
+    if not files:
+        raise ValueError("The app image already has the commit's files")
+    return live["image"], files, hashes
+
+
 def prepare(args):
     before = git("rev-parse", "--verify", args.from_commit + "^{commit}")
     commit = git("rev-parse", "--verify", args.commit + "^{commit}")
     subprocess.run(
         ["git", "-C", str(ROOT), "merge-base", "--is-ancestor", before, commit], check=True
     )
+    if getattr(args, "whole_files", False):
+        image, files, hashes = prepare_whole(args, before, commit)
+        return _write_package(args, before, commit, image, files, hashes, whole=True)
     paths = sorted(
         set(git("diff", "--name-only", before, commit, "--", "backend/app/").splitlines())
     )
@@ -167,6 +220,7 @@ def prepare(args):
         if mode not in ("100644", "100755"):
             raise ValueError("Deleted files and symlinks require a separate release: " + path)
     args.workdir.mkdir(parents=True, exist_ok=False)
+    args.workdir_made = True
     code = """import subprocess,json,base64
 paths=PATHS
 x=json.loads(subprocess.check_output(['docker','inspect','smako-app-1']))[0]
@@ -194,15 +248,24 @@ print(json.dumps({'image':x['Image'],'files':files}))
         hashes[path] = {"before": sha(base) if base is not None else None, "after": sha(patched)}
     if not files:
         raise ValueError("All selected app changes are already active")
+    return _write_package(args, before, commit, live["image"], files, hashes,
+                          grocery=grocery)
+
+
+def _write_package(args, before, commit, image, files, hashes, *, grocery=(), whole=False):
+    if not getattr(args, "workdir_made", False):
+        args.workdir.mkdir(parents=True, exist_ok=False)
     manifest = {
         "commit": commit,
         "from_commit": before,
-        "base_image": live["image"],
+        "base_image": image,
         "files": hashes,
         "unresolved": [],
     }
     if grocery:
         manifest["grocery_kept_at_app_image"] = grocery
+    if whole:
+        manifest["whole_files"] = True
     data = io.BytesIO()
     with zipfile.ZipFile(data, "w", zipfile.ZIP_DEFLATED) as archive:
         for path, content in sorted(files.items()):
@@ -235,7 +298,8 @@ def execute(args):
     config = json.loads((args.workdir / "review.json").read_text(encoding="utf8"))
     if not re.fullmatch(r"app-[0-9a-f]{12}-[0-9a-f]{8}", config["release"]):
         raise ValueError("Invalid release identity")
-    if not all(valid_path(p) for p in config["review"]["files"]):
+    whole = bool(config["review"].get("whole_files"))
+    if not all(valid_path(p, whole=whole) for p in config["review"]["files"]):
         raise ValueError("Invalid manifest paths")
     if args.command == "build":
         data = (args.workdir / "candidate.zip").read_bytes()
@@ -329,6 +393,12 @@ def main():
         action="store_true",
         help="Allow grocery_data/app Python changes already delivered to the scheduler; "
         "the app image keeps its own grocery copy",
+    )
+    prep.add_argument(
+        "--whole-files",
+        action="store_true",
+        help="Make the app image's backend/app and grocery_data exactly the commit's files "
+        "(whole files, live hashes bound); dependencies and deletions still stop",
     )
     for name in ("build", "activate"):
         command = sub.add_parser(name)
