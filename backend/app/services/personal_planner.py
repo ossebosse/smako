@@ -210,7 +210,15 @@ def _covered_within(candidate_groups, max_stores):
     return search(frozenset(), max_stores)
 
 
-_SEARCH_ONLY_REQUEST_FIELDS = ("recipes", "diversity_mode", "varied_budget_percent", "variation_intent")
+_SEARCH_ONLY_REQUEST_FIELDS = ("recipes", "diversity_mode", "varied_budget_percent", "variation_intent",
+                               # 2026-12-04: how alike a week's dinners may be
+                               # (complete_recipes.diversity_policy) only
+                               # decides which dinners are combined.
+                               "recipe_diversity_overrides", "max_same_recipe_family",
+                               "max_same_primary_ingredient_meals", "max_same_carbohydrate_meals",
+                               "max_same_cooking_method_meals", "max_same_dish_form_meals",
+                               "max_pairwise_culinary_similarity", "max_pairwise_recipe_similarity")
+_SEARCH_ONLY_PERSONAL = {"variation_seed": None, "avoid_recipes": [], "liked_recipes": [], "disliked_recipes": []}
 _SEARCH_ONLY_PREFERENCE_FIELDS = ("max_same_main_protein_dinners", "min_distinct_cuisines",
                                   "cuisine_distribution",
                                   # Content filters choose which recipes are tried
@@ -3175,11 +3183,22 @@ class PersonalPlanner:
         # Likes, dislikes and how many dinners only choose and score weeks;
         # one recipe qualifies, and costs, the same without them. Kept out so a
         # new combination of those choices reuses the same per-recipe work.
+        # 2026-12-04: every created plan gets its own variation seed
+        # (plan_variation.apply_variation), so with the seed in this digest no
+        # plan ever reused another plan's rows. The seed and a member's liked
+        # dinners only score weeks, recent dinners are avoided in the week
+        # search and disliked dinners only leave the candidates, as content
+        # filters do; none changes whether one recipe qualifies.
         if original.personal is not None:
             personal = original.personal
             update["personal"] = personal.model_copy(update={
                 "profile": personal.profile.model_copy(update={"likes": [], "dislikes": []}),
-                "meals": [_qualification_meal(_ordinary_meal(m) if ordinary else m) for m in personal.meals]})
+                # A meal type that is off (no meals) plans nothing, whatever
+                # its servings or diet (2026-12-04: breakfast servings alone
+                # kept a plan from the rows of the same dinners).
+                "meals": [_qualification_meal(_ordinary_meal(m) if ordinary else m)
+                          for m in personal.meals if m.count],
+                **_SEARCH_ONLY_PERSONAL})
         # The stores actually compared, not how they were named: a whole-area
         # choice, a saved online shop or a shop listed once are the same set.
         if original.allowed_store_ids:

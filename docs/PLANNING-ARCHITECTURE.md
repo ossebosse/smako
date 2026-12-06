@@ -702,6 +702,30 @@ Nu har tråden vanlig prioritet. Uppvärmningen frågar kön var fjärdedels
 sekund (`others_in_flight`) och stannar så fort något annat släpps in eller
 väntar. En stoppad runda räknas inte och prövas igen när planeraren är ledig.
 
+### Prisuppdateringen går först (2026-12-05)
+
+Morgonens prisuppdatering körde 05:47–07:02 UTC 2026-12-05. Uppdateringsprocessen
+för Malmö växte till ungefär 6 GB. Samtidigt laddade appen om Lund, förberedde
+produktfakta och värmde planer med extra processer. Ledigt minne föll till
+170 MB vid 06:30. Appen svarade knappt på åtta minuter (loopstopp upp till 39 s)
+och startades om 06:38. Ledigt minne hade fallit under 1 GB också 2 och
+4 december, under samma timmar.
+
+Uppdateringen håller det delade driftlåset under hela körningen: ett `flock`
+på en fil under `<prisunderlag>/.refresh-locks/`. Appen tar aldrig låset, för
+då kunde en uppdatering som startar i samma ögonblick ge upp. Den läser bara
+kärnans lista över hållna lås (`/proc/locks`, `refresh_activity`). Okänt
+räknas som att ingen uppdatering körs, som förut. Så länge uppdateringen körs:
+
+- **Uppvärmningarna väntar** (näringsuppvärmningen och valen som används),
+  högst 3 timmar.
+- **Extra planprocesser** (provare i receptprövningen och veckosökningen)
+  räknar 6 GB som upptaget (`SMAKO_REFRESH_RESERVE_MB`). Varje plans egen
+  process hålls inte tillbaka, för utan den körs planen i webbprocessen.
+
+Personers planer körs som vanligt, med färre extra kärnor om minnet är
+knappt. `SMAKO_REFRESH_AWARE=0` stänger av kontrollen.
+
 ### Prövat som inte hjälpte eller inte är exakt
 
 Det här har prövats och lagts åt sidan, så att det inte prövas igen i onödan:
