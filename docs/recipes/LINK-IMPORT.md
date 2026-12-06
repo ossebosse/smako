@@ -419,6 +419,45 @@ Mätt på samma 249 recept (`resolution-large-o.json`): rader som inte löses
 230 → 214, recept där varje matrad löses 119 → 120. Ingen rad blev sämre;
 20 rader byter bara namn till varan som köps.
 
+### De tio största hindren, 2026-12-06
+
+Ägaren godkände förslagen för de tio största hindren samma dag.
+
+**Ett slags vara frågas, den gissas inte.** En rad som nämner ett slags vara
+i stället för en vara (”färska örter, t.ex koriander, mynta el
+bladpersilja”, ”blandad svamp”, ”vitt bröd”, ”mjukt bröd”) visar
+valknapparna. Receptets egna exempel erbjuds; utan exempel erbjuds varor
+butikerna säljer (örter: persilja, dill, basilika, gräslök, koriander;
+svamp: champinjoner, kantareller, ostronskivling, portabello, shiitake;
+bröd: rostbröd, ljust surdegsbröd, lantbröd, surdegsbaguette). Ett
+alternativ efter komma (”shiitakesvamp(ar), eller portabello”) är också ett
+val.
+
+**Tabasco.** Butikerna har bara Tabasco Original och Habanero. En rad med
+Tabascos gröna sås eller chipotlesås frågar vilken av de två (ägarbeslut).
+
+**Granskade varor:** äppelcidervinäger, rostade sesamfrön (Twin Dragon),
+pistagenötter (Dr. Oetkers hackade, osaltade; ägarbeslut: de räknas som
+pistagenötter), Tabasco Habanero, pecorino (Garant, 8 månader; Pecorino
+Romano anges inte på varan och ingår inte), vit balsamvinäger,
+inläggningssill (Din egen sill, 5 minuters sill), färsk shiitake,
+ostronskivling, portabello, rostbröd, ljust surdegsbröd och lantbröd.
+Zetas Balsamvinäger Sigillo Rosso är balsamvinäger.
+
+Rättelse: äppelcidervinäger, rostade sesamfrön och färsk shiitake stod
+tidigare som saknade. De finns i referensen, men under namn som tidigare
+sökningar missade (”Äppelcider Vinäger”, ”Sesam Rostad Vit”, ”Svamp
+Shi-Take Eko”).
+
+**Mätt på samma 249 recept** (`resolution-large-p.json`): rader som inte
+löses 214 → 179, recept där varje matrad löses 120 → 140 och recept klara
+utan att skriva något 33 → 39. Ingen rad blev sämre. Rostade sesamfrön och
+pistagenötter i msk och dl löses när personen skriver vikten.
+
+**Fortfarande inte i referensen:** Pecorino Romano, rosébalsamvinäger,
+vörtbröd, hela osaltade pistagenötter, salt hel sill, blåmusslor med skal,
+koncentrerad svartvinbärssaft och färsk grön chili.
+
 ### Egna middagar i biblioteksläget
 
 `/personal` planerar alltid i biblioteksläget och skickar `recipe_choices`.

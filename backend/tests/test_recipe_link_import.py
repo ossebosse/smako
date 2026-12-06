@@ -825,7 +825,7 @@ def test_wording_of_the_2026_12_06_blockers(monkeypatch):
     assert line.name == "gräddfil" and "ekologisk" in line.note
     assert parse("1 grön chilifrukt").name == "grön chili"
     assert parse("2 msk Zeta Extrajungfru Olivolja Classico").name == "olivolja"
-    assert parse("250 g shiitakesvamp(ar), eller portabello").name == "shiitakesvamp"
+    assert parse("250 g shiitakesvamp(ar), eller portabello").name == "shiitake"
     assert "motsvarande" not in parse("3 dl rödvin eller motsvarande mängd matlagningsvin").name
     # Things that are not food are never bought.
     for text in ("4 trägrillspett", "ca 1 1/2 dl rökflis", "steksnöre"):
@@ -874,3 +874,34 @@ def test_the_row_names_the_food_that_is_bought():
     # Owner 2026-12-06: a size in a product's name and meat sold cut keep their names.
     assert link.parse_line("400 g stora vita bönor").name == "stora vita bönor"
     assert link.parse_line("300 g strimlad kyckling").name == "strimlad kyckling"
+
+
+def test_a_kind_of_food_is_asked_not_guessed(monkeypatch):
+    # Owner decision 2026-12-06: "färska örter", "blandad svamp" and "vitt bröd" ask which; the
+    # recipe's own examples first, otherwise foods the shops sell.
+    for known in ("färsk koriander", "mynta", "persilja", "dill", "basilika", "gräslök", "koriander",
+                  "champinjoner", "kantareller", "grädde", "crème fraiche"):
+        monkeypatch.setitem(KNOWN, known, "g")
+    line = parse("100 g färska örter, t.ex ett knippe koriander, mynta el bladpersilja")
+    assert [c["name"] for c in line.choices] == ["färsk koriander", "mynta", "persilja"]
+    assert (line.quantity, line.unit) == (100, "g")
+    assert [c["name"] for c in parse("2 dl hackade örtergärna persilja och gräslök").choices] == ["persilja", "gräslök"]
+    names = [c["name"] for c in parse("250 g blandad färsk svamp").choices]
+    assert names[:2] == ["champinjoner", "kantareller"] and "shiitake" in names
+    breads = [c["name"] for c in parse("2 skivor vitt bröd, i mindre bitar").choices]
+    assert breads == ["rostbröd", "ljust surdegsbröd", "lantbröd", "surdegsbaguette"]
+    # Tabasco's green and chipotle sauces are not sold: original or habanero.
+    line = parse("1 msk TABASCO® Chipotle Pepparsås")
+    assert [c["name"] for c in line.choices] == ["tabasco", "tabasco habanero"] and "Chipotle" in line.note
+    # An alternative after a comma is a choice too.
+    assert [c["name"] for c in parse("2 dl grädde, eller crème fraiche").choices] == ["grädde", "crème fraiche"]
+    assert parse("200 g champinjoner").choices is None
+
+
+def test_names_of_the_seventh_reviewed_batch():
+    for text, name in (("1 dl äppelcidervinäger", "äppelcidervinäger"), ("1 msk Rostade sesamfrön", "rostade sesamfrön"),
+                       ("1 dl pistagenötter, skalade", "pistagenötter"), ("85 g Zeta Pecorino grovriven", "pecorino"),
+                       ("1 msk vit balsamvinäger", "vit balsamvinäger"), ("1 burk inläggningssill", "inläggningssill"),
+                       ("0,5 vitt surdegsbröd", "ljust surdegsbröd")):
+        assert parse(text).name == name, text
+    assert parse("60 g finriven Pecorino Romano").status == "unknown"

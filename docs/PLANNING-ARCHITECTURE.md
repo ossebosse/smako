@@ -865,7 +865,10 @@ En person som själv lägger in ett recept, skrivet eller från en länk
   rökflis) köps inte. Ihopskrivna ord delas bara kring en känd vara, och
   radens namn är varan som köps när orden före den bara säger hur den skärs
   eller hur stor den är (”strimlad basilika” → basilika); fryst, färsk, malen,
-  riven, krossade och skalade står kvar.
+  riven, krossade och skalade står kvar. En rad som nämner ett slags vara (”färska örter”,
+  ”blandad svamp”, ”vitt bröd”) frågar vilken, med receptets egna exempel eller
+  varor butikerna säljer; Tabascos gröna och chipotlesås frågar Original eller
+  Habanero.
   Ålder på ost (”22 mån”) är en notis. Coops receptsidor går inte att läsa
   (ingredienserna hämtas med skript) och länken ger ett meddelande om det.
 - **Äggula och äggvita i egna recept.** `egg_preparation.component` delar

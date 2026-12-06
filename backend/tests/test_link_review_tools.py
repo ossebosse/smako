@@ -151,7 +151,7 @@ def test_reviewed_batch_of_2026_12_05_keeps_forms_apart():
     assert not shelf["rött matlagningsvin"] & shelf["vitt matlagningsvin"]
     assert all(p.get("brand") == "" for p in approvals["färsk timjan"]["products"])
     # Not on the shelves of the reference: never replaced by another form.
-    assert not {"shiitake", "rostade sesamfrön"} & approvals.keys()
+    # (Fresh shiitake and rostade sesamfrön were found and approved on 2026-12-06.)
 
 
 def test_reviewed_batch_of_2026_12_06_keeps_forms_apart():
@@ -176,7 +176,7 @@ def test_reviewed_batch_of_2026_12_06_keeps_forms_apart():
     assert not shelf["ättika"] & shelf["ättiksprit"]
     # Not on the shelves of the reference, or not one food: never approved. (Forellrom
     # is sold as regnbågsrom; it was approved in the batch of 2026-12-06.)
-    assert not {"köttfärs", "äppelcidervinäger", "blåmusslor"} & approvals.keys()
+    assert not {"köttfärs", "blåmusslor"} & approvals.keys()
 
 
 def test_owner_decisions_of_2026_12_06_on_tomatoes_and_oxfond():
@@ -211,4 +211,25 @@ def test_sixth_reviewed_batch_keeps_forms_apart():
     assert all("Surdeg" in n and "Cereal" not in n for n in shelf["surdegsbaguette"])
     assert "soltorkade tomater i olja" in approvals["soltorkade tomater"]["recipe_names"]
     # Not in the reference: never approved from this batch.
-    assert not {"rostade sesamfrön", "pistagenötter", "vörtbröd", "svartvinbärssaft"} & approvals.keys()
+    assert not {"vörtbröd", "svartvinbärssaft"} & approvals.keys()
+
+
+def test_seventh_reviewed_batch_of_2026_12_06():
+    import json
+
+    from app.services.owner_product_approvals import LINKED_RECIPE_PATH
+
+    approvals = {a["ingredient"]: a for a in json.loads(LINKED_RECIPE_PATH.read_text(encoding="utf-8"))["approvals"]}
+    shelf = {name: {p["name"] for p in a["products"]} for name, a in approvals.items()}
+    # Äppelcidervinäger and roasted sesame are on the shelves under these names; earlier searches missed them.
+    assert shelf["äppelcidervinäger"] == {"Äppelcider Vinäger"}
+    assert shelf["rostade sesamfrön"] == {"Sesam Rostad Vit"} and not shelf["sesamfrön"] & shelf["rostade sesamfrön"]
+    # Owner: Dr. Oetker's unsalted chopped pistachios are pistagenötter; salted snacks never.
+    assert shelf["pistagenötter"] == {"Pistage Hackad"}
+    assert shelf["tabasco habanero"] == {"Tabasco Habanero Sauce"} and not shelf["tabasco"] & shelf["tabasco habanero"]
+    assert all("8" in n for n in shelf["pecorino"]) and "pecorino romano" not in approvals["pecorino"]["recipe_names"]
+    assert shelf["vit balsamvinäger"] == {"Balsamvinäger Vit"}
+    assert all("Din Egen" in n or "5minuters" in n for n in shelf["inläggningssill"])
+    assert all("Shi" in n for n in shelf["shiitake"])
+    assert not any(w in n for n in shelf["rostbröd"] | shelf["ljust surdegsbröd"] | shelf["lantbröd"]
+                   for w in ("Brioche", "Glutenfri", "Grekiskt", "Morot", "Kärnsund"))

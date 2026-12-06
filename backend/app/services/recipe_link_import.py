@@ -326,7 +326,7 @@ def _unglued(body: str, library_use) -> str:
     """Split a word that a page ran together, only where the food left over is one Smako knows."""
 
     def known(word: str) -> bool:
-        return _lookup(word, library_use)[0] is not None
+        return word.casefold() in _GENERIC or _lookup(word, library_use)[0] is not None
 
     def split(match: re.Match) -> str:
         word = match[0]
@@ -339,10 +339,85 @@ def _unglued(body: str, library_use) -> str:
         for after in sorted(_GLUED_AFTER, key=len, reverse=True):
             if folded.endswith(after) and len(word) - len(after) >= 4 and known(word[:-len(after)]):
                 food = word[:-len(after)]
-                return f"{food} {after}" if after in ("eller", "gärna", "till") else f"{food}, {after}"
+                return f"{food} {after}" if after in ("eller", "till") else f"{food}, {after}"
         return word
 
     return re.sub(r"[^\W\d_]{8,}", split, body)
+
+
+# Owner decision 2026-12-06: a line that names a kind of food, not one food ("färska örter,
+# t.ex koriander, mynta el bladpersilja", "blandad svamp", "vitt bröd"), asks the person which.
+# The recipe's own examples are offered; without examples, foods the shops sell.
+_GENERIC = {
+    "örter": "herb", "färska örter": "herb", "blandade örter": "herb", "kryddörter": "herb",
+    "färska kryddörter": "herb", "blandade färska örter": "herb",
+    "svamp": "mushroom", "blandad svamp": "mushroom", "färsk svamp": "mushroom", "blandad färsk svamp": "mushroom",
+    "smakrik svamp": "mushroom",
+    "bröd": "bread", "vitt bröd": "bread", "ljust bröd": "bread", "mjukt bröd": "bread", "dagsgammalt bröd": "bread",
+    "dagsgammalt ljust bröd": "bread", "franskbröd": "bread", "gott bröd": "bread",
+}
+_GENERIC_OFFER = {
+    "herb": ["persilja", "dill", "basilika", "gräslök", "koriander"],
+    "mushroom": ["champinjoner", "kantareller", "ostronskivling", "portabello", "shiitake"],
+    "bread": ["rostbröd", "ljust surdegsbröd", "lantbröd", "surdegsbaguette"],
+}
+# Owner decision 2026-12-06: Tabasco's green and chipotle sauces are not sold; the person picks one that is.
+_TABASCO = ["tabasco", "tabasco habanero"]
+_EXAMPLES = re.compile(r"(?:\bt\.?\s?ex\.?|\btill exempel\b|\bex\.?|\bgärna\b)\s*(?P<rest>.+)$", re.IGNORECASE)
+_EXAMPLE_SPLIT = re.compile(r",|/|\beller\b|\bel\.?(?=\s|$)|\boch\b|\bsamt\b", re.IGNORECASE)
+
+
+def _asked(original: str, body: str, line: IngredientLine, library_use) -> IngredientLine | None:
+    words = line.name.casefold().split()
+    while len(words) > 1 and words[0] in _PREPARED and words[0] not in ("färsk", "färska"):
+        words.pop(0)
+    kind = _GENERIC.get(" ".join(words))
+    offer: list[str] = []
+    if kind:
+        examples = _EXAMPLES.search(re.sub(r"[()]", " ", body))
+        for part in _EXAMPLE_SPLIT.split(examples["rest"]) if examples else []:
+            part = re.sub(r"^\s*(?:ett|en)?\s*(?:knippe|kruka|näve)?\s*", "", part).strip(" .")
+            for candidate in ([f"färsk {part}"] if kind == "herb" else []) + [part]:
+                if part and (known := _lookup(candidate, library_use)[0]):
+                    offer.append(known)
+                    break
+        if not offer:
+            offer = [name for name in _GENERIC_OFFER[kind] if _lookup(name, library_use)[0]]
+        written = " ".join(words)
+        note = f"Receptet anger {written}"
+    elif line.status == "unknown" and re.search(r"\btabasco\b", original, re.IGNORECASE):
+        offer = [name for name in _TABASCO if _lookup(name, library_use)[0]]
+        note = f"Receptet anger Tabasco {line.name}, som butikerna inte har"
+    elif line.status != "unknown" and (other := re.match(r"(?:eller|el\.?|alt\.?)\s+([^\W\d_][^,;]*)",
+                                                         line.note.split("; ")[-1] if line.note else "")):
+        # "shiitakesvamp(ar), eller portabello": the alternative after a comma is a choice too.
+        known = _lookup(other[1].strip(), library_use)[0]
+        if not known or known == line.name:
+            return None
+        line.choices = [{"name": name, "unit": _lookup(name, library_use)[1]} for name in (line.name, known)]
+        line.note = "; ".join(filter(None, [f"Receptet låter dig välja: {line.name} eller {known}.",
+                                            *[part for part in line.note.split("; ") if part != other[0]]]))
+        return line
+    else:
+        return None
+    offer = list(dict.fromkeys(offer))
+    if not offer:
+        return None
+    match = _LINE.match(body)
+    prefix = ""
+    if match:
+        unit = (match["unit"] or "").casefold().rstrip(".")
+        prefix = body[: match.start("rest") if (_UNITS.get(unit) or unit in _PACKS) else match.start("unit")]
+        if not match["unit"]:
+            prefix = body[: match.start("rest")]
+    asked = _parse_line(original, f"{prefix} {offer[0]}".strip(), library_use)
+    if len(offer) > 1:
+        asked.choices = [{"name": name, "unit": _lookup(name, library_use)[1]} for name in offer]
+        lead = f"Receptet låter dig välja: {', '.join(offer[:-1])} eller {offer[-1]}."
+        asked.note = "; ".join(filter(None, [lead, f"{note}.", asked.note]))
+    else:
+        asked.note = "; ".join(filter(None, [f"{note}; Smako räknar med {offer[0]}.", asked.note]))
+    return asked
 
 
 def _zest(body: str) -> tuple[str, str]:
@@ -786,6 +861,8 @@ def parse_line(text: str, *, library_use=None) -> IngredientLine:
         _OFFERED.reset(token)
     if len(offered) > 1 and line.name in {choice["name"] for choice in offered}:
         line.choices = offered
+    if not line.choices and (asked := _asked(original, body, line, library_use)):
+        line = asked
     if zest_note:
         line.note = "; ".join(filter(None, [zest_note, line.note]))
     taste = re.search(r"efter smak|till servering|att strö över", original, re.IGNORECASE)
