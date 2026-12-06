@@ -73,7 +73,7 @@ verifier = "import hashlib,json,sys;from pathlib import Path;m=json.loads(Path('
     + base
     + " AS patched\nUSER root\nCOPY PATCH-REVIEW.json verify.py /tmp/\nRUN python /tmp/verify.py before\n"
     + "".join("COPY --chown=app:app " + p + " /srv/app/" + p + "\n" for p in review["files"])
-    + "RUN python /tmp/verify.py after\nRUN python -m compileall -q /srv/app/backend\n"
+    + "RUN python /tmp/verify.py after\nRUN python -m compileall -q /srv/app/backend /srv/app/grocery_data\n"
     + flatten
 )
 with (evidence / "build.log").open("w") as out:

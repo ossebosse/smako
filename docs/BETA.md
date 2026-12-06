@@ -901,6 +901,22 @@ Spara en sanerad rapport under `docs/releases/<release>/`, uppdatera
 BUILD_ID, tid, tester, databevarande och kvarvarande begränsningar.
 Spara aldrig full compose-miljö, cookies, privata profiler eller backupfiler i Git.
 
+### Hela filer: appen kör exakt en commit
+
+Ägarbeslut 2026-12-06: "Beta should run main". Appbildens egen grocery-kopia
+är äldre, och mains appkod kan behöva mains grocery-kod. Då gör
+`prepare --whole-files` appbildens `backend/app` och `grocery_data` (utom
+tester) exakt lika med commitens filer:
+
+```powershell
+.venv/Scripts/python.exe scripts/beta_release.py prepare --whole-files --from-commit <aktiv commit> --commit <release-commit> --workdir .local/beta-release-<namn>
+```
+
+Varje fil som skiljer ersätts med commitens bytes, och den levande hashen är
+byggets förvillkor. Beroenden och Dockerfile stoppar fortfarande, liksom en
+fil i appbilden som commiten saknar. Bygget kompilerar även `grocery_data`.
+`build` och `activate` är oförändrade.
+
 ## Andra releasetyper
 
 Ny server, databasmigrering och Windowsrelä kräver en egen plan.
