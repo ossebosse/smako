@@ -28,9 +28,11 @@ def recipe_value(recipe: Recipe | None):
         preparation.version, preparation.origin, preparation.parent_sha256,
         preparation.family, tuple(preparation.input_forms.items()),
     )
+    # A person's linked recipe: its link and the lines with an unknown price
+    # change what the planner may skip (owner decision 2026-12-06).
     return (
         recipe.name, recipe.servings, tuple(recipe.ingredients), tuple(recipe.instructions),
-        preparation_value, recipe.design,
+        preparation_value, recipe.design, recipe.source, recipe.unpriced,
     )
 
 

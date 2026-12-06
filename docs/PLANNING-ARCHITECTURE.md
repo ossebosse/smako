@@ -809,6 +809,160 @@ matplanen, inköpslistan, "Jag har handlat" och skafferiets valda varor.
 - Mätt mot den frysta Malmö-referensen: kikärtor, vita/svarta/kidneybönor,
   kapris och tonfisk får 8–22 nya godkända butiksrader var (Willys, Hemköp).
 
+## Egna recept och recept från länk (ägarbeslut 2026-12-05)
+
+En person som själv lägger in ett recept, skrivet eller från en länk
+(`docs/recipes/LINK-IMPORT.md`), har valt rätten. Smako tar med den.
+
+- **Valen gäller biblioteket.** Ett eget recept saknar författat `design`.
+  Matkök, middagsnivå, antal ingredienser, tid och fiskval
+  (`matches_meal`) prövas därför bara för Smakos egna recept; `clean_recipe`
+  och `_check_final` hoppar över dem för egna recept. Kost, allergier och
+  Ät inte kontrolleras som vanligt på ingredienserna och varorna. Varje eget
+  recept räknas som en egen rätt i upprepningsgränsen.
+- **Synligt.** Planens kort visar länken, tiden som receptsidan själv anger
+  (`RecipeSource.total_minutes`, från `totalTime`) och att egna recept inte
+  jämförs med valen av tid, matkök och antal ingredienser.
+- **Okänt pris (ägarbeslut 2026-12-06).** Ett recept från en länk planeras
+  även när en rad saknar mängd (`Recipe.unpriced`) eller ingen butik säljer
+  livsmedlet (`DATA_BLOCKED` i `clean_recipe`/`basket`). Raderna står i
+  `checks.unpriced_ingredients`, på planens kort och sist i inköpslistan med
+  okänt pris; totalen räknas utan dem. Andra konflikter (kost, allergi, Ät
+  inte) stoppar som förut, och recept utan länk är oförändrade.
+- **Omräkning till gram för länkade recept.** En mängd i dl, msk, tsk, krm
+  eller styck får räknas om till de gram Smakos recept räknar med en granskad
+  vikt per livsmedel (`data/link_import/amount-conversions-20261206c.json`,
+  Matvaretabellens publicerade hushållsmått; `ägg` med Smakos
+  standardvikt för medelstora ägg). Raden får status `converted`, personen
+  ser den omräknade mängden med en notis och kan ändra den. Gäller bara
+  utkast från länk; Smakos egna recept och näringsberäkningen ändras inte.
+- **Granskade namn.** Receptsidornas namn som betyder samma livsmedel som ett
+  av Smakos namn (`data/link_import/name-aliases.json`, till exempel torkad
+  timjan → timjan, vispgrädde → grädde, olja → rapsolja som förslag) föreslås
+  i dialogen med en notis. Bara samma livsmedel i samma form; inga
+  ersättningar (torkad basilika är inte färsk basilika).
+- **Personen väljer varan.** För en rad i sitt eget recept kan personen välja
+  varan i butikernas sortiment (”Välj vara”, samma sökning som inköpslistan).
+  Raden får `RecipeIngredient.product_keys` (en vara exakt, flera som
+  antingen–eller) och `product_label`; planeraren köper dem som ett exakt val
+  på inköpslistan (`resolve_choices`). Den valda identiteten är matchningen;
+  allergier, kost och Ät inte läses fortfarande från varornas egna uppgifter.
+  Fältet sätts aldrig i Smakos gemensamma bibliotek. Okända namn kopplas
+  aldrig automatiskt till varor med liknande namn.
+- **Förpackningar och portioner.** ”1 burk”, ”1 påse” eller ”1 kruka” betyder
+  en förpackning av den vara personen väljer; mängden blir förpackningens
+  innehåll gånger antalet. En tärning, bit eller skiva är inte en förpackning.
+  ”4 port ris” och pasta räknas med Matvaretabellens okokta portionsvikt.
+- **Systembolaget.** Vin och sprit säljs inte i matbutikerna. Sådana rader
+  köps inte; dialogen säger att de köps på Systembolaget. Matlagningsvin,
+  vinäger och alkoholfritt är matvaror.
+- **Granskad katalog för vanliga namn.** De vanligaste namnen i länkade recept
+  som Smakos recept inte har (kalvfond, kyckling-, svamp- och fiskfond,
+  cocktailtomater, torkad basilika, citron, lime, röd chili, farinsocker,
+  isbergssallad, sockerärtor, tacokryddmix, vitvinsvinäger och
+  matlagningsyoghurt) är bundna till granskade varor i
+  `data/ingredients/owner-approved-products-20261205.json`, samma mekanism som
+  ägarens godkända varor 2026-11-30. Den 5 december lades 25 namn till från
+  ett större urval (249 recept från sju sajter): bland annat dijonsenap,
+  majonnäs, gräddfil, grekisk yoghurt, bacon, torskfilé, fläskfilé, oxfilé,
+  sesamolja, sambal oelek, ketchup, risnudlar och färska kantareller. Bara
+  naturell vara av samma slag; smaksatt, lätt, vegansk, fryst eller annan
+  form ingår inte, och en vara vars enhet skiljer sig stoppas av planeraren.
+  Två omgångar till 2026-12-05/06 (26 och 33 namn) se
+  `docs/recipes/LINK-IMPORT.md`. Ett godkännande utan GTIN kan nu också ange
+  märke (tomt för omärkt frukt och grönt) och förpackning: samma kedja säljer
+  färsk ”Timjan” i ask och torkad ”Timjan” i burk. Godkännanden för namn som
+  Smakos bibliotek redan har (vitpeppar, kryddpeppar, senapsfrön,
+  cashewnötter, hel kyckling, banan, päron, rucola, kålrot med flera) gäller
+  också bibliotekets recept, som då får fler godkända varor.
+- **Ägarbeslut 2026-12-05 om radtolkning.** ”En nypa” har ingen vikt; raden
+  räknas som efter smak (baslivsmedel hemma, annars en rad att fylla i).
+  Ägarbeslut 2026-12-06: salt (också havssalt, flingsalt, grovt salt, och
+  ”salt och peppar”) räknas alltid som något personen har hemma, vilken mängd
+  receptet än anger; raden säger mängden i receptet. Smaksatt salt (örtsalt,
+  vitlökssalt) är en annan vara. Samma dag: köttfärs är nötfärs, och när en
+  rad erbjuder flera kända varor (”nöt- eller blandfärs”) får personen välja
+  i dialogen innan receptet sparas (`IngredientLine.choices`); färska
+  körsbärstomater omfattar cocktail-, vinbärs- och babyplommontomater
+  (”1 burk” är konserverade); oxfond är butikernas ”Oxfond med rödvin”;
+  rivet skal av citron, lime eller apelsin köps som hela frukter, en mängd
+  skal räknat lågt (citron 2 tsk, lime 1 tsk, apelsin 1 msk per frukt). En
+  färg eller form efter komma (”matlagningsvin, rött”, ”sill, inlagd”) hör
+  till namnet bara när det namnet är granskat; annars blir den en notis.
+  Sjätte omgången (2026-12-06): en kvist är ett förpackningsord också ihopskriven
+  (”timjankvistar”) och betyder färsk ört; ”Eko” före namnet är en notis, eftersom
+  andelen ekologiskt följer personens val; saker som inte är mat (grillspett,
+  rökflis) köps inte. Ihopskrivna ord delas bara kring en känd vara, och
+  radens namn är varan som köps när orden före den bara säger hur den skärs
+  eller hur stor den är (”strimlad basilika” → basilika); fryst, färsk, malen,
+  riven, krossade och skalade står kvar. En rad som nämner ett slags vara (”färska örter”,
+  ”blandad svamp”, ”vitt bröd”) frågar vilken, med receptets egna exempel eller
+  varor butikerna säljer; Tabascos gröna och chipotlesås frågar Original eller
+  Habanero.
+  Ålder på ost (”22 mån”) är en notis. Coops receptsidor går inte att läsa
+  (ingredienserna hämtas med skript) och länken ger ett meddelande om det.
+- **Äggula och äggvita i egna recept.** `egg_preparation.component` delar
+  hela ägg för äggula eller äggvita i gram också i en persons eget recept
+  (skrivet eller från länk), med samma granskade uppskattning som Smakos
+  recept. Anpassade recept (`preparation`) gör det inte, och en mängd i styck
+  räknas inte om.
+- **Buljong per sort.** Normaliseringen behåller kyckling-, höns-, grönsaks-,
+  kött-, ox-, kalv-, fisk- och svampbuljong som egna namn (”chicken stock”
+  blir kycklingbuljong); bara ”buljong” utan sort är det gamla breda namnet,
+  som Smakos bibliotek och måltidspaket använder. Varje sort har granskade
+  tärningar och buljong i förpackning angiven i ml färdig buljong. Fond i
+  flaska (koncentrat), buljong i gram, smaksättning och soppa ingår inte.
+- **Rader utan mängd, valfria rader och rubriker.** Rader som bara nämner
+  baslivsmedel ur ”Har du hemma?” (salt, peppar, olja med flera, även
+  tillsammans: ”salt, peppar och olivolja”) får status `pantry`: de köps inte
+  och dialogen säger att de räknas som något personen har hemma. En annan
+  vara utan mängd blir en rad där personen fyller i mängden. ”ev.”, ”gärna”,
+  ”valfritt”, ”till servering” och ”efter smak” markerar raden som valfri;
+  valfria rader utan mängd listas i dialogen men läggs inte till. Rubriker
+  (”Sås:”, ”Till servering”, en rad som upprepar receptets namn) är inte
+  ingredienser.
+- **En förpackning när receptet bara anger förpackningen.** ”1 burk
+  krossade tomater” fylls i med den vanligaste förpackningsstorleken av den
+  varan i personens område (postnumret skickas med), ”1 kruka basilika”
+  eller ”1 knippe dill” med den minsta, så att varan köps en gång
+  (`generic_items.one_package`, `recipe_link_import.fill_packs`). Bara
+  förpackade varor; raden säger vilken storlek som räknats och personen kan
+  ändra den eller välja exakt vara.
+- **Formen följer med.** Ett skrivet ord om form ger aldrig en annan form:
+  färsk timjan, rosmarin och oregano blir inte Smakos torkade, och passerade,
+  soltorkade, rökta, inlagda eller torkade varor blir inte den färska
+  varan.
+- **Formen i normaliseringen (alla namn).** `canonicalize_ingredient_name`
+  nådde tidigare ett enkelt namn genom vilket ord som helst i namnet:
+  ”passerade tomater” och ”soltorkade tomater” blev färsk ”tomat”, ”gravad
+  lax” rå ”lax”, varan ”Kyckling Grillad” rå ”kyckling”, ”Rostad Lök” gul
+  lök, och ”torsk”, ”sej” och ”kolja” blev ”fisk”. Nu stoppar ett formord
+  (passerad, soltorkad, torkad, rostad, rökt, gravad, inlagd, marinerad,
+  grillad, stekt, friterad, panerad, konserverad, picklad, syltad) den
+  vägen, utom när aliaset självt nämner formen (”linser på burk”) eller
+  Smakos egen vara är torkad (”torkade kikärtor”). ”torsk” betyder
+  torskfilé (granskade varor), ”sej” och ”kolja” behåller sina namn, ”gröna
+  bönor” är haricots verts och ”hela tomater”/”tomater på burk” är inte
+  färsk tomat. Smakos bibliotek och måltidspaket påverkas inte: deras
+  ingredienser har eget `canonical_name` och form. Det som ändras är fritext
+  (egna recept, länkar, inköpslistans rader) och varunamn i prisindexet;
+  369 av 89 458 varor i den frysta referensen räknas inte längre som den
+  enkla varan (`backend/tests/test_ingredient_forms.py`). Rimmad, lättsaltad
+  och halstrad räknas också som former; ”saltat” gör det inte (saltat smör är
+  vanligt smör). Kost, allergier och Ät inte läser i stället
+  `diet_ingredient_names`, som ger både den nya formen och det enkla namnet
+  (grillad kyckling är fortfarande kyckling för den som äter vegetariskt,
+  torsk och sej fortfarande fisk). Den är medvetet bredare och används aldrig
+  för att välja varor. Torskfilé, sej och kolja är råa insatser som ”fisk”,
+  så rimmad eller panerad fisk ger aldrig näringsvärden för rå fisk.
+- **Granskningsverktyg och kö av val.** `scripts/review_linked_names.py`
+  samlar kandidatvaror för ett namn ur den frysta referensen i ett blad som en
+  person läser; bara rader markerade ”ja”, med enhet och motivering, blir
+  godkännanden. `scripts/linked_pick_queue.py` läser sparade planer skrivskyddat
+  och räknar hur många olika personer som valt samma varor för samma namn
+  (minst två, standard tre); inget godkänns automatiskt och inga planer eller
+  personer namnges.
+
 ## Statisk prioritet i den kompletta menysökningen
 
 Den befintliga kompletta V2-sökningen räknar singletonprioriteten en gång

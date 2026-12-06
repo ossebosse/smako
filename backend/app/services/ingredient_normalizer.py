@@ -168,17 +168,10 @@ CANONICAL_ALIASES: dict[str, tuple[str, ...]] = {
     "vitlök": ("vitlök", "vitlok", "vitlöksklyfta", "vitloksklyfta"),
     "majs": ("majs", "majskorn", "sockermajs"),
     "oliver": ("oliv", "oliver", "olive", "olives"),
-    "buljong": (
-        "buljong",
-        "kycklingbuljong",
-        "kyckling buljong",
-        "grönsaksbuljong",
-        "gronsaksbuljong",
-        "chicken broth",
-        "vegetable broth",
-        "chicken stock",
-        "vegetable stock",
-    ),
+    # A stock of a named kind is its own ingredient (2026-12-05): chicken stock
+    # is not beef or fish stock. Only a recipe that says plain "buljong" may
+    # take any stock. See _PRECISE_NAMES for the named kinds.
+    "buljong": ("buljong",),
     "tomatpuré": ("tomatpuré", "tomatpure"),
 }
 
@@ -225,6 +218,59 @@ _PRECISE_NAMES = {
     )
 }
 _PRECISE_NAMES.update({"farsk koriander": "koriander", "radisor": "rädisa"})
+# Named stocks keep their kind; "kyckling buljong" would otherwise reach the
+# generic "buljong" through its last word (owner decision 2026-12-05).
+_PRECISE_NAMES.update({
+    _search_text(spelling): name
+    for name, spellings in {
+        "kycklingbuljong": ("kycklingbuljong", "kyckling buljong", "chicken broth", "chicken stock"),
+        "hönsbuljong": ("hönsbuljong", "höns buljong"),
+        "grönsaksbuljong": ("grönsaksbuljong", "grönsaks buljong", "grönsak buljong", "vegetable broth",
+                            "vegetable stock"),
+        "köttbuljong": ("köttbuljong", "kött buljong", "beef broth", "beef stock"),
+        "oxbuljong": ("oxbuljong", "ox buljong"),
+        "kalvbuljong": ("kalvbuljong", "kalv buljong"),
+        "fiskbuljong": ("fiskbuljong", "fisk buljong", "fish stock"),
+        "svampbuljong": ("svampbuljong", "svamp buljong"),
+    }.items()
+    for spelling in spellings
+})
+# A processed or prepared form is another food than the plain one: passerade
+# or soltorkade tomater are not fresh tomat, gravad lax is not raw lax, rostad
+# lök is not gul lök. A name with such a word does not reach a plain name
+# through one of its words; an alias that itself names the form still applies.
+# (Owner decision 2026-12-05; accents are already removed by _search_text.)
+_PROCESSED_WORDS = re.compile(
+    r"\b(?:passerade?|soltorkade?|torkade?|torkat|rostade?|rostat|rokta?|kallrokta?|varmrokta?|gravade?|"
+    r"inlagda?|inlagt|marinerade?|grillade?|stekta?|smorstekta?|friterade?|panerade?|konserverade?|"
+    r"picklade?|syltade?|rimmade?|rimmat|lattsaltade?|halstrade?)\b")
+# Smako's own form of these is dried (library form "dry"): "torkad timjan" is
+# timjan, "torkade kikärtor" kikärtor.
+_DRIED = {"torkad", "torkade", "torkat"}
+_DRY_IN_SMAKO = frozenset({
+    "timjan", "oregano", "rosmarin", "mejram", "salvia", "lagerblad", "chiliflakes", "enbär", "kikärtor",
+    "linser", "gröna linser", "bruna bönor", "gula ärtor", "kokosflingor", "nudlar", "pasta", "ris",
+    "svartpeppar", "kryddpeppar",
+})
+# Whole names that would otherwise reach another food or another form.
+# Smako's "fisk" is white fish of any kind (sej, torsk, kolja); a person who
+# writes the kind means that kind. Cod is sold as fillet (reviewed
+# "torskfilé"); sej and kolja keep their names, so the person picks the
+# product. Green beans are Smako's haricots verts, not cooked white beans, and
+# canned whole tomatoes are not fresh tomatoes.
+_PRECISE_NAMES.update({
+    _search_text(spelling): name
+    for name, spellings in {
+        "torskfilé": ("torsk", "torskfilé", "torskfiléer"),
+        "sej": ("sej",),
+        "sejfilé": ("sejfilé", "sejfiléer"),
+        "kolja": ("kolja",),
+        "haricots verts": ("gröna bönor", "haricots verts"),
+        "hela tomater": ("hela tomater", "hela skalade tomater", "skalade tomater", "tomater på burk",
+                         "konserverade tomater"),
+    }.items()
+    for spelling in spellings
+})
 
 
 def _presented_canonical_from_query(query: str) -> str:
@@ -328,6 +374,32 @@ def canonicalize_ingredient_name(name: str) -> str:
     return _canonicalize_name(name) if len(name) <= 4096 else _canonicalize_name.__wrapped__(name)
 
 
+# The kinds a person may name that are, for diet and exclusion checks, part of
+# a wider food: cod is fish whatever Smako buys for it.
+_DIET_FAMILY = {"torskfilé": "fisk", "sej": "fisk", "sejfilé": "fisk", "kolja": "fisk"}
+
+
+def diet_ingredient_names(name: str) -> frozenset[str]:
+    """Every name a diet or "Ät inte" check must test for this ingredient.
+
+    Wider than ``canonicalize_ingredient_name`` on purpose (fails closed):
+    "grillad kyckling" is bought as grilled chicken but is still chicken for a
+    vegetarian, and "torsk" is still fish for someone who avoids fish. Never
+    used to choose products.
+    """
+
+    canonical = canonicalize_ingredient_name(name)
+    names = {canonical}
+    if canonical in _DIET_FAMILY:
+        names.add(_DIET_FAMILY[canonical])
+    padded = f" {_search_text(name)} "
+    for alias in _SORTED_ALIASES:
+        if f" {alias} " in padded:
+            names.add(_ALIAS_TO_CANONICAL[alias])
+            break
+    return frozenset(names)
+
+
 @pure_memo(4096)
 def _canonicalize_name(name: str) -> str:
     # The alias tables are constructed once at module import from versioned
@@ -346,7 +418,13 @@ def _canonicalize_name(name: str) -> str:
     padded = f" {cleaned} "
     for alias in _SORTED_ALIASES:
         if f" {alias} " in padded:
-            return _ALIAS_TO_CANONICAL[alias]
+            canonical = _ALIAS_TO_CANONICAL[alias]
+            if any(word not in alias.split() and not (word in _DRIED and canonical in _DRY_IN_SMAKO)
+                   for word in _PROCESSED_WORDS.findall(cleaned)):
+                # "passerade tomater", "gravad lax", "grillad kyckling": a
+                # processed form is another food than the plain one.
+                break
+            return canonical
 
     # Unknown ingredients are still stable and matchable.  Keep Swedish
     # letters in the presented canonical name while normalising whitespace.
@@ -464,6 +542,7 @@ __all__ = [
     "CANONICAL_ALIASES",
     "IngredientNormalizer",
     "canonicalize_ingredient_name",
+    "diet_ingredient_names",
     "normalize_and_aggregate",
     "normalize_quantity",
     "recipe_source_canonical_food",

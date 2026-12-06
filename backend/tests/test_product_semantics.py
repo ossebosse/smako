@@ -338,7 +338,8 @@ def test_explicit_broth_canonical_accepts_chicken_broth_in_any_word_order(
     decision = evaluate_product_semantics("buljong", broth)
     matches = ProductMatcher().match(_ingredient("buljong"), [broth])
 
-    assert canonicalize_ingredient_name("kycklingbuljong") == "buljong"
+    # A named stock keeps its kind (2026-12-05); plain "buljong" still takes any stock.
+    assert canonicalize_ingredient_name("kycklingbuljong") == "kycklingbuljong"
     assert decision.compatible is True
     assert decision.confidence == SemanticConfidence.HIGH
     assert decision.canonical_food == "broth"

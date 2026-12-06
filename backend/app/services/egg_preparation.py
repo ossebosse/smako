@@ -21,11 +21,20 @@ def reference():
 
 
 def component(recipe, name):
-    if recipe is None or recipe.design is None or not name.casefold().startswith(("äggula", "äggvita")):
+    if recipe is None or not name.casefold().startswith(("äggula", "äggvita")):
         return None
     name = canonicalize_ingredient_name(name)
     if name not in COMPONENTS:
         return None
+    if recipe.design is None:
+        # Owner decision 2026-12-05: a person's own recipe (typed or linked) has
+        # no issued operand; its yolk or white in grams is separated from whole
+        # eggs the same reviewed way. Adapted recipes (preparation) never are.
+        if getattr(recipe, "preparation", None) is not None:
+            return None
+        own = next((i for i in recipe.ingredients
+                    if canonicalize_ingredient_name(i.canonical_name or i.name) == name), None)
+        return name if own is not None and own.unit == "g" else None
     operand = next((i for i in recipe.ingredients if i.canonical_name == name), None)
     if (operand is None or operand.unit != "g" or operand.form != "raw_edible"
             or OPERAND not in (operand.product_requirements or ())):

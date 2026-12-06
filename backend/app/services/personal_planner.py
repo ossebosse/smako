@@ -18,7 +18,6 @@ from itertools import combinations
 from time import perf_counter
 from zoneinfo import ZoneInfo
 
-from app.services.staples import negligible_spice
 from app.errors import IncompleteBasketError
 from app.models import (
     DiversityMode,
@@ -45,36 +44,36 @@ from app.services.inter_plan_distance import compare_plans, required_changes
 from app.services.meal_plan_optimizer import MealPlanService, _consumer_price_context_coverage
 from app.services.performance_trace import performance_span
 from app.services.personal_nutrition import calculation_basis, requested_nutrients
+from app.services.staples import negligible_spice
 
 INFORMATIONAL_NUTRIENTS = ("kcal", "protein_g", "carbs_g", "fat_g")
 
 _MACROS = frozenset(INFORMATIONAL_NUTRIENTS)
 from app.services.personal_policy import (
-    LIKE_MISSING_KR,
-    TASTE_WEIGHT_KR,
+    MEAT_CATEGORIES,
     PolicyConflict,
+    animal_dinners_needed,
     check_product,
     distribution_ok,
-    MEAT_CATEGORIES,
-    animal_dinners_needed,
     fish_dinners_needed,
     fish_week_ok,
-    meat_kind,
-    meat_kind_cap,
-    mixed_vegetarian_needed,
-    cuisine_cap as planning_cuisine_cap,
-    meat_kinds_ok,
-    mixed_fish_needed,
     interpretation,
     is_nonfood,
-    mentions,
+    meat_kind,
+    meat_kind_cap,
+    meat_kinds_ok,
     mentions_avoided,
     merged_profile,
+    mixed_fish_needed,
+    mixed_vegetarian_needed,
     mixed_week_ok,
     preference_score,
     properties_match,
     protein_category,
     recipe_names,
+)
+from app.services.personal_policy import (
+    cuisine_cap as planning_cuisine_cap,
 )
 from app.services.personal_store import available_items, consumed_demands, demand_key
 from app.services.plan_jobs import PlanningDeadlineExceeded
@@ -269,6 +268,25 @@ def _qualification_meal(meal):
     return meal.model_copy(update=update)
 
 
+
+def _chosen_products(recipe) -> dict:
+    """Products a person picked for ingredients of their own recipe, by canonical name."""
+
+    chosen = {}
+    for source in recipe.ingredients:
+        if source.product_keys:
+            chosen.setdefault(canonicalize_ingredient_name(source.name), source.product_keys)
+    return chosen
+
+
+def _choice_fields(keys) -> dict:
+    """Owner decision 2026-12-05: one picked product is exact; several are either/or."""
+
+    keys = list(keys or ())
+    if len(keys) > 1:
+        return {"product_key": None, "alternatives": keys}
+    return {"product_key": keys[0] if keys else None}
+
 class _QualificationMemory:
     """Process-local, bounded LRU of qualification rows by exact context digest."""
 
@@ -399,6 +417,9 @@ class PersonalPlanner:
         self.plan_id = plan_id
         self._extra_ids = frozenset(extra.id for extra in self.spec.extras)
         self.missing_extras = {}
+        # Owner decision 2026-12-06: an ingredient of a recipe added from a link that
+        # no shop sells is listed with an unknown price; the plan is made without it.
+        self.unpriced_ingredients = {}
         from app.services.personal_source_facts import FactsCollection, cached_retained_facts
 
         needs_facts = (
@@ -973,7 +994,9 @@ class PersonalPlanner:
             if self.complete and recipe is not None:
                 # Owner decision 2026-11-30: hand-approved products (ICA's own
                 # brands, whole lemons for lemon juice) are found by identity.
-                from app.services.owner_product_approvals import search_positions as approved_positions
+                from app.services.owner_product_approvals import (
+                    search_positions as approved_positions,
+                )
                 positions |= approved_positions(self.prepared, canonical)
         candidates = []
         conflicts = []
@@ -991,7 +1014,9 @@ class PersonalPlanner:
             from app.services.official_product_facts import project_usable_quantity
             product = product if purchase_units else project_usable_quantity(product, self.source_facts(product), allow_estimates=self.request.purchase_planning_mode == 'estimated', required_unit=unit)
             if self.complete and recipe is not None and self.request.purchase_planning_mode == 'estimated':
-                from app.services.owner_product_approvals import project_quantity as approved_quantity
+                from app.services.owner_product_approvals import (
+                    project_quantity as approved_quantity,
+                )
                 product = approved_quantity(canonical, product, unit)
             if self.complete and recipe is not None:
                 from app.services.complete_recipes import (
@@ -1228,7 +1253,12 @@ class PersonalPlanner:
         if cache_key in self.clean_recipe_cache:
             self.clean_recipe_cache.move_to_end(cache_key)
             return self.clean_recipe_cache[cache_key]
-        if self.complete and (meal.meal_type == "dinner" or meal.recipe_choices is not None):
+        # Owner decision 2026-12-05: a person's own recipe (typed or from a
+        # link) has no authored design and is accepted as chosen; cuisine,
+        # time and ingredient-count choices apply to Smako's library only.
+        # Diet, allergies and Ät inte are still checked on its ingredients.
+        if (self.complete and recipe.design is not None
+                and (meal.meal_type == "dinner" or meal.recipe_choices is not None)):
             from app.services.recipe_library import matches_meal
             if not matches_meal(recipe, meal, self.request.recipe_preferences):
                 raise PolicyConflict("Receptet stämmer inte med dina val av matkök, antal ingredienser eller tid. Välj ett annat recept.", code="RECIPE_CHOICES_CONFLICT")
@@ -1266,15 +1296,22 @@ class PersonalPlanner:
             raise PolicyConflict(
                 f"{recipe.name} passar inte ditt kostval eller det du har valt bort.", stage="policy_taste"
             )
+        chosen = _chosen_products(recipe)
         for ingredient in self.service.normalizer.normalize_and_aggregate([recipe]):
-            self.resolve(
-                ingredient.canonical_name,
-                ingredient.required_quantity,
-                ingredient.unit,
-                profile=profile,
-                organic_animals=self.spec.organic_animals or meal.organic_animals,
-                recipe=recipe,
-            )
+            try:
+                self.resolve_choices(
+                    ingredient.canonical_name,
+                    ingredient.required_quantity,
+                    ingredient.unit,
+                    **_choice_fields(chosen.get(ingredient.canonical_name)),
+                    profile=profile,
+                    organic_animals=self.spec.organic_animals or meal.organic_animals,
+                    recipe=recipe,
+                )
+            except PolicyConflict as exc:
+                # A recipe from a link is planned without what no shop sells (basket()).
+                if exc.code != "DATA_BLOCKED" or getattr(recipe, "source", None) is None:
+                    raise
         remember_bounded(self.clean_recipe_cache, cache_key, recipe, 512)
         return recipe
 
@@ -1317,7 +1354,7 @@ class PersonalPlanner:
                         "source": slot.id,
                         "food": True,
                         "use_pantry": True,
-                        "product_key": None,
+                        **_choice_fields(getattr(source_ingredient, "product_keys", None)),
                         "properties": [],
                         "profile": profile,
                         "organic_animals": self.spec.organic_animals or meal.organic_animals,
@@ -1572,10 +1609,16 @@ class PersonalPlanner:
             except PolicyConflict as exc:
                 # One own item nobody sells must not take the whole list with it:
                 # the rest is bought and the item is named as not found.
-                if row["source"] not in self._extra_ids or exc.code != "DATA_BLOCKED":
+                linked = getattr(recipe, "source", None) is not None
+                if exc.code != "DATA_BLOCKED" or (row["source"] not in self._extra_ids and not linked):
                     raise
-                self.missing_extras[row["source"]] = {"id": row["source"], "name": row["name"],
-                    "quantity": row["original_quantity"], "unit": row["unit"], "reason": str(exc)}
+                if row["source"] in self._extra_ids:
+                    self.missing_extras[row["source"]] = {"id": row["source"], "name": row["name"],
+                        "quantity": row["original_quantity"], "unit": row["unit"], "reason": str(exc)}
+                else:
+                    self.unpriced_ingredients[(row["source"], row["name"], row["unit"])] = {
+                        "slot_id": row["source"], "recipe": recipe.name, "name": row["name"],
+                        "quantity": row["original_quantity"], "unit": row["unit"]}
                 skipped.append(exc)
                 continue
             meal = meals_by_slot.get(row["source"])
@@ -1912,6 +1955,16 @@ class PersonalPlanner:
         if final and skipped:
             checks["missing_extras"] = [self.missing_extras[source] for source in dict.fromkeys(
                 row["source"] for row in rows if row["source"] in self.missing_extras)]
+        if final:
+            unpriced = [self.unpriced_ingredients[key] for key in dict.fromkeys(
+                (row["source"], row["name"], row["unit"]) for row in rows)
+                if key in self.unpriced_ingredients]
+            # Lines of a linked recipe the person saved without an amount or a known food.
+            unpriced += [{"slot_id": slot.id, "recipe": slot.recipe.name, "name": item.name, "text": item.text,
+                          "quantity": None, "unit": None}
+                         for slot in slots if slot.recipe is not None for item in (slot.recipe.unpriced or ())]
+            if unpriced:
+                checks["unpriced_ingredients"] = unpriced
         return {
             "trace_inputs": (candidate_map, rows),
             "basket": basket,
@@ -2690,8 +2743,8 @@ class PersonalPlanner:
         for category, meal in self.meals.items():
             recipes = [s.recipe for s in slots if s.meal_type == category and s.recipe]
             if meal.recipe_choices is not None and any(
-                    not r.design or not matches_meal(r, meal, self.request.recipe_preferences)
-                    for r in recipes):
+                    r.design and not matches_meal(r, meal, self.request.recipe_preferences)
+                    for r in recipes):  # own recipes: see clean_recipe
                 raise PolicyConflict("Ett recept strider mot måltidstypens val.", code="RECIPE_CHOICES_CONFLICT")
             counts = Counter(r.design.base_id if r.design else self._recipe_id(r) for r in recipes)
             if meal.max_same_base_meals is not None and any(
@@ -2995,7 +3048,9 @@ class PersonalPlanner:
                                     if not limits.active and not _usable_evidence(fact, need["unit"], requested):
                                         # Owner report 2026-11-22: shown values use the generic
                                         # reference for an input whose product has no usable table.
-                                        from app.services.nutrition_fallback import fallback_evidence
+                                        from app.services.nutrition_fallback import (
+                                            fallback_evidence,
+                                        )
                                         label = (self.prepared.universe.products[
                                             self.by_identity[(selected.store_id, selected.product_id)]].name
                                             if selected else need["name"])
@@ -3603,7 +3658,7 @@ class PersonalPlanner:
         # The copy shares the optimizer's pure store-subset memo.
         other.optimizer = copy.copy(self.optimizer)
         for name in ("lookup_cache", "queries", "_resolution_trace", "_json_memo", "_merged_profile_memo",
-                     "missing_extras"):
+                     "missing_extras", "unpriced_ingredients"):
             setattr(other, name, {})
         for name in ("lookup_failures", "nutrition_cache", "candidate_sequences", "ecological_results",
                      "variant_search_evidence", "normalized_recipe_rows", "qualified_nutrition_candidates",
@@ -5019,7 +5074,9 @@ class PersonalPlanner:
             if len({self._recipe_id(r) for r in dinners}) != len(dinners):
                 self.diagnostics.branch(len(chosen), "variation")
                 return False
-            if self.complete and len({r.design.base_id for r in dinners}) != len(dinners):
+            # One dish per authored base; a person's own recipes have no base.
+            bases = [r.design.base_id for r in dinners if r.design]
+            if self.complete and len(set(bases)) != len(bases):
                 self.diagnostics.branch(len(chosen), "variation")
                 return False
             # Repeated breakfasts/snacks are permitted. Dinner variation follows
