@@ -18,7 +18,6 @@ from itertools import combinations
 from time import perf_counter
 from zoneinfo import ZoneInfo
 
-from app.services.staples import negligible_spice
 from app.errors import IncompleteBasketError
 from app.models import (
     DiversityMode,
@@ -45,36 +44,36 @@ from app.services.inter_plan_distance import compare_plans, required_changes
 from app.services.meal_plan_optimizer import MealPlanService, _consumer_price_context_coverage
 from app.services.performance_trace import performance_span
 from app.services.personal_nutrition import calculation_basis, requested_nutrients
+from app.services.staples import negligible_spice
 
 INFORMATIONAL_NUTRIENTS = ("kcal", "protein_g", "carbs_g", "fat_g")
 
 _MACROS = frozenset(INFORMATIONAL_NUTRIENTS)
 from app.services.personal_policy import (
-    LIKE_MISSING_KR,
-    TASTE_WEIGHT_KR,
+    MEAT_CATEGORIES,
     PolicyConflict,
+    animal_dinners_needed,
     check_product,
     distribution_ok,
-    MEAT_CATEGORIES,
-    animal_dinners_needed,
     fish_dinners_needed,
     fish_week_ok,
-    meat_kind,
-    meat_kind_cap,
-    mixed_vegetarian_needed,
-    cuisine_cap as planning_cuisine_cap,
-    meat_kinds_ok,
-    mixed_fish_needed,
     interpretation,
     is_nonfood,
-    mentions,
+    meat_kind,
+    meat_kind_cap,
+    meat_kinds_ok,
     mentions_avoided,
     merged_profile,
+    mixed_fish_needed,
+    mixed_vegetarian_needed,
     mixed_week_ok,
     preference_score,
     properties_match,
     protein_category,
     recipe_names,
+)
+from app.services.personal_policy import (
+    cuisine_cap as planning_cuisine_cap,
 )
 from app.services.personal_store import available_items, consumed_demands, demand_key
 from app.services.plan_jobs import PlanningDeadlineExceeded
@@ -995,7 +994,9 @@ class PersonalPlanner:
             if self.complete and recipe is not None:
                 # Owner decision 2026-11-30: hand-approved products (ICA's own
                 # brands, whole lemons for lemon juice) are found by identity.
-                from app.services.owner_product_approvals import search_positions as approved_positions
+                from app.services.owner_product_approvals import (
+                    search_positions as approved_positions,
+                )
                 positions |= approved_positions(self.prepared, canonical)
         candidates = []
         conflicts = []
@@ -1013,7 +1014,9 @@ class PersonalPlanner:
             from app.services.official_product_facts import project_usable_quantity
             product = product if purchase_units else project_usable_quantity(product, self.source_facts(product), allow_estimates=self.request.purchase_planning_mode == 'estimated', required_unit=unit)
             if self.complete and recipe is not None and self.request.purchase_planning_mode == 'estimated':
-                from app.services.owner_product_approvals import project_quantity as approved_quantity
+                from app.services.owner_product_approvals import (
+                    project_quantity as approved_quantity,
+                )
                 product = approved_quantity(canonical, product, unit)
             if self.complete and recipe is not None:
                 from app.services.complete_recipes import (
@@ -3045,7 +3048,9 @@ class PersonalPlanner:
                                     if not limits.active and not _usable_evidence(fact, need["unit"], requested):
                                         # Owner report 2026-11-22: shown values use the generic
                                         # reference for an input whose product has no usable table.
-                                        from app.services.nutrition_fallback import fallback_evidence
+                                        from app.services.nutrition_fallback import (
+                                            fallback_evidence,
+                                        )
                                         label = (self.prepared.universe.products[
                                             self.by_identity[(selected.store_id, selected.product_id)]].name
                                             if selected else need["name"])

@@ -329,10 +329,10 @@ def recipe_respects_diet(
 __all__ = [
     "IMPLIED_BY_EXCLUSION",
     "MEAT_DISHES",
-    "implied_by_exclusion",
-    "names_food",
     "excluded_ingredients",
     "filter_economic_pool",
+    "implied_by_exclusion",
     "is_meat_dish",
+    "names_food",
     "recipe_respects_diet",
 ]
