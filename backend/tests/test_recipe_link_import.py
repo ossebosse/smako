@@ -844,3 +844,30 @@ def test_names_of_the_sixth_reviewed_batch():
         assert parse(text).name == name, text
     line = parse("200 g rökt sidfläsk eller pancetta")
     assert [choice["name"] for choice in line.choices] == ["rökt sidfläsk", "pancetta"]
+
+
+def test_words_a_page_ran_together_are_split_only_around_a_known_food(monkeypatch):
+    for known in ("vitlöksklyfta", "persilja", "schalottenlök", "tomat", "champinjoner", "färskost", "basilika"):
+        monkeypatch.setitem(KNOWN, known, "g")
+    line = parse("1 vitlöksklyftafinhackad")
+    assert (line.name, line.note.split("; ")[0]) == ("vitlöksklyfta", "finhackad")
+    assert parse("1 liten finhackadschalottenlök").name == "schalottenlök"
+    assert parse("½ dl färsk strimladbasilika").name == "basilika"
+    assert parse("1 finhackad scharlottenlök").name == "schalottenlök"
+    assert parse("1 knippebladpersilja").status == "needs_amount"
+    assert parse("1 stortomat").name == "tomat"
+    assert parse("300 g champinjonereller annan svamp").name == "champinjoner"
+    # A real compound stays one word, and an unknown remainder is never split.
+    assert parse("200 g färskost").name == "färskost"
+    assert parse("500 g urkärnadeaprikoser").name == "urkärnadeaprikoser"
+
+
+def test_the_row_names_the_food_that_is_bought():
+    # Owner 2026-12-06: "strimlad basilika" and "finhackad schalottenlök" are basilika and
+    # schalottenlök in the shop. Words that only say how a food is cut or sized leave the name;
+    # forms that are other products stay. Uses Smako's own library names.
+    assert link.parse_line("1 stor skivad tomat").name == "tomat"
+    assert link.parse_line("3 pressade vitlöksklyftor").name == "vitlöksklyfta"
+    assert link.parse_line("1 finhackad schalottenlök").name == "schalottenlök"
+    assert link.parse_line("1 dl riven ost").name == "riven ost"
+    assert link.parse_line("1 burk krossade tomater").name == "krossade tomater"

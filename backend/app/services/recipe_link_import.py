@@ -312,6 +312,39 @@ _ZEST_AMOUNT = re.compile(
 _ZEST_UNIT_ML = {"msk": 15, "tsk": 5, "krm": 1, "ml": 1}
 
 
+# Some pages run a word into the food's name ("vitlöksklyftafinhackad", "stortomat",
+# "knippebladpersilja", "skogschampinjonereller"). Words that may stand before the food:
+_GLUED_BEFORE = _PREPARED | {
+    "torkad", "torkade", "urkärnad", "urkärnade", "skivad", "skivade", "krispig", "krispiga", "små", "mellanstor",
+    "mellanstora", "skalad", "skalade", "rostad", "rostade", "rostat", "krossad", "krossade", "knippe", "kvist", "kvistar",
+}
+# Words that may follow it: a preparation becomes a note; "eller", "gärna" and "till" start the rest of the line.
+_GLUED_AFTER = _PREPARED | {"krossad", "krossade", "skalad", "skalade", "eller", "gärna", "till"}
+
+
+def _unglued(body: str, library_use) -> str:
+    """Split a word that a page ran together, only where the food left over is one Smako knows."""
+
+    def known(word: str) -> bool:
+        return _lookup(word, library_use)[0] is not None
+
+    def split(match: re.Match) -> str:
+        word = match[0]
+        folded = word.casefold()
+        if known(word) and not _GLUED.match(folded):
+            return word
+        for before in sorted(_GLUED_BEFORE, key=len, reverse=True):
+            if folded.startswith(before) and len(word) - len(before) >= 4 and known(word[len(before):]):
+                return f"{word[:len(before)]} {word[len(before):]}"
+        for after in sorted(_GLUED_AFTER, key=len, reverse=True):
+            if folded.endswith(after) and len(word) - len(after) >= 4 and known(word[:-len(after)]):
+                food = word[:-len(after)]
+                return f"{food} {after}" if after in ("eller", "gärna", "till") else f"{food}, {after}"
+        return word
+
+    return re.sub(r"[^\W\d_]{8,}", split, body)
+
+
 def _zest(body: str) -> tuple[str, str]:
     """"zest av 1 citron", "1 msk finrivet citronskal": whole fruit to buy, and a note."""
 
@@ -493,8 +526,24 @@ def _library_use(name: str) -> tuple[str | None, str | None]:
             continue
         use = usual_recipe_use(candidate)
         if use.get("used_in_recipes"):
+            # "stor skivad tomat", "pressad vitlöksklyfta": the row names the food that is bought.
+            words = candidate.split()
+            while len(words) > 1 and words[0] in _CUT_ONLY:
+                words.pop(0)
+            plain = " ".join(words)
+            if plain != candidate:
+                bare = usual_recipe_use(plain)
+                if bare.get("used_in_recipes") and bare.get("unit") == use.get("unit"):
+                    return plain, bare.get("unit")
             return candidate, use.get("unit")
     return None, None
+
+
+# Words before a food that only say how it is cut, sized or warmed; never another product.
+# Forms that are other products (fryst, färsk, malen, riven, krossade, skalade) are not here.
+_CUT_ONLY = (_PREPARED - {"färsk", "färska", "fryst", "frysta", "malen", "mald", "malda", "nymalen", "nymald",
+                          "grovmalen", "finmalen", "grovmald", "riven", "rivna", "rivet", "finriven", "finrivet",
+                          "finrivna", "grovriven", "svensk", "svenskt", "svenska"}) | {"mellanstor", "mellanstora", "små"}
 
 
 def _same_form(written: set[str], candidate: str) -> bool:
@@ -716,6 +765,7 @@ def parse_line(text: str, *, library_use=None) -> IngredientLine:
         return IngredientLine(text=original, name="", quantity=None, unit=None, status="heading")
     optional = bool(_OPTIONAL.search(original))
     body = _OPTIONAL.sub("", original).strip() or original
+    body = _unglued(body, library_use)
     body, zest_note = _zest(body)
     token = _OFFERED.set([])
     try:

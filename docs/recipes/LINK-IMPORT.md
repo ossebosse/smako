@@ -394,6 +394,27 @@ sesamfrön, pistagenötter (bara saltade eller hackade), vörtbröd, koncentrera
 svartvinbärssaft, Tabascos gröna och chipotle-sås, blåmusslor med skal,
 hel grillad kyckling och färsk shiitake.
 
+### Ihopskrivna ord och radens namn, 2026-12-06
+
+Zetas sidor skriver ofta en länk och nästa ord utan mellanslag
+(”vitlöksklyftafinhackad”, ”stortomat”, ”knippebladpersilja”,
+”skogschampinjonereller”). Ett sådant ord delas bara när det som blir kvar
+är en vara Smako känner; en beredning efter varan blir en notis. Riktiga
+sammansättningar (färskost, smördeg, vispgrädde) och ord där resten är
+okänd (”urkärnadeaprikoser”) lämnas hela.
+
+Ägaren 2026-12-06: ”strimlad basilika” och ”finhackad schalottenlök” är
+basilika och schalottenlök i butiken. Radens namn är varan som köps när
+orden före den bara säger hur den skärs, värms eller hur stor den är
+(”stor skivad tomat” → tomat, ”pressade vitlöksklyftor” → vitlöksklyfta,
+”smält smör” → smör). Ord som gör varan till en annan produkt står kvar:
+fryst, färsk, malen, riven, krossade och skalade (”riven ost”, ”krossade
+tomater”). Basilikablad är basilika.
+
+Mätt på samma 249 recept (`resolution-large-o.json`): rader som inte löses
+230 → 214, recept där varje matrad löses 119 → 120. Ingen rad blev sämre;
+20 rader byter bara namn till varan som köps.
+
 ### Egna middagar i biblioteksläget
 
 `/personal` planerar alltid i biblioteksläget och skickar `recipe_choices`.
