@@ -743,9 +743,15 @@ def test_a_coop_link_says_why_it_cannot_be_read():
     ("400 g Körsbärstomater Konserverade", "konserverade körsbärstomater", 400, "g", "matched"),
     ("2 msk ättika, (24 %)", "ättika", 30, "ml", "matched"),
     ("140 g tärnat bacon", "tärnat bacon", 140, "g", "matched"),
+    # Spoon and piece weights of the seventh batch.
+    ("2 msk rostade sesamfrön", "rostade sesamfrön", 18, "g", "converted"),
+    ("1 dl hackade pistagenötter", "pistagenötter", 50, "g", "converted"),
+    ("1 tsk vaniljsocker", "vaniljsocker", 5, "g", "converted"),
+    ("2 gröna chilifrukter", "grön chili", 14, "g", "converted"),
 ])
 def test_names_of_the_2026_12_06_batch(monkeypatch, text, name, quantity, unit, status):
     monkeypatch.setitem(KNOWN, "parmesan", "g")
+    monkeypatch.setitem(KNOWN, "grön chili", "g")
     line = parse(text)
     assert (line.name, line.quantity, line.unit, line.status) == (name, quantity, unit, status)
 

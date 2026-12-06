@@ -50,7 +50,7 @@ och går aldrig in i det gemensamma receptbiblioteket.
   Smakos recept räknar en vara i gram och länken anger dl, msk, tsk, krm eller
   styck räknas mängden om med en granskad vikt för just det livsmedlet:
   Matvaretabellens publicerade vikt för 1 dl, 1 msk, 1 tsk, en hel bit eller
-  en vitlöksklyfta (`backend/app/data/link_import/amount-conversions-20261206.json`,
+  en vitlöksklyfta (`backend/app/data/link_import/amount-conversions-20261206b.json`,
   skapad av `scripts/import_link_amount_conversions.py` med källa, tid och
   hash). Ägg räknas som medelstora ägg med Smakos standardvikt. Raden får
   status `converted` och notisen ”ungefärlig vikt enligt Matvaretabellen”;
@@ -451,8 +451,18 @@ Shi-Take Eko”).
 
 **Mätt på samma 249 recept** (`resolution-large-p.json`): rader som inte
 löses 214 → 179, recept där varje matrad löses 120 → 140 och recept klara
-utan att skriva något 33 → 39. Ingen rad blev sämre. Rostade sesamfrön och
-pistagenötter i msk och dl löses när personen skriver vikten.
+utan att skriva något 33 → 39. Ingen rad blev sämre.
+
+**Vikter för sjunde omgången** (`amount-conversions-20261206b.json`, samma
+källa; de tidigare livsmedlen är oförändrade): pistagenötter (1 dl 50 g),
+rostade sesamfrön (rostning ändrar inte vad en sked väger, så sesamfröns
+publicerade vikt gäller), vaniljsocker och en grön chili (7 g). Kryddnejlika,
+chiliflakes och kokosflingor får ingen vikt: Matvaretabellen anger malen
+nejlika och riven kokos, inte formen recepten anger.
+Mätt (`resolution-large-q.json`): 16 rader får mängden ifylld (383 → 367
+rader som kräver att personen skriver), recept klara utan att skriva något
+39 → 41. Ingen rad blev sämre. En grön chili har nu en vikt men ingen vara att
+köpa.
 
 **Fortfarande inte i referensen:** Pecorino Romano, rosébalsamvinäger,
 vörtbröd, hela osaltade pistagenötter, salt hel sill, blåmusslor med skal,

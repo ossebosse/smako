@@ -140,12 +140,21 @@ FOODS = {
     "pesto": "06.144",             # Pesto, grønn, kjøpt
     "grötris": "05.307",           # Ris, grøtris, 5-25 min koketid, tørr
     "färsk spenat": "06.064",      # Spinat, rå
+    # Seventh batch (2026-12-06). Roasting a seed does not change what a spoonful weighs, so
+    # roasted sesame uses the published sesame portions. The Swedish and Norwegian vanilla sugar
+    # are the same product. Cloves, chili flakes and coconut are left out: the published food is
+    # ground or desiccated, not the form the recipes name.
+    "pistagenötter": "06.668",     # Pistasjnøtter
+    "rostade sesamfrön": "05.147",  # Sesamfrø, uten skall
+    "vaniljsocker": "09.108",      # Vaniljesukker
+    "grön chili": "06.146",        # Chili, grønn, rå
 }
 # Foods a recipe counts in pieces; other piece portions (a sugar cube) are not used.
 PIECES = {"gul lök", "vitlök", "gurka", "tomat", "morot", "paprika", "salladslök", "fänkål", "purjolök",
           "citron", "lime", "röd chili", "isbergssallad", "sockerärtor", "schalottenlök", "nori",
           "kapris", "apelsin", "banan", "zucchini", "palsternacka", "äggula", "äggvita", "sötpotatis", "mango",
-          "äpple", "rotselleri", "torkade aprikoser", "torkade fikon", "kålrot", "sötmandel"}
+          "äpple", "rotselleri", "torkade aprikoser", "torkade fikon", "kålrot", "sötmandel",
+          "grön chili"}
 # Where a food publishes only a small and a large piece, the piece Smako counts.
 PIECE_PORTION = {"schalottenlök": "stk_liten", "äpple": "stk_middels"}
 # Foods a recipe counts in portions ("4 port ris"): Matvaretabellen's published

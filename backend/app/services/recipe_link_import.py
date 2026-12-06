@@ -39,7 +39,7 @@ MAX_REDIRECTS = 4
 MAX_LINES = 60
 USER_AGENT = "Smako/1.0 (recipe link added by a user)"
 DATA = Path(__file__).resolve().parents[1] / "data" / "link_import"
-CONVERSIONS_FILE = DATA / "amount-conversions-20261206.json"
+CONVERSIONS_FILE = DATA / "amount-conversions-20261206b.json"
 ALIASES_FILE = DATA / "name-aliases.json"
 
 
