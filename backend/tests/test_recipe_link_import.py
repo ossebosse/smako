@@ -607,7 +607,7 @@ def test_a_suspended_compound_is_read_as_alternatives(monkeypatch):
     monkeypatch.setitem(KNOWN, "blandfärs", "g")
     line = parse("400 g bland-, vego- eller nötfärs")
     assert (line.name, line.quantity, line.status) == ("blandfärs", 400, "matched")
-    assert "blandfärs eller vegofärs eller nötfärs" in line.note
+    assert [c["name"] for c in line.choices] == ["blandfärs", "nötfärs"]
 
 
 @pytest.mark.parametrize(("text", "name"), [
@@ -768,3 +768,38 @@ def test_salt_is_at_home_whatever_the_amount(text):
 def test_flavoured_salt_and_other_lines_with_salt_are_bought():
     assert parse("1 tsk örtsalt").status != "pantry"
     assert parse("2 dl grädde efter smak").quantity == 200
+
+
+@pytest.mark.parametrize(("text", "name", "grams"), [
+    # Owner decision 2026-12-06: zest is the whole fruit, grated; one fruit's zest is counted low.
+    ("zest av 1 citron", "citron", 80), ("rivet skal och saft av ½ citron", "citron", 40),
+    ("juice och zest av 1 ½ citron", "citron", 120), ("1 tsk citronzest", "citron", 80),
+    ("1 msk finrivet citronskal", "citron", 160), ("1 msk finrivetcitronskal", "citron", 160),
+    ("2 tsk limezest", "lime", 130),
+])
+def test_zest_buys_the_whole_fruit(text, name, grams):
+    line = parse(text)
+    assert (line.name, line.quantity, line.unit, line.status) == (name, grams, "g", "converted")
+    assert "i receptet" in line.note
+
+
+def test_owner_decisions_of_2026_12_06_on_mince_and_tomatoes(monkeypatch):
+    monkeypatch.setitem(KNOWN, "blandfärs", "g")
+    assert parse("500 g köttfärs").name == "nötfärs"
+    assert parse("500 g köttfärs nöt- eller blandfärs").choices[0]["name"] == "nötfärs"
+    assert parse("500 g blandfärs").name == "blandfärs"
+    assert parse("250 g körsbärstomater").name == "körsbärstomater"
+    assert parse("2 burkar körsbärstomater (à 400 g)").name == "konserverade körsbärstomater"
+    assert parse("1 msk oxfond").name == "oxfond"
+
+
+def test_a_choice_in_the_recipe_is_asked_not_made(monkeypatch):
+    # Owner decision 2026-12-06: "nöt- eller blandfärs" lets the person choose; the dialog asks.
+    monkeypatch.setitem(KNOWN, "blandfärs", "g")
+    line = parse("500 g köttfärs nöt- eller blandfärs")
+    assert line.choices == [{"name": "nötfärs", "unit": "g"}, {"name": "blandfärs", "unit": "g"}]
+    assert "välja" in line.note
+    # One known alternative is no choice: Smako uses it and says so.
+    line = parse("200 g nötfärs eller drakfärs")
+    assert (line.name, line.choices) == ("nötfärs", None)
+    assert parse("500 g nötfärs").choices is None

@@ -850,7 +850,13 @@ En person som själv lägger in ett recept, skrivet eller från en länk
   Ägarbeslut 2026-12-06: salt (också havssalt, flingsalt, grovt salt, och
   ”salt och peppar”) räknas alltid som något personen har hemma, vilken mängd
   receptet än anger; raden säger mängden i receptet. Smaksatt salt (örtsalt,
-  vitlökssalt) är en annan vara. En
+  vitlökssalt) är en annan vara. Samma dag: köttfärs är nötfärs, och när en
+  rad erbjuder flera kända varor (”nöt- eller blandfärs”) får personen välja
+  i dialogen innan receptet sparas (`IngredientLine.choices`); färska
+  körsbärstomater omfattar cocktail-, vinbärs- och babyplommontomater
+  (”1 burk” är konserverade); oxfond är butikernas ”Oxfond med rödvin”;
+  rivet skal av citron, lime eller apelsin köps som hela frukter, en mängd
+  skal räknat lågt (citron 2 tsk, lime 1 tsk, apelsin 1 msk per frukt). En
   färg eller form efter komma (”matlagningsvin, rött”, ”sill, inlagd”) hör
   till namnet bara när det namnet är granskat; annars blir den en notis.
   Ålder på ost (”22 mån”) är en notis. Coops receptsidor går inte att läsa

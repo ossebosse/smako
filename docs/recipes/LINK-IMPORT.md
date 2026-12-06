@@ -311,15 +311,42 @@ hemma i stället för att köpas (utan saltregeln: 1 982 ifyllda, 277 utan
 vara, 101 hela recept).
 
 **Inte godkänt** (finns inte i referensens sortiment, eller är inte ett
-livsmedel): färska körsbärstomater (bara konserverade säljs under namnet),
-äppelcidervinäger, blåmusslor, forellrom, inläggningssill, grovkornig
-dijonsenap, ren oxfond (bara med rödvin), färsk shiitake, rostade
-sesamfrön (att använda orostade vore en ersättning), röd currypasta (bara
-Panang), citronskal, ”färska örter” och ”blandad svamp”. ”Köttfärs” kan
-vara bland- eller nötfärs och kräver ett ägarbeslut. Vaniljstång, naanbröd,
-päron och avokado i styck saknar publicerad vikt per styck; raden fylls i
-när personen skriver vikten. Matlagningsvin utan färg och kokosolja (säljs
-i ml, recepten räknar gram) stoppas fortfarande.
+livsmedel): äppelcidervinäger, blåmusslor, forellrom, inläggningssill,
+grovkornig dijonsenap, färsk shiitake, rostade sesamfrön (att använda
+orostade vore en ersättning), röd currypasta (bara Panang), ”färska örter”
+och ”blandad svamp”. Vaniljstång, naanbröd, päron och avokado i styck saknar
+publicerad vikt per styck; raden fylls i när personen skriver vikten.
+Matlagningsvin utan färg och kokosolja (säljs i ml, recepten räknar gram)
+stoppas fortfarande.
+
+### Ägarbeslut 2026-12-06: köttfärs, körsbärstomater, oxfond och skal
+
+- **Köttfärs är nötfärs.** Recept som vill ha blandfärs skriver det.
+- **Ett val i receptet frågas, det görs inte.** När en rad erbjuder varor
+  Smako känner (”köttfärs nöt- eller blandfärs”)
+  visar dialogen en knapp per vara under ”Receptet låter dig välja. Vilken
+  vill du ha?”, namnfältet står tomt och receptet sparas först när varje
+  sådan rad har en vara. Mängden står kvar om enheten är densamma. Känner
+  Smako bara en av varorna används den, och raden säger det.
+- **Färska körsbärstomater** säljs som körsbärs-, cocktail-, vinbärs- eller
+  babyplommontomater (cocktail- och babyplommontomater i referensen hos
+  Willys, Hemköp, City Gross och ICA). Stora plommontomater, tomatmix och
+  tomater på burk ingår inte. ”1 burk körsbärstomater” är de konserverade.
+- **Oxfond.** Den förra rapporten sade fel: rader med oxfond hittade varor,
+  men bara genom planerarens fria namnmatchning, och dialogen visade namnet
+  som okänt. Butikerna i referensen säljer oxfond som ”Oxfond med Rödvin”
+  (Garant, Touch of Taste); vinet ingår i fonden och det är den oxfond
+  recepten menar. Den är nu granskad. Knorrs Fond du Chef (anges som utspädd
+  mängd) och ICA:s ”Fond” utan sort ingår inte.
+- **Rivet skal är hela frukten.** ”zest av 1 citron” och ”rivet skal och
+  saft av ½ citron” blir så många citroner; en mängd skal (”1 msk finrivet
+  citronskal”) blir hela frukter räknat lågt, så att det aldrig köps för
+  få: en citron ger cirka 2 tsk skal, en lime 1 tsk och en apelsin 1 msk.
+  Raden säger mängden i receptet och hur många frukter Smako räknar med.
+- **Mätt på samma 249 recept** (före valfrågan; piloten räknar en valrad
+  som den första varan): rader som inte löses 276 → 264, utan mängd
+  184 → 175, recept där varje matrad löses 102 → 108 och recept klara utan
+  att skriva något 29 → 30.
 
 ### Egna middagar i biblioteksläget
 

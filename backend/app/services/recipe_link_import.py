@@ -22,6 +22,7 @@ import ipaddress
 import json
 import re
 import socket
+from contextvars import ContextVar
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from functools import lru_cache
@@ -282,6 +283,46 @@ _SERVING_NOTE = re.compile(
 )
 
 
+# The alternatives a line offers, gathered while that line is read (parse_line).
+_OFFERED: ContextVar[list[dict] | None] = ContextVar("linked_recipe_offered", default=None)
+_CANNED = {"körsbärstomater": "konserverade körsbärstomater"}
+_FRUIT_PLURAL = {"citron": "citroner", "lime": "lime", "apelsin": "apelsiner"}
+_FRUIT = {"citron": "citron", "citroner": "citron", "lime": "lime", "limefrukt": "lime", "limefrukter": "lime",
+          "apelsin": "apelsin", "apelsiner": "apelsin"}
+# Owner decision 2026-12-06: grated zest is the whole fruit, grated. The zest of one
+# fruit is counted low, so that never too few are bought.
+_ZEST_ML = {"citron": (10, "2 tsk"), "lime": (5, "1 tsk"), "apelsin": (15, "1 msk")}
+_PEEL = r"(?:(?:fin|grov)?rivet\s+skal|skal(?:et)?|zest|juice|saft|pressad\s+saft)"
+_ZEST_OF = re.compile(
+    rf"^{_PEEL}(?:\s*(?:,|och|&)\s*{_PEEL})*\s+(?:av|från)\s+(?P<q>\d+(?:[.,/]\d+)?(?:\s*[½¼¾])?|[½¼¾])\s*"
+    r"(?P<fruit>citroner|citron|limefrukter|limefrukt|lime|apelsiner|apelsin)\b(?P<rest>.*)$", re.IGNORECASE)
+_ZEST_AMOUNT = re.compile(
+    r"^(?P<q>\d+(?:[.,/]\d+)?(?:\s*[½¼¾])?|[½¼¾])\s*(?P<unit>msk|tsk|krm|ml)\.?\s+"
+    r"(?:(?:fin|grov)?riv(?:et|en|na)\s*)?(?P<fruit>citron|lime|apelsin)(?:skal|zest)\b(?P<rest>.*)$", re.IGNORECASE)
+_ZEST_UNIT_ML = {"msk": 15, "tsk": 5, "krm": 1, "ml": 1}
+
+
+def _zest(body: str) -> tuple[str, str]:
+    """"zest av 1 citron", "1 msk finrivet citronskal": whole fruit to buy, and a note."""
+
+    if match := _ZEST_OF.match(body):
+        fruit = _FRUIT[match["fruit"].casefold()]
+        return f"{match['q']} {fruit}{match['rest']}", f"{body} i receptet; Smako köper hela frukten"
+    if match := _ZEST_AMOUNT.match(body):
+        try:
+            ml = _number(match["q"]) * _ZEST_UNIT_ML[match["unit"].casefold()]
+        except (ValueError, ZeroDivisionError):
+            return body, ""
+        fruit = match["fruit"].casefold()
+        each, written = _ZEST_ML[fruit]
+        count = max(1, -(-round(ml * 1000) // (each * 1000)))
+        whole = f"{count} hela {_FRUIT_PLURAL[fruit]}" if count > 1 else f"1 hel {fruit}"
+        note = (f"{match['q']} {match['unit']} rivet skal i receptet; ett {fruit}skal ger cirka {written}, "
+                f"så Smako räknar med {whole}")
+        return f"{count} {fruit}{match['rest']}", note
+    return body, ""
+
+
 def _number(text: str) -> float:
     text = text.strip()
     if text in _FRACTIONS:
@@ -312,6 +353,9 @@ class IngredientLine:
     packs: float | None = None
     # "ev. bröd", "salt efter smak": the recipe does not need it to be bought.
     optional: bool = False
+    # "nöt- eller blandfärs": the recipe lets the person choose; the dialog asks
+    # which (owner decision 2026-12-06). Each choice is {"name", "unit"}.
+    choices: list[dict] | None = None
 
 
 def _base(quantity: float, unit: str) -> tuple[float, str]:
@@ -480,11 +524,21 @@ def _lookup(name: str, library_use) -> tuple[str | None, str | None, str]:
     # Smako knows is used, and the person sees which.
     parts = [part.strip() for part in re.split(r"\s+eller\s+", name) if part.strip()]
     if len(parts) > 1:
+        found: dict[str, tuple[str | None, str]] = {}
         for part in parts:
             known, unit, note = _lookup(part, library_use)
-            if known is not None:
+            if known is not None and known not in found:
+                found[known] = (unit, note)
+        if found:
+            known, (unit, note) = next(iter(found.items()))
+            if len(found) > 1:
+                offered = _OFFERED.get()
+                if offered is not None and not offered:
+                    offered.extend({"name": k, "unit": u} for k, (u, _) in found.items())
+                chosen = f"Receptet låter dig välja: {' eller '.join(found)}."
+            else:
                 chosen = f"Receptet anger {' eller '.join(parts)}; Smako räknar med {known}."
-                return known, unit, f"{chosen} {note}".strip()
+            return known, unit, f"{chosen} {note}".strip()
     known, unit = library_use(name)
     if known is not None:
         return known, unit, ""
@@ -515,7 +569,8 @@ _GLUED_WORDS = ("nymalen", "nymald", "grovmalen", "finmalen", "torkad", "torkade
                 "finrivna", "strimlad", "strimlade", "tärnad", "tärnade")
 # Longest first: "finhackadevitlöksklyftor" is "finhackade" + "vitlöksklyftor".
 _GLUED = re.compile(r"^(" + "|".join(sorted(_GLUED_WORDS, key=len, reverse=True)) + r")([^\W\d_]{4,})$")
-_SUSPENDED = re.compile(r"^((?:[^\W\d_]+-\s*,?\s*)+)(?:och|eller)\s+([^\W\d_]+)$")
+# An optional leading word names the kind: "köttfärs nöt- eller blandfärs".
+_SUSPENDED = re.compile(r"^(?:[^\W\d_]+\s+)?((?:[^\W\d_]+-\s*,?\s*)+)(?:och|eller)\s+([^\W\d_]+)$")
 
 
 def _suspended(name: str, library_use) -> str | None:
@@ -640,7 +695,17 @@ def parse_line(text: str, *, library_use=None) -> IngredientLine:
         return IngredientLine(text=original, name="", quantity=None, unit=None, status="heading")
     optional = bool(_OPTIONAL.search(original))
     body = _OPTIONAL.sub("", original).strip() or original
-    line = _parse_line(original, body, library_use)
+    body, zest_note = _zest(body)
+    token = _OFFERED.set([])
+    try:
+        line = _parse_line(original, body, library_use)
+        offered = _OFFERED.get()
+    finally:
+        _OFFERED.reset(token)
+    if len(offered) > 1 and line.name in {choice["name"] for choice in offered}:
+        line.choices = offered
+    if zest_note:
+        line.note = "; ".join(filter(None, [zest_note, line.note]))
     taste = re.search(r"efter smak|till servering|att strö över", original, re.IGNORECASE)
     if line.status in ("no_amount", "unit_differs", "matched") and line.name and (
             line.status == "no_amount" or line.unit == "st") and _staples_only(line.name, library_use):
@@ -698,6 +763,9 @@ def _parse_line(original: str, body: str, library_use) -> IngredientLine:
         rest = f"{match['unit']} {rest}".strip()
     name, name_notes = _name_and_note(rest)
     name = _coloured(name, name_notes, library_use)
+    if raw_unit in ("burk", "burkar") and (fresh := _lookup(name, library_use)[0]) in _CANNED:
+        # "1 burk körsbärstomater" is the canned food, never the fresh one.
+        name = _CANNED[fresh]
     notes.extend(name_notes)
     if raw_unit in ("nypa", "nypor") and not _not_bought(name):
         # Owner decision 2026-12-05: a pinch has no defined weight. It is "efter
