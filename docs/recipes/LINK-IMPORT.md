@@ -409,7 +409,11 @@ orden före den bara säger hur den skärs, värms eller hur stor den är
 (”stor skivad tomat” → tomat, ”pressade vitlöksklyftor” → vitlöksklyfta,
 ”smält smör” → smör). Ord som gör varan till en annan produkt står kvar:
 fryst, färsk, malen, riven, krossade och skalade (”riven ost”, ”krossade
-tomater”). Basilikablad är basilika.
+tomater”). Ägaren samma dag: en storlek som hör till varans namn (”stora vita
+bönor”) står kvar, och ett skärord före kött, fågel och fisk står kvar
+(”strimlad kyckling”), eftersom butikerna också säljer dem färdigskurna.
+Storleken stryks bara före färska grönsaker (”stor tomat” → tomat).
+Basilikablad är basilika.
 
 Mätt på samma 249 recept (`resolution-large-o.json`): rader som inte löses
 230 → 214, recept där varje matrad löses 119 → 120. Ingen rad blev sämre;

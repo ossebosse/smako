@@ -871,3 +871,6 @@ def test_the_row_names_the_food_that_is_bought():
     assert link.parse_line("1 finhackad schalottenlök").name == "schalottenlök"
     assert link.parse_line("1 dl riven ost").name == "riven ost"
     assert link.parse_line("1 burk krossade tomater").name == "krossade tomater"
+    # Owner 2026-12-06: a size in a product's name and meat sold cut keep their names.
+    assert link.parse_line("400 g stora vita bönor").name == "stora vita bönor"
+    assert link.parse_line("300 g strimlad kyckling").name == "strimlad kyckling"

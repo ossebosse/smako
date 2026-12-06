@@ -527,23 +527,34 @@ def _library_use(name: str) -> tuple[str | None, str | None]:
         use = usual_recipe_use(candidate)
         if use.get("used_in_recipes"):
             # "stor skivad tomat", "pressad vitlöksklyfta": the row names the food that is bought.
+            # Owner 2026-12-06: meat, poultry and fish are also sold cut ("strimlad kyckling"),
+            # and a size can be part of a product's name ("stora vita bönor"): those stay.
             words = candidate.split()
-            while len(words) > 1 and words[0] in _CUT_ONLY:
+            while len(words) > 1 and (words[0] in _CUT_ONLY or words[0] in _SIZES):
                 words.pop(0)
             plain = " ".join(words)
-            if plain != candidate:
+            if plain != candidate and not _SOLD_CUT.search(plain):
                 bare = usual_recipe_use(plain)
-                if bare.get("used_in_recipes") and bare.get("unit") == use.get("unit"):
+                sized = set(candidate.split()) & _SIZES
+                if (bare.get("used_in_recipes") and bare.get("unit") == use.get("unit")
+                        and (not sized or bare.get("form") == "raw_edible")):
                     return plain, bare.get("unit")
             return candidate, use.get("unit")
     return None, None
 
 
-# Words before a food that only say how it is cut, sized or warmed; never another product.
+# Words before a food that only say how it is cut or warmed; never another product.
 # Forms that are other products (fryst, färsk, malen, riven, krossade, skalade) are not here.
-_CUT_ONLY = (_PREPARED - {"färsk", "färska", "fryst", "frysta", "malen", "mald", "malda", "nymalen", "nymald",
-                          "grovmalen", "finmalen", "grovmald", "riven", "rivna", "rivet", "finriven", "finrivet",
-                          "finrivna", "grovriven", "svensk", "svenskt", "svenska"}) | {"mellanstor", "mellanstora", "små"}
+_SIZES = {"stor", "stora", "liten", "små", "medelstor", "medelstora", "mellanstor", "mellanstora"}
+_CUT_ONLY = _PREPARED - _SIZES - {"färsk", "färska", "fryst", "frysta", "malen", "mald", "malda", "nymalen", "nymald",
+                                  "grovmalen", "finmalen", "grovmald", "riven", "rivna", "rivet", "finriven", "finrivet",
+                                  "finrivna", "grovriven", "svensk", "svenskt", "svenska"}
+# Foods a shop also sells cut, so a cut word before them stays in the name.
+_SOLD_CUT = re.compile(
+    r"kyckling|kött|fläsk|nöt|kalv|lamm|biff|filé|kotlett|lax|torsk|fisk|räk|sej|kolja|skinka|bacon|korv|"
+    r"kalkon|anka|ank|vilt|älg|hjort|rådjur",
+    re.IGNORECASE,
+)
 
 
 def _same_form(written: set[str], candidate: str) -> bool:
