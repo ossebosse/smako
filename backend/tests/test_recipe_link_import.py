@@ -495,7 +495,8 @@ def test_reviewed_catalogue_names_from_linked_recipes():
     for approval in document["approvals"]:
         name = approval["ingredient"]
         assert canonicalize_ingredient_name(name) == name and name in ingredients_with_approvals()
-        assert approval["unit"] in ("g", "ml") and approval["rationale"] and approval["products"]
+        # A food the recipes count in pieces (bakpotatis) is approved in pieces.
+        assert approval["unit"] in ("g", "ml", "st") and approval["rationale"] and approval["products"]
         for product in approval["products"]:
             assert product["name"] and (product.get("gtin") or product.get("chain")), product
     for text, name, quantity, unit in (("2 dl kalvfond", "kalvfond", 200, "ml"), ("1 citron", "citron", 80, "g"),
