@@ -29,7 +29,8 @@ def authored():
 def test_value_key_covers_the_whole_current_recipe_contract():
     # A future field must be deliberately included, never silently omitted.
     assert set(Recipe.model_fields) == {
-        "name", "servings", "ingredients", "instructions", "preparation", "design"}
+        "name", "servings", "ingredients", "instructions", "preparation", "design",
+        "source", "unpriced"}
     assert set(RecipePreparation.model_fields) == {
         "version", "origin", "parent_sha256", "family", "input_forms"}
     recipe = authored()

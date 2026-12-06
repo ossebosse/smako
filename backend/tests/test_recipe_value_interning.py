@@ -58,7 +58,7 @@ def test_every_ingredient_field_changes_exact_key_without_rounding(field):
         "unit": "kg", "canonical_name": "ändrad", "form": "as_sold", "component": "annan",
         "required": not ingredient.required, "role": "cooking", "quantity_min": .125,
         "quantity_max": 99999, "quantity_step": .125, "product_requirements": ("annan",),
-        "scales_with": "annan|raw_edible"}
+        "scales_with": "annan|raw_edible", "product_keys": ("a" * 32,), "product_label": "Vald vara"}
     assert set(updates) == set(RecipeIngredient.model_fields)
     assert updates[field] != getattr(ingredient, field)
     recipe.ingredients[0] = ingredient.model_copy(update={field: updates[field]})
@@ -170,3 +170,16 @@ def test_complete_synthetic_plan_and_audit_equal_before_interning(servings):
         plain = run(universe, request, state(), facts=facts)
     for field in ("optimized_basket", "ingredients", "recipes", "personal"):
         assert getattr(cached, field) == getattr(plain, field)
+
+
+def test_the_link_and_unknown_price_lines_change_the_key():
+    # Owner decision 2026-12-06: a linked recipe skips what no shop sells.
+    from app.models.recipe import RecipeSource, UnpricedIngredient
+
+    recipe, cache = authored(), RecipeComputationCache()
+    original = cache.key(recipe)
+    source = RecipeSource(url="https://www.ica.se/recept/test-123/", site="ICA", retrieved_at="2026-12-06")
+    linked = recipe.model_copy(update={"source": source})
+    assert cache.key(linked) != original
+    unpriced = linked.model_copy(update={"unpriced": (UnpricedIngredient(name="saffran"),)})
+    assert cache.key(unpriced) != cache.key(linked)
