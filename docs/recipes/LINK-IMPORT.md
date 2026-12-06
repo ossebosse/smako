@@ -50,7 +50,7 @@ och går aldrig in i det gemensamma receptbiblioteket.
   Smakos recept räknar en vara i gram och länken anger dl, msk, tsk, krm eller
   styck räknas mängden om med en granskad vikt för just det livsmedlet:
   Matvaretabellens publicerade vikt för 1 dl, 1 msk, 1 tsk, en hel bit eller
-  en vitlöksklyfta (`backend/app/data/link_import/amount-conversions-20261206b.json`,
+  en vitlöksklyfta (`backend/app/data/link_import/amount-conversions-20261206c.json`,
   skapad av `scripts/import_link_amount_conversions.py` med källa, tid och
   hash). Ägg räknas som medelstora ägg med Smakos standardvikt. Raden får
   status `converted` och notisen ”ungefärlig vikt enligt Matvaretabellen”;
@@ -467,6 +467,45 @@ köpa.
 **Fortfarande inte i referensen:** Pecorino Romano, rosébalsamvinäger,
 vörtbröd, hela osaltade pistagenötter, salt hel sill, blåmusslor med skal,
 koncentrerad svartvinbärssaft och färsk grön chili.
+
+### Åttonde omgången: tolkning utan nya varor, 2026-12-06
+
+Ägaren bad om allt som går utan nya beslut. Inga varor godkändes i den här
+omgången.
+
+- **Osynliga tecken** (mjukt bindestreck, nollbreddstecken, U+2060) tas bort
+  ur raden: ”Extra jungfruolivolja Classico” med ett dolt tecken efter är
+  olivolja.
+- **Förkortningar.** ”brk” är burk. ”smk” och ”2 delar” är mängder Smako inte
+  kan läsa; varan känns igen och personen fyller i mängden.
+- **Märken.** Kikkoman och Zetas Classico tas bort ur namnet (”Kikkoman
+  Ekologisk Sojasås” är sojasås med notisen om ekologiskt).
+- **Granskade namn** (`name-aliases.json`): gruyèreost, mozzarellaost,
+  philadelphiaost (färskost), felstavningarna parmigianno reggiano,
+  basmatisris, matlangningsvin och helgkyckling, hasselnötkärnor, haricot
+  verts, mörk blockchoklad, kulpotatis (Smakos potatis kul), sardellfiléer
+  (sardeller), ljus soja (sojasås, som kinesisk soja) och grönsallad
+  (sallad). ”Mjöligpotatis” och ”kalltvatten” delas.
+- **Köps inte.** Pastavatten och kallt vatten är kranvatten. Is görs av
+  kranvatten.
+- **Öl köps i butiken.** Butikerna säljer folköl, också porter, så öl
+  skickas inte till Systembolaget. Öl behöver en granskad vara.
+- **Vin eller matlagningsvin.** ”Rödvin eller matlagningsvin” räknas som rött
+  matlagningsvin; vinet köps på Systembolaget.
+- **Fler sorter frågas.** ”Strimlat nötkött t ex högrev, …”, ”rom (t ex
+  regnbågsrom eller stenbitsrom)”, vinäger och blandade rotfrukter frågar
+  vilken, som örter och svamp. Nötkött och rom erbjuder bara receptets egna
+  exempel. Exemplen efter ”t ex” blir en notis.
+- **Vikter** (`amount-conversions-20261206c.json`, samma källa; tidigare
+  livsmedel oförändrade): grekisk yoghurt (Matvaretabellens grekiska yoghurt,
+  1 dl 100 g för både 10 % och 2 %) och rökt paprikapulver (paprikapulvrets
+  vikt; samma malda pulver, rökt).
+
+**Mätt på samma 249 recept** (`resolution-large-r.json`): rader som inte
+löses 179 → 152, recept där varje matrad löses 140 → 150 och recept klara
+utan att skriva något 41 → 43. Ingen rad blev sämre. Sallad, hasselnötter,
+mörk choklad, ponzusås, pastasås och kronärtskockscreme känns nu igen men
+saknar granskad vara.
 
 ### Egna middagar i biblioteksläget
 

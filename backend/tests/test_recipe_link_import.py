@@ -911,3 +911,56 @@ def test_names_of_the_seventh_reviewed_batch():
                        ("0,5 vitt surdegsbröd", "ljust surdegsbröd")):
         assert parse(text).name == name, text
     assert parse("60 g finriven Pecorino Romano").status == "unknown"
+
+
+@pytest.mark.parametrize(("text", "name", "status"), [
+    # 2026-12-06, eighth round: spelling, brands, cheeses written with "-ost" and invisible characters.
+    ("1 ½ dl Zeta Extra jungfruolivolja Classico\u2060", "olivolja", "matched"),
+    ("70 g Soltorkade tomater Classico", "soltorkade tomater", "matched"),
+    ("1 msk Kikkoman Ekologisk Sojasås", "sojasås", "matched"),
+    ("2 msk Ljus soja", "sojasås", "matched"),
+    ("150 g gruyèreost", "gruyère", "matched"),
+    ("200 g Mozzarellaost", "mozzarella", "matched"),
+    ("200 g philadelphiaost", "färskost", "matched"),
+    ("1 dl Parmigianno Reggiano, 22 mån, riven", "parmesan", "converted"),
+    ("3 dl basmatisris", "basmatiris", "converted"),
+    ("1 dl Zeta matlangningsvin, vitt", "vitt matlagningsvin", "matched"),
+    ("150 g Haricot Verts", "haricots verts", "matched"),
+    ("200 g Mörk Blockchoklad", "mörk choklad", "matched"),
+    ("500 g Kulpotatis", "potatis kul", "matched"),
+    ("1 kg mjöligpotatis", "mjölig potatis", "matched"),
+    ("200 g blandad grönsallad", "sallad", "matched"),
+    # Abbreviations the person fills in: "brk" is a can, "smk" and "2 delar" are amounts Smako cannot read.
+    ("1 smk Rödvinsvinäger", "rödvinsvinäger", "needs_amount"),
+    ("2 delar Kikkoman Ponzusås", "Ponzusås", "needs_amount"),
+    # Weights of the eighth round.
+    ("2 dl grekisk yoghurt", "grekisk yoghurt", "converted"),
+    ("1 tsk rökt paprikapulver", "rökt paprikapulver", "converted"),
+])
+def test_names_of_the_eighth_round(text, name, status):
+    line = link.parse_line(text)
+    assert (line.name, line.status) == (name, status)
+
+
+def test_water_ice_and_wine_alternatives_of_the_eighth_round():
+    for text in ("2-3 dl pastavatten", "1,5-2 liter kalltvatten", "1 dl is, krossad"):
+        assert link.parse_line(text).status == "not_bought", text
+    assert "kranvatten" in link.parse_line("1 dl is, krossad").note
+    # Beer is sold in the shops (folköl), so it is not sent to Systembolaget.
+    assert link.parse_line("5 dl mörk öl").status != "not_bought"
+    # "rödvin eller matlagningsvin": the cooking wine of the wine's colour.
+    line = link.parse_line("3 3/4 dl rödvin eller motsvarande mängd matlagningsvin")
+    assert (line.name, line.quantity, line.unit) == ("rött matlagningsvin", 375, "ml")
+    assert link.parse_line("1 brk kronärtskockscreme").packs == 1
+
+
+def test_kinds_of_beef_roe_vinegar_and_root_vegetables_are_asked():
+    line = link.parse_line("500 g strimlat nötkött t ex högrev, rostbiff eller innanlår")
+    assert (line.name, line.quantity) == ("högrev", 500) and "nötkött" in line.note
+    line = link.parse_line("ca 80 g rom (t ex regnbågsrom eller stenbitsrom)")
+    assert [c["name"] for c in line.choices] == ["forellrom", "stenbitsrom"]
+    assert [c["name"] for c in link.parse_line("½ msk vinäger").choices] == [
+        "vitvinsvinäger", "rödvinsvinäger", "äppelcidervinäger"]
+    line = link.parse_line("ca 800 g blandade rotfrukter (t ex rotselleri, rödbetor, palsternacka, morot och potatis)")
+    assert [c["name"] for c in line.choices] == ["rotselleri", "rödbeta", "palsternacka", "morot", "potatis"]
+    assert link.parse_line("4 cl ljus rom").status == "not_bought"

@@ -148,6 +148,10 @@ FOODS = {
     "rostade sesamfrön": "05.147",  # Sesamfrø, uten skall
     "vaniljsocker": "09.108",      # Vaniljesukker
     "grön chili": "06.146",        # Chili, grønn, rå
+    # Eighth batch (2026-12-06). Greek yoghurt 10 % and 2 % both publish 1 dl as 100 g.
+    # Smoked paprika is ground paprika, smoked: the same powder, so the same spoon weight.
+    "grekisk yoghurt": "01.335",   # Yoghurt, naturell, 10 % fett, gresk/tyrkisk
+    "rökt paprikapulver": "06.164",  # Paprikapulver
 }
 # Foods a recipe counts in pieces; other piece portions (a sugar cube) are not used.
 PIECES = {"gul lök", "vitlök", "gurka", "tomat", "morot", "paprika", "salladslök", "fänkål", "purjolök",

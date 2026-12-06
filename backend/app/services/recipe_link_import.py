@@ -39,7 +39,7 @@ MAX_REDIRECTS = 4
 MAX_LINES = 60
 USER_AGENT = "Smako/1.0 (recipe link added by a user)"
 DATA = Path(__file__).resolve().parents[1] / "data" / "link_import"
-CONVERSIONS_FILE = DATA / "amount-conversions-20261206b.json"
+CONVERSIONS_FILE = DATA / "amount-conversions-20261206c.json"
 ALIASES_FILE = DATA / "name-aliases.json"
 
 
@@ -151,7 +151,9 @@ def _recipe_nodes(node, depth=0):
 def _text(value) -> str:
     if not isinstance(value, str):
         return ""
-    return re.sub(r"\s+", " ", html.unescape(_TAGS.sub(" ", html.unescape(value)))).strip()
+    # Invisible characters some pages put after a word ("Classico" + U+2060) are dropped.
+    text = re.sub("[\u00ad\u200b-\u200d\u2060\ufeff]", "", html.unescape(_TAGS.sub(" ", html.unescape(value))))
+    return re.sub(r"\s+", " ", text).strip()
 
 
 def recipe_data(page: str) -> dict:
@@ -210,12 +212,12 @@ _PACKS = {
     "bit", "bitar", "ask", "askar", "flaska", "flaskor", "kvist", "kvistar", "blad", "näve", "nävar", "krukar",
     "handfull", "handfullar",
     "tetra", "pkt.", "sats", "tärning", "tärningar", "kub", "kuber", "ark", "rulle", "rullar", "portion", "portioner", "port", "stjälk", "stjälkar", "huvud",
-    "cm", "frp",
+    "cm", "frp", "brk", "smk", "del", "delar",
 }
 # Pack words that are one bought package ("1 burk", "1 kruka basilika"); a picked
 # product's package then gives the amount. A cube, slice or clove is not a package.
 _PACKAGES = {"burk", "burkar", "förp", "förpackning", "förpackningar", "paket", "pkt", "pkt.", "påse", "påsar",
-             "ask", "askar", "flaska", "flaskor", "tetra", "kruka", "krukor", "krukar", "knippe", "knippen", "huvud", "frp"}
+             "ask", "askar", "flaska", "flaskor", "tetra", "kruka", "krukor", "krukar", "knippe", "knippen", "huvud", "frp", "brk"}
 # Preparation words before a food's name; the name is also looked up without them.
 _PREPARED = {"färsk", "färska", "fryst", "frysta", "hackad", "hackade", "finhackad", "finhackade", "grovhackad",
              "grovhackade", "grovskuren", "grovskurna", "skivad", "skivade", "tärnad", "tärnade", "malen", "mald",
@@ -223,7 +225,7 @@ _PREPARED = {"färsk", "färska", "fryst", "frysta", "hackad", "hackade", "finha
              "smälta", "pressad", "pressade", "nymalen", "nymald", "grovmalen", "finmalen", "grovmald",
              "svensk", "svenskt", "svenska", "riven", "rivna", "rivet", "finriven", "finrivet", "finrivna", "grovriven", "liten", "stor", "stora", "medelstor",
              "medelstora", "strimlad", "strimlade", "finstrimlad", "finstrimlade", "tinad", "tinade", "grovt",
-             "tjockskuren", "tjockskurna", "tunnskuren", "tunnskurna"}
+             "tjockskuren", "tjockskurna", "tunnskuren", "tunnskurna", "strimlat"}
 # Words after a food's name that only say how it is cut or sold ("bacon skivor").
 _TRAILING = {"skivor", "skivad", "skivade", "skivat", "strimlad", "strimlade", "tärnad", "tärnade", "naturell", "naturella",
              "färsk", "färska", "fryst", "frysta", "hackad", "hackade"}
@@ -242,7 +244,11 @@ _HEADINGS = {"ingredienser", "till servering", "servering", "garnering", "till g
              "dressing", "kryddblandning", "till stekning", "stekning"}
 _OPTIONAL = re.compile(r"^(?:ev\.?|eventuellt|gärna)\s+|\s*\(?(?:valfritt|om du vill)\)?$", re.IGNORECASE)
 # Tap water is never on a shopping list. Bottled or sparkling water is.
-_TAP_WATER = re.compile(r"(?:(?:kallt|varmt|ljummet|kokande|kokhett|hett|ljumt)\s+)?(?:kran)?vatten", re.IGNORECASE)
+_TAP_WATER = re.compile(r"(?:(?:kallt|varmt|ljummet|kokande|kokhett|hett|ljumt)\s+)?(?:kran|pasta|pastakok)?vatten",
+                        re.IGNORECASE)
+# Ice is made from tap water.
+_ICE = re.compile(r"(?:krossad\s+)?(?:is|isbitar|iskuber)", re.IGNORECASE)
+ICE_NOTE = "is gör du av kranvatten och den ingår inte i inköpslistan"
 # Owner decision 2026-12-05: wine and spirits are sold only at Systembolaget, not
 # by the grocery stores Smako prices. Such a line is not bought and says where to
 # buy it. Cooking wine, vinegar and alcohol-free drinks are grocery goods.
@@ -265,6 +271,8 @@ NOT_FOOD_NOTE = "är inte mat och ingår inte i inköpslistan"
 def _not_bought(name: str) -> str | None:
     if _TAP_WATER.fullmatch(name):
         return "kranvatten köps inte"
+    if _ICE.fullmatch(name):
+        return ICE_NOTE
     if _SYSTEMBOLAGET.fullmatch(name) and not re.search(r"alkoholfri|matlagning", name, re.IGNORECASE):
         return SYSTEMBOLAGET_NOTE
     if _NOT_FOOD.fullmatch(name):
@@ -274,7 +282,7 @@ def _not_bought(name: str) -> str | None:
 
 # Brand words in ingredient lines ("Arla Ko® Gräddfil", "Smör från Arla®").
 # Zeta and Casa di Luca are the Zeta site's own brands on its lines ("Zeta fetaost").
-_BRAND = re.compile(r"\s*\bfrån\s+\S*[®™]\S*|\S*[®™]\S*|\bArla(?:\s+Ko)?\b|^\s*zeta\b|\bcasa di luca\b",
+_BRAND = re.compile(r"\s*\bfrån\s+\S*[®™]\S*|\S*[®™]\S*|\bArla(?:\s+Ko)?\b|^\s*zeta\b|\bcasa di luca\b|\bkikkoman\b|\bclassico\b",
                     re.IGNORECASE)
 _LINE = re.compile(
     rf"^(?:ca\.?\s+|cirka\s+|ungefär\s+)?(?P<q>{_NUMBER})"
@@ -317,6 +325,7 @@ _ZEST_UNIT_ML = {"msk": 15, "tsk": 5, "krm": 1, "ml": 1}
 _GLUED_BEFORE = _PREPARED | {
     "torkad", "torkade", "urkärnad", "urkärnade", "skivad", "skivade", "krispig", "krispiga", "små", "mellanstor",
     "mellanstora", "skalad", "skalade", "rostad", "rostade", "rostat", "krossad", "krossade", "knippe", "kvist", "kvistar",
+    "mjölig",
 }
 # Words that may follow it: a preparation becomes a note; "eller", "gärna" and "till" start the rest of the line.
 _GLUED_AFTER = _PREPARED | {"krossad", "krossade", "skalad", "skalade", "eller", "gärna", "till"}
@@ -326,7 +335,8 @@ def _unglued(body: str, library_use) -> str:
     """Split a word that a page ran together, only where the food left over is one Smako knows."""
 
     def known(word: str) -> bool:
-        return word.casefold() in _GENERIC or _lookup(word, library_use)[0] is not None
+        return (word.casefold() in _GENERIC or _TAP_WATER.fullmatch(word) is not None
+                or _lookup(word, library_use)[0] is not None)
 
     def split(match: re.Match) -> str:
         word = match[0]
@@ -355,11 +365,18 @@ _GENERIC = {
     "smakrik svamp": "mushroom",
     "bröd": "bread", "vitt bröd": "bread", "ljust bröd": "bread", "mjukt bröd": "bread", "dagsgammalt bröd": "bread",
     "dagsgammalt ljust bröd": "bread", "franskbröd": "bread", "gott bröd": "bread",
+    # The same rule for a kind of beef, roe, vinegar or root vegetables.
+    "nötkött": "beef", "strimlat nötkött": "beef", "rom": "roe", "vinäger": "vinegar",
+    "rotfrukter": "root", "blandade rotfrukter": "root", "rotfruktsmix": "root",
 }
 _GENERIC_OFFER = {
     "herb": ["persilja", "dill", "basilika", "gräslök", "koriander"],
     "mushroom": ["champinjoner", "kantareller", "ostronskivling", "portabello", "shiitake"],
     "bread": ["rostbröd", "ljust surdegsbröd", "lantbröd", "surdegsbaguette"],
+    # Beef and roe are asked only among the recipe's own examples.
+    "beef": [], "roe": [],
+    "vinegar": ["vitvinsvinäger", "rödvinsvinäger", "äppelcidervinäger"],
+    "root": ["morot", "palsternacka", "rotselleri", "rödbeta", "potatis"],
 }
 # Owner decision 2026-12-06: Tabasco's green and chipotle sauces are not sold; the person picks one that is.
 _TABASCO = ["tabasco", "tabasco habanero"]
@@ -503,6 +520,11 @@ def _name_and_note(rest: str) -> tuple[str, list[str]]:
     if organic:
         name = name[organic.end():]
         notes.append(ORGANIC_NOTE)
+    # "strimlat nötkött t ex högrev, ...": the examples are a note; the line asks which.
+    examples = re.search(r"\s+(?:t\.?\s?ex\.?|till exempel)\s.*$", name, re.IGNORECASE)
+    if examples:
+        notes.append(examples[0].strip())
+        name = name[: examples.start()]
     serving = _SERVING_NOTE.search(name)
     if serving:
         notes.append(serving[0].strip())
@@ -679,6 +701,11 @@ def _lookup(name: str, library_use) -> tuple[str | None, str | None, str]:
     # "halloumi eller grillost": the recipe itself allows either; the first one
     # Smako knows is used, and the person sees which.
     parts = [part.strip() for part in re.split(r"\s+eller\s+", name) if part.strip()]
+    # "rödvin eller matlagningsvin": the wine is bought at Systembolaget; cooking wine of its colour is not.
+    colours = [_COLOURS[w] for p in parts if _SYSTEMBOLAGET.fullmatch(p)
+               for w in re.findall(r"röd|rött|vitt|vit", p.casefold())]
+    if colours:
+        parts = [f"{colours[0]} {p}" if p.casefold() == "matlagningsvin" else p for p in parts]
     if len(parts) > 1:
         found: dict[str, tuple[str | None, str]] = {}
         for part in parts:
