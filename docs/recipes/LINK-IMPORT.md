@@ -507,6 +507,31 @@ utan att skriva något 41 → 43. Ingen rad blev sämre. Sallad, hasselnötter,
 mörk choklad, ponzusås, pastasås och kronärtskockscreme känns nu igen men
 saknar granskad vara.
 
+### Åttonde granskade omgången, 2026-12-06
+
+Ägaren godkände alla föreslagna varor (”Approve all”), 38 livsmedel:
+romansallad, hjärtsallad, sallad (färsk blandsallad; inlagd ”Blandad Sallad”
+ingår inte), kummin (hel; spiskummin är en annan krydda), filodeg, sötad
+kondenserad mjölk, vitlökspulver, honungsmelon (inte e-cigarettsmaken
+”Dripped”), färsk rödkål (inte inlagd), spetskål, hummer-, kantarell- och
+skaldjursfond, camembert, roquefort, grana padano (det är inte parmesan),
+sardellkräm, rostad lök, torskrygg, salsicciafärs naturell, bakpotatis (i
+styck, som recepten räknar den), serranoskinka, trattkantareller, hela
+naturella hasselnötter, mörk bakchoklad, kalamata- och halkidikioliver, grön
+sparris, råsocker (rårörsocker), röd currypasta, tandoorikrydda, ponzusås i
+flaska, kardemummakärnor, aprikosmarmelad, kronärtskockscrème, vaniljglass,
+porter (folköl, också för ”mörk öl”) och italiensk salladskrydda.
+
+Inte godkända, för att de var frågor och inte förslag: pilgrimsmusslor
+(butikerna har kammusslor), pastasås, rostad sesamolja, vit misopasta,
+blåmusslor och kaffe.
+
+**Mätt på samma 249 recept** (`resolution-large-t.json`): rader som inte
+löses 152 → 111, recept där varje matrad löses 150 → 168 och recept klara
+utan att skriva något 43 → 46. Ingen rad blev sämre. Två recept som nu når
+korgkontrollen (viltfärsköttbullar och svamprisotto) får ingen hel korg i de
+valda butikerna.
+
 ### Egna middagar i biblioteksläget
 
 `/personal` planerar alltid i biblioteksläget och skickar `recipe_choices`.

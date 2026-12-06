@@ -233,3 +233,27 @@ def test_seventh_reviewed_batch_of_2026_12_06():
     assert all("Shi" in n for n in shelf["shiitake"])
     assert not any(w in n for n in shelf["rostbröd"] | shelf["ljust surdegsbröd"] | shelf["lantbröd"]
                    for w in ("Brioche", "Glutenfri", "Grekiskt", "Morot", "Kärnsund"))
+
+
+def test_eighth_reviewed_batch_of_2026_12_06():
+    import json
+
+    from app.services.owner_product_approvals import LINKED_RECIPE_PATH
+
+    approvals = {a["ingredient"]: a for a in json.loads(LINKED_RECIPE_PATH.read_text(encoding="utf-8"))["approvals"]}
+    shelf = {name: {p["name"] for p in a["products"]} for name, a in approvals.items()}
+    # Pickled red cabbage, an e-cigarette flavour and a pickled "Blandad Sallad" are not the fresh food.
+    assert not any("Dansk" in n or "Klassisk" in n for n in shelf["rödkål"])
+    assert not any("Dripped" in n for n in shelf["honungsmelon"])
+    assert shelf["sallad"] == {"Blandsallad", "Blandsallad Klass 1"}
+    # Kummin is caraway: never spiskummin, and whole only.
+    assert not any("Spis" in n or "Malen" in n for n in shelf["kummin"])
+    assert not any("Osötad" in n for n in shelf["kondenserad mjölk"])
+    assert not any("Rostade" in n or "Hackade" in n for n in shelf["hasselnötter"])
+    assert not any(w in n for n in shelf["salsicciafärs"] for w in ("Chili", "Fänkål"))
+    assert not any("Lättsockrad" in n or "Squeezy" in n for n in shelf["aprikosmarmelad"])
+    assert not any("Grekisk" in n for n in shelf["italiensk salladskrydda"])
+    # Porter is folköl from the shop; the recipe's dark beer is the same.
+    assert "mörk öl" in approvals["porter"]["recipe_names"] and all("3.5" in n for n in shelf["porter"])
+    # Not proposed, or not one food: left for a later decision.
+    assert not {"pilgrimsmusslor", "pastasås", "rostad sesamolja", "vit misopasta", "kaffe"} & approvals.keys()

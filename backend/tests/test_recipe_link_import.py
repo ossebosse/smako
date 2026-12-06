@@ -932,7 +932,7 @@ def test_names_of_the_seventh_reviewed_batch():
     ("200 g blandad grönsallad", "sallad", "matched"),
     # Abbreviations the person fills in: "brk" is a can, "smk" and "2 delar" are amounts Smako cannot read.
     ("1 smk Rödvinsvinäger", "rödvinsvinäger", "needs_amount"),
-    ("2 delar Kikkoman Ponzusås", "Ponzusås", "needs_amount"),
+    ("2 delar Kikkoman Ponzusås", "ponzusås", "needs_amount"),
     # Weights of the eighth round.
     ("2 dl grekisk yoghurt", "grekisk yoghurt", "converted"),
     ("1 tsk rökt paprikapulver", "rökt paprikapulver", "converted"),
