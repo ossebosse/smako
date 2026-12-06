@@ -1,3 +1,11 @@
+# 2026-12-06 eftermiddag: Recept från en länk
+
+Main `fcdf746`, releasegren `release/link-import-20261206` (`fd419d6`). App
+`app-fd419d636e1b-f25d22e3` (16:08 UTC). Ett recept från en receptsida läses
+in i **Redigera recept** och läggs alltid till. Rader som Smako inte kan köpa
+står på kortet och sist i inköpslistan med okänt pris.
+[Aktiveringsjournal](releases/link-import-20261206/ACTIVATED.md).
+
 # 2026-12-05 morgon: Prisuppdateringen går först
 
 Main `8abee9c`, releasegren `release/plan-stalls-20261204` (`da763f3`). App
