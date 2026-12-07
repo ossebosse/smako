@@ -58,6 +58,17 @@ och går aldrig in i det gemensamma receptbiblioteket.
   räknar med att du har salt hemma”. Smaksatt salt (örtsalt, vitlökssalt)
   köps som andra varor. ”En nypa” av något annat räknas som efter smak
   (ägarbeslut 2026-12-05).
+- **Peppar och kryddor utan mängd (ägarbeslut 2026-12-07).** Peppar utan
+  mängd (”vitpeppar, nymalen”) finns hemma, som salt. En annan torkad krydda
+  (`DRIED_SPICES` i `staples.py`) utan mängd eller i styck (”muskot,
+  finriven”, ”1 lagerblad”) köps som en förpackning av den minsta storleken i
+  personens område (`fill_packs`). En krydda med mått (”1 tsk muskot”)
+  räknas som vanligt.
+- **Delar av rätten är rubriker (2026-12-07).** En rad utan mängd som börjar
+  med stor bokstav och följs av rader med mängd (”Köttfärssås”,
+  ”Ostbechamel” på Köket) är en rubrik för raderna som gör den delen, inte en
+  vara att köpa. Bara på sidor där övriga rader börjar med liten bokstav eller
+  en siffra.
 - **Omräkning till gram med granskade vikter (ägarbeslut 2026-12-05).** Om
   Smakos recept räknar en vara i gram och länken anger dl, msk, tsk, krm eller
   styck räknas mängden om med en granskad vikt för just det livsmedlet:

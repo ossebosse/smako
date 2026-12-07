@@ -819,7 +819,7 @@
     top.append(el("h2", "Recept från en länk", null, { id: "link-title" }), button("Stäng", () => dialog.close(), "btn small quiet"));
     const body = el("div", null, "part-body"), status = el("p", null, "hint", { role: "status" }), form = el("div", null, "link-form"); form.hidden = true;
     const url = el("input", null, null, { type: "url", inputmode: "url", maxlength: "2000", placeholder: "https://www.ica.se/recept/…", "aria-label": "Länk till receptet" });
-    body.append(el("p", "Klistra in en länk från till exempel ICA, Arla, Köket, Coop eller Tasteline. Smako hämtar ingredienserna och portionerna. Hur rätten lagas läser du på receptsidan.", "hint"),
+    body.append(el("p", "Klistra in en länk från till exempel ICA, Arla, Köket, Tasteline eller Recepten.se. Smako hämtar ingredienserna och portionerna. Hur rätten lagas läser du på receptsidan.", "hint"),
       url, button("Hämta ingredienserna", () => void fetchDraft(), "btn primary"), status, form);
     let source = null, instructions = [];
     const name = el("input", null, null, { type: "text", maxlength: "150", "aria-label": "Receptnamn" });
