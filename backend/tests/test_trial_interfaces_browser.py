@@ -34,6 +34,20 @@ WITHOUT = {
         {"slot_id": "dinner-2", "recipe_id": "bon:1:a", "name": "Bönsoppa", "instead_of": "Lökpaj", "recipe": {**LENTILS, "name": "Bönsoppa"}}]},
 }
 
+# A draft as /api/personal/recipe-from-link returns it (recipe_link_import.draft_from_page).
+LINK_DRAFT = {"name": "Köttbullar med potatismos", "servings": 4, "lines": 5,
+              "source": {"url": "https://www.koket.se/kottbullar", "site": "Köket", "retrieved_at": "2026-12-07"},
+              "instructions": ["Tillagningen finns i originalreceptet på Köket."],
+              "ingredients": [
+                  {"text": "Köttbullar", "name": "", "quantity": None, "unit": None, "status": "heading"},
+                  {"text": "500 g blandfärs", "name": "blandfärs", "quantity": 500, "unit": "g", "status": "exact"},
+                  {"text": "1 krm salt", "name": "salt", "quantity": None, "unit": None, "status": "pantry"},
+                  {"text": "1 burk lingonsylt", "name": "lingonsylt", "quantity": None, "unit": None, "status": "needs_amount", "recipe_unit": "g"},
+                  {"text": "2 dl mjölk eller havredryck", "name": "mjölk", "quantity": 200, "unit": "ml", "status": "converted",
+                   "choices": [{"name": "mjölk", "unit": "ml"}, {"name": "havredryck", "unit": "ml"}]},
+                  {"text": "1 flaska rödvin", "name": "rödvin", "quantity": None, "unit": None, "status": "not_bought", "note": "Köps på Systembolaget."}]}
+
+
 class Fake:
     """One browser's server side: a guest owner and an account owner, as the real API keeps them."""
 
@@ -127,11 +141,12 @@ class Fake:
             s["revision"] += 1
             return 200, self.public()
         if path == "plans":
+            if getattr(self, "plan_error", None):
+                return 422, {"detail": self.plan_error}
+
             if getattr(self, "hang", False):
                 self.job_request = body
                 return None  # The start is never answered.
-            if getattr(self, "plan_error", None):
-                return 422, {"detail": self.plan_error}
             if self.job is not None:
                 self.job_request = body
                 return 202, {"status": "pending", "status_url": "/api/plan-jobs/j1", "stage": "queued", "progress": None, "engine": None}
@@ -149,6 +164,10 @@ class Fake:
                                       "servings": int(query.get("servings", 2)), "meal_type": "dinner", "cuisines": ["italian"], "vegetarian": False, "fish": False,
                                       "popularity": 5, "active_minutes": 40, "total_minutes": 90,
                                       "ingredients": [{"name": "blandfärs", "quantity": 400, "unit": "g"}, {"name": "salt", "quantity": 5, "unit": "g"}]}]}
+        if path == "personal/recipe-from-link":
+            if "koket.se" not in body["url"]:
+                return 422, {"detail": "Länken går inte till en receptsida som Smako kan läsa."}
+            return 200, LINK_DRAFT
         if path.startswith("recipe-library/"):
             recipe = {"name": "Lasagne al forno", "servings": int(query.get("servings", 2)), "instructions": ["Gör så."],
                       "ingredients": [{"name": "blandfärs", "quantity": 400, "unit": "g"}, {"name": "salt", "quantity": 5, "unit": "g"}]}
@@ -900,3 +919,55 @@ def test_an_item_no_store_sells_is_said_so_and_named_after_the_count(ui):
     plan_meat_dinners(name, page)
     expect(page.get_by_text("Hittade ingen vara för xyzqq. Resten av listan är räknad. Prova ett annat ord för den.")).to_be_visible()
 
+
+
+def test_a_recipe_from_a_link_is_put_in_the_plan_with_unknown_prices(ui):
+    """Owner decision 2026-12-06: a recipe from a link is always added; rows without an amount get an unknown price."""
+    name, page, fake, shot = ui
+    if name == "b":
+        return  # The dialog is shared (core.js); A is the default interface.
+    page.goto(re.sub(r"#.*|$", "#mat", page.url, count=1))
+    plan_meat_dinners(name, page)
+    page.goto(re.sub(r"#.*", "#mat", page.url))
+    page.get_by_role("button", name="Recept från en länk").first.click()
+    dialog = page.get_by_role("dialog", name="Recept från en länk")
+    dialog.get_by_label("Länk till receptet").fill("https://example.com/x")
+    dialog.get_by_role("button", name="Hämta ingredienserna").click()
+    expect(dialog.get_by_text("Länken går inte till en receptsida som Smako kan läsa.")).to_be_visible()
+    dialog.get_by_label("Länk till receptet").fill("https://www.koket.se/kottbullar")
+    dialog.get_by_role("button", name="Hämta ingredienserna").click()
+    expect(dialog.get_by_label("Receptnamn")).to_have_value("Köttbullar med potatismos")
+    expect(dialog.get_by_text("2 av 5 ingredienser fick en mängd.", exact=False)).to_be_visible()
+    expect(dialog.get_by_text("Köps på Systembolaget och finns inte med i inköpslistan: rödvin.")).to_be_visible()
+    expect(dialog.get_by_text("Efter smak, räknas som något du har hemma: salt.")).to_be_visible()
+    expect(dialog.get_by_label("Var i planen")).to_have_value("dinner-1")
+    shot("link-recipe")
+    dialog.get_by_role("button", name="Lägg i matplanen").click()
+    expect(dialog.get_by_text("Välj en vara på varje sådan rad.", exact=False)).to_be_visible()
+    dialog.get_by_role("button", name="havredryck").click()
+    dialog.get_by_role("button", name="Lägg i matplanen").click()
+    for _ in range(50):
+        if any(path.endswith("/change") for _, path, _ in fake.calls):
+            break
+        page.wait_for_timeout(100)
+    edit = [body for method, path, body in fake.calls if path.endswith("/change")][-1]
+    assert edit["action"] == "edit" and edit["slot_id"] == "dinner-1"
+    recipe = edit["recipe"]
+    assert recipe["name"] == "Köttbullar med potatismos" and recipe["servings"] == 4
+    assert recipe["source"] == LINK_DRAFT["source"] and recipe["instructions"] == LINK_DRAFT["instructions"]
+    assert [(i["name"], i["quantity"], i["unit"]) for i in recipe["ingredients"]] == [("blandfärs", 500, "g"), ("havredryck", 200, "ml")]
+    assert recipe["unpriced"] == [{"name": "lingonsylt", "text": "1 burk lingonsylt"}]
+    # As a new dinner from the recipe search.
+    page.get_by_role("button", name="Lägg till recept från en länk").click()
+    dialog = page.get_by_role("dialog", name="Recept från en länk")
+    dialog.get_by_label("Länk till receptet").fill("https://www.koket.se/kottbullar")
+    dialog.get_by_role("button", name="Hämta ingredienserna").click()
+    dialog.get_by_role("button", name="mjölk", exact=True).click()
+    dialog.get_by_label("Var i planen").select_option("new")
+    dialog.get_by_role("button", name="Lägg i matplanen").click()
+    for _ in range(50):
+        if sum(path.endswith("/change") for _, path, _ in fake.calls) > 1:
+            break
+        page.wait_for_timeout(100)
+    added = [body for method, path, body in fake.calls if path.endswith("/change")][-1]
+    assert added["action"] == "add_recipe" and added["recipe"]["ingredients"][1]["name"] == "mjölk"

@@ -4666,6 +4666,19 @@ class PersonalPlanner:
                     )
                     break
 
+    def _location_name(self):
+        """The municipality of the request's postcode; else the chosen stores' city."""
+        from app.services.postal_locations import lookup_postcode
+
+        try:
+            name = lookup_postcode(self.request.postal_code or "").get("municipality_name")
+        except ValueError:
+            name = None
+        if name:
+            return name
+        cities = sorted({store.city for store in self.view.stores if getattr(store, "city", None)})
+        return ", ".join(cities) or "Okänd ort"
+
     def _requested_popularity_floor(self):
         """The member's choice, else the admin default (planning_rules)."""
         floor = getattr(self.spec, "popularity_floor", None)
@@ -4695,18 +4708,6 @@ class PersonalPlanner:
         self._popularity_unlocked.update(unlock)
         return [r for ok, r in zip(flags, choices, strict=True)
                 if ok or any(recipe_names(t, r) for t in unlock)]
-    def _location_name(self):
-        """The municipality of the request's postcode; else the chosen stores' city."""
-        from app.services.postal_locations import lookup_postcode
-
-        try:
-            name = lookup_postcode(self.request.postal_code or "").get("municipality_name")
-        except ValueError:
-            name = None
-        if name:
-            return name
-        cities = sorted({store.city for store in self.view.stores if getattr(store, "city", None)})
-        return ", ".join(cities) or "Okänd ort"
 
     def _create_avoiding(self, *, replace_slot=None, balanced_reference=None):
         """Owner decision 2026-11-27: start at the popularity cut-off and lower it

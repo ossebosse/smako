@@ -14,7 +14,7 @@ import json
 import sqlite3
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from math import isfinite
 from pathlib import Path
@@ -242,10 +242,11 @@ def load_eligible_primat_contexts(
 ) -> tuple[EligiblePrimatContext, ...]:
     """Read active, strong, full links through read-only SQLite.
 
-    Qualified catalog observations remain usable as they age. Before a live
-    collection, callers must still revalidate the exact provider identity.
-    The legacy allow_stale_identity_seed argument remains API-compatible;
-    source ages are retained for operational diagnostics.
+    A context whose last verified catalog observation is older than
+    ``max_age_hours`` is not eligible for prices (owner decision 2026-11-23:
+    one price-age limit, 14 days in production). Before a live collection,
+    callers pass ``allow_stale_identity_seed=True`` so such a context is still
+    revalidated and returns as soon as the provider lists it in full again.
     """
 
     if not chains:
@@ -319,6 +320,8 @@ def load_eligible_primat_contexts(
                 str((evaluated_at - observed_at).total_seconds() / 3600)
             )
             if age_hours < 0:
+                continue
+            if not allow_stale_identity_seed and age_hours > Decimal(str(max_age_hours)):
                 continue
             contexts.append(
                 EligiblePrimatContext(
@@ -434,11 +437,25 @@ def _normalized_store(
     )
 
 
+def _observed_in_scope(
+    observed_at: datetime,
+    resolution: PrimatStoreResolution,
+    catalog_window_hours: float | None,
+) -> bool:
+    if catalog_window_hours is None:
+        return observed_at == resolution.observed_at
+    # Catalog rows keep their own fetch time; it may be at most the price-age
+    # window older than the store revalidation that attaches them.
+    oldest = resolution.observed_at - timedelta(hours=catalog_window_hours)
+    return oldest <= observed_at <= resolution.observed_at
+
+
 def _normalized_product(
     product: Product,
     *,
     context: RevalidatedPrimatContext,
     resolution: PrimatStoreResolution,
+    catalog_window_hours: float | None = None,
 ) -> Product:
     persisted = context.eligible
     provenance = product.source_provenance
@@ -450,7 +467,9 @@ def _normalized_product(
         or provenance.source_provider != "primat"
         or provenance.source_channel != "catalog"
         or provenance.source_snapshot_id != resolution.source_snapshot_id
-        or provenance.source_observed_at != resolution.observed_at
+        or not _observed_in_scope(
+            provenance.source_observed_at, resolution, catalog_window_hours
+        )
         or provenance.store_id != product.store_id
         or provenance.provider_store_id != persisted.provider_store_id
     ):
@@ -476,8 +495,14 @@ def build_frozen_external_cache(
     resolution: PrimatStoreResolution,
     contexts: Sequence[RevalidatedPrimatContext],
     products: Sequence[Product],
+    *,
+    catalog_window_hours: float | None = None,
 ) -> FrozenExternalCacheBundle:
-    """Deduplicate an exact request scope and emit the existing closed schema."""
+    """Deduplicate an exact request scope and emit the existing closed schema.
+
+    With ``catalog_window_hours`` the products come from the stored full
+    catalog and keep their own fetch times within that window.
+    """
 
     if not contexts:
         raise ValueError("frozen external cache requires at least one context")
@@ -490,7 +515,12 @@ def build_frozen_external_cache(
         context = by_native_store.get(product.store_id)
         if context is None:
             raise ValueError("Primat cache product falls outside the eligible context scope")
-        row = _normalized_product(product, context=context, resolution=resolution)
+        row = _normalized_product(
+            product,
+            context=context,
+            resolution=resolution,
+            catalog_window_hours=catalog_window_hours,
+        )
         key = (row.store_id, row.product_id)
         payload = json.dumps(
             row.model_dump(mode="json"),
@@ -508,14 +538,37 @@ def build_frozen_external_cache(
     represented = {store_id for store_id, _product_id in normalized}
     if represented != set(by_native_store):
         raise ValueError("bounded Primat collection returned no products for one context")
+    stores = [
+        _normalized_store(row)
+        for row in sorted(contexts, key=lambda item: item.store.store_id)
+    ]
+    products_out = [normalized[key] for key in sorted(normalized)]
+    if catalog_window_hours is not None:
+        # Activation requires every product to carry its store's observation
+        # time, and the cache's age decides when its prices expire. A store
+        # is therefore as old as its oldest catalog row; every product of the
+        # store (searched ones too) takes that time. Before 2026-11-30 the
+        # rows kept their own times and activation rejected the cache.
+        store_oldest: dict[str, datetime] = {}
+        for row in products_out:
+            assert row.source_provenance is not None
+            observed = row.source_provenance.source_observed_at
+            store_oldest[row.store_id] = min(store_oldest.get(row.store_id, observed), observed)
+        products_out = [
+            row.model_copy(update={"source_provenance": row.source_provenance.model_copy(
+                update={"source_observed_at": store_oldest[row.store_id]})})
+            for row in products_out
+        ]
+        stores = [
+            store.model_copy(update={"source_provenance": store.source_provenance.model_copy(
+                update={"source_observed_at": store_oldest[store.store_id]})})
+            for store in stores
+        ]
     return FrozenExternalCacheBundle(
         postal_code=resolution.postal_code,
-        captured_at=resolution.observed_at,
-        stores=tuple(
-            _normalized_store(row)
-            for row in sorted(contexts, key=lambda item: item.store.store_id)
-        ),
-        products=tuple(normalized[key] for key in sorted(normalized)),
+        captured_at=min(store.source_provenance.source_observed_at for store in stores),
+        stores=tuple(stores),
+        products=tuple(products_out),
     )
 
 

@@ -50,6 +50,44 @@ Detta avrundar inte inköp eller tillåter automatiskt rester från en större s
 Gamla receptversioner omtolkas inte: ändrad process kräver ny innehållsgranskad
 version med eget innehållshash. Funktionen ersätter inte provlagning.
 
+## Skalbara mängder (ägarbeslut 2026-11-24)
+
+Nya recept anger ett granskat intervall för de råvaror som rimligen kan bli
+mer eller mindre, så att Smako kan nå en måltids näringsgränser (protein,
+kolhydrater, fett, energi) utan att rätten slutar vara densamma:
+
+- `range: [minst, mest]` och valfritt `step` på ingrediensen, i samma enhet
+  och för samma antal portioner som `quantity`. Standardsteg 10 g/ml eller
+  1 st. Intervallet måste omsluta `quantity`, ligga mellan halva och dubbla
+  mängden, och steget måste gå jämnt upp och träffa `quantity`.
+- Bara rollerna `primary` (huvudråvara), `side` (tillbehör) och `vegetable`
+  får skalas. Sås, smaksättning och stekfett står kvar.
+- Granskningen godkänner hela intervallet: varje mängd på steget räknas som
+  granskad. Skriv stegen så att de stämmer för hela intervallet, till exempel
+  "stek kycklingen" i stället för "stek 300 g kyckling".
+- En skalbar torr råvara (`form: dry`, till exempel ris, pasta, torra linser)
+  får inte kokas i en fast vattenmängd ("N ml vatten" i ett steg som använder
+  den); då stoppas receptet. Kött, fisk, tofu eller konserverade bönor får
+  sjuda i en fast mängd. Recept med omätta processförluster kan inte ha intervall.
+- Ägarbeslut 2026-11-25: smaksättning, marinad, sås och fett i huvudråvarans
+  komponent kan följa med: `"follows": "kyckling"`. Bara mängden i den
+  komponenten skalas, så salt till tillbehöret står kvar. Mjölk, grädde, mjöl
+  och mannagryn ska inte följa, eftersom de håller ihop en redning, deg eller
+  stanning.
+- En middag utan skalbar huvudråvara får en varning.
+
+Utan näringsgränser använder planeraren alltid `quantity`. Med gränser väljer
+den mängder på stegen som når gränserna och ligger närmast receptets mängder;
+priset avgör bara mellan lika nära alternativ. Äldre recept har ingen
+skalning (minst = mest = mängden) och görs om i omgångar som nya versioner.
+
+`author` sätter `design.scaling: "reviewed_ranges"` när receptet har intervall.
+Bara sådana recept skalas; äldre flexibla familjer har intervall med en annan
+betydelse och skalas inte. När biblioteket läses får receptet upp till fyra
+skalade syskon (`<variant>-m125s100` osv., `scalable_recipes.py`): mer
+huvudråvara och/eller tillbehöret på sitt minsta. De förbereds och prövas som
+vanliga recept.
+
 ## Det verktyget standardiserar
 
 - **Identitet och köpkrav:** enhet och produktkrav tas från det befintliga

@@ -9,20 +9,33 @@ never returned or written.
 
 from __future__ import annotations
 
+import asyncio
+import dataclasses
 import hashlib
 import json
+import os
+import sqlite3
 from collections import Counter
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from math import isfinite
 from pathlib import Path
 from typing import Any
 
 from app.services.primat_frozen_cache_collect import (
+    CanonicalIngredientQuery,
+    _query_key,
     build_frozen_external_cache,
     canonical_ingredient_query_surface,
     load_eligible_primat_contexts,
     revalidate_primat_contexts,
 )
+from app.services.primat_ica_catalog import (
+    CatalogStore,
+    catalog_products,
+    catalog_ready,
+    default_catalog_path,
+)
+from app.services.primat_recipe_queries import RECIPE_QUERIES
 from app.services.primat_phase_c_export import FrozenExternalCacheBundle, write_closed_json
 from scripts.benchmark_lund_phase_c import _BoundedPrimatProvider
 
@@ -30,8 +43,150 @@ from grocery_data.app.domain import Chain
 from grocery_data.app.domain.source_strategy import SourceProvider, source_strategy_for
 from grocery_data.app.services.refresh_diagnostics import source_failure_diagnostic
 
-_EXPECTED_REQUESTS = 49
 _MAX_CONTEXTS_PER_PRODUCT_REQUEST = 15
+# Owner request 2026-11-22: ICA's prices for more of the recipe ingredients.
+# Primat's free plan: 60 calls a minute, 200 rows a call, 20 000 rows a day.
+# The 48 benchmark searches keep 100 rows; the recipe searches ask for 50.
+_BENCHMARK_LIMIT = 100
+_RECIPE_LIMIT = 50
+_SECONDS_BETWEEN_SEARCHES = 1.1
+# Primat resolves every postcode in a city to its centre; verified stores
+# farther out are reached by up to this many lookups near their coordinates.
+_MAX_EXTRA_RESOLVES = 3
+
+
+def _store_coordinates(database: Path, physical_ids: list[str]) -> dict[str, tuple[float, float]]:
+    """Registry coordinates of physical stores, read-only."""
+
+    if not physical_ids:
+        return {}
+    connection = sqlite3.connect(f"file:{database.as_posix()}?mode=ro", uri=True)
+    try:
+        connection.execute("PRAGMA query_only = ON")
+        marks = ",".join("?" for _ in physical_ids)
+        rows = connection.execute(
+            f"SELECT id, latitude, longitude FROM physical_stores WHERE id IN ({marks})",
+            physical_ids,
+        ).fetchall()
+    finally:
+        connection.close()
+    return {
+        str(row[0]): (float(row[1]), float(row[2]))
+        for row in rows
+        if row[1] is not None and row[2] is not None
+    }
+
+
+def _native_id(store: Any) -> str:
+    return str(store.store_id).split(":", 1)[-1]
+
+
+async def _resolve_city_scope(
+    provider: Any,
+    database: Path,
+    postal_code: str,
+    eligible: tuple[Any, ...],
+) -> tuple[Any, int]:
+    """One postcode lookup, plus lookups near verified stores it missed.
+
+    All lookups come from the same provider observation, so stores share one
+    snapshot id and time; the combined resolution keeps the postcode's place.
+    """
+
+    resolution = await provider.resolve_store_candidates(postal_code)
+    seen = {_native_id(store) for store in resolution.stores}
+    missing = [row for row in eligible if row.provider_store_id not in seen]
+    coordinates = _store_coordinates(database, [row.physical_store_id for row in missing])
+    extra = 0
+    stores = list(resolution.stores)
+    selected = set(resolution.selected_context_ids)
+    raw_rows = resolution.raw_rows
+    for row in missing:
+        if row.provider_store_id in seen or extra >= _MAX_EXTRA_RESOLVES:
+            continue
+        point = coordinates.get(row.physical_store_id)
+        if point is None:
+            continue
+        await asyncio.sleep(_SECONDS_BETWEEN_SEARCHES)
+        nearby = await provider.resolve_store_candidates(latitude=point[0], longitude=point[1])
+        extra += 1
+        if (nearby.place_city or "").casefold() != (resolution.place_city or "").casefold():
+            continue
+        raw_rows += nearby.raw_rows
+        selected |= set(nearby.selected_context_ids)
+        for store in nearby.stores:
+            if _native_id(store) not in seen and store.store_id not in {s.store_id for s in stores}:
+                stores.append(store)
+                seen.add(_native_id(store))
+    if not extra:
+        return resolution, 0
+    return dataclasses.replace(
+        resolution,
+        stores=tuple(stores),
+        selected_context_ids=frozenset(selected),
+        raw_rows=raw_rows,
+    ), extra
+
+
+def _ready_catalog(store_ids: list[str]) -> tuple[CatalogStore | None, bool]:
+    """The stored full ICA catalog for these stores, and whether its round is done.
+
+    ``PRIMAT_ICA_CATALOG_SOURCE=true`` turns it on.  A finished round with at
+    least ``PRIMAT_ICA_CATALOG_MIN_PRODUCTS`` usable food rows per store
+    replaces the nightly searches.  Before the round is done the rows already
+    fetched are used together with the searches when
+    ``PRIMAT_ICA_CATALOG_PARTIAL`` is ``with_searches`` (each row is a real
+    shelf price for that store, within the price-age limit), or alone when it
+    is ``only`` (one manual run on a day whose quota the catalog job spent).
+    """
+
+    if os.getenv("PRIMAT_ICA_CATALOG_SOURCE", "false").casefold() != "true":
+        return None, False
+    if not store_ids or any(not store_id.startswith("ica:") for store_id in store_ids):
+        return None, False
+    try:
+        path = default_catalog_path()
+    except KeyError:
+        return None, False
+    if not path.is_file():
+        return None, False
+    store = CatalogStore(path)
+    minimum = int(os.getenv("PRIMAT_ICA_CATALOG_MIN_PRODUCTS", "1000"))
+    if catalog_ready(store, store_ids=store_ids, min_products=minimum):
+        return store, True
+    if _partial_catalog_mode() != "off" and catalog_ready(
+        store, store_ids=store_ids, min_products=minimum, require_round=False
+    ):
+        return store, False
+    store.close()
+    return None, False
+
+
+def _catalog_row_age_hours(max_age_hours: float) -> float:
+    return max(24.0, max_age_hours - 96.0)
+
+
+def _partial_catalog_mode() -> str:
+    mode = os.getenv("PRIMAT_ICA_CATALOG_PARTIAL", "off").casefold()
+    return mode if mode in {"off", "with_searches", "only"} else "off"
+
+
+def production_query_items() -> tuple[tuple[CanonicalIngredientQuery, int], ...]:
+    """The nightly searches with their row limits: the 48, then the recipe queries."""
+
+    base = canonical_ingredient_query_surface().items
+    used = {_query_key(item.query) for item in base}
+    items = [(item, _BENCHMARK_LIMIT) for item in base]
+    for query in RECIPE_QUERIES:
+        key = _query_key(query)
+        if key and key not in used:
+            used.add(key)
+            items.append((CanonicalIngredientQuery(canonical=f"recipe:{query}", query=query), _RECIPE_LIMIT))
+    return tuple(items)
+
+
+def _expected_requests() -> int:
+    return 1 + len(production_query_items())
 
 
 def _normalized_postal_code(value: str) -> str:
@@ -75,30 +230,42 @@ def _primat_primary_contexts(database: Path, *, city: str, max_age_hours: float)
     )
 
 
-def _safe_transport_report(report: object) -> dict[str, Any]:
-    """Copy only the fixed, credential-free bounded-transport counters."""
+def _safe_transport_report(
+    report: object, *, searches: int | None = None, resolves: int = 1
+) -> dict[str, Any]:
+    """Copy only the fixed, credential-free bounded-transport counters.
+
+    ``searches`` is the number of product searches made: all of them, or none
+    when the stored full catalog supplied the products.
+    """
 
     if not isinstance(report, dict):
         raise TypeError("bounded Primat transport did not expose counters")
+    if searches is None:
+        searches = _expected_requests() - 1
+    expected = resolves + searches
+    expected_endpoints = {"/stores/resolve": resolves}
+    if searches:
+        expected_endpoints["/products"] = searches
     requests = int(report.get("requests", -1))
     denied = int(report.get("denied_requests", -1))
     concurrency = int(report.get("max_concurrency", -1))
     endpoints = report.get("endpoints")
     statuses = report.get("statuses")
     if (
-        requests != _EXPECTED_REQUESTS
+        requests != expected
         or denied != 0
         or concurrency != 1
-        or endpoints != {"/products": 48, "/stores/resolve": 1}
-        or statuses != {"200": _EXPECTED_REQUESTS}
+        or endpoints != expected_endpoints
+        or statuses != {"200": expected}
     ):
-        raise RuntimeError("bounded 49-request Primat transport contract failed")
+        raise RuntimeError(f"bounded {expected}-request Primat transport contract failed")
     return {
         "mode": "bounded_primat_live",
-        "request_limit": _EXPECTED_REQUESTS,
+        "request_limit": expected,
         "requests": requests,
-        "endpoints": {"/products": 48, "/stores/resolve": 1},
-        "statuses": {"200": _EXPECTED_REQUESTS},
+        "endpoints": expected_endpoints,
+        "statuses": {"200": expected},
         "denied_requests": denied,
         "max_concurrency": concurrency,
     }
@@ -132,7 +299,7 @@ def plan_city_primat_refresh(
             }
             for context in eligible
         ],
-        "provider_requests_planned": _EXPECTED_REQUESTS if eligible else 0,
+        "provider_requests_planned": _expected_requests() if eligible else 0,
         "provider_requests_per_context": 0,
         "credentials_included": False,
     }
@@ -151,8 +318,14 @@ def _merge_context_lkg(
     lkg_cache: Path,
     failed_contexts: tuple[Any, ...],
     max_age_hours: float,
+    expired: list[Any] | None = None,
 ) -> FrozenExternalCacheBundle:
-    """Merge only failed exact contexts from a fresh closed city cache."""
+    """Merge only failed exact contexts from a fresh closed city cache.
+
+    A failed context whose last known prices are older than ``max_age_hours``
+    is left out (and appended to ``expired``): its prices may no longer be
+    used, and the price-universe build stops expecting it for the same reason.
+    """
 
     try:
         lkg = FrozenExternalCacheBundle.model_validate_json(
@@ -165,15 +338,38 @@ def _merge_context_lkg(
 
     required = {(context.chain.value, context.provider_store_id) for context in failed_contexts}
     selected_stores = tuple(store for store in lkg.stores if _store_context_key(store) in required)
-    if {_store_context_key(store) for store in selected_stores} != required:
-        raise ValueError("Primat context LKG does not cover every failed exact context")
+    covered = {_store_context_key(store) for store in selected_stores}
+    if covered != required:
+        # A failed context the last cache already left out (its prices were
+        # past the limit then) has no prices to keep, so it stays out. Before
+        # 2026-11-29 this stopped every later refresh of the city: Lund kept
+        # Gunnesbo's prices from 2026-11-24 after Clemenstorget had expired.
+        missing = [context for context in failed_contexts
+                   if (context.chain.value, context.provider_store_id) not in covered
+                   and float(context.data_age_hours) > max_age_hours]
+        if len(missing) != len(required - covered):
+            raise ValueError("Primat context LKG does not cover every failed exact context")
+        if expired is not None:
+            expired.extend(missing)
     now = datetime.now(tz=UTC)
+    usable_stores = []
     for store in selected_stores:
         provenance = store.source_provenance
         assert provenance is not None
         age = (now - provenance.source_observed_at.astimezone(UTC)).total_seconds() / 3600
         if age < 0:
             raise ValueError("Primat context LKG observation is in the future")
+        if age > max_age_hours:
+            if expired is not None:
+                expired.extend(
+                    context for context in failed_contexts
+                    if (context.chain.value, context.provider_store_id) == _store_context_key(store)
+                )
+            continue
+        usable_stores.append(store)
+    selected_stores = tuple(usable_stores)
+    if not selected_stores:
+        return refreshed
 
     selected_store_ids = {store.store_id for store in selected_stores}
     selected_products = tuple(
@@ -216,7 +412,8 @@ async def collect_city_primat_cache(
     """Refresh one city's verified Primat-primary contexts into a closed cache.
 
     The operation spends one store-resolution request and one sequential
-    product request for each of the shared 48 canonical queries.  An existing
+    product request for each of the shared 48 canonical queries and the
+    recipe-ingredient queries (``production_query_items``).  An existing
     output is replaced only after exact identity revalidation, complete
     collection and closed-schema validation have all succeeded.
     """
@@ -252,12 +449,13 @@ async def collect_city_primat_cache(
         raise ValueError("verified Primat context scope exceeds one bounded product request")
 
     surface = canonical_ingredient_query_surface()
+    searches = production_query_items()
     exact_contexts = frozenset(
         (context.chain.value, context.provider_context_id) for context in eligible
     )
     provider = _BoundedPrimatProvider.load(
         exact_contexts=exact_contexts,
-        max_requests=_EXPECTED_REQUESTS,
+        max_requests=1 + _MAX_EXTRA_RESOLVES + len(searches),
         context_bootstrap=False,
     )
     stage = "store_resolution"
@@ -265,7 +463,9 @@ async def collect_city_primat_cache(
     native_store_ids = []
     context_diagnostics = []
     try:
-        resolution = await provider.resolve_store_candidates(normalized_postal)
+        resolution, extra_resolves = await _resolve_city_scope(
+            provider, resolved_database, normalized_postal, eligible
+        )
         stage = "exact_context_revalidation"
         contexts = []
         failed_contexts = []
@@ -287,31 +487,81 @@ async def collect_city_primat_cache(
             contexts.append(current)
         contexts = tuple(contexts)
         failed_contexts = tuple(failed_contexts)
+        expired_contexts: list[Any] = []
         if not contexts:
             raise ValueError("current Primat resolution revalidated no exact contexts")
         native_store_ids = sorted(context.store.store_id for context in contexts)
         if failed_contexts and lkg_cache is None:
-            # No complete replacement can be built. Do not spend 48 product
+            # No complete replacement can be built. Do not spend the product
             # requests only to misattribute this identity/coverage failure to
             # the last product query at closed-cache validation.
             raise ValueError("failed Primat contexts require a fresh per-context LKG")
 
         collected = []
         zero_result_queries = 0
-        for item in surface.items:
+        catalog_rows = catalog_skipped = 0
+        catalog, catalog_complete = _ready_catalog(native_store_ids)
+        if catalog is None:
+            source_mode = "searches"
+        elif catalog_complete or _partial_catalog_mode() == "only":
+            source_mode = "catalog"
+        else:
+            source_mode = "catalog_and_searches"
+        catalog_keys: set[tuple[str, str]] = set()
+        if catalog is not None:
+            stage = "catalog_products"
+            # The cache's store carries the oldest row's time, and its prices
+            # pass the age limit from then. Rows at most limit - 96 h old keep
+            # the store usable until the next Primat run (Mon/Thu, <= 4 days).
+            oldest = resolution.observed_at - timedelta(hours=_catalog_row_age_hours(max_age_hours))
+            try:
+                for row, fetched_at in catalog_products(
+                    catalog, store_ids=native_store_ids, not_before=oldest
+                ):
+                    try:
+                        product = provider._parse_product(row)
+                    except (TypeError, ValueError):
+                        product = None
+                    if product is None or product.source_provenance is None:
+                        catalog_skipped += 1
+                        continue
+                    observed = min(fetched_at, resolution.observed_at)
+                    collected.append(product.model_copy(update={
+                        "name": row.get("shelf_name") or product.name,
+                        "source_provenance": product.source_provenance.model_copy(
+                            update={"source_observed_at": observed}
+                        )
+                    }))
+                    catalog_keys.add((product.store_id, product.product_id))
+                    catalog_rows += 1
+            finally:
+                catalog.close()
+            if source_mode == "catalog":
+                searches = []
+        for index, (item, limit) in enumerate(searches):
             stage = "product_fetch_and_parse"
             query = item.query
+            if index:
+                await asyncio.sleep(_SECONDS_BETWEEN_SEARCHES)  # Primat: 60 calls a minute
             requests_before = int(provider.transport_report.get("requests", -1))
-            rows = await provider.search_products(item.query, native_store_ids)
+            rows = await provider.search_products(item.query, native_store_ids, limit=limit)
             requests_after = int(provider.transport_report.get("requests", -1))
             if requests_after != requests_before + 1:
                 raise RuntimeError("canonical ingredient did not spend exactly one request")
-            collected.extend(rows)
             zero_result_queries += not rows
+            # The catalog row carries the package size the search row lacks.
+            collected.extend(row for row in rows if (row.store_id, row.product_id) not in catalog_keys)
 
-        transport = _safe_transport_report(provider.transport_report)
+        transport = _safe_transport_report(
+            provider.transport_report, searches=len(searches), resolves=1 + extra_resolves
+        )
         stage = "closed_product_validation"
-        bundle = build_frozen_external_cache(resolution, contexts, collected)
+        bundle = build_frozen_external_cache(
+            resolution,
+            contexts,
+            collected,
+            catalog_window_hours=max_age_hours if source_mode != "searches" else None,
+        )
         if failed_contexts:
             if lkg_cache is None:
                 raise ValueError("failed Primat contexts require a fresh per-context LKG")
@@ -321,6 +571,7 @@ async def collect_city_primat_cache(
                 lkg_cache=lkg_cache,
                 failed_contexts=failed_contexts,
                 max_age_hours=max_age_hours,
+                expired=expired_contexts,
             )
     except Exception as exc:
         exc.refresh_diagnostic = {
@@ -347,8 +598,12 @@ async def collect_city_primat_cache(
             "schema_version": surface.schema_version,
             "sha256": surface.sha256,
             "canonical_ingredients": len(surface.items),
-            "queries": len(surface.items),
+            "recipe_queries": max(0, len(searches) - len(surface.items)),
+            "queries": len(searches),
             "zero_result_queries": zero_result_queries,
+            "source": source_mode,
+            "catalog_products": catalog_rows,
+            "catalog_rows_skipped": catalog_skipped,
         },
         "contexts": [
             {
@@ -369,12 +624,13 @@ async def collect_city_primat_cache(
                 "coverage": context.coverage.value,
                 "mapping_confidence": context.confidence.value,
                 "identity_seed_age_hours": float(context.data_age_hours),
-                "status": "lkg_retained",
+                "status": "lkg_expired" if context in expired_contexts else "lkg_retained",
             }
             for context in failed_contexts
         ],
         "context_failures": len(failed_contexts),
-        "context_lkg_used": len(failed_contexts),
+        "context_lkg_used": len(failed_contexts) - len(expired_contexts),
+        "context_lkg_expired": len(expired_contexts),
         "output": {
             "file": resolved_output.name,
             "bytes": int(written["bytes"]),

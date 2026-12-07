@@ -211,3 +211,12 @@ dialog.receipt-dialog{overflow:auto}.receipt-dialog video{width:100%;border-radi
 .recipe-search .search-results{display:grid;gap:.75rem}
 .recipe-search .recipe-actions{flex-wrap:wrap;align-items:center}
 .recipe-search .recipe-actions select{max-width:100%}
+/* Recipe from a link (core.js linkRecipe). */
+.link-form{display:grid;gap:.4rem}
+.link-form .btn{justify-self:start}
+.link-rows{display:grid;gap:.6rem}
+.link-row{display:grid;grid-template-columns:minmax(0,1fr) 5rem 4rem auto;gap:.3rem;align-items:center}
+.link-row .link-hint,.link-row .link-choice{grid-column:1/-1;margin:0}
+.link-choice{display:flex;flex-wrap:wrap;gap:.3rem;align-items:center}
+.recipe-source-link{display:inline-block;margin:.2rem 0}
+dialog.link-dialog{overflow:auto}

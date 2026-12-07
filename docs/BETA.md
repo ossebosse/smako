@@ -1,3 +1,211 @@
+# 2026-12-06 eftermiddag: Recept från en länk
+
+Main `fcdf746`, releasegren `release/link-import-20261206` (`fd419d6`). App
+`app-fd419d636e1b-f25d22e3` (16:08 UTC). Ett recept från en receptsida läses
+in i **Redigera recept** och läggs alltid till. Rader som Smako inte kan köpa
+står på kortet och sist i inköpslistan med okänt pris.
+[Aktiveringsjournal](releases/link-import-20261206/ACTIVATED.md).
+
+# 2026-12-05 morgon: Prisuppdateringen går först
+
+Main `8abee9c`, releasegren `release/plan-stalls-20261204` (`da763f3`). App
+`app-da763f374037-35cb42bc` (07:34 UTC). Morgonens prisuppdatering (6 GB)
+och appens uppvärmning tog slut på minnet, och appen startades om 06:38.
+Medan uppdateringen håller sitt driftlås väntar nu uppvärmningen, och extra
+planprocesser räknar 6 GB som upptagna.
+[Aktiveringsjournal](releases/refresh-memory-20261205/ACTIVATED.md).
+
+# 2026-12-04 natt: Uppvärmning av valen som används
+
+Main `3796929`, releasegren `release/plan-stalls-20261204` (`698ba23`). App
+`app-698ba2341dea-44d18e50` (tre aktiveringar 19:59–21:46 UTC): en plan
+återanvänder andra planers receptkontroll (variationsfröet låg i nyckeln),
+valen som använts mest per område värms efter start, och en planprocess som
+fastnat vid start forkas igen. Veckosökningen över många butiker är nu det
+som tar tid. [Aktiveringsjournal](releases/plan-stalls-20261204/ACTIVATED.md).
+
+# 2026-12-04 kväll: Planstarter som inte svarade och första planen
+
+Main `571b35f`, releasegren `release/plan-stalls-20261204`. App
+`app-5fb59d374b2c-7dcbef9e` (sex aktiveringar 14:41–17:21 UTC): planprocesser
+stänger ärvda anslutningar (504 efter 60 s), receptförberedelsen ryms och blir
+klar, uppvärmningen väntar på den, kortare låsväntan för händelseloopen, vakt
+för loopstopp, plus förmiddagens rättningar för stopp och minne.
+[Aktiveringsjournal](releases/plan-stalls-20261204/ACTIVATED.md).
+
+# 2026-12-04 morgon: Små QA-rättningar
+
+Main `5ffe872`, releasegren `release/qa-small-fixes-20261204` (`f9edbdd`). App
+`app-f9edbdd6d4db-e92def4b`: ingrediensgränser, felrutan, planens ort, ordval,
+inloggningsfältet. [Aktiveringsjournal](releases/qa-small-fixes-20261204/ACTIVATED.md).
+
+# 2026-12-03 natt: Mindre minne i appen
+
+Main `97f2403`, releasegren `release/memory-20261203` (`a26f4be`). App
+`app-a26f4be59013-34f0602c`. Prisunderlag och produktfakta tar ungefär halva
+minnet (Malmö 1 726 → 858 MB, fakta 587 → 322 MB) och ett ersatt underlag släpps
+ur cacherna direkt. Appen 3,8 GB efter start (före 8,1 GB).
+[Aktiveringsjournal](releases/memory-20261203/ACTIVATED.md).
+
+# 2026-11-27 kväll: Populära rätter först och receptsök
+
+Releasegren `release/popularity-20261127` (`fded9fa`). App
+**app-fded9fa7277b-9c2634f2**, bas `4bb19dc36a86`. Planeraren väljer bland
+rätter med minst betyg 3 av 5 och tar sedan de billigaste; "Sök recept" lägger
+ett recept i matplanen eller dess ingredienser i inköpslistan.
+[Aktiveringsjournal](releases/popularity-search-20261127/ACTIVATED.md).
+
+---
+
+# 2026-11-26: grönsaksfond, kycklingveckor och 90 nya middagar
+
+Main `def6e2b`, releasegren `release/varied-proteins-20261126`. App
+**app-72815cacaa24-bdd50ebd**, bas `3a58ee0fba39`. Touch of Taste-fond köps i
+alla butiker med näring enligt tillverkarens dosering. Fem kycklingmiddagar
+gav förut ingen meny; nu går det och veckan måste variera i tillagning.
+90 nya middagar (36 kyckling, 26 kött, 28 fisk/skaldjur).
+[Aktiveringsjournal](releases/varied-proteins-20261126/ACTIVATED.md).
+
+---
+
+# 2026-11-25 natt: Näringsvärden för lösvikt, burkar och kryddor
+
+Main `ac3b789`, releasegren `release/loose-food-20261125`. App
+**app-3a58ee0fba39-5f00a1b9**, bas `10a3567c2499`. Uppskattad vikt alltid på.
+Lösvikt (kött, fisk, grönt, örter), burkar, kryddor, vin och balsamvinäger får
+referensvärden från Livsmedelsverket, Matvaretabellen eller USDA. Lund: 487
+middagar klarar 45 g protein (från 250), planen 812,95 kr (från 989,56 kr).
+[Aktiveringsjournal](releases/loose-food-20261125/ACTIVATED.md).
+
+---
+
+# 2026-11-25 kväll: streckkodsskanning efter kvitto fungerar
+
+Main `ba42a3f`, releasegren `release/receipt-barcode-20261125`. App
+**app-10a3567c2499-130792a7**, bas `868cb9b93f81`. Kvittodialogens skanning
+föll alltid (`.then` på läsaren); nu skannar den, och kan kameran inte läsa går
+siffrorna att skriva in. [Aktiveringsjournal](releases/receipt-barcode-20261125/ACTIVATED.md).
+
+---
+
+# 2026-11-25 kväll: 145 nya middagar med kött, fisk och kyckling
+
+Main `e9c6af1`, releasegren `release/protein-dinners-20261125`. App
+**app-868cb9b93f81-bffcde1f**, bas `6a22c077aae2`. 60 kött-, 48 fisk- och 37
+kycklingmiddagar i sex kök, skalbara för näringsmål, köpbara i Lund och Malmö.
+[Aktiveringsjournal](releases/protein-dinners-20261125/ACTIVATED.md).
+
+---
+
+# 2026-11-25: Flexrätter – Smako justerar mängder för näringsmål
+
+Main `4334dbf`, releasegren `release/flex-dinners-20261125`. App
+**app-6a22c077aae2-16cbe919**, bas `1032ff8a39be`. 1 992 middagar har granskade
+mängdintervall; med protein-/näringsmål kan Smako ta mer huvudingrediens eller
+mindre tillbehör (kryddor följer med), bara där rätten annars missar målet.
+[Aktiveringsjournal](releases/flex-dinners-20261125/ACTIVATED.md).
+
+---
+
+# 2026-11-24 kväll: Varor och butikspriser från kvitton
+
+Main `bff1442`, releasegren `release/receipt-items-20261124`. App
+**app-1032ff8a39be-31d9e0ed**, bas `d3bad43b756e`. Skannade kvittovaror och
+butikspriser används i planeringen direkt (tillfälliga tills två medlemmar
+bekräftat); streckkod krävs för poäng på osäkra/saknade rader; musen.
+Appens 14-dygnsprisålder ligger nu i `/opt/smako/compose`.
+[Aktiveringsjournal](releases/receipt-store-items-20261124/ACTIVATED.md).
+
+---
+
+# 2026-11-24: Willys-reläet turas om mellan Lund och Malmö
+
+Main `5aaad70`. Malmö Willys har inte levererats sedan 2026-11-05: reläet på
+ägarens dator körde alltid Lund först (≈1 h), Malmö hann bara 2 av 3 butiker
+(`insufficient_collection_window` 12/11, 19/11), och full serverdisk stoppade
+9/11 och 23/11 (även Lund). En kommun som får vänta på tid går nu först nästa
+körning. Relärelease `5aaad700832f` (sha256 `914c56ce…`) och adminskript ligger i
+`D:\Projects\Smako\.local\relay-fair-window-20261124`; ägaren kör skriptet
+(installerar bredvid `2b65533af00d`, pekar om uppgiften, sparar före/efter-XML).
+`scopes/municipal-schedule.json`: Malmö (`1280`) markerad `squeezed` så att den
+går först 2026-11-26 03:17 (kopia `municipal-schedule.before-20261124.json`).
+
+---
+
+# 2026-11-24: alla förfallna Hemköp-butiker hämtas varje natt
+
+Main `00e68d1`. Scheduler **source-ops-00e68d1aa835**. Hemköp Malmö fick bara
+en katalog per insamlingsnatt, så Elinegård passerade 14-dagarsgränsen. Nu
+hämtas alla förfallna butiker.
+[Aktiveringsjournal](releases/hemkop-malmo-all-due-20261124/ACTIVATED.md).
+
+---
+
+# 2026-11-24 morgon: Coop Online Syd hämtas igen
+
+Main `0292f98`. Scheduler **source-ops-0292f98cfcaf**. En Coop-vara med
+säljenhet "0" kastade hela Coop-katalogen sedan 5/11; rättat, nattens
+sparade hämtning ompersad och promoverad (11 456 varor).
+[Aktiveringsjournal](releases/coop-placeholder-unit-20261124/ACTIVATED.md).
+
+---
+
+# 2026-11-23 kväll: Primat-varor klassas som insamlade varor
+
+Main `25cbf48`. Scheduler **source-ops-25cbf488ca83**. Primat-varor får samma
+livsmedelsklassning som Smakos egna källor; ca en tredjedel av ICA-varorna blir
+användbara i recept. Effekt efter Primat-uppdateringen 2026-11-24 01:10.
+[Aktiveringsjournal](releases/primat-classify-20261123/ACTIVATED.md).
+
+---
+
+# 2026-11-23 kväll: Prisåldern för Primat-butiker; Mobilia och Maxi Malmö
+
+Main `17302fa`. Scheduler **source-ops-17302fa4f4ff**. Clemenstorgets två
+månader gamla Primat-priser lämnas ute (orsak till `degraded`); Mobilia och
+Maxi Malmö verifierade och korgkvalificerade (kontextprov 46/54 prissatta).
+Primat-uppdatering Lund + Malmö schemalagd 2026-11-24 01:10 efter kvotåterställning.
+[Aktiveringsjournal](releases/primat-age-and-malmo-20261123/ACTIVATED.md).
+
+---
+
+# 2026-11-23: Hela ICA-katalogen från Primat, 14 dygns prisålder
+
+Main `ca08017`. Scheduler **source-ops-ca08017afde0** (`sha256:7dd64e6dccd3…`),
+app samma bild med override `price-age-14d-20261123.json`. Dagligt katalogjobb
+07:37 för alla fem ICA-butiker med full katalog hos Primat (gratisnivån, en
+runda ≈ 10–14 dygn); ICA-priser tas ur katalogen när rundan är klar.
+`MAX_PRICE_AGE_HOURS=336`, `PRICE_AGE_WARNING_HOURS=240` för alla kedjor.
+Första steget 9 851 rader. [Aktiveringsjournal](releases/ica-full-catalog-20261123/ACTIVATED.md).
+
+---
+
+# 2026-11-22 kväll: Fler Primat-sökningar för ICA (scheduler)
+
+Main `7ec9a6767a22`. Scheduler **source-ops-7ec9a6767a22**
+(`sha256:192cf3ae7f4a…`), app orörd (`app-d3bad43b756e-ccf6ce69`). Nattens
+Primat-uppdatering gör 48 + 100 receptsökningar (149 anrop per stad, 1,1 s
+mellanrum) inom gratisnivån, för ICA Gunnesbo, Västra Hamnen och Caroli.
+Liveprov: 13 av 15 saknade ingredienser i ägarens plan fick pris med
+förpackning. Aktiverad 21:07 UTC; config före/efter skiljer bara i image och
+BUILD_ID. [Aktiveringsjournal](releases/ica-primat-recipe-queries-20261122/ACTIVATED.md).
+
+---
+
+# 2026-11-22 kväll: Kvitton med vägda varor
+
+Main `d3bad43b756e` (fast-forward av `receipt-matching-2-20261122`). App
+**app-d3bad43b756e-ccf6ce69**, bas `9ba01ad64d7c`. Ändrat:
+`member_rewards.py`, `api/member.py`. Ägarens tredje Hemköp-kvitto (PDF):
+vägda varors namnrad saknar pris och följs av viktraden; namnet väntar nu på
+sin viktrad, och en vikt-/antalsrad går till den vara vars pris den
+förklarar. Vägda varor jämförs med Smakos kilopris. Sammansatta ord,
+varumärke och numrerade storlekar (S6, 13-19 kg) tolkas bättre. Kvittotexten
+(utan kort-, medlems- och terminalnummer) är testdata. Importprov i
+nätverkslös container godkänt. Aktiverad 19:24 UTC; befintligt tillstånd och
+prismanifest bevarade, lagringsretention körd efteråt. `/ready` Lund och
+Malmö: ready.
+
 # 2026-11-22 kväll: Kvitton jämförs med alla Smako-priser
 
 Main `9ba01ad64d7c` (fast-forward av `receipt-matching-20261122`). App
@@ -529,7 +737,7 @@ på `main` inte ändrar en pågående release.
   och det gemensamma driftlåset. Detta flöde installerar inte en ny server.
 - Läs aktuell [HANDOFF.md](HANDOFF.md), [OPERATIONS.md](OPERATIONS.md) och
   senaste aktiveringsrapport. Appens BUILD_ID är `app-daa6a40bd821-c51d81c5`;
-  schedulern är `source-ops-8a53beb80e43`.
+  schedulern är `source-ops-00e68d1aa835`.
   [Uppvärmda prov och samordnad faktaläsning/GC](releases/warm-facts-gc-20261101/ACTIVATED.md)
   är senaste appaktiveringen. Sex Pythonfiler från kod `b7c8d0506e23`;
   verifierade varma jämförelser och minnesmaxima. Se journalens publika prov.
@@ -576,10 +784,10 @@ git status --short
 .venv/Scripts/python.exe -X utf8 scripts/smako_ops.py status
 
 # Använd den granskade Git-bas som motsvarar faktiskt aktiva filer enligt senaste journalen.
-.venv/Scripts/python.exe scripts/beta_release.py prepare --from-commit 9ba01ad64d7c --commit main --workdir .local/beta-release
+.venv/Scripts/python.exe scripts/beta_release.py prepare --from-commit 1032ff8a39be --commit main --workdir .local/beta-release
 ```
 
-`9ba01ad64d7c` är appen som aktiverades 2026-11-22 16:48 UTC. Appbildens egen
+`1032ff8a39be` (grenen `release/receipt-items-20261124`, `d3bad43b756e` + kvittovaror) är appen som aktiverades 2026-11-24 16:35 UTC. Appbildens egen
 grocery-kopia är äldre än Git; använd `--keep-app-grocery` om intervallet
 bara innehåller grocery-Python som redan levererats till schedulern. De äldre
 Coop-filerna i runtime (`price_universe_runtime.py`,
@@ -692,6 +900,22 @@ Spara en sanerad rapport under `docs/releases/<release>/`, uppdatera
 `docs/HANDOFF.md` och committa/pusha till `main`. Ange kodcommit, image,
 BUILD_ID, tid, tester, databevarande och kvarvarande begränsningar.
 Spara aldrig full compose-miljö, cookies, privata profiler eller backupfiler i Git.
+
+### Hela filer: appen kör exakt en commit
+
+Ägarbeslut 2026-12-06: "Beta should run main". Appbildens egen grocery-kopia
+är äldre, och mains appkod kan behöva mains grocery-kod. Då gör
+`prepare --whole-files` appbildens `backend/app` och `grocery_data` (utom
+tester) exakt lika med commitens filer:
+
+```powershell
+.venv/Scripts/python.exe scripts/beta_release.py prepare --whole-files --from-commit <aktiv commit> --commit <release-commit> --workdir .local/beta-release-<namn>
+```
+
+Varje fil som skiljer ersätts med commitens bytes, och den levande hashen är
+byggets förvillkor. Beroenden och Dockerfile stoppar fortfarande, liksom en
+fil i appbilden som commiten saknar. Bygget kompilerar även `grocery_data`.
+`build` och `activate` är oförändrade.
 
 ## Andra releasetyper
 

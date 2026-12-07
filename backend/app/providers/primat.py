@@ -27,6 +27,7 @@ from app.errors import (
 )
 from app.models import OfferKind, OfferMetadata, Product, SourceProvenance, Store
 from app.models.product import QuantityConfidence, SaleModel
+from app.services.collected_semantics import collected_semantics
 from app.services.ingredient_normalizer import _search_text, canonicalize_ingredient_name
 
 from grocery_data.app.domain.identifiers import InvalidGtinError, normalize_gtin
@@ -328,19 +329,48 @@ class PrimatPriceProvider(GroceryPriceProvider):
         except (TypeError, ValueError):
             return None
 
-    async def resolve_store_candidates(self, postal_code: str) -> PrimatStoreResolution:
+    async def resolve_store_candidates(
+        self,
+        postal_code: str | None = None,
+        *,
+        latitude: float | None = None,
+        longitude: float | None = None,
+    ) -> PrimatStoreResolution:
         """Return every public customer context from one bounded resolve call.
 
         `find_stores` retains the consumer-facing default-selection behavior.
         This supplemental method exists for bounded identity discovery and does
         not silently convert unselected contexts into optimizer stores.
+
+        Primat resolves every postcode in a city to the same central point, so
+        stores farther out are reached by coordinates instead.  Such a
+        resolution reports the postcode Primat gives the place.
         """
 
-        digits = "".join(character for character in postal_code if character.isdigit())
-        if len(digits) != 5:
-            raise ValueError("postal_code must contain exactly five digits")
-        payload = await self._request("GET", "/stores/resolve", params={"postcode": digits})
+        if (latitude is None) != (longitude is None):
+            raise ValueError("latitude and longitude must be given together")
+        if latitude is not None:
+            if postal_code is not None:
+                raise ValueError("resolve by postcode or by coordinates, not both")
+            lat, lon = float(latitude), float(longitude)  # type: ignore[arg-type]
+            if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+                raise ValueError("coordinates are out of range")
+            params = {"lat": f"{lat:.6f}", "lon": f"{lon:.6f}"}
+            digits = None
+        else:
+            digits = "".join(character for character in postal_code or "" if character.isdigit())
+            if len(digits) != 5:
+                raise ValueError("postal_code must contain exactly five digits")
+            params = {"postcode": digits}
+        payload = await self._request("GET", "/stores/resolve", params=params)
         place = payload.get("place") or {}
+        if digits is None:
+            place_digits = "".join(
+                character for character in str(
+                    (place.get("postal_code") if isinstance(place, dict) else "") or ""
+                ) if character.isdigit()
+            )
+            digits = place_digits if len(place_digits) == 5 else "00000"
         rows = payload.get("stores") or []
         if not isinstance(place, dict) or not isinstance(rows, list):
             raise PriceProviderError("Primat returnerade ett oväntat butikssvarsformat")
@@ -1623,11 +1653,24 @@ class PrimatPriceProvider(GroceryPriceProvider):
             )
         except (TypeError, ValueError):
             return None
+        # Classify like Smako's own collection, so the recipe matcher accepts
+        # Primat products on the same terms as collected ones.
+        semantics = collected_semantics(
+            name, [part for part in str(row.get("category") or "").split(" > ")]
+        )
+        product = product.model_copy(update={
+            **semantics,
+            "source_provenance": provenance.model_copy(update={
+                "semantic_confidence": str(semantics["semantic_confidence"])
+            }),
+        })
         return self.apply_price_policy([product])[0]
 
-    async def search_products(self, query: str, store_ids: list[str]) -> list[Product]:
+    async def search_products(self, query: str, store_ids: list[str], limit: int = 100) -> list[Product]:
         if not query.strip() or not store_ids:
             return []
+        if not 1 <= limit <= 200:
+            raise ValueError("Primat search limit must be between 1 and 200")
         unique_store_ids = list(dict.fromkeys(store_ids))
         cache_key = (_search_text(query), tuple(sorted(unique_store_ids)))
         cached = self._product_search_cache.get(cache_key)
@@ -1639,7 +1682,7 @@ class PrimatPriceProvider(GroceryPriceProvider):
             payload = await self._request(
                 "GET",
                 "/products",
-                params={"q": query.strip(), "stores": ",".join(store_batch), "limit": 100},
+                params={"q": query.strip(), "stores": ",".join(store_batch), "limit": limit},
             )
             for row in payload.get("data") or []:
                 if not isinstance(row, dict):

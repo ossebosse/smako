@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 from collections import Counter
 from datetime import UTC, datetime, timedelta
@@ -196,6 +197,11 @@ def _product(store: Store) -> Product:
     )
 
 
+
+@pytest.fixture(autouse=True)
+def _no_pacing(monkeypatch):
+    monkeypatch.setattr("app.services.production_primat_refresh._SECONDS_BETWEEN_SEARCHES", 0)
+
 class _FakeProvider:
     def __init__(self, resolution: PrimatStoreResolution) -> None:
         self.resolution = resolution
@@ -205,12 +211,13 @@ class _FakeProvider:
         self.max_active_searches = 0
         self.requested_store_ids: list[tuple[str, ...]] = []
         self.closed = False
+        self.limits: list[int] = []
 
     @property
     def transport_report(self) -> dict[str, Any]:
         return {
             "mode": "bounded_primat_live",
-            "request_limit": 49,
+            "request_limit": 149,
             "requests": self.requests,
             "endpoints": dict(sorted(self.endpoints.items())),
             "statuses": {"200": self.requests} if self.requests else {},
@@ -227,8 +234,9 @@ class _FakeProvider:
         self.endpoints["/stores/resolve"] += 1
         return self.resolution
 
-    async def search_products(self, query: str, store_ids: list[str]) -> list[Product]:
+    async def search_products(self, query: str, store_ids: list[str], limit: int = 100) -> list[Product]:
         assert query
+        self.limits.append(limit)
         self.active_searches += 1
         self.max_active_searches = max(self.max_active_searches, self.active_searches)
         await asyncio.sleep(0)
@@ -251,7 +259,7 @@ def test_dry_plan_lists_only_verified_primat_primary_contexts_without_network(
     plan = plan_city_primat_refresh(database, "Lund", 48)
 
     assert plan["status"] == "planned"
-    assert plan["provider_requests_planned"] == 49
+    assert plan["provider_requests_planned"] == 149  # 48 benchmark + 100 recipe searches
     assert plan["credentials_included"] is False
     assert [row["context_id"] for row in plan["contexts"]] == ["primat:ica:1088004"]
 
@@ -262,7 +270,7 @@ async def test_refresh_uses_stale_identity_seed_revalidates_and_replaces_atomica
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     database = _database(tmp_path / "registry.sqlite")
-    # Older qualified observations remain available until a validated replacement.
+    # Older than the price-age limit: not eligible for prices until revalidated.
     retained = (
         load_eligible_primat_contexts(
             database,
@@ -271,7 +279,7 @@ async def test_refresh_uses_stale_identity_seed_revalidates_and_replaces_atomica
             chains=frozenset({Chain.ICA}),
         )
     )
-    assert [row.provider_context_id for row in retained] == ["primat:ica:1088004"]
+    assert retained == ()
     # The explicit refresh seam may use it solely as an identity seed.
     seeded = load_eligible_primat_contexts(
         database,
@@ -301,7 +309,8 @@ async def test_refresh_uses_stale_identity_seed_revalidates_and_replaces_atomica
     after_refresh = datetime.now(tz=UTC)
 
     assert report["status"] == "PASS"
-    assert report["transport"]["requests"] == 49
+    assert report["transport"]["requests"] == 149
+    assert report["surface"]["recipe_queries"] == 100 and report["surface"]["queries"] == 148
     assert len(report["contexts"]) == 1
     context_report = report["contexts"][0]
     assert context_report == {
@@ -322,7 +331,8 @@ async def test_refresh_uses_stale_identity_seed_revalidates_and_replaces_atomica
         <= (context_report["identity_seed_age_hours"])
         <= (after_refresh - observed_at).total_seconds() / 3600
     )
-    assert len(provider.requested_store_ids) == 48
+    assert len(provider.requested_store_ids) == 148
+    assert provider.limits == [100] * 48 + [50] * 100  # Primat's free plan: rows a day
     assert set(provider.requested_store_ids) == {("ica:1088004",)}
     assert provider.max_active_searches == 1
     assert provider.closed is True
@@ -510,7 +520,7 @@ async def test_product_parse_failure_retains_stage_context_and_closes_provider(
     database = _database(tmp_path / "registry.sqlite")
     provider = _FakeProvider(_resolution())
 
-    async def failing(query, stores):
+    async def failing(query, stores, limit=100):
         raise ValueError("invalid product field") from TypeError("private underlying " + str(database))
 
     provider.search_products = failing
@@ -529,3 +539,397 @@ async def test_product_parse_failure_retains_stage_context_and_closes_provider(
     assert "private underlying input" not in json.dumps(diagnostic)
     assert output.read_text() == "previous"
     assert provider.closed
+
+
+@pytest.mark.asyncio
+async def test_finished_full_catalog_replaces_the_searches(tmp_path, monkeypatch) -> None:
+    from app.services.primat_ica_catalog import CatalogStore
+
+    database = _database(tmp_path / "registry.sqlite")
+    resolution = _resolution()
+    stores = {store.store_id: store for store in resolution.stores}
+    now = datetime.now(tz=UTC)
+    catalog = CatalogStore(tmp_path / "catalog.sqlite")
+    recent, expired = now - timedelta(days=3), now - timedelta(days=20)
+    for number, fetched_at in ((1, recent), (2, expired)):
+        catalog.upsert_rows([{"chain": "ica", "store_id": "1088004", "product_id": f"p{number}",
+                              "name": f"Vara {number}", "category": "Mejeri & Ost > Mjölk",
+                              "price": 14.9}], fetched_at)
+        catalog.save_meta("ica", f"p{number}", {"amount": 1, "unit": "l"}, fetched_at)
+    catalog.put("round_completed_at", recent.isoformat())
+    catalog.commit()
+    catalog.close()
+    monkeypatch.setenv("PRIMAT_ICA_CATALOG_SOURCE", "true")
+    monkeypatch.setenv("PRIMAT_ICA_CATALOG_DB", str(tmp_path / "catalog.sqlite"))
+    monkeypatch.setenv("PRIMAT_ICA_CATALOG_MIN_PRODUCTS", "1")
+
+    provider = _FakeProvider(resolution)
+    parsed: list[dict[str, Any]] = []
+
+    def parse(row: dict[str, Any]) -> Product:
+        parsed.append(row)
+        store = stores[f"ica:{row['store_id']}"]
+        return _product(store).model_copy(update={"product_id": row["product_id"]})
+
+    provider._parse_product = parse  # type: ignore[attr-defined]
+    monkeypatch.setattr(
+        "app.services.production_primat_refresh._BoundedPrimatProvider.load",
+        lambda **_kwargs: provider,
+    )
+    output = tmp_path / "active-primat-cache.json"
+    report = await collect_city_primat_cache(database, "Lund", "22350", output, 336.0)
+
+    assert report["status"] == "PASS"
+    assert report["surface"]["source"] == "catalog"
+    assert report["surface"]["catalog_products"] == 1
+    assert report["transport"]["requests"] == 1
+    assert report["transport"]["endpoints"] == {"/stores/resolve": 1}
+    assert provider.requested_store_ids == []
+    assert [row["product_id"] for row in parsed] == ["p1"]  # p2 is past 14 days
+    payload = json.loads(output.read_text(encoding="utf-8"))
+    [product] = payload["products"]
+    observed = datetime.fromisoformat(product["source_provenance"]["source_observed_at"])
+    assert observed == recent
+
+
+def _partial_catalog(tmp_path, monkeypatch, mode):
+    from app.services.primat_ica_catalog import CatalogStore
+
+    fetched = datetime.now(tz=UTC) - timedelta(days=3)
+    catalog = CatalogStore(tmp_path / "catalog.sqlite")
+    # One row is the same product the searches find; the catalog copy has the package.
+    for product_id in ("p1", "product:ica:1088004"):
+        catalog.upsert_rows([{"chain": "ica", "store_id": "1088004", "product_id": product_id,
+                              "name": "Mjölk 1l Arla", "category": "Mejeri & Ost > Mjölk", "price": 14.9}], fetched)
+        catalog.save_meta("ica", product_id, {"name": "Mjölk", "amount": 1, "unit": "l"}, fetched)
+    catalog.commit()  # The round is not finished.
+    catalog.close()
+    monkeypatch.setenv("PRIMAT_ICA_CATALOG_SOURCE", "true")
+    monkeypatch.setenv("PRIMAT_ICA_CATALOG_DB", str(tmp_path / "catalog.sqlite"))
+    monkeypatch.setenv("PRIMAT_ICA_CATALOG_MIN_PRODUCTS", "1")
+    monkeypatch.setenv("PRIMAT_ICA_CATALOG_PARTIAL", mode)
+    resolution = _resolution()
+    stores = {store.store_id: store for store in resolution.stores}
+    provider = _FakeProvider(resolution)
+
+    def parse(row: dict[str, Any]) -> Product:
+        assert row["name"] == "Mjölk 1l Arla"  # parsed with the size-bearing name
+        return _product(stores[f"ica:{row['store_id']}"]).model_copy(
+            update={"product_id": row["product_id"], "name": row["name"]})
+
+    provider._parse_product = parse  # type: ignore[attr-defined]
+    monkeypatch.setattr(
+        "app.services.production_primat_refresh._BoundedPrimatProvider.load",
+        lambda **_kwargs: provider,
+    )
+    return provider
+
+
+@pytest.mark.asyncio
+async def test_unfinished_catalog_rows_join_the_searches(tmp_path, monkeypatch) -> None:
+    database = _database(tmp_path / "registry.sqlite")
+    _partial_catalog(tmp_path, monkeypatch, "with_searches")
+    output = tmp_path / "out.json"
+    report = await collect_city_primat_cache(database, "Lund", "22350", output, 336.0)
+    assert report["surface"]["source"] == "catalog_and_searches"
+    assert report["surface"]["catalog_products"] == 2
+    assert report["transport"]["requests"] == 149
+    from grocery_data.app.services.closed_provider_context_activation import _store_evidence
+
+    stores = _store_evidence(output)  # what activation checks (failed 2026-11-30)
+    payload = json.loads(output.read_text(encoding="utf-8"))
+    ica_store = next(s for s in stores if s.store_id == "ica:1088004")
+    # The store is as old as its oldest catalog row, and so are all its products.
+    assert ica_store.source_provenance.source_observed_at < datetime.now(tz=UTC) - timedelta(days=2)
+    assert {p["source_provenance"]["source_observed_at"] for p in payload["products"]
+            if p["store_id"] == "ica:1088004"} == {ica_store.source_provenance.source_observed_at.isoformat().replace("+00:00", "Z")}
+    products = payload["products"]
+    # The searched duplicate is left out; the catalog row (with its package) stays.
+    assert sorted((p["product_id"], p["name"]) for p in products) == [
+        ("p1", "Mjölk"), ("product:ica:1088004", "Mjölk")]
+
+
+@pytest.mark.asyncio
+async def test_unfinished_catalog_alone_spends_one_request(tmp_path, monkeypatch) -> None:
+    database = _database(tmp_path / "registry.sqlite")
+    _partial_catalog(tmp_path, monkeypatch, "only")
+    report = await collect_city_primat_cache(database, "Lund", "22350", tmp_path / "out.json", 336.0)
+    assert report["surface"]["source"] == "catalog"
+    assert report["transport"]["requests"] == 1
+    from grocery_data.app.services.closed_provider_context_activation import _store_evidence
+
+    _store_evidence(tmp_path / "out.json")
+
+
+@pytest.mark.asyncio
+async def test_unfinished_catalog_keeps_the_searches(tmp_path, monkeypatch) -> None:
+    from app.services.primat_ica_catalog import CatalogStore
+
+    database = _database(tmp_path / "registry.sqlite")
+    CatalogStore(tmp_path / "catalog.sqlite").close()
+    monkeypatch.setenv("PRIMAT_ICA_CATALOG_SOURCE", "true")
+    monkeypatch.setenv("PRIMAT_ICA_CATALOG_DB", str(tmp_path / "catalog.sqlite"))
+    provider = _FakeProvider(_resolution())
+    monkeypatch.setattr(
+        "app.services.production_primat_refresh._BoundedPrimatProvider.load",
+        lambda **_kwargs: provider,
+    )
+    report = await collect_city_primat_cache(
+        database, "Lund", "22350", tmp_path / "out.json", 48.0
+    )
+    assert report["surface"]["source"] == "searches"
+    assert report["transport"]["requests"] == 149
+
+
+@pytest.mark.asyncio
+async def test_last_known_prices_older_than_the_limit_are_left_out(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    database = _database(tmp_path / "registry.sqlite")
+    eligible = load_eligible_primat_contexts(
+        database,
+        city="Lund",
+        now=NOW,
+        chains=frozenset({Chain.ICA, Chain.COOP}),
+        allow_stale_identity_seed=True,
+    )
+    monkeypatch.setattr(
+        "app.services.production_primat_refresh._primat_primary_contexts",
+        lambda *_args, **_kwargs: eligible,
+    )
+    provider = _FakeProvider(_resolution(drift_ica=True))
+    monkeypatch.setattr(
+        "app.services.production_primat_refresh._BoundedPrimatProvider.load",
+        lambda **_kwargs: provider,
+    )
+    old_ica = _store("ica", "1088004", name="ICA Maxi Gunnesbo")
+    old_at = datetime.now(tz=UTC) - timedelta(days=20)
+    old_ica = old_ica.model_copy(update={"source_provenance": old_ica.source_provenance.model_copy(
+        update={"source_observed_at": old_at})})
+    old_product = _product(old_ica)
+    lkg = FrozenExternalCacheBundle(
+        postal_code="22350", captured_at=old_at, stores=(old_ica,), products=(old_product,),
+    )
+    lkg_path = tmp_path / "primat-lkg.json"
+    lkg_path.write_text(lkg.model_dump_json(), encoding="utf-8")
+    output = tmp_path / "refreshed.json"
+
+    report = await collect_city_primat_cache(database, "Lund", "22350", output, 336.0, lkg_path)
+
+    assert report["status"] == "PASS"
+    assert report["context_lkg_used"] == 0 and report["context_lkg_expired"] == 1
+    assert {row["status"] for row in report["contexts"] if "status" in row} == {"lkg_expired"}
+    payload = FrozenExternalCacheBundle.model_validate_json(output.read_bytes())
+    assert {store.store_id for store in payload.stores} == {"coop:730400"}
+
+
+@pytest.mark.asyncio
+async def test_a_store_the_last_cache_left_out_stays_out_on_the_next_refresh(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Lund 2026-11-26..29: Clemenstorget expired once, then every refresh stopped."""
+    database = _database(tmp_path / "registry.sqlite")
+    eligible = load_eligible_primat_contexts(
+        database, city="Lund", now=NOW, chains=frozenset({Chain.ICA, Chain.COOP}),
+        allow_stale_identity_seed=True,
+    )
+    ica = next(c for c in eligible if c.chain == Chain.ICA)
+    old_seed = ica.model_copy(update={"data_age_hours": 400.0})
+    monkeypatch.setattr(
+        "app.services.production_primat_refresh._primat_primary_contexts",
+        lambda *_args, **_kwargs: tuple(old_seed if c is ica else c for c in eligible),
+    )
+    provider = _FakeProvider(_resolution(drift_ica=True))
+    monkeypatch.setattr(
+        "app.services.production_primat_refresh._BoundedPrimatProvider.load",
+        lambda **_kwargs: provider,
+    )
+    coop = next(s for s in _resolution().stores if s.chain == "coop")
+    lkg = FrozenExternalCacheBundle(  # The previous cache: only the Coop store.
+        postal_code="22350", captured_at=datetime.now(tz=UTC) - timedelta(days=3),
+        stores=(coop,), products=(_product(coop),),
+    )
+    lkg_path = tmp_path / "primat-lkg.json"
+    lkg_path.write_text(lkg.model_dump_json(), encoding="utf-8")
+    output = tmp_path / "refreshed.json"
+
+    report = await collect_city_primat_cache(database, "Lund", "22350", output, 336.0, lkg_path)
+
+    assert report["status"] == "PASS"
+    assert report["context_lkg_expired"] == 1
+    payload = FrozenExternalCacheBundle.model_validate_json(output.read_bytes())
+    assert {store.store_id for store in payload.stores} == {"coop:730400"}
+
+    # A store with a recent identity that is missing from the last cache still stops the refresh.
+    monkeypatch.setattr(
+        "app.services.production_primat_refresh._primat_primary_contexts",
+        lambda *_args, **_kwargs: tuple(ica.model_copy(update={"data_age_hours": 10.0}) if c is ica else c
+                                        for c in eligible),
+    )
+    fresh = _FakeProvider(_resolution(drift_ica=True))
+    monkeypatch.setattr(
+        "app.services.production_primat_refresh._BoundedPrimatProvider.load",
+        lambda **_kwargs: fresh,
+    )
+    with pytest.raises(ValueError, match="does not cover"):
+        await collect_city_primat_cache(database, "Lund", "22350", tmp_path / "other.json", 336.0, lkg_path)
+
+
+class _SplitResolveProvider(_FakeProvider):
+    """Primat's postcode lookup misses the Coop store; a lookup near it finds it."""
+
+    def __init__(self, resolution: PrimatStoreResolution) -> None:
+        super().__init__(resolution)
+        self.coordinate_lookups: list[tuple[float, float]] = []
+
+    async def resolve_store_candidates(self, postal_code=None, *, latitude=None, longitude=None):
+        self.requests += 1
+        self.endpoints["/stores/resolve"] += 1
+        wanted = "ica" if latitude is None else "coop"
+        if latitude is not None:
+            self.coordinate_lookups.append((latitude, longitude))
+        stores = tuple(store for store in self.resolution.stores if store.chain == wanted)
+        return dataclasses.replace(
+            self.resolution,
+            stores=stores,
+            raw_rows=len(stores),
+            selected_context_ids=frozenset(store.store_id for store in stores),
+        )
+
+
+@pytest.mark.asyncio
+async def test_a_verified_store_outside_the_postcode_lookup_is_found_by_coordinates(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import sqlite3
+
+    database = _database(tmp_path / "registry.sqlite")
+    with sqlite3.connect(database) as connection:
+        connection.execute(
+            "UPDATE physical_stores SET latitude=55.58, longitude=13.0 "
+            "WHERE id='physical:coop:730400'"
+        )
+    eligible = load_eligible_primat_contexts(
+        database, city="Lund", now=NOW, chains=frozenset({Chain.ICA, Chain.COOP}),
+        allow_stale_identity_seed=True,
+    )
+    monkeypatch.setattr(
+        "app.services.production_primat_refresh._primat_primary_contexts",
+        lambda *_args, **_kwargs: eligible,
+    )
+    provider = _SplitResolveProvider(_resolution())
+    monkeypatch.setattr(
+        "app.services.production_primat_refresh._BoundedPrimatProvider.load",
+        lambda **_kwargs: provider,
+    )
+    report = await collect_city_primat_cache(
+        database, "Lund", "22350", tmp_path / "out.json", 48.0
+    )
+    assert report["status"] == "PASS"
+    assert provider.coordinate_lookups == [(55.58, 13.0)]
+    assert report["transport"]["endpoints"]["/stores/resolve"] == 2
+    assert report["context_failures"] == 0
+    payload = FrozenExternalCacheBundle.model_validate_json((tmp_path / "out.json").read_bytes())
+    assert {store.store_id for store in payload.stores} == {"ica:1088004", "coop:730400"}
+
+
+@pytest.mark.asyncio
+async def test_price_build_leaves_out_a_cached_store_past_the_age_limit(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.services.production_price_universe_build import _load_external_cache
+
+    database = _database(tmp_path / "registry.sqlite")  # ICA link 72 h old
+    provider = _FakeProvider(_resolution())
+    monkeypatch.setattr(
+        "app.services.production_primat_refresh._BoundedPrimatProvider.load",
+        lambda **_kwargs: provider,
+    )
+    cache = tmp_path / "cache.json"
+    await collect_city_primat_cache(database, "Lund", "22350", cache, 48.0)
+    import sqlite3
+
+    with sqlite3.connect(database) as connection:  # links as activation leaves them
+        connection.execute("UPDATE store_context_links SET snapshot_id=?", (SNAPSHOT,))
+
+    # Within a 14-day limit the 72 h old ICA store is used ...
+    _loaded, chains = _load_external_cache(
+        cache, database=database, city="Lund", postal_code="22350", max_age_hours=336.0, now=NOW,
+    )
+    assert chains == frozenset({Chain.ICA})
+    # ... past a 48 h limit it is left out instead of failing on scope.
+    with pytest.raises(ValueError, match="only expired contexts"):
+        _load_external_cache(
+            cache, database=database, city="Lund", postal_code="22350", max_age_hours=48.0,
+            now=NOW,
+        )
+
+
+def _copy_ica_context(database: Path, native_id: str, observed_at: datetime) -> None:
+    """Register one more verified ICA Primat context, last observed at ``observed_at``."""
+    import sqlite3
+
+    stamp = observed_at.isoformat()
+    with sqlite3.connect(database) as connection:
+        for table, key, renames in (
+            ("physical_stores", "id", {"id": f"physical:ica:{native_id}", "external_store_id": native_id}),
+            ("provider_store_identity_mappings", "id", {
+                "id": f"mapping:ica:{native_id}", "physical_store_id": f"physical:ica:{native_id}",
+                "provider_context_id": f"primat:ica:{native_id}", "provider_store_id": native_id,
+                "verified_at": stamp, "last_checked_at": stamp}),
+            ("store_context_links", "id", {
+                "id": f"link:ica:{native_id}", "physical_store_id": f"physical:ica:{native_id}",
+                "grocery_context_id": f"primat:ica:{native_id}", "observed_at": stamp,
+                "linked_at": stamp, "last_verified_at": stamp}),
+        ):
+            connection.row_factory = sqlite3.Row
+            row = dict(connection.execute(f"SELECT * FROM {table} WHERE {key} LIKE '%ica:1088004'").fetchone())
+            row.update(renames)
+            columns = ", ".join(row)
+            connection.execute(f"INSERT INTO {table} ({columns}) VALUES ({', '.join('?' * len(row))})",
+                               tuple(row.values()))
+
+
+@pytest.mark.asyncio
+async def test_price_build_leaves_out_an_old_store_the_cache_never_held(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Lund 2026-12-01..02: no hard age limit made an ICA store last seen in
+    September eligible again; the November cache never held it and every
+    price build failed on scope, so Lund kept the previous day's prices."""
+    import sqlite3
+
+    from app.services.production_price_universe_build import _load_external_cache
+
+    database = _database(tmp_path / "registry.sqlite")
+    provider = _FakeProvider(_resolution())
+    monkeypatch.setattr(
+        "app.services.production_primat_refresh._BoundedPrimatProvider.load",
+        lambda **_kwargs: provider,
+    )
+    cache = tmp_path / "cache.json"
+    await collect_city_primat_cache(database, "Lund", "22350", cache, 48.0)
+    with sqlite3.connect(database) as connection:
+        connection.execute("UPDATE store_context_links SET snapshot_id=?", (SNAPSHOT,))
+    _copy_ica_context(database, "1004409", NOW - timedelta(days=70))
+    no_limit = 87600.0
+    assert {c.provider_store_id for c in load_eligible_primat_contexts(
+        database, city="Lund", max_age_hours=no_limit, now=NOW, chains=frozenset({Chain.ICA}))} == {"1088004", "1004409"}
+
+    loaded, chains = _load_external_cache(
+        cache, database=database, city="Lund", postal_code="22350", max_age_hours=no_limit, now=NOW,
+    )
+    assert chains == frozenset({Chain.ICA})
+
+    # A store observed after the cache was captured is new to it: the build still stops.
+    _copy_ica_context(database, "1003391", NOW + timedelta(minutes=1))
+    with pytest.raises(ValueError, match="complete eligible context scope"):
+        _load_external_cache(
+            cache, database=database, city="Lund", postal_code="22350", max_age_hours=no_limit,
+            now=NOW + timedelta(minutes=2),
+        )

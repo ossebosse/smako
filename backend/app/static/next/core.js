@@ -757,17 +757,24 @@
   function recipeCard(slot, { actions = true } = {}) {
     const card = el("article", null, "recipe"), recipe = slot.recipe;
     card.append(el("p", `Dag ${slot.day} · ${MEALS[slot.meal_type] || "Måltid"}`, "eyebrow"), el("h3", recipe?.name || "Tom måltid"));
-    if (!recipe) { if (actions) card.append(button("Föreslå ett recept", () => replaceRecipe(slot.id), "btn")); return card; }
+    if (!recipe) { if (actions) card.append(button("Föreslå ett recept", () => replaceRecipe(slot.id), "btn"), button("Recept från en länk", () => linkRecipe(slot.id), "btn quiet")); return card; }
     const minutes = recipe.design?.active_minutes ?? recipe.design?.time?.active_minutes;
     card.append(el("p", [plural(recipe.servings, "portion", "portioner"), plural(recipe.ingredients.length, "ingrediens", "ingredienser"), minutes ? `${minutes} min` : null].filter(Boolean).join(" · "), "meta"));
     const facts = nutritionText(slot.id); if (facts) card.append(el("p", facts, "meta nutrition-facts"));
+    if (recipe.source) {
+      const a = el("a", `Så lagar du rätten: ${recipe.source.site}`, "recipe-source-link");
+      if (/^https:\/\//.test(recipe.source.url)) { a.href = recipe.source.url; a.target = "_blank"; a.rel = "noopener noreferrer"; }
+      card.append(a);
+    }
+    if (recipe.unpriced?.length) { const one = recipe.unpriced.length === 1;
+      card.append(el("p", `Okänt pris: ${recipe.unpriced.map(u => u.text || u.name).join(", ")}. Smako hittar ingen vara eller mängd för ${one ? "den" : "dem"}. ${one ? "Den" : "De"} står sist i inköpslistan, och totalen räknas utan ${one ? "den" : "dem"}.`, "hint warn")); }
     const rated = ratingRow(recipe); if (rated) card.append(rated);
     if (actions) { const like = likeLine(slot); if (like) card.append(like); }
     const more = el("details", null, "recipe-more"); more.append(el("summary", "Visa receptet"));
     const ingredients = el("ul", null, "ingredients"); for (const i of recipe.ingredients) ingredients.append(el("li", `${number(i.quantity)} ${i.unit} ${i.name}`));
     const steps = el("ol", null, "steps"); for (const step of recipe.instructions || []) steps.append(el("li", FORMS.reduce((text, [from, to]) => text.replace(from, to), plainStep(step, recipe))));
     more.append(el("h4", "Ingredienser"), ingredients, el("h4", "Gör så här"), steps); card.append(more);
-    if (actions) { const row = el("div", null, "recipe-actions"); row.append(button("Byt recept", () => replaceRecipe(slot.id), "btn"), button("Ta bort", () => removeRecipe(slot.id), "btn quiet")); card.append(row); }
+    if (actions) { const row = el("div", null, "recipe-actions"); row.append(button("Byt recept", () => replaceRecipe(slot.id), "btn"), button("Recept från en länk", () => linkRecipe(slot.id), "btn quiet"), button("Ta bort", () => removeRecipe(slot.id), "btn quiet")); card.append(row); }
     return card;
   }
   // Owner request 2026-11-27: search Smako's recipes and put one in the plan or its ingredients in the shopping list.
@@ -791,11 +798,119 @@
     if (where === "new") return change("Lägger till receptet och räknar om inköpen", "add_recipe", { recipe: data.recipe });
     return change("Byter recept och räknar om inköpen", "edit", { slot_id: where, recipe: data.recipe });
   }
+  // Owner decision 2026-12-06: a recipe from a link is always added. Read the same way as
+  // the dialog "Redigera recept" on /personal: rows without an amount get an unknown price.
+  const LINK_UNITS = { g: "gram", ml: "milliliter", st: "styck" };
+  function linkHint(line) {
+    if (!line) return "";
+    const parts = [`I receptet: ${line.text}`];
+    if (line.status === "needs_amount") parts.push("Ange mängden i gram, milliliter eller styck.");
+    else if (line.status === "converted" && !/Matvaretabellen|vikt/.test(line.note || "")) parts.push("Smako har räknat om mängden till gram.");
+    else if (line.status === "unknown") parts.push("Smako känner inte igen varan. Skriv ett vanligare namn eller ta bort raden.");
+    else if (line.status === "no_amount") parts.push("Receptet anger ingen mängd. Ange hur mycket du behöver, eller ta bort raden om du har det hemma.");
+    else if (line.status === "unit_differs" && LINK_UNITS[line.recipe_unit]) parts.push(`Ange mängden i ${LINK_UNITS[line.recipe_unit]}. Smako kan inte räkna om den här varan åt dig.`);
+    if (line.optional) parts.push("Valfritt i receptet.");
+    const note = line.choices ? (line.note || "").replace(/Receptet låter dig välja:[^.]*\.\s*/, "") : line.note;
+    if (note) parts.push(note);
+    return parts.join(" · ");
+  }
+  function linkRecipe(slotId = null) {
+    const dialog = el("dialog", null, "part-dialog link-dialog", { "aria-labelledby": "link-title" }), top = el("div", null, "dialog-head");
+    top.append(el("h2", "Recept från en länk", null, { id: "link-title" }), button("Stäng", () => dialog.close(), "btn small quiet"));
+    const body = el("div", null, "part-body"), status = el("p", null, "hint", { role: "status" }), form = el("div", null, "link-form"); form.hidden = true;
+    const url = el("input", null, null, { type: "url", inputmode: "url", maxlength: "2000", placeholder: "https://www.ica.se/recept/…", "aria-label": "Länk till receptet" });
+    body.append(el("p", "Klistra in en länk från till exempel ICA, Arla, Köket, Coop eller Tasteline. Smako hämtar ingredienserna och portionerna. Hur rätten lagas läser du på receptsidan.", "hint"),
+      url, button("Hämta ingredienserna", () => void fetchDraft(), "btn primary"), status, form);
+    let source = null, instructions = [];
+    const name = el("input", null, null, { type: "text", maxlength: "150", "aria-label": "Receptnamn" });
+    const servings = el("input", null, null, { type: "number", min: "1", max: "12", value: "4", "aria-label": "Portioner" });
+    const rows = el("div", null, "link-rows"), info = el("div", null, "link-info");
+    function row(i = { name: "", quantity: "", unit: "g" }, line = null) {
+      const r = el("div", null, "link-row"), n = el("input", null, null, { type: "text", maxlength: "120", "aria-label": "Ingrediens" });
+      const q = el("input", null, null, { type: "number", min: "0", step: "any", "aria-label": "Mängd" }), u = el("select", null, null, { "aria-label": "Enhet" });
+      for (const unit of ["g", "ml", "st", "kg", "l"]) u.append(el("option", unit, null, { value: unit }));
+      n.value = i.name || ""; q.value = i.quantity ?? ""; u.value = i.unit || "g";
+      r.line = line; r.fields = [n, q, u];
+      r.append(n, q, u, button("×", () => r.remove(), "btn small quiet", { "aria-label": "Ta bort raden" }));
+      const hint = linkHint(line); if (hint) r.append(el("p", hint, "hint link-hint"));
+      if (line?.choices?.length > 1) {
+        const ask = el("div", null, "link-choice"), amount = q.value, unit = u.value; n.value = ""; r.needsChoice = true;
+        const show = () => { ask.replaceChildren(el("p", r.needsChoice ? "Receptet låter dig välja. Vilken vill du ha?" : `Du valde ${n.value}.`, "hint"));
+          for (const c of line.choices) ask.append(button(c.name, () => { n.value = c.name; if (c.unit === unit) { q.value = amount; u.value = unit; } else { u.value = c.unit; q.value = ""; } r.needsChoice = false; show(); }, "btn small")); };
+        n.addEventListener("input", () => { if (r.needsChoice && n.value.trim()) { r.needsChoice = false; show(); } });
+        show(); r.append(ask);
+      }
+      rows.append(r);
+    }
+    const where = el("select", null, null, { "aria-label": "Var i planen" }), placed = el("div");
+    function fillWhere() {
+      where.replaceChildren(); placed.replaceChildren();
+      const slots = [...(S.plan?.plan?.personal?.slots || [])].sort((a, b) => a.day - b.day);
+      if (!S.plan?.plan?.personal) { placed.append(el("p", "Skapa en matplan först. Sedan kan du lägga in receptet i den.", "hint warn")); return false; }
+      if (slots.filter(s => s.meal_type === "dinner").length < 7) where.append(el("option", "Som en ny middag", null, { value: "new" }));
+      for (const s of slots) where.append(el("option", `I stället för dag ${s.day}: ${s.recipe?.name || "tom måltid"}`, null, { value: s.id }));
+      if (slotId) where.value = slotId;
+      placed.append(el("label", "Var i planen", "hint", { for: "link-where" }), where); where.id = "link-where";
+      return true;
+    }
+    form.append(info, el("label", "Receptnamn", "hint"), name, el("label", "Portioner (mängderna är för hela receptet)", "hint"), servings,
+      el("p", "Recept från en länk läggs alltid till. En rad utan mängd, eller en vara Smako inte hittar i butikerna, står sist i inköpslistan med okänt pris.", "hint"),
+      rows, button("Lägg till ingrediens", () => row(), "btn small quiet"), placed, button("Lägg i matplanen", () => void save(), "btn primary"));
+    async function fetchDraft() {
+      if (!url.value.trim()) { status.textContent = "Klistra in en länk till ett recept först."; return; }
+      status.textContent = "Hämtar receptet…";
+      try {
+        const postal = areaCode(), d = await api("/api/personal/recipe-from-link", { url: url.value.trim(), ...(/^\d{3}\s?\d{2}$/.test(postal) ? { postal_code: postal } : {}) });
+        name.value = d.name; if (d.servings) servings.value = d.servings; rows.replaceChildren(); info.replaceChildren();
+        const optional = [], elsewhere = [], atHome = [];
+        for (const line of d.ingredients) {
+          if (line.status === "not_bought" && /Systembolaget/.test(line.note || "")) elsewhere.push(line.name);
+          if (line.status === "heading" || line.status === "not_bought") continue;
+          if (line.status === "pantry") { atHome.push(line.name); continue; }
+          if (line.status === "no_amount" && line.optional) { optional.push(line.text); continue; }
+          const differs = line.status === "unit_differs" && LINK_UNITS[line.recipe_unit];
+          row({ name: line.name, quantity: differs ? "" : (line.quantity ?? ""), unit: differs ? line.recipe_unit : (line.unit || line.recipe_unit || "g") }, line);
+        }
+        if (!rows.children.length) row();
+        source = d.source; instructions = d.instructions;
+        const filled = [...rows.children].filter(r => Number(r.fields[1].value) > 0).length;
+        info.append(el("p", `${filled} av ${d.lines} ingredienser fick en mängd. Fyll i de tomma raderna om du kan. Rader du lämnar tomma står i inköpslistan med okänt pris.`, "hint"));
+        if (!d.servings) info.append(el("p", "Receptet anger inte antal portioner. Fyll i det nedan.", "hint warn"));
+        if (elsewhere.length) info.append(el("p", `Köps på Systembolaget och finns inte med i inköpslistan: ${elsewhere.join(", ")}.`, "hint"));
+        if (atHome.length) info.append(el("p", `Efter smak, räknas som något du har hemma: ${[...new Set(atHome)].join(", ")}.`, "hint"));
+        if (optional.length) info.append(el("p", `Valfritt i receptet och utan mängd: ${optional.join(", ")}. Lägg till dem som rader om du vill köpa dem.`, "hint"));
+        fillWhere(); form.hidden = false; status.textContent = "";
+      } catch (error) { status.textContent = error.message; }
+    }
+    async function save() {
+      try {
+        if (!fillWhere()) return;
+        if ([...rows.children].some(r => r.needsChoice)) throw new Error("Receptet låter dig välja vara på någon rad. Välj en vara på varje sådan rad.");
+        const ingredients = [], unpriced = [];
+        for (const r of rows.children) {
+          const [n, q, u] = r.fields, i = { name: n.value.trim(), quantity: Number(q.value), unit: u.value };
+          if (!(i.quantity > 0)) { const text = (r.line?.text || "").slice(0, 300); if (i.name || text) unpriced.push({ name: (i.name || text).slice(0, 120), text }); continue; }
+          if (!i.name) throw new Error("Skriv vad varan heter på varje rad med en mängd, eller ta bort raden.");
+          ingredients.push(i);
+        }
+        if (!ingredients.length) throw new Error("Minst en ingrediens behöver en mängd.");
+        if (!name.value.trim()) throw new Error("Skriv vad receptet heter.");
+        const count = Number(servings.value); if (!(count >= 1 && count <= 12)) throw new Error("Ange 1–12 portioner.");
+        const recipe = { name: name.value.trim(), servings: count, ingredients, instructions: instructions.length ? instructions : [`Gör som på ${source.site}.`], source, ...(unpriced.length ? { unpriced: unpriced.slice(0, 40) } : {}) };
+        const target = where.value; dialog.close();
+        if (target === "new") await change("Lägger till receptet och räknar om inköpen", "add_recipe", { recipe });
+        else await change("Byter recept och räknar om inköpen", "edit", { slot_id: target, recipe });
+      } catch (error) { status.textContent = error.message; }
+    }
+    dialog.append(top, body); document.body.append(dialog);
+    dialog.addEventListener("close", () => dialog.remove(), { once: true }); dialog.showModal(); url.focus();
+  }
   function recipeSearch() {
     const box = el("section", null, "panel recipe-search"), form = el("form", null, "search-row"), results = el("div", null, "search-results"), status = el("p", null, "hint", { role: "status" });
     const input = el("input", null, null, { type: "search", placeholder: "Sök recept, till exempel lasagne eller kyckling", "aria-label": "Sök recept", maxlength: "80" });
     form.append(input, button("Sök", null, "btn", { type: "submit" }));
-    box.append(el("h2", "Sök recept"), el("p", "Lägg receptet i matplanen eller lägg dess ingredienser i inköpslistan.", "meta"), form, status, results);
+    box.append(el("h2", "Sök recept"), el("p", "Lägg receptet i matplanen eller lägg dess ingredienser i inköpslistan.", "meta"), form,
+      button("Lägg till recept från en länk", () => linkRecipe(), "btn quiet link-open"), status, results);
     const slots = () => [...(S.plan?.plan?.personal?.slots || [])].sort((a, b) => a.day - b.day);
     function result(row) {
       const card = el("article", null, "recipe search-hit");
@@ -980,7 +1095,7 @@
   }
   setInterval(() => { if (S.busy) emit(); }, 1000);
 
-  window.SmakoNext = { el, button, money, number, amount, S, saved, persist, on, emit, start, lookup, placeText, postcodeBox, storePicker, itemsEditor, settings, settingsSummary, recipesView, recipeSearch, storesView, areaCode, usedView, atHomeView, busyView, showBusy, errorView,
+  window.SmakoNext = { el, button, money, number, amount, S, saved, persist, on, emit, start, lookup, placeText, postcodeBox, storePicker, itemsEditor, settings, settingsSummary, recipesView, recipeSearch, linkRecipe, storesView, areaCode, usedView, atHomeView, busyView, showBusy, errorView,
     calculateList, createPlan, updateListInPlan, forgetPlan, planHasRecipes, itemsChanged, basket, totalText, guest, set,
     // Used by mine.js (account, pantry, registering what was bought).
     api, change, keep, loadState, refreshState, suggestions, uuid, capital, stepOf, isNonfood: text => NONFOOD.test(text) };
