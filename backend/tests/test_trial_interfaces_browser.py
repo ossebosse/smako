@@ -720,10 +720,12 @@ def test_number_of_ingredients_is_chosen_under_more_choices_and_keeps_the_time_l
     page.get_by_role("button", name="Hitta butiker").click()
     expect(page.get_by_role("radio", name=re.compile("^Gärna mer"))).to_be_visible()
     page.get_by_role("radio", name=re.compile("^Snabbt")).click()
-    page.locator("summary", has_text="Fler val: ingredienser").click()
+    page.get_by_role("button", name="Antal ingredienser: Spelar ingen roll").click()
     page.get_by_role("radio", name=re.compile("^Många")).click()
     expect(page.get_by_text("Gäller i stället för antalet som Tid i köket väljer.")).to_be_visible()
     shot("ingredienser")
+    page.get_by_role("button", name="Klar").click()
+    expect(page.get_by_role("button", name="Antal ingredienser: Många")).to_be_visible()
     page.get_by_role("button", name="Skapa matplan").click()
     expect(page.get_by_role("heading", name="Din matplan", exact=True)).to_be_visible()
     dinner = next(body for method, path, body in fake.calls if path == "plans")["personal"]["meals"][0]["recipe_choices"]

@@ -11,33 +11,61 @@
   const go = hash => { if (location.hash === hash) render(); else location.hash = hash; };
   const link = (text, hash, cls) => el("a", text, cls, { href: hash });
 
+  // Icons are symbols in a.html; this places one.
+  const icon = (id, cls = "icon") => { const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"), use = document.createElementNS("http://www.w3.org/2000/svg", "use"); svg.setAttribute("class", cls); svg.setAttribute("aria-hidden", "true"); use.setAttribute("href", `#i-${id}`); svg.append(use); return svg; };
+  // Until a place is chosen, the screens that need one ask for it first. Afterwards it is changed from the top.
   function placePanel() {
     return live(el("div"), () => S.location ? null : (() => { const p = el("section", null, "panel"); p.append(el("h2", "Var handlar du?"), N.postcodeBox()); return p; })());
   }
+  // The bar above the menu: what you have chosen on the left, the next step on the right.
   function sticky(...nodes) { const bar = el("div", null, "sticky"), inner = el("div"); inner.append(...nodes); bar.append(inner); return bar; }
+  const placeFirst = () => button("Välj var du handlar", openPlace, "btn primary cta");
+  // Plan meals in three steps: choose, the recipes, the shopping list.
+  function steps(at) {
+    const bar = el("div", null, "flow", { role: "img", "aria-label": `Steg ${at} av 3` });
+    for (let i = 1; i <= 3; i++) bar.append(el("i", null, i <= at ? "on" : null));
+    return bar;
+  }
+  // A choice most people leave alone: a row with its current value that opens a sheet.
+  function choiceRows() {
+    return live(el("section", null, "rows", { "aria-label": "Fler val" }), () => N.moreChoices().map(group => {
+      const row = button(null, () => openChoice(group), "row", { "aria-label": `${group.title}: ${group.summary()}` });
+      row.append(el("span", group.title, "row-title"), el("span", group.summary(), "row-value"), icon("chev", "icon sm"));
+      return row;
+    }));
+  }
+  function openChoice(group) {
+    const sheet = el("dialog", null, "sheet", { "aria-labelledby": "choice-title" }), head = el("div", null, "dialog-head"), body = el("div", null, "sheet-body");
+    head.append(el("h2", group.title, null, { id: "choice-title" }), button("Klar", () => sheet.close(), "btn small primary"));
+    const draw = () => body.replaceChildren(...group.build()); draw(); const off = N.on(draw);
+    sheet.append(head, body); document.body.append(sheet);
+    sheet.addEventListener("close", () => { off(); sheet.remove(); }, { once: true });
+    sheet.addEventListener("click", event => { if (event.target === sheet) sheet.close(); });
+    sheet.showModal();
+  }
 
   const screens = {
     hem() {
       const head = el("div"); head.append(el("h1", "Vad vill du göra?"), el("p", "Smako jämför priserna i butikerna nära dig och visar var du handlar vad.", "lead"));
       const ways = el("div", null, "ways");
-      const way = (icon, title, note, hash, cls = "") => { const a = el("a", null, `way ${cls}`, { href: hash }), text = el("span"); text.append(el("span", title, "way-title"), el("br"), el("span", note, "way-note")); a.append(el("span", icon, "way-icon", { "aria-hidden": "true" }), text, el("span", "›", "way-go", { "aria-hidden": "true" })); return a; };
-      ways.append(way("1", "Skriv en inköpslista", "Lägg till det du behöver. Smako letar upp de butiker där hela listan blir billigast.", "#lista", "main"),
-        way("2", "Planera veckans mat", "Få recept efter dina val och en inköpslista för alltihop.", "#mat"));
+      const way = (title, note, hash, cls = "") => { const a = el("a", null, `way ${cls}`, { href: hash }), text = el("span"), go = el("span", null, "way-go"); text.append(el("span", title, "way-title"), el("span", note, "way-note")); go.append(icon("chev")); a.append(text, go); return a; };
+      ways.append(way("Skriv en inköpslista", "Lägg till det du behöver. Smako letar upp de butiker där hela listan blir billigast.", "#lista", "main"),
+        way("Planera veckans mat", "Få recept efter dina val och en inköpslista för alltihop.", "#mat"));
       const current = live(el("div"), () => { if (!S.plan) return null; const p = el("section", null, "panel"), b = N.basket(), recipes = S.plan.plan.personal.slots.filter(s => s.recipe).length;
         p.append(el("p", "Senast", "eyebrow"), el("h2", recipes ? `${recipes} recept och inköpslista` : "Din inköpslista"), el("p", `${N.totalText()} i ${b.store_count} ${b.store_count === 1 ? "butik" : "butiker"}`, "meta"));
         const row = el("div", null, "links"); if (recipes) row.append(link("Visa recepten", "#mat")); row.append(link("Öppna handlingslistan", "#handla")); p.append(row); return p; });
-      const mine = live(el("section", null, "panel"), () => { const row = el("div", null, "links"); row.append(link(`Skafferi: ${N.pantrySummary().toLowerCase()}`, "#skafferi"), link(N.signedIn() ? "Mitt konto" : "Logga in eller skapa konto", "#konto"));
-        return [el("h2", "Skafferi och konto"), el("p", N.signedIn() ? "Skafferiet och dina val sparas på kontot." : "Lägg in det du har hemma, så handlar du mindre. Med ett konto sparas det och du får fler recept.", "meta"), row]; });
-      return [head, ways, current, placePanel(), mine];
+      const navRow = (title, value, hash) => { const a = el("a", null, "row", { href: hash }); a.append(el("span", title, "row-title"), el("span", value, "row-value"), icon("chev", "icon sm")); return a; };
+      const mine = live(el("section", null, "rows"), () => [navRow("Skafferi", N.pantrySummary(), "#skafferi"), navRow(N.signedIn() ? "Mitt konto" : "Logga in eller skapa konto", "", "#konto")]);
+      return [head, ways, current, mine];
     },
     lista() {
       const head = el("div"); head.append(el("h1", "Inköpslista"), el("p", "Skriv varan som du brukar säga den. Vill du ha ett visst märke väljer du en bestämd vara.", "lead"));
       const cta = live(el("div"), () => {
         const withRecipes = N.planHasRecipes(), n = S.items.length;
-        const main = button(withRecipes ? "Räkna om planen med mina varor" : n ? `Hitta billigaste butikerna för ${n} ${n === 1 ? "vara" : "varor"}` : "Lägg till en vara först", async () => { if (await (withRecipes ? N.updateListInPlan() : N.calculateList())) go("#handla"); }, "btn primary cta", { disabled: !n || !S.location });
+        if (n && !S.location) return placeFirst();
+        const main = button(withRecipes ? "Räkna om planen med mina varor" : n ? `Hitta billigaste butikerna för ${n} ${n === 1 ? "vara" : "varor"}` : "Lägg till en vara först", async () => { if (await (withRecipes ? N.updateListInPlan() : N.calculateList())) go("#handla"); }, "btn primary cta", { disabled: !n });
         const nodes = [main];
         if (withRecipes) nodes.push(button("Räkna bara mina varor, utan recepten", async () => { if (await N.calculateList()) go("#handla"); }, "btn quiet small", { disabled: !n }));
-        if (!S.location) nodes.push(el("p", "Ange postnummer högst upp först.", "hint"));
         return nodes;
       });
       return [head, placePanel(), N.itemsEditor(), N.recipeSearch(), sticky(cta)];
@@ -46,14 +74,14 @@
       if (N.planHasRecipes() && !screens.mat.editing) {
         const head = el("div"); head.append(el("h1", "Din matplan"), live(el("p", null, "lead"), () => document.createTextNode(`${N.totalText()} för recepten och dina egna varor.`)));
         const links = el("div", null, "links"); links.append(button("Ändra val och skapa en ny plan", () => { screens.mat.editing = true; render(); }, "btn small"));
-        return [head, live(el("div"), () => N.usedView()), links, live(el("div"), () => N.recipesView()), N.recipeSearch(), sticky(button("Till handlingslistan", () => go("#handla"), "btn primary cta"))];
+        return [steps(2), head, live(el("div"), () => N.usedView()), links, live(el("div"), () => N.recipesView()), N.recipeSearch(), sticky(button("Till handlingslistan", () => go("#handla"), "btn primary cta"))];
       }
       const head = el("div"); head.append(el("h1", "Planera veckans mat"), el("p", "Välj hur mycket och vad ni äter. Smako föreslår recept som blir billiga att handla till just nu.", "lead"));
       const meals = live(el("div"), () => N.settings("meals")), basic = live(el("section", null, "panel"), () => N.settings("basic"));
-      const more = el("details", null, "panel more"); more.append(el("summary", "Fler val: ingredienser, allergier, butiker, matkök och ekologiskt"), live(el("div"), () => N.settings("advanced")));
+      const more = el("section", null, "more"); more.append(el("h2", "Fler val"), choiceRows());
       const own = live(el("section", null, "panel"), () => [el("h2", "Egna varor"), el("p", S.items.length ? `${S.items.length} egna varor räknas ihop med recepten.` : "Behöver du något mer än maten? Lägg till det i inköpslistan, så räknas allt ihop.", "meta"), link(S.items.length ? "Ändra egna varor" : "Lägg till egna varor", "#lista")]);
-      const cta = live(el("div"), () => [button("Skapa matplan", async () => { if (await N.createPlan()) { screens.mat.editing = false; go("#mat"); render(); } }, "btn primary cta", { disabled: !S.location }), S.location ? null : el("p", "Ange postnummer först.", "hint")]);
-      const nodes = [head, placePanel(), meals, basic, more, own, N.recipeSearch(), sticky(cta)];
+      const cta = live(el("div"), () => S.location ? button("Skapa matplan", async () => { if (await N.createPlan()) { screens.mat.editing = false; go("#mat"); render(); } }, "btn primary cta") : placeFirst());
+      const nodes = [steps(1), head, placePanel(), meals, basic, more, own, N.recipeSearch(), sticky(cta)];
       if (N.planHasRecipes()) nodes.splice(1, 0, button("‹ Tillbaka till recepten", () => { screens.mat.editing = false; render(); }, "btn quiet small"));
       return nodes;
     },
@@ -63,7 +91,7 @@
       const changed = live(el("div"), () => N.itemsChanged() ? (() => { const p = el("section", null, "panel"); p.append(el("p", "Du har ändrat dina varor sedan listan räknades ut."), link("Räkna om i Inköpslista", "#lista")); return p; })() : null);
       const after = live(el("div"), () => N.afterShopping({ onPantry: () => go("#skafferi") }));
       const tools = el("div", null, "links"); tools.append(button("Börja om med en tom lista", () => { if (confirm("Ta bort den här handlingslistan?")) { N.forgetPlan(); go("#hem"); } }, "btn quiet small"));
-      return [head, live(el("div"), () => N.usedView()), changed, live(el("div"), () => N.storesView()), after, tools];
+      return [N.planHasRecipes() ? steps(3) : null, head, live(el("div"), () => N.usedView()), changed, live(el("div"), () => N.storesView()), after, tools];
     },
     skafferi() {
       const head = el("div"); head.append(el("h1", "Skafferi"), el("p", "Det du har hemma. Recepten använder det först, så du handlar mindre.", "lead"));
@@ -90,12 +118,13 @@
     const tab = document.querySelector('.tabs a[data-tab="lista"]'); tab.querySelector(".badge")?.remove();
     if (S.items.length) tab.append(el("span", String(S.items.length), "badge", { "aria-label": `${S.items.length} ${S.items.length === 1 ? "vara" : "varor"}` }));
   }
-  placeButton.addEventListener("click", () => {
+  function openPlace() {
     const head = el("div", null, "dialog-head"); head.append(el("h2", "Var handlar du?", null, { id: "place-title" }), button("Klar", () => dialog.close(), "btn small primary"));
     const body = el("div"); const draw = () => body.replaceChildren(N.storePicker()); draw(); const off = N.on(draw);
     dialog.replaceChildren(head, N.postcodeBox(), el("h4", "Butiker att jämföra"), body);
     dialog.addEventListener("close", off, { once: true }); dialog.showModal();
-  });
+  }
+  placeButton.addEventListener("click", openPlace);
   window.addEventListener("hashchange", render);
   N.on(chrome);
   N.start().then(() => { render(); chrome(); });

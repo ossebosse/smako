@@ -685,21 +685,41 @@
       box.append(choice("Vad äter ni?", DIETS, s.diet, v => set("diet", v)), choice("Tid i köket", COOK, s.cooking, v => set("cooking", v)), staplesChoice());
       return box;
     }
-    box.append(choice("Antal ingredienser i middagarna", INGREDIENTS, s.ingredients, v => set("ingredients", v)),
-      el("p", s.ingredients === "any" ? "Salt, peppar och vatten räknas inte. Tid i köket kan också begränsa antalet." : "Gäller i stället för antalet som Tid i köket väljer. Tidsgränsen gäller fortfarande.", "hint"),
-      tags("Allergier", "allergies", "Annan allergi", ALLERGENS), tags("Ät inte", "avoid", "Till exempel koriander", ["fläsk", "svamp", "oliver"]), el("p", "Det du undviker tas bort ur recepten och ur varor som nämner det. Allergier kräver innehållsförteckning för allt utom färsk frukt och grönt, så de begränsar recepten mer.", "hint"), tags("Gillar extra", "likes", "Till exempel kyckling"),
-      choice("Butiker att handla i", [[1, "1"], [2, "Högst 2"], [3, "Högst 3"], ["all", "Så många som lönar sig"]], s.maxStores, v => set("maxStores", v)),
-      choice("Omväxling", [["low", "Billigast först"], ["normal", "Blanda matkök", "Minst 3 middagar"]], s.variety, v => set("variety", v)),
-      choice("Vilka rätter?", POPULARITY, s.popularity, v => set("popularity", v)),
-      el("p", s.popularity === "all" ? "Smako tar de billigaste rätterna, även sådana som många väljer bort, till exempel lever." : "Smako väljer bland rätter som de flesta gillar och tar sedan de billigaste. Det du skrivit under Gillar extra kommer med ändå.", "hint"));
-    const kitchens = el("fieldset", null, "choice"); kitchens.append(el("legend", "Matkök (inget valt betyder alla)"));
-    const row = el("div", null, "chips");
-    for (const [value, label] of CUISINES) row.append(button(label, () => set("cuisines", s.cuisines.includes(value) ? s.cuisines.filter(c => c !== value) : [...s.cuisines, value]), "chip", { "aria-pressed": String(s.cuisines.includes(value)) }));
-    kitchens.append(row); box.append(kitchens,
-      choice("Ekologiskt, minst andel av kostnaden", [[0, "Inget krav"], [25, "25 %"], [50, "50 %"]], Number(s.organic), v => set("organic", v)),
-      choice("Det som blir över", [["minimize", "Så lite som möjligt"], ["allow_larger", "Större köp går bra"]], s.surplus, v => set("surplus", v)),
-      choice("Skafferiet", [[true, "Använd det jag har hemma"], [false, "Räkna utan"]], s.usePantry, v => set("usePantry", v)));
+    for (const group of moreChoices()) box.append(...group.build());
     return box;
+  }
+  const STORES = [[1, "1"], [2, "Högst 2"], [3, "Högst 3"], ["all", "Så många som lönar sig"]];
+  const VARIETY = [["low", "Billigast först"], ["normal", "Blanda matkök", "Minst 3 middagar"]];
+  const ORGANIC = [[0, "Inget krav"], [25, "25 %"], [50, "50 %"]];
+  const SURPLUS = [["minimize", "Så lite som möjligt"], ["allow_larger", "Större köp går bra"]];
+  const PANTRY = [[true, "Använd det jag har hemma"], [false, "Räkna utan"]];
+  const pickedLabel = (options, current) => options.find(o => o[0] === current)?.[1] || "";
+  const listed = (words, none) => words.length ? capital(words.join(", ")) : none;
+  // The choices most people leave alone, one group each. Alternativ A shows them as rows that
+  // open a sheet; Alternativ B shows them all at once (settings "advanced").
+  function moreChoices() {
+    const s = saved.settings;
+    return [
+      { key: "ingredients", title: "Antal ingredienser", summary: () => pickedLabel(INGREDIENTS, s.ingredients), build: () => [choice("Antal ingredienser i middagarna", INGREDIENTS, s.ingredients, v => set("ingredients", v)),
+        el("p", s.ingredients === "any" ? "Salt, peppar och vatten räknas inte. Tid i köket kan också begränsa antalet." : "Gäller i stället för antalet som Tid i köket väljer. Tidsgränsen gäller fortfarande.", "hint")] },
+      { key: "allergies", title: "Allergier", summary: () => listed(s.allergies, "Inga"), build: () => [tags("Allergier", "allergies", "Annan allergi", ALLERGENS),
+        el("p", "Allergier kräver innehållsförteckning för allt utom färsk frukt och grönt, så de begränsar recepten mer.", "hint")] },
+      { key: "avoid", title: "Ät inte", summary: () => listed(s.avoid, "Inget"), build: () => [tags("Ät inte", "avoid", "Till exempel koriander", ["fläsk", "svamp", "oliver"]),
+        el("p", "Det du undviker tas bort ur recepten och ur varor som nämner det.", "hint")] },
+      { key: "likes", title: "Gillar extra", summary: () => listed(s.likes, "Inget"), build: () => [tags("Gillar extra", "likes", "Till exempel kyckling")] },
+      { key: "dishes", title: "Vilka rätter?", summary: () => pickedLabel(POPULARITY, s.popularity), build: () => [choice("Vilka rätter?", POPULARITY, s.popularity, v => set("popularity", v)),
+        el("p", s.popularity === "all" ? "Smako tar de billigaste rätterna, även sådana som många väljer bort, till exempel lever." : "Smako väljer bland rätter som de flesta gillar och tar sedan de billigaste. Det du skrivit under Gillar extra kommer med ändå.", "hint")] },
+      { key: "cuisines", title: "Matkök", summary: () => listed(CUISINES.filter(([v]) => s.cuisines.includes(v)).map(([, l]) => l.toLocaleLowerCase("sv")), "Alla"), build: () => {
+        const kitchens = el("fieldset", null, "choice"); kitchens.append(el("legend", "Matkök (inget valt betyder alla)"));
+        const row = el("div", null, "chips");
+        for (const [value, label] of CUISINES) row.append(button(label, () => set("cuisines", s.cuisines.includes(value) ? s.cuisines.filter(c => c !== value) : [...s.cuisines, value]), "chip", { "aria-pressed": String(s.cuisines.includes(value)) }));
+        kitchens.append(row); return [kitchens]; } },
+      { key: "variety", title: "Omväxling", summary: () => pickedLabel(VARIETY, s.variety), build: () => [choice("Omväxling", VARIETY, s.variety, v => set("variety", v))] },
+      { key: "stores", title: "Butiker att handla i", summary: () => s.maxStores === 1 ? "1 butik" : pickedLabel(STORES, s.maxStores), build: () => [choice("Butiker att handla i", STORES, s.maxStores, v => set("maxStores", v))] },
+      { key: "organic", title: "Ekologiskt", summary: () => pickedLabel(ORGANIC, Number(s.organic)), build: () => [choice("Ekologiskt, minst andel av kostnaden", ORGANIC, Number(s.organic), v => set("organic", v))] },
+      { key: "surplus", title: "Det som blir över", summary: () => pickedLabel(SURPLUS, s.surplus), build: () => [choice("Det som blir över", SURPLUS, s.surplus, v => set("surplus", v))] },
+      { key: "pantry", title: "Skafferiet", summary: () => pickedLabel(PANTRY, s.usePantry), build: () => [choice("Skafferiet", PANTRY, s.usePantry, v => set("usePantry", v))] },
+    ];
   }
   function settingsSummary() {
     const s = saved.settings, rows = mealRows().filter(m => m.count), parts = rows.map(m => `${plural(m.count, ...MEAL_ONE_MANY[m.meal_type])} × ${plural(m.servings, "portion", "portioner")}`);
@@ -1095,7 +1115,7 @@
   }
   setInterval(() => { if (S.busy) emit(); }, 1000);
 
-  window.SmakoNext = { el, button, money, number, amount, S, saved, persist, on, emit, start, lookup, placeText, postcodeBox, storePicker, itemsEditor, settings, settingsSummary, recipesView, recipeSearch, linkRecipe, storesView, areaCode, usedView, atHomeView, busyView, showBusy, errorView,
+  window.SmakoNext = { el, button, money, number, amount, S, saved, persist, on, emit, start, lookup, placeText, postcodeBox, storePicker, itemsEditor, settings, moreChoices, settingsSummary, recipesView, recipeSearch, linkRecipe, storesView, areaCode, usedView, atHomeView, busyView, showBusy, errorView,
     calculateList, createPlan, updateListInPlan, forgetPlan, planHasRecipes, itemsChanged, basket, totalText, guest, set,
     // Used by mine.js (account, pantry, registering what was bought).
     api, change, keep, loadState, refreshState, suggestions, uuid, capital, stepOf, isNonfood: text => NONFOOD.test(text) };
