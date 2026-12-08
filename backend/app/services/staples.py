@@ -76,6 +76,17 @@ DRIED_SPICES = frozenset({
     "vaniljpulver", "torkade makrutlimeblad", "anchochili", "femkryddor",
 })
 
+# Owner decision 2026-12-08: a long-keeping condiment that a linked recipe names
+# without an amount ("balsamvinäger" to serve) is one package of the smallest
+# size in the person's area, as a dried spice is; Smako never guesses an amount
+# and what is left goes to the pantry. Smako's names, reviewed by hand.
+LONG_KEEPING_CONDIMENTS = frozenset({
+    "balsamvinäger", "vit balsamvinäger", "rödvinsvinäger", "vitvinsvinäger", "sherryvinäger",
+    "äppelcidervinäger", "risvinäger", "ättika", "sojasås", "fisksås", "ostronsås", "hoisinsås",
+    "ponzusås", "worcestershiresås", "senap", "dijonsenap", "skånsk senap", "tabasco",
+    "tabasco habanero", "sriracha", "sambal oelek", "sweet chilisås",
+})
+
 
 # Owner decision 2026-11-21: fresh mint is left out too; there is no reviewed
 # reference for an unnamed mint species. Owner report 2026-11-22: spring onion

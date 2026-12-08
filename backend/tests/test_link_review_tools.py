@@ -257,3 +257,24 @@ def test_eighth_reviewed_batch_of_2026_12_06():
     assert "mörk öl" in approvals["porter"]["recipe_names"] and all("3.5" in n for n in shelf["porter"])
     # Not proposed, or not one food: left for a later decision.
     assert not {"pilgrimsmusslor", "pastasås", "rostad sesamolja", "vit misopasta", "kaffe"} & approvals.keys()
+
+
+def test_whole_nutmeg_is_muskot_and_one_package_finds_it():
+    # Owner decision 2026-12-08: grated nutmeg is nutmeg; a whole nut is grated.
+    # A name search for "muskot" never finds "Muskotnöt": the approval does.
+    p = prepared(
+        product("Muskotnöt Hel Påse", 13, "g", 29.9, store="willys", brand="Kockens"),
+        product("Muskotnöt Malen Burk", 40, "g", 34.9, store="willys", brand="Kockens"),
+    )
+    assert one_package(p, "muskot", smallest=True) == {"quantity": 13.0, "unit": "g"}
+
+
+def test_the_nutmeg_approval_is_dry_and_names_whole_and_ground_nuts():
+    from app.services.owner_product_approvals import LINKED_RECIPE_PATH
+
+    approvals = json.loads(LINKED_RECIPE_PATH.read_text(encoding="utf-8"))["approvals"]
+    (muskot,) = [a for a in approvals if a["ingredient"] == "muskot"]
+    assert muskot["forms"] == ["dry"] and muskot["unit"] == "g"
+    names = {p["name"] for p in muskot["products"]}
+    assert {"Muskotnöt Hel", "Muskotnöt Hel Påse", "Muskotnöt Malen", "Muskotnöt Malen Burk"} <= names
+    assert all(p["brand"] and p["package_quantity"] for p in muskot["products"])

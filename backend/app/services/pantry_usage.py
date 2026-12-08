@@ -37,6 +37,36 @@ def _usage(generation: int):
 COOKED_OR_DRAINED = frozenset({"cooked_drained", "preserved_drained"})
 
 
+def library_identity(name: str) -> tuple[str, tuple[str, ...]] | None:
+    """The library's reviewed product identity for this name, for a person's own recipe.
+
+    Owner decision 2026-12-08: an own recipe (typed or from a link) finds the
+    same reviewed products as Smako's recipes with that name ("muskot" finds
+    "Muskotnöt Malen" through its reviewed intake links). Returns the form most
+    library uses give the name and every reviewed intake requirement of that
+    form, or None. Only reviewed intake links are lent: they add retrieval and
+    identity evidence. An own recipe has no authored design, so its form
+    boundaries are not applied (complete_recipes.product_form_compatible) and
+    nothing the plain name already finds is taken away. Cooked or drained forms
+    are not lent: they change how a package's quantity is counted.
+    """
+    from app.services.meal_library_content import manifest_entries
+
+    rows = _usage(len(manifest_entries()["current"]))[2].get(canonicalize_ingredient_name(name), {})
+    uses = Counter()
+    for (_name, form, requirements), count in rows.items():
+        if any(r.startswith("pack:intake_all_") for r in requirements):
+            uses[form] += count
+    if not uses:
+        return None
+    form = uses.most_common(1)[0][0]
+    if form in COOKED_OR_DRAINED:
+        return None
+    lent = sorted({r for (_name, f, requirements) in rows if f == form
+                   for r in requirements if r.startswith("pack:intake_all_")})
+    return form, tuple(lent)
+
+
 def _usable(typed: str, unit: str | None, rows) -> list[int]:
     """In how many recipe uses a row typed like this is accepted, and of how many.
 
