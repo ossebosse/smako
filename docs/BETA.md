@@ -1,3 +1,10 @@
+# 2026-12-08: Stilgrunden 2026-12 i Alternativ A
+
+Main `e3f0cf3` (PR 118), releasegren `release/main-20261208` (`4e2d9af`).
+App `app-4e2d9afe0930-e71ce00f` (11:50 UTC), `--whole-files`, 7 filer:
+ny stil i Alternativ A och länkrecepten från `9896c2d`.
+[Aktiveringsjournal](releases/main-20261208/ACTIVATED.md).
+
 # 2026-12-07: Betan kör main, recept från en länk i Alternativ A
 
 Main `6e432bc`, releasegren `release/main-20261207` (`3862871`). App
