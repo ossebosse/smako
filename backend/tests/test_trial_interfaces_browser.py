@@ -733,7 +733,7 @@ def test_number_of_ingredients_is_chosen_under_more_choices_and_keeps_the_time_l
 
 
 def test_more_in_the_kitchen_asks_for_more_ingredients_without_a_time_limit(ui):
-    name, page, fake, shot = ui
+    name, page, fake, _shot = ui
     if name == "b":
         pytest.skip("Alternativ A is the default interface; B shares the same settings code")
     page.goto(re.sub(r"#.*|$", "#mat", page.url, count=1))
@@ -840,19 +840,6 @@ def test_a_found_recipe_goes_to_the_shopping_list_or_the_plan(ui):
         page.wait_for_timeout(100)
     edit = [body for method, path, body in fake.calls if path.endswith("/change")][-1]
     assert edit["action"] == "edit" and edit["slot_id"] == "dinner-1" and edit["recipe"]["name"] == "Lasagne al forno"
-
-
-def start_plan(name, page):
-    if name == "a":
-        page.goto(re.sub(r"#.*|$", "#mat", page.url, count=1))
-    else:
-        page.get_by_role("button", name=re.compile("Planera mat och handla")).click()
-    page.get_by_label("Ditt postnummer").fill("22350")
-    page.get_by_role("button", name="Hitta butiker").click()
-    if name == "b":
-        for _ in range(3):
-            page.get_by_role("button", name="Nästa").click()
-    page.get_by_role("button", name="Skapa matplan").click()
 
 
 def wait_for_hanging_start(page, fake):
