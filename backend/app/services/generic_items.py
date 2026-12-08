@@ -313,14 +313,29 @@ def generic_search_positions(prepared, query: str) -> frozenset[int]:
     return frozenset(positions)
 
 
-def _package_sizes(prepared, query: str, *, loose: bool) -> Counter:
+def reviewed_positions(prepared, query: str) -> frozenset[int]:
+    """Products reviewed as this recipe food: Smako's intake links and owner approvals.
+
+    Retrieval only, as the planner uses them: "muskot" finds "Muskotnöt Malen",
+    which a name search cannot (owner decision 2026-12-08).
+    """
+    from app.services.ingredient_normalizer import canonicalize_ingredient_name
+    from app.services.intake_product_links import search_positions as intake_positions
+    from app.services.owner_product_approvals import search_positions as approved_positions
+
+    canonical = canonicalize_ingredient_name(query)
+    return frozenset(intake_positions(prepared).get(canonical, ())) | frozenset(approved_positions(prepared, canonical))
+
+
+def _package_sizes(prepared, query: str, *, loose: bool, reviewed: bool = False) -> Counter:
     index = generic_item_index(prepared)
     sizes = Counter()
-    for position in generic_search_positions(prepared, query):
+    trusted = reviewed_positions(prepared, query) if reviewed else frozenset()
+    for position in generic_search_positions(prepared, query) | trusted:
         product = index.products[position]
         if not (product.package_quantity and product.package_unit in {"g", "ml", "st"}):
             continue
-        if not index.accepts(query, position):
+        if position not in trusted and not index.accepts(query, position):
             continue
         if str(getattr(product.sale_model, "value", product.sale_model)) in {"sold_by_weight", "variable_weight_package"}:
             if loose:
@@ -345,9 +360,10 @@ def one_package(prepared, query: str, *, smallest: bool) -> dict | None:
 
     Packaged goods only. ``smallest`` gives the smallest package, so that any
     product the planner picks is bought once (herb pots and bunches vary a lot);
-    otherwise the size most products are sold in (a can of tomatoes).
+    otherwise the size most products are sold in (a can of tomatoes). Products
+    reviewed as the recipe food count too (reviewed_positions).
     """
-    sizes = _package_sizes(prepared, query, loose=False)
+    sizes = _package_sizes(prepared, query, loose=False, reviewed=True)
     if not sizes:
         return None
     units = Counter()

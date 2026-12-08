@@ -1057,3 +1057,124 @@ def test_a_spice_without_an_amount_is_one_small_package(monkeypatch, text):
     assert "den minsta storleken" in filled["note"] and asked[0][1] is True
     # A spice with an amount keeps it.
     assert parse("1 tsk muskot").packs is None
+
+
+@pytest.mark.parametrize(("text", "grams", "said"), [
+    ("2 selleristjälkar, finhackad", 66, "2 stjälkar"), ("1 selleristjälk", 33, "1 stjälk"),
+    ("2 st selleristjälkar", 66, "2 stjälkar"),
+])
+def test_a_stalk_word_glued_to_the_food_is_counted_in_stalks(monkeypatch, text, grams, said):
+    monkeypatch.setitem(KNOWN, "selleri", "g")
+    line = parse(text)
+    assert (line.name, line.quantity, line.unit, line.status) == ("selleri", grams, "g", "converted")
+    assert said in line.note
+    # A food Smako does not know is never split off by a guess.
+    assert parse("2 rabarberstjälkar").status == "unknown"
+
+
+@pytest.mark.parametrize(("text", "unit"), [("balsamvinäger", "ml"), ("japansk soja", "ml"), ("senap", "g")])
+def test_a_long_keeping_condiment_without_an_amount_is_one_small_package(monkeypatch, text, unit):
+    # Owner decision 2026-12-08: as a dried spice, never a guessed amount.
+    for known, recipe_unit in (("balsamvinäger", "ml"), ("sojasås", "ml"), ("senap", "g")):
+        monkeypatch.setitem(KNOWN, known, recipe_unit)
+    line = parse(text)
+    assert (line.status, line.quantity, line.packs, line.recipe_unit) == ("needs_amount", None, 1.0, unit)
+    assert link.CONDIMENT_NOTE in line.note
+    draft = link.draft_from_page(page({**RECIPE, "recipeIngredient": [text]}), "https://www.koket.se/x",
+                                 today="2026-12-08", library_use=library_use)
+    asked = []
+
+    def one_package(name, *, smallest):
+        asked.append(smallest)
+        return {"quantity": 250.0, "unit": unit}
+
+    (filled,) = link.fill_packs(draft, one_package)["ingredients"]
+    assert (filled["quantity"], filled["status"], asked) == (250, "converted", [True])
+    assert "den minsta storleken" in filled["note"]
+
+
+def test_a_condiment_with_an_amount_keeps_it_and_other_foods_still_ask(monkeypatch):
+    monkeypatch.setitem(KNOWN, "balsamvinäger", "ml")
+    monkeypatch.setitem(KNOWN, "ketchup", "g")
+    assert (parse("1 msk balsamvinäger").quantity, parse("1 msk balsamvinäger").packs) == (15, None)
+    assert parse("ketchup").status == "no_amount"
+
+
+def test_the_condiments_are_smako_names():
+    from app.services.ingredient_normalizer import canonicalize_ingredient_name
+    from app.services.staples import DRIED_SPICES, LONG_KEEPING_CONDIMENTS
+
+    assert all(canonicalize_ingredient_name(name) == name for name in LONG_KEEPING_CONDIMENTS)
+    assert not LONG_KEEPING_CONDIMENTS & DRIED_SPICES
+
+
+def test_an_own_recipe_row_borrows_the_library_identity_for_its_name():
+    # Owner decision 2026-12-08: "muskot" in a person's recipe finds the products
+    # reviewed for Smako's recipes with muskot (intake links, "Muskotnöt Malen").
+    from app.config import Settings
+    from app.models.personal import MealSettings, MealSlot
+    from app.models.recipe import RecipeIngredient
+    from app.services.pantry_usage import library_identity
+    from app.services.personal_planner import PersonalPlanner
+
+    from backend.tests.test_personal_planning_v2 import (
+        NOW,
+        prepared,
+        product,
+        recipe,
+        request,
+        state,
+    )
+
+    form, requirements = library_identity("muskot")
+    assert form == "dry" and requirements and all(r.startswith("pack:intake_all_") for r in requirements)
+    assert library_identity("drakfruktssås") is None
+    own = recipe(ingredients=[RecipeIngredient(name="muskot", quantity=1, unit="g"),
+                              RecipeIngredient(name="parmesan", quantity=40, unit="g",
+                                               product_keys=("a" * 32,)),
+                              RecipeIngredient(name="mjölk", quantity=200, unit="ml")])
+    # A linked recipe: what no shop in the fixture sells is left unpriced, not refused.
+    own = own.model_copy(update={"source": RecipeSource(url="https://www.koket.se/x", site="Köket",
+                                                        retrieved_at="2026-12-08")})
+    meal = MealSettings.model_validate({"meal_type": "dinner", "count": 1, "servings": 1,
+                                        "recipe_choices": {"min_ingredients": 2, "max_ingredients": 6}})
+    slots = [MealSlot(id="d", day=1, meal_type="dinner", recipe=own)]
+    planner = PersonalPlanner(request(slots=slots, meals=[meal]),
+                              Settings(price_provider="mock", complete_recipes_enabled=True),
+                              prepared(product("mjölk", 1000, "ml", 20)), state(), now=NOW)
+    cleaned = {i.name: i for i in planner.clean_recipe(own, planner.meals["dinner"]).ingredients}
+    assert (cleaned["muskot"].form, cleaned["muskot"].product_requirements) == (form, requirements)
+    # A row with a picked product keeps exactly that; the planner never adds to it.
+    assert (cleaned["parmesan"].form, cleaned["parmesan"].product_requirements) == (None, None)
+
+
+def test_the_resolution_cache_keeps_recipes_with_different_identities_apart():
+    from app.config import Settings
+    from app.models.personal import MealSettings, MealSlot
+    from app.models.recipe import RecipeIngredient
+    from app.services.personal_planner import PersonalPlanner
+
+    from backend.tests.test_personal_planning_v2 import (
+        NOW,
+        prepared,
+        product,
+        recipe,
+        request,
+        state,
+    )
+
+    meal = MealSettings.model_validate({"meal_type": "dinner", "count": 1, "servings": 1,
+                                        "recipe_choices": {"min_ingredients": 1, "max_ingredients": 6}})
+    plain = recipe(ingredients=[RecipeIngredient(name="mjölk", quantity=200, unit="ml")])
+    planner = PersonalPlanner(request(slots=[MealSlot(id="d", day=1, meal_type="dinner", recipe=plain)], meals=[meal]),
+                              Settings(price_provider="mock", complete_recipes_enabled=True),
+                              prepared(product("mjölk", 1000, "ml", 20)), state(), now=NOW)
+    plain = recipe(ingredients=[RecipeIngredient(name="muskot", quantity=1, unit="g")])
+    lent = recipe(ingredients=[RecipeIngredient(name="muskot", quantity=1, unit="g", form="dry",
+                                                product_requirements=("pack:intake_all_33f4eb9d910f",))])
+    for own in (plain, lent):
+        try:
+            planner.resolve("muskot", 1, "g", profile=planner._merged_profile(planner.meals["dinner"]), recipe=own)
+        except ValueError:
+            pass
+    assert len({key for key in [*planner.lookup_cache, *planner.lookup_failures] if key[0] == "muskot"}) == 2

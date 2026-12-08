@@ -64,6 +64,12 @@ och går aldrig in i det gemensamma receptbiblioteket.
   finriven”, ”1 lagerblad”) köps som en förpackning av den minsta storleken i
   personens område (`fill_packs`). En krydda med mått (”1 tsk muskot”)
   räknas som vanligt.
+- **Smaksättare utan mängd (ägarbeslut 2026-12-08).** En smaksättare som
+  håller länge (`LONG_KEEPING_CONDIMENTS` i `staples.py`: vinäger och ättika,
+  soja-, fisk-, ostron-, hoisin-, ponzu- och worcestershiresås, senap,
+  Tabasco, sriracha, sambal oelek och sweet chilisås) utan mängd köps som en
+  förpackning av den minsta storleken, som en krydda. Det som blir över går
+  till skafferiet. Med mängd (”1 msk balsamvinäger”) räknas den som vanligt.
 - **Delar av rätten är rubriker (2026-12-07).** En rad utan mängd som börjar
   med stor bokstav och följs av rader med mängd (”Köttfärssås”,
   ”Ostbechamel” på Köket) är en rubrik för raderna som gör den delen, inte en
@@ -554,6 +560,57 @@ löses 152 → 111, recept där varje matrad löses 150 → 168 och recept klara
 utan att skriva något 43 → 46. Ingen rad blev sämre. Två recept som nu når
 korgkontrollen (viltfärsköttbullar och svamprisotto) får ingen hel korg i de
 valda butikerna.
+
+### Bibliotekets granskade varor för egna recept, 2026-12-08
+
+En lasagne från Köket gav okänt pris för muskot, balsamvinäger,
+selleristjälkar och parmesan i Lund. Orsakerna och åtgärderna:
+
+- **Egna recept lånar bibliotekets granskade identitet** (ägarbeslut
+  2026-12-08). Smakos recept hittar många varor genom granskade kopplingar
+  (`pack:intake_all_…` i `intake-all-20261026.json`): ”muskot” hittar
+  ”Muskotnöt Malen”, som en namnsökning aldrig hittar. En rad i ett eget recept
+  (länkat eller skrivet) utan form, krav eller vald vara får nu samma form och
+  granskade kopplingar som de flesta av bibliotekets rader med namnet
+  (`pantry_usage.library_identity`, i `clean_recipe`). Bara granskade
+  intagskopplingar lånas, aldrig tillagade eller avrunna former. Ett eget
+  recept har ingen författad design, så formgränserna gäller inte; lånet lägger
+  bara till granskade varor och tar inte bort något som namnet redan hittar.
+- **Planerarens uppslagscache** skiljer nu recept med olika form och krav för
+  samma namn också för egna recept. Tidigare kunde ett misslyckat uppslag för
+  ett eget recept ge samma svar för ett recept med granskade kopplingar.
+- **Riven muskot är muskot** (ägarbeslut 2026-12-08): en hel muskotnöt rivs.
+  Hela och malna muskotnötter (Santa Maria och Kockens, sju varor i fyra
+  kedjor) är godkända för muskot i `owner-approved-products-20261205.json`,
+  också i Smakos egna recept. Skrivet ”malen muskot” kan alltså också bli en
+  hel nöt; mängden i gram är densamma.
+- **En förpackning** (`fill_packs`, `generic_items.one_package`) räknar också
+  med de granskade varorna och de godkända varorna för namnet. Tidigare hittade
+  den ingen muskot.
+- **Stjälkar.** ”2 selleristjälkar” och ”2 stjälkselleri” är två stjälkar
+  selleri, som ”2 stjälkar selleri”. Granskade namn: stångselleri (selleri)
+  och balsamico (balsamvinäger).
+- **Smaksättare utan mängd** köps som en liten förpackning (se ovan).
+
+Mätt på samma 249 recept och referens (Malmö, oktoberdata; `resolution-large-main.json`
+före, `resolution-large-u.json` efter, lokalt):
+
+| 249 recept | Main | Nu |
+| --- | ---: | ---: |
+| Rader som hittar varor som de fylls i | 2 024 | 2 046 |
+| Hittar varor när personen skriver mängden | 368 | 351 |
+| Rader där ingen vara hittas automatiskt | 111 | 107 |
+| Recept där varje matrad löses | 168 | 172 |
+| Recept klara utan att skriva något | 48 | 50 |
+| Inköpslistor som klarar kontrollen | 165 | 169 |
+
+Ingen rad blev sämre. De flesta förbättringar kommer från lånet (färsk timjan,
+koriander, dragon och rosmarin, salladslök, kronärtskockscrème, grön chili).
+Lasagnen själv (`https://www.koket.se/klassisk-lasagne-jennie-walldens-recept`):
+alla matrader hittar varor och inköpslistan klarar kontrollen; muskot blir en
+påse hel muskotnöt (10 g) och balsamvinäger en flaska (150 ml). Parmesanen
+hittade varor i referensen redan före ändringen; i Lund på betan prövas den
+först efter släppet.
 
 ### Egna middagar i biblioteksläget
 

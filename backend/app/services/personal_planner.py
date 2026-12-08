@@ -269,6 +269,19 @@ def _qualification_meal(meal):
 
 
 
+def _library_identity(ingredient):
+    """Owner decision 2026-12-08: an own recipe's row borrows the library's reviewed identity.
+
+    Only rows without a form, requirements or a chosen product (pantry_usage.library_identity).
+    """
+    if ingredient.form or ingredient.product_requirements or ingredient.product_keys:
+        return {}
+    from app.services.pantry_usage import library_identity
+
+    identity = library_identity(ingredient.name)
+    return {"form": identity[0], "product_requirements": identity[1]} if identity else {}
+
+
 def _chosen_products(recipe) -> dict:
     """Products a person picked for ingredients of their own recipe, by canonical name."""
 
@@ -898,8 +911,10 @@ class PersonalPlanner:
             campaign_choice,
             purchase_units,
             _reviewed_source_key,
+            # The recipe's form and reviewed requirements for this name decide
+            # which products qualify; an own recipe has them too (2026-12-08).
             self.recipe_computations.forms_for(recipe, canonicalize_ingredient_name(name))
-            if self.complete and recipe and recipe.preparation else None,
+            if self.complete and recipe else None,
         )
         scope = None
         if cache_key not in self.lookup_cache and cache_key not in self.lookup_failures:
@@ -1278,7 +1293,8 @@ class PersonalPlanner:
                 {
                     **recipe.model_dump(),
                     "ingredients": [
-                        {**i.model_dump(), "canonical_name": canonicalize_ingredient_name(i.name)}
+                        {**i.model_dump(), "canonical_name": canonicalize_ingredient_name(i.name),
+                         **(_library_identity(i) if recipe.design is None else {})}
                         for i in recipe.ingredients
                     ],
                 }
