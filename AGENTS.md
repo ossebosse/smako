@@ -149,6 +149,11 @@
   word without a picked product uses one package in the person's area; a
   written form (färsk, passerad, soltorkad) is never given another. See
   docs/PLANNING-ARCHITECTURE.md and docs/recipes/LINK-IMPORT.md.
+- Owner decisions 2026-12-08: a row of a person's own recipe borrows the
+  library's reviewed intake identity for its name (pantry_usage.library_identity);
+  grated nutmeg is nutmeg, so whole nutmegs are approved for muskot; a
+  long-keeping condiment without an amount in a linked recipe is one smallest
+  package (`LONG_KEEPING_CONDIMENTS`). See docs/recipes/LINK-IMPORT.md.
 - PriceUniverse is shared and source-driven, and `USER_SPECIFIC` offers must
   never enter the shared artifact. Owner decision 2026-11-24: items and store
   prices learned from members' receipts (`member_rewards.py`) may be planned.

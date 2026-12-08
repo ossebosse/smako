@@ -821,18 +821,32 @@
   // Owner decision 2026-12-06: a recipe from a link is always added. Read the same way as
   // the dialog "Redigera recept" on /personal: rows without an amount get an unknown price.
   const LINK_UNITS = { g: "gram", ml: "milliliter", st: "styck" };
+  const APPROX = /^ungefärlig vikt enligt Matvaretabellen/i;
+  // What a row of a linked recipe tells the person: the recipe's own words, what Smako did
+  // (short, without repeating words already in the recipe line) and what is still needed.
   function linkHint(line) {
-    if (!line) return "";
-    const parts = [`I receptet: ${line.text}`];
-    if (line.status === "needs_amount") parts.push("Ange mängden i gram, milliliter eller styck.");
-    else if (line.status === "converted" && !/Matvaretabellen|vikt/.test(line.note || "")) parts.push("Smako har räknat om mängden till gram.");
-    else if (line.status === "unknown") parts.push("Smako känner inte igen varan. Skriv ett vanligare namn eller ta bort raden.");
-    else if (line.status === "no_amount") parts.push("Receptet anger ingen mängd. Ange hur mycket du behöver, eller ta bort raden om du har det hemma.");
-    else if (line.status === "unit_differs" && LINK_UNITS[line.recipe_unit]) parts.push(`Ange mängden i ${LINK_UNITS[line.recipe_unit]}. Smako kan inte räkna om den här varan åt dig.`);
-    if (line.optional) parts.push("Valfritt i receptet.");
-    const note = line.choices ? (line.note || "").replace(/Receptet låter dig välja:[^.]*\.\s*/, "") : line.note;
-    if (note) parts.push(note);
-    return parts.join(" · ");
+    const hint = { from: "", notes: [], need: "", approx: false };
+    if (!line) return hint;
+    hint.from = `I receptet: ${line.text}`;
+    if (line.status === "needs_amount") hint.need = "Ange mängden i gram, milliliter eller styck.";
+    else if (line.status === "unknown") hint.need = "Smako känner inte igen varan. Skriv ett vanligare namn eller ta bort raden.";
+    else if (line.status === "no_amount") hint.need = "Receptet anger ingen mängd. Ange hur mycket du behöver, eller ta bort raden om du har det hemma.";
+    else if (line.status === "unit_differs" && LINK_UNITS[line.recipe_unit]) hint.need = `Ange mängden i ${LINK_UNITS[line.recipe_unit]}. Smako kan inte räkna om den här varan åt dig.`;
+    const note = line.choices ? (line.note || "").replace(/Receptet låter dig välja:[^.]*\.\s*/, "") : (line.note || "");
+    const text = line.text.toLowerCase(), seen = new Set();
+    for (let part of note.split(/;\s*|\s+·\s+/)) {
+      part = part.trim().replace(/[.;,]+$/, "");
+      if (!part) continue;
+      if (APPROX.test(part)) { hint.approx = true; continue; }
+      if (!/\s/.test(part) && text.includes(part.toLowerCase())) continue; // "finhackad" is already in the line
+      if (/^\d[\d,]*\s+\S+$/.test(part) && text.includes(part.toLowerCase())) continue; // "3 klyftor"
+      if (/^kryddan köps som en förpackning$/i.test(part) && /förpackning/i.test(note.replace(part, ""))) continue;
+      const sentence = capital(part) + ".";
+      if (!seen.has(sentence)) { seen.add(sentence); hint.notes.push(sentence); }
+    }
+    if (line.status === "converted" && !hint.approx && !/förpackning|gram/i.test(note)) hint.notes.push("Smako har räknat om mängden till gram.");
+    if (line.optional) hint.notes.push("Valfritt i receptet.");
+    return hint;
   }
   function linkRecipe(slotId = null) {
     const dialog = el("dialog", null, "part-dialog link-dialog", { "aria-labelledby": "link-title" }), top = el("div", null, "dialog-head");
@@ -843,26 +857,41 @@
       url, button("Hämta ingredienserna", () => void fetchDraft(), "btn primary"), status, form);
     let source = null, instructions = [];
     const name = el("input", null, null, { type: "text", maxlength: "150", "aria-label": "Receptnamn" });
-    const servings = el("input", null, null, { type: "number", min: "1", max: "12", value: "4", "aria-label": "Portioner" });
-    const rows = el("div", null, "link-rows"), info = el("div", null, "link-info");
+    const servings = el("input", null, null, { type: "number", min: "1", max: "12", value: "4", inputmode: "numeric", "aria-label": "Portioner" });
+    const rows = el("div", null, "link-rows"), info = el("div", null, "link-info"), count = el("h3", "Ingredienser", "link-count");
+    const recount = () => { const n = rows.children.length, open = rows.querySelectorAll(".link-row.attn").length;
+      count.textContent = `Ingredienser (${n})` + (open ? ` · ${plural(open, "rad", "rader")} att se över` : ""); };
     function row(i = { name: "", quantity: "", unit: "g" }, line = null) {
-      const r = el("div", null, "link-row"), n = el("input", null, null, { type: "text", maxlength: "120", "aria-label": "Ingrediens" });
-      const q = el("input", null, null, { type: "number", min: "0", step: "any", "aria-label": "Mängd" }), u = el("select", null, null, { "aria-label": "Enhet" });
+      const r = el("div", null, "link-row"), n = el("input", null, null, { type: "text", maxlength: "120", "aria-label": "Ingrediens", placeholder: "Vara" });
+      const q = el("input", null, null, { type: "number", min: "0", step: "any", inputmode: "decimal", "aria-label": "Mängd", placeholder: "Mängd" }), u = el("select", null, null, { "aria-label": "Enhet" });
       for (const unit of ["g", "ml", "st", "kg", "l"]) u.append(el("option", unit, null, { value: unit }));
       n.value = i.name || ""; q.value = i.quantity ?? ""; u.value = i.unit || "g";
       r.line = line; r.fields = [n, q, u];
-      r.append(n, q, u, button("×", () => r.remove(), "btn small quiet", { "aria-label": "Ta bort raden" }));
-      const hint = linkHint(line); if (hint) r.append(el("p", hint, "hint link-hint"));
+      const head = el("div", null, "link-line"), amount = el("div", null, "link-amount");
+      head.append(n, button("×", () => { r.remove(); recount(); }, "btn small quiet link-remove", { "aria-label": `Ta bort ${i.name || "raden"}`, title: "Ta bort raden" }));
+      amount.append(q, u);
+      const hint = linkHint(line);
+      if (hint.approx) amount.append(el("span", "Ungefärlig vikt", "link-tag", { title: "Enligt Matvaretabellen. Ändra om du vet vikten." }));
+      r.append(head, amount);
+      if (hint.from) r.append(el("p", hint.from, "link-src"));
+      if (hint.notes.length) r.append(el("p", hint.notes.join(" "), "hint link-hint"));
+      const need = el("p", hint.need, "link-need"); need.hidden = !hint.need; r.append(need);
+      // A row needs a look until it has a name and an amount (or the person accepts an unknown price).
+      // An unknown food needs another name; the other notices need an amount.
+      const original = n.value.trim();
+      const check = () => { const open = r.needsChoice || (line?.status === "unknown" ? n.value.trim() === original : Boolean(hint.need) && !(Number(q.value) > 0 && n.value.trim()));
+        r.classList.toggle("attn", Boolean(open)); need.hidden = !hint.need || !open; recount(); };
       if (line?.choices?.length > 1) {
-        const ask = el("div", null, "link-choice"), amount = q.value, unit = u.value; n.value = ""; r.needsChoice = true;
+        const ask = el("div", null, "link-choice"), amount0 = q.value, unit0 = u.value; n.value = ""; r.needsChoice = true;
         const show = () => { ask.replaceChildren(el("p", r.needsChoice ? "Receptet låter dig välja. Vilken vill du ha?" : `Du valde ${n.value}.`, "hint"));
-          for (const c of line.choices) ask.append(button(c.name, () => { n.value = c.name; if (c.unit === unit) { q.value = amount; u.value = unit; } else { u.value = c.unit; q.value = ""; } r.needsChoice = false; show(); }, "btn small")); };
+          for (const c of line.choices) ask.append(button(c.name, () => { n.value = c.name; if (c.unit === unit0) { q.value = amount0; u.value = unit0; } else { u.value = c.unit; q.value = ""; } r.needsChoice = false; show(); check(); }, "chip", { "aria-pressed": String(!r.needsChoice && n.value === c.name) })); };
         n.addEventListener("input", () => { if (r.needsChoice && n.value.trim()) { r.needsChoice = false; show(); } });
         show(); r.append(ask);
       }
-      rows.append(r);
+      for (const f of [n, q]) f.addEventListener("input", check);
+      rows.append(r); check();
     }
-    const where = el("select", null, null, { "aria-label": "Var i planen" }), placed = el("div");
+    const where = el("select", null, null, { "aria-label": "Var i planen" }), placed = el("div", null, "link-where");
     function fillWhere() {
       where.replaceChildren(); placed.replaceChildren();
       const slots = [...(S.plan?.plan?.personal?.slots || [])].sort((a, b) => a.day - b.day);
@@ -873,9 +902,13 @@
       placed.append(el("label", "Var i planen", "hint", { for: "link-where" }), where); where.id = "link-where";
       return true;
     }
-    form.append(info, el("label", "Receptnamn", "hint"), name, el("label", "Portioner (mängderna är för hela receptet)", "hint"), servings,
-      el("p", "Recept från en länk läggs alltid till. En rad utan mängd, eller en vara Smako inte hittar i butikerna, står sist i inköpslistan med okänt pris.", "hint"),
-      rows, button("Lägg till ingrediens", () => row(), "btn small quiet"), placed, button("Lägg i matplanen", () => void save(), "btn primary"));
+    const names = el("div", null, "link-names"), nameBox = el("label", null, "field"), servingsBox = el("label", null, "field");
+    nameBox.append(el("span", "Receptnamn", "field-label"), name); servingsBox.append(el("span", "Portioner", "field-label"), servings);
+    names.append(nameBox, servingsBox);
+    const foot = el("div", null, "link-foot");
+    foot.append(placed, button("Lägg i matplanen", () => void save(), "btn primary cta"));
+    form.append(info, names, el("p", "Mängderna gäller hela receptet.", "hint"),
+      count, rows, button("+ Lägg till ingrediens", () => { row(); rows.lastElementChild.querySelector("input").focus(); }, "btn small quiet link-add"), foot);
     async function fetchDraft() {
       if (!url.value.trim()) { status.textContent = "Klistra in en länk till ett recept först."; return; }
       status.textContent = "Hämtar receptet…";
@@ -894,12 +927,16 @@
         if (!rows.children.length) row();
         source = d.source; instructions = d.instructions;
         const filled = [...rows.children].filter(r => Number(r.fields[1].value) > 0).length;
-        info.append(el("p", `${filled} av ${d.lines} ingredienser fick en mängd. Fyll i de tomma raderna om du kan. Rader du lämnar tomma står i inköpslistan med okänt pris.`, "hint"));
+        const summary = el("p", null, "link-summary");
+        summary.append(el("strong", `${filled} av ${d.lines} ingredienser fick en mängd.`), " Fyll i de markerade raderna om du kan. Rader utan mängd, och varor Smako inte hittar i butikerna, står sist i inköpslistan med okänt pris.");
+        info.append(summary);
         if (!d.servings) info.append(el("p", "Receptet anger inte antal portioner. Fyll i det nedan.", "hint warn"));
-        if (elsewhere.length) info.append(el("p", `Köps på Systembolaget och finns inte med i inköpslistan: ${elsewhere.join(", ")}.`, "hint"));
-        if (atHome.length) info.append(el("p", `Efter smak, räknas som något du har hemma: ${[...new Set(atHome)].join(", ")}.`, "hint"));
-        if (optional.length) info.append(el("p", `Valfritt i receptet och utan mängd: ${optional.join(", ")}. Lägg till dem som rader om du vill köpa dem.`, "hint"));
-        fillWhere(); form.hidden = false; status.textContent = "";
+        const facts = el("ul", null, "link-facts");
+        if (elsewhere.length) facts.append(el("li", `Köps på Systembolaget och finns inte med i inköpslistan: ${elsewhere.join(", ")}.`));
+        if (atHome.length) facts.append(el("li", `Efter smak, räknas som något du har hemma: ${[...new Set(atHome)].join(", ")}.`));
+        if (optional.length) facts.append(el("li", `Valfritt i receptet och utan mängd: ${optional.join(", ")}. Lägg till dem som rader om du vill köpa dem.`));
+        if (facts.children.length) info.append(facts);
+        fillWhere(); recount(); form.hidden = false; status.textContent = "";
       } catch (error) { status.textContent = error.message; }
     }
     async function save() {

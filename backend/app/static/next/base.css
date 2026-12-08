@@ -215,8 +215,19 @@ dialog.receipt-dialog{overflow:auto}.receipt-dialog video{width:100%;border-radi
 .link-form{display:grid;gap:.4rem}
 .link-form .btn{justify-self:start}
 .link-rows{display:grid;gap:.6rem}
-.link-row{display:grid;grid-template-columns:minmax(0,1fr) 5rem 4rem auto;gap:.3rem;align-items:center}
-.link-row .link-hint,.link-row .link-choice{grid-column:1/-1;margin:0}
+.link-row{display:grid;gap:.35rem;padding:.6rem;border:1px solid var(--line-soft,#ddd);border-radius:10px}
+.link-row p{margin:0}
+.link-row.attn{border-color:#b54708;box-shadow:inset 3px 0 0 #b54708}
+.link-line{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.3rem;align-items:center}
+.link-amount{display:flex;gap:.3rem;align-items:center}
+.link-amount input{width:6.5rem}
+.link-src{font-size:.9rem}
+.link-need{color:#b54708;font-size:.9rem}
+.link-tag{font-size:.75rem;padding:.1rem .5rem;border-radius:999px;background:#eee}
+.link-names{display:grid;grid-template-columns:minmax(0,1fr) 6rem;gap:.5rem}
+.link-names .field{display:grid;gap:.2rem}
+.link-facts{margin:.2rem 0 0;padding-left:1.1rem;font-size:.9rem}
+.link-foot{display:grid;gap:.4rem;margin-top:.5rem}
 .link-choice{display:flex;flex-wrap:wrap;gap:.3rem;align-items:center}
 .recipe-source-link{display:inline-block;margin:.2rem 0}
 dialog.link-dialog{overflow:auto}

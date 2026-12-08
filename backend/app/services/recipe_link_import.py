@@ -34,7 +34,7 @@ from urllib.parse import urljoin, urlsplit, urlunsplit
 from app.models.personal import Staple
 from app.models.recipe import LINKED_RECIPE_SITES, linked_recipe_site
 from app.services.ingredient_normalizer import canonicalize_ingredient_name, normalize_quantity
-from app.services.staples import DRIED_SPICES
+from app.services.staples import DRIED_SPICES, LONG_KEEPING_CONDIMENTS
 
 MAX_PAGE_BYTES = 3_000_000
 MAX_REDIRECTS = 4
@@ -552,6 +552,8 @@ def _name_and_note(rest: str) -> tuple[str, list[str]]:
 
 ORGANIC_NOTE = "receptet anger ekologisk; hur mycket ekologiskt du köper följer dina val"
 _SPRIG = re.compile(r"([^\W\d_]{3,}?)kvist(?:ar|en|arna)?", re.IGNORECASE)
+# "2 selleristjälkar" is two stalks of celery, as "2 stjälkar selleri".
+_STALK = re.compile(r"([^\W\d_]{3,}?)stjälk(?:ar|en|arna)?", re.IGNORECASE)
 _AGED = re.compile(r"\s+(?:d\.?o\.?p\.?\s*)?\d+\s*(?:mån|månader|månaders)\.?\s*$", re.IGNORECASE)
 
 
@@ -860,6 +862,8 @@ SALT_NOTE = "Smako räknar med att du har salt hemma"
 _PEPPER = {"vitpeppar", "svartpeppar", "peppar", "kryddpeppar", "rosépeppar", "grönpeppar"}
 PEPPER_NOTE = "Smako räknar med att du har peppar hemma"
 SPICE_NOTE = "kryddan köps som en förpackning"
+# Owner decision 2026-12-08: a long-keeping condiment without an amount, likewise.
+CONDIMENT_NOTE = "ingen mängd i receptet; köps som en förpackning"
 # Plain salt in any grain. Flavoured salt (örtsalt, vitlökssalt) is another food.
 _SALT = {"salt", "bordssalt", "havssalt", "grovt salt", "fint salt", "grovsalt", "flingsalt", "kosher salt",
          "finkornigt salt", "grovkornigt salt", "fingsalt", "salt flingor", "saltflingor", "malt salt"}
@@ -920,6 +924,11 @@ def parse_line(text: str, *, library_use=None) -> IngredientLine:
         line.recipe_unit = _lookup(line.name, library_use)[1]
         line.status, line.quantity, line.unit, line.packs = "needs_amount", None, None, 1.0
         line.note = "; ".join(filter(None, [line.note, SPICE_NOTE]))
+    elif line.status == "no_amount" and _condiment(line.name, library_use):
+        # "balsamvinäger": one small bottle, never a guessed amount.
+        line.recipe_unit = _lookup(line.name, library_use)[1]
+        line.status, line.quantity, line.unit, line.packs = "needs_amount", None, None, 1.0
+        line.note = "; ".join(filter(None, [line.note, CONDIMENT_NOTE]))
     line.optional = optional or bool(taste and line.status in ("no_amount", "pantry"))
     return line
 
@@ -927,6 +936,11 @@ def parse_line(text: str, *, library_use=None) -> IngredientLine:
 def _spice(name: str, library_use) -> bool:
     known = _lookup(name, library_use)[0]
     return bool(known) and canonicalize_ingredient_name(known) in DRIED_SPICES
+
+
+def _condiment(name: str, library_use) -> bool:
+    known = _lookup(name, library_use)[0]
+    return bool(known) and canonicalize_ingredient_name(known) in LONG_KEEPING_CONDIMENTS
 
 
 def _staples_only(name: str, library_use) -> bool:
@@ -980,6 +994,13 @@ def _parse_line(original: str, body: str, library_use) -> IngredientLine:
         name, raw_unit = sprig[1].casefold(), "kvist"
         if name.endswith("e") and not _lookup(name, library_use)[0]:
             name = name[:-1] + "a"  # "persiljekvist" -> persilja
+    elif (unit_key in (None, "st") and raw_unit not in _PACKS and (stalk := _STALK.fullmatch(name))
+          and _lookup(stalk[1], library_use)[0]):
+        name, raw_unit = stalk[1].casefold(), "stjälk" if quantity == 1 else "stjälkar"
+    elif (unit_key in (None, "st") and raw_unit not in _PACKS and name.casefold().startswith("stjälk")
+          and _lookup(name, library_use)[0] and _per_stalk(_lookup(name, library_use)[0], 1, "g")):
+        # "2 stjälkselleri": two stalks, not two heads.
+        raw_unit = "stjälk" if quantity == 1 else "stjälkar"
     if raw_unit in ("kvist", "kvistar") and _lookup(f"färsk {name.casefold()}", library_use)[0]:
         # A sprig is the fresh herb; Smako's plain "timjan" is dried.
         name = f"färsk {name.casefold()}"
@@ -1163,7 +1184,7 @@ def fill_packs(draft: dict, one_package) -> dict:
             continue
         pack_word = _LINE.match(_OPTIONAL.sub("", line["text"]).strip())
         smallest = bool(pack_word and (pack_word["unit"] or "").casefold().rstrip(".") in _SMALLEST_PACKAGE
-                        ) or SPICE_NOTE in line["note"]
+                        ) or SPICE_NOTE in line["note"] or CONDIMENT_NOTE in line["note"]
         found = one_package(line["name"], smallest=smallest)
         if not found or found["unit"] != line["recipe_unit"] or not found["quantity"] > 0:
             continue

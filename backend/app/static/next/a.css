@@ -41,7 +41,11 @@
 .ui-a .btn.small{min-height:40px;padding:0 var(--s4)}
 .ui-a .cta{min-height:var(--tap);font-size:1rem}
 .ui-a input:not([type=checkbox]){border:1px solid var(--line);border-radius:var(--r-md);min-height:var(--tap)}
-.ui-a input:not([type=checkbox]):focus{border-color:var(--brand)}
+.ui-a :is(input:not([type=checkbox]),select):focus{border-color:var(--brand)}
+/* Selects look like the fields, with our own chevron (16px text so iOS does not zoom) */
+.ui-a select{-webkit-appearance:none;appearance:none;min-height:var(--tap);max-width:100%;padding:0 2.4rem 0 .9rem;border:1px solid var(--line);border-radius:var(--r-md);color:var(--ink);font:var(--t-body);
+  background:var(--bg) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M7 10l5 5 5-5' fill='none' stroke='%23173e35' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") right .7rem center/1.15rem no-repeat}
+.ui-a :is(input,select,textarea){font-size:max(16px,1rem)}
 
 /* Chips: a check on what is chosen, not only a colour */
 .ui-a .chip{position:relative;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--bg);font:var(--t-label);font-size:.92rem;padding:.35rem .9rem;transition:padding var(--fast) var(--ease)}
@@ -99,6 +103,41 @@
   .ui-a dialog{width:100%;max-width:100%;margin:auto 0 0;border-radius:var(--r-xl) var(--r-xl) 0 0;max-height:88dvh;padding-bottom:calc(var(--s5) + env(safe-area-inset-bottom))}
   .ui-a dialog[open]{animation:sheet-up var(--normal) var(--ease)}
 }
+/* Recipe from a link: one card per ingredient, rows that need a look are marked */
+.ui-a .link-dialog{padding-top:0;padding-bottom:0}
+.ui-a .link-dialog .dialog-head{position:sticky;top:0;z-index:2;margin:0 calc(-1*var(--s5)) var(--s2);padding:var(--s4) var(--s5) var(--s3);background:var(--raised)}
+.ui-a .link-dialog .dialog-head h2{font:var(--t-title)}
+.ui-a .link-dialog .part-body{gap:var(--s3);padding-bottom:var(--s5)}
+.ui-a .link-dialog .part-body>.btn.primary{justify-self:stretch}
+.ui-a .link-form{gap:var(--s3)}
+.ui-a .link-info{display:grid;gap:var(--s2);padding:var(--s4);border-radius:var(--r-lg);background:var(--brand-soft);color:var(--on-brand-soft)}
+.ui-a .link-summary{margin:0;font-size:.95rem}
+.ui-a .link-summary strong{display:block;font-size:1rem;margin-bottom:2px}
+.ui-a .link-facts{margin:0;padding-left:1.1rem;font-size:.9rem;display:grid;gap:2px}
+.ui-a .link-names{grid-template-columns:minmax(0,1fr) 6.5rem;gap:var(--s3)}
+.ui-a .field-label{font:var(--t-label);color:var(--ink-2)}
+.ui-a .link-names+.hint{margin-top:calc(-1*var(--s2))}
+.ui-a .link-count{font:var(--t-label);font-size:.95rem;color:var(--ink-2);margin-top:var(--s2)}
+.ui-a .link-rows{gap:var(--s2)}
+.ui-a .link-row{gap:var(--s2);padding:var(--s3);border:0;border-radius:var(--r-lg);background:var(--surface);box-shadow:none}
+.ui-a .link-row.attn{background:var(--deal-soft);box-shadow:inset 4px 0 0 var(--deal)}
+.ui-a .link-line{gap:var(--s1)}
+.ui-a .link-line input{font-weight:600}
+.ui-a .link-remove{min-width:40px;width:40px;min-height:40px;padding:0;font-size:1.25rem;color:var(--ink-2)}
+.ui-a .link-amount{gap:var(--s2)}
+.ui-a .link-amount input{width:7rem}
+.ui-a .link-amount select{width:5.5rem}
+.ui-a .link-tag{padding:4px 10px;border-radius:var(--r-full);background:var(--bg);color:var(--ink-2);font:var(--t-small);font-size:.78rem}
+.ui-a .link-src{font:var(--t-small);font-size:.85rem;color:var(--ink-2)}
+.ui-a .link-hint{font-size:.85rem;line-height:1.4}
+.ui-a .link-need{font:600 .9rem/1.35 var(--font);color:var(--deal)}
+.ui-a .link-choice .hint{width:100%;margin:0}
+.ui-a .link-add{justify-self:start;color:var(--brand)}
+.ui-a .link-foot{position:sticky;bottom:0;z-index:2;display:grid;gap:var(--s2);margin:var(--s2) calc(-1*var(--s5)) 0;padding:var(--s3) var(--s5) calc(var(--s4) + env(safe-area-inset-bottom));background:var(--raised);box-shadow:var(--shadow-sheet)}
+.ui-a .link-foot .btn{justify-self:stretch}
+.ui-a .link-where{display:grid;gap:4px}
+.ui-a .link-where label{font:var(--t-label);color:var(--ink-2)}
+.ui-a .link-where select{width:100%}
 @keyframes sheet-up{from{transform:translateY(24px);opacity:.4}}
 @media(prefers-reduced-motion:reduce){.ui-a dialog[open]{animation:none}}
 

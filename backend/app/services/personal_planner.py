@@ -269,6 +269,25 @@ def _qualification_meal(meal):
 
 
 
+def _library_identity(recipe, canonical):
+    """Owner decision 2026-12-08: an own recipe's row finds the library's reviewed products.
+
+    A person's recipe (no authored design) whose row for this name has no form,
+    requirements or picked product borrows, for finding and identifying
+    products only, the form and reviewed intake links most library rows with the
+    name have (pantry_usage.library_identity). The recipe row itself is not
+    changed, so nutrition and quantity rules for own recipes stay as they were.
+    """
+    if recipe is None or getattr(recipe, "design", None) is not None:
+        return None
+    row = next((i for i in recipe.ingredients if canonicalize_ingredient_name(i.name) == canonical), None)
+    if row is None or row.form or row.product_requirements or row.product_keys:
+        return None
+    from app.services.pantry_usage import library_identity
+
+    return library_identity(canonical)
+
+
 def _chosen_products(recipe) -> dict:
     """Products a person picked for ingredients of their own recipe, by canonical name."""
 
@@ -898,8 +917,10 @@ class PersonalPlanner:
             campaign_choice,
             purchase_units,
             _reviewed_source_key,
+            # The recipe's form and reviewed requirements for this name decide
+            # which products qualify; an own recipe has them too (2026-12-08).
             self.recipe_computations.forms_for(recipe, canonicalize_ingredient_name(name))
-            if self.complete and recipe and recipe.preparation else None,
+            if self.complete and recipe else None,
         )
         scope = None
         if cache_key not in self.lookup_cache and cache_key not in self.lookup_failures:
@@ -942,6 +963,8 @@ class PersonalPlanner:
         requirement = NormalizedIngredient(
             canonical_name=canonical, required_quantity=quantity, unit=unit
         )
+        # Owner decision 2026-12-08: an own recipe finds the library's reviewed products.
+        lent = _library_identity(recipe, canonical) if self.complete and not product_key else None
         # A generic shopping-list row: no recipe and no chosen product. The name
         # and the store's category must agree that the product is these goods.
         generic_items = None
@@ -952,9 +975,9 @@ class PersonalPlanner:
             positions = self.index.groups.get(product_key, ())
         else:
             positions = set(self.declared_positions.get(canonical, ()))
-            if self.complete and recipe is not None and any(
+            if self.complete and recipe is not None and (lent or any(
                     i.canonical_name == canonical and any(r.startswith("pack:intake_all_")
-                        for r in i.product_requirements or ()) for i in recipe.ingredients):
+                        for r in i.product_requirements or ()) for i in recipe.ingredients)):
                 from app.services.intake_product_links import (
                     search_positions as intake_search_positions,
                 )
@@ -1072,6 +1095,11 @@ class PersonalPlanner:
             from app.services.intake_product_links import recipe_product as reviewed_intake_product
 
             reviewed_intake = self.complete and recipe is not None and reviewed_intake_product(recipe, name, product, self.source_facts(product))
+            if not reviewed_intake and lent:
+                from app.services.intake_product_links import (
+                    ingredient_product as reviewed_lent_product,
+                )
+                reviewed_intake = reviewed_lent_product(canonical, *lent, product, self.source_facts(product))
             if self.complete and recipe is not None and not reviewed_intake:
                 from app.services.owner_product_approvals import approval_for
                 reviewed_intake = approval_for(canonical, product) is not None
