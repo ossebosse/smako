@@ -108,12 +108,9 @@ def _resolves(planner, meal, recipe, name, quantity, unit):
     # The recipe holds the line itself, as a saved recipe does (an egg yolk is
     # separated from whole eggs only for a recipe that asks for the yolk).
     from app.models.recipe import RecipeIngredient
-    from app.services.personal_planner import _library_identity
-
-    # As the planner cleans an own recipe: the row borrows the library's
-    # reviewed identity for its name (owner decision 2026-12-08).
+    # The planner lends the library's reviewed identity to an own recipe's row
+    # in resolve (owner decision 2026-12-08); the row itself is as saved.
     row = RecipeIngredient(name=name, quantity=quantity, unit=unit)
-    row = row.model_copy(update={"canonical_name": canonicalize_ingredient_name(name), **_library_identity(row)})
     recipe = recipe.model_copy(update={"ingredients": [row]})
     try:
         found = planner.resolve(canonicalize_ingredient_name(name), quantity, unit,

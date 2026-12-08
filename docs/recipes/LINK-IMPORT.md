@@ -569,13 +569,14 @@ selleristjälkar och parmesan i Lund. Orsakerna och åtgärderna:
 - **Egna recept lånar bibliotekets granskade identitet** (ägarbeslut
   2026-12-08). Smakos recept hittar många varor genom granskade kopplingar
   (`pack:intake_all_…` i `intake-all-20261026.json`): ”muskot” hittar
-  ”Muskotnöt Malen”, som en namnsökning aldrig hittar. En rad i ett eget recept
-  (länkat eller skrivet) utan form, krav eller vald vara får nu samma form och
-  granskade kopplingar som de flesta av bibliotekets rader med namnet
-  (`pantry_usage.library_identity`, i `clean_recipe`). Bara granskade
-  intagskopplingar lånas, aldrig tillagade eller avrunna former. Ett eget
-  recept har ingen författad design, så formgränserna gäller inte; lånet lägger
-  bara till granskade varor och tar inte bort något som namnet redan hittar.
+  ”Muskotnöt Malen”, som en namnsökning aldrig hittar. När planeraren söker
+  varor för en rad i ett eget recept (länkat eller skrivet) utan form, krav
+  eller vald vara används nu samma form och granskade kopplingar som de flesta
+  av bibliotekets rader med namnet (`pantry_usage.library_identity`,
+  `personal_planner._library_identity` i `resolve`). Bara granskade
+  intagskopplingar lånas, aldrig tillagade eller avrunna former. Receptraden
+  ändras inte, så näring och mängder räknas som förut. Lånet lägger bara till
+  granskade varor och tar inte bort något som namnet redan hittar.
 - **Planerarens uppslagscache** skiljer nu recept med olika form och krav för
   samma namn också för egna recept. Tidigare kunde ett misslyckat uppslag för
   ett eget recept ge samma svar för ett recept med granskade kopplingar.
@@ -593,16 +594,17 @@ selleristjälkar och parmesan i Lund. Orsakerna och åtgärderna:
 - **Smaksättare utan mängd** köps som en liten förpackning (se ovan).
 
 Mätt på samma 249 recept och referens (Malmö, oktoberdata; `resolution-large-main.json`
-före, `resolution-large-u.json` efter, lokalt):
+före, `resolution-large-v.json` efter, lokalt):
 
 | 249 recept | Main | Nu |
 | --- | ---: | ---: |
-| Rader som hittar varor som de fylls i | 2 024 | 2 046 |
-| Hittar varor när personen skriver mängden | 368 | 351 |
+| Rader som hittar varor som de fylls i | 2 024 | 2 048 |
+| Hittar varor när personen skriver mängden | 368 | 350 |
 | Rader där ingen vara hittas automatiskt | 111 | 107 |
 | Recept där varje matrad löses | 168 | 172 |
 | Recept klara utan att skriva något | 48 | 50 |
-| Inköpslistor som klarar kontrollen | 165 | 169 |
+| Inköpslistor som klarar kontrollen | 165 | 172 |
+| Inköpslistor som stoppas | 3 | 0 |
 
 Ingen rad blev sämre. De flesta förbättringar kommer från lånet (färsk timjan,
 koriander, dragon och rosmarin, salladslök, kronärtskockscrème, grön chili).

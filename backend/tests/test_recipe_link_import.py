@@ -1142,10 +1142,16 @@ def test_an_own_recipe_row_borrows_the_library_identity_for_its_name():
     planner = PersonalPlanner(request(slots=slots, meals=[meal]),
                               Settings(price_provider="mock", complete_recipes_enabled=True),
                               prepared(product("mjölk", 1000, "ml", 20)), state(), now=NOW)
+    from app.services.personal_planner import _library_identity
+
+    # The saved row is unchanged, so nutrition and quantity rules stay as they were.
     cleaned = {i.name: i for i in planner.clean_recipe(own, planner.meals["dinner"]).ingredients}
-    assert (cleaned["muskot"].form, cleaned["muskot"].product_requirements) == (form, requirements)
-    # A row with a picked product keeps exactly that; the planner never adds to it.
-    assert (cleaned["parmesan"].form, cleaned["parmesan"].product_requirements) == (None, None)
+    assert (cleaned["muskot"].form, cleaned["muskot"].product_requirements) == (None, None)
+    # Products are found and identified with the library's identity.
+    assert _library_identity(own, "muskot") == (form, requirements)
+    # A row with a picked product keeps exactly that, and a library recipe has its own.
+    assert _library_identity(own, "parmesan") is None
+    assert _library_identity(own.model_copy(update={"design": object()}), "muskot") is None
 
 
 def test_the_resolution_cache_keeps_recipes_with_different_identities_apart():
