@@ -1011,3 +1011,49 @@ def test_lines_without_an_amount_are_kept_with_the_linked_recipe():
     assert result.optimized_basket.total == 45
     assert result.personal.checks["unpriced_ingredients"] == [
         {"slot_id": "d", "recipe": own.name, "name": "saffran", "text": "1 kuvert saffran", "quantity": None, "unit": None}]
+
+
+def test_a_part_of_the_dish_heads_its_own_lines():
+    # Köket's shape (2026-12-07): "Köttfärssås" and "Ostbechamel" are made from the lines after them.
+    draft = link.draft_from_page(page({**RECIPE, "name": "Klassisk lasagne", "recipeIngredient": [
+        "250 g lasagneplattor", "salt", "Köttfärssås", "1 gul lök, finhackad", "500 g nötfärs",
+        "Ostbechamel", "50 g smör", "8 dl mjölk", "Parmesan"]}),
+        "https://www.koket.se/x", today="2026-12-07", library_use=library_use)
+    status = {line["text"]: line["status"] for line in draft["ingredients"]}
+    assert status["Köttfärssås"] == status["Ostbechamel"] == "heading"
+    # A last line without an amount is still a food to buy.
+    assert status["Parmesan"] == "no_amount"
+    # A page that writes every line with a capital letter has no such headings.
+    capital = link.draft_from_page(page({**RECIPE, "recipeIngredient": ["Salt", "Parmesan", "50 g smör", "Mjölk",
+                                                                        "8 dl mjölk"]}),
+                                   "https://www.ica.se/x", today="2026-12-07", library_use=library_use)
+    assert "heading" not in {line["status"] for line in capital["ingredients"]}
+
+
+@pytest.mark.parametrize("text", ["vitpeppar, nymalen", "vitpeppar", "peppar"])
+def test_pepper_without_an_amount_is_at_home(monkeypatch, text):
+    monkeypatch.setitem(KNOWN, "vitpeppar", "g")
+    monkeypatch.setitem(KNOWN, "peppar", "g")
+    line = parse(text)
+    assert (line.status, line.quantity) == ("pantry", None)
+
+
+@pytest.mark.parametrize("text", ["muskot, finriven", "1 lagerblad", "3 lagerblad"])
+def test_a_spice_without_an_amount_is_one_small_package(monkeypatch, text):
+    monkeypatch.setitem(KNOWN, "muskot", "g")
+    monkeypatch.setitem(KNOWN, "lagerblad", "g")
+    line = parse(text)
+    assert (line.status, line.quantity, line.packs, line.recipe_unit) == ("needs_amount", None, 1.0, "g")
+    draft = link.draft_from_page(page({**RECIPE, "recipeIngredient": [text]}), "https://www.koket.se/x",
+                                 today="2026-12-07", library_use=library_use)
+    asked = []
+
+    def one_package(name, *, smallest):
+        asked.append((name, smallest))
+        return {"quantity": 10.0, "unit": "g"}
+
+    (filled,) = link.fill_packs(draft, one_package)["ingredients"]
+    assert (filled["quantity"], filled["status"]) == (10, "converted")
+    assert "den minsta storleken" in filled["note"] and asked[0][1] is True
+    # A spice with an amount keeps it.
+    assert parse("1 tsk muskot").packs is None

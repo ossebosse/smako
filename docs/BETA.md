@@ -1,3 +1,11 @@
+# 2026-12-07: Betan kör main, recept från en länk i Alternativ A
+
+Main `6e432bc`, releasegren `release/main-20261207` (`3862871`). App
+`app-3862871de044-dbc778a2` (16:41 UTC), `--whole-files`. Länkimporten finns nu
+även i Alternativ A (receptkortet och Sök recept). Lördagens byggda men
+inte aktiverade `app-e85c4021dc41` ersätts av detta släpp.
+[Aktiveringsjournal](releases/main-20261207/ACTIVATED.md).
+
 # 2026-12-06 eftermiddag: Recept från en länk
 
 Main `fcdf746`, releasegren `release/link-import-20261206` (`fd419d6`). App

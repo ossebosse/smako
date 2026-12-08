@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Smako stilgrund</title>
+<meta name="claude:search" content="Ett stilförslag för Smakos webbapp och mobilvy: färger, typsnitt, avstånd och komponenter som CSS-variabler, med före och efter för startsidan och matplanen. Visar telefonskisser av hem, matplan, veckans middagar och handlingslista i en lugn vit stil med grön märkesfärg. En stilguide och designsystem i liten skala.">
+<link rel="stylesheet" href="tokens.css">
+<style>
+/* VOICE everyday product, calm and exact, like a good grocery app
+   IDEA a stilguide that is itself built from the proposed tokens: every phone below is live CSS
+   PICTURE phone screens of the new Smako next to today's screenshots
+   COLOUR white ground, Smako green as the one strong colour, orange only for campaign prices
+   TYPE system sans for everything, Georgia only in the Smako wordmark
+   LAYOUT laptop: before/after pairs in rows, tokens and components in columns; phone: one column */
+*{box-sizing:border-box;min-width:0}
+html{-webkit-text-size-adjust:100%;scroll-padding-top:64px}
+body{margin:0;background:var(--bg);color:var(--ink);font:var(--t-body);overflow-x:clip}
+h1,h2,h3,p{margin:0}
+a{color:var(--brand)}
+:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+.wrap{max-width:1240px;margin:0 auto;padding:0 max(16px,4vw)}
+.band{padding-block:clamp(28px,4vw,56px)}
+.band+.band{border-top:1px solid var(--line)}
+.hero{background:var(--brand);color:var(--on-brand)}
+.hero h1{font:700 clamp(2rem,4.5vw,3rem)/1.05 var(--font);letter-spacing:-.02em;text-wrap:balance}
+.hero p{max-width:44rem;margin-top:var(--s3);font-size:1.0625rem;opacity:.92}
+.toc{display:flex;flex-wrap:wrap;gap:var(--s2);margin-top:var(--s5)}
+.toc a{color:var(--on-brand);background:rgb(255 255 255/.12);padding:8px 14px;border-radius:var(--r-full);text-decoration:none;font:var(--t-label)}
+.sec-h{display:grid;gap:var(--s2);margin-bottom:var(--s6);max-width:46rem}
+.sec-h h2{font:700 clamp(1.5rem,3vw,2rem)/1.1 var(--font);letter-spacing:-.01em}
+.sec-h p{color:var(--ink-2)}
+.note{font:var(--t-small);color:var(--ink-2)}
+
+/* Före/efter */
+.pairs{display:grid;gap:var(--s10)}
+.pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.1fr);gap:var(--s6);align-items:start}
+.pair figure{margin:0;display:grid;gap:var(--s2);justify-items:center}
+.pair figcaption{font:var(--t-label);color:var(--ink-2)}
+.shot{width:min(100%,360px);border-radius:28px;border:8px solid #1c1f1e;display:block;height:auto}
+.why h3{font:var(--t-title);margin-bottom:var(--s3)}
+.why ul{margin:0;padding-left:1.1rem;display:grid;gap:var(--s2)}
+.why .src{font:var(--t-small);color:var(--ink-2)}
+@media(max-width:900px){.pair{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.why{grid-column:1/-1}}
+@media(max-width:600px){.pair{grid-template-columns:minmax(0,1fr)}}
+
+/* Telefonram och appens delar (de nya komponenterna) */
+.phone{width:min(100%,360px);height:720px;border-radius:28px;border:8px solid #1c1f1e;background:var(--bg);color:var(--ink);display:flex;flex-direction:column;overflow:hidden;position:relative;box-shadow:var(--shadow-2)}
+.a-top{display:flex;justify-content:space-between;align-items:center;gap:var(--s2);padding:10px var(--s4);background:var(--bg)}
+.logo{font:700 1.5rem/1 var(--font-brand);color:var(--brand);letter-spacing:-.02em}
+.loc{display:inline-flex;align-items:center;gap:6px;min-height:40px;padding:0 14px 0 10px;border-radius:var(--r-full);background:var(--surface);border:0;font:var(--t-label);color:var(--ink);cursor:pointer;white-space:nowrap}
+.loc svg{color:var(--brand)}
+.a-main{flex:1;overflow:auto;padding:var(--s2) var(--s4) var(--s6);display:grid;gap:var(--s5);align-content:start}
+.a-h1{font:var(--t-display);letter-spacing:-.01em}
+.a-lead{color:var(--ink-2);margin-top:6px}
+.steps{display:flex;gap:6px;align-items:center;font:var(--t-small);color:var(--ink-2)}
+.steps i{display:block;height:4px;flex:1;border-radius:4px;background:var(--surface-2)}
+.steps i.on{background:var(--brand)}
+.card{background:var(--surface);border-radius:var(--r-lg);padding:var(--s4);display:grid;gap:var(--s3)}
+.card h3{font:var(--t-title)}
+.group{display:grid;gap:var(--s3)}
+.group>h3{font:var(--t-label);font-size:1rem}
+.icon{width:22px;height:22px;flex:none}
+.sm{width:18px;height:18px}
+
+/* Knappar (M3: filled, tonal, outlined, text) */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:var(--tap);padding:0 22px;border-radius:var(--r-full);border:0;font:var(--t-label);font-size:.95rem;cursor:pointer;transition:background var(--fast) var(--ease)}
+.btn.fill{background:var(--brand);color:var(--on-brand)}
+.btn.tonal{background:var(--brand-soft);color:var(--on-brand-soft)}
+.btn.line{background:transparent;color:var(--brand);box-shadow:inset 0 0 0 1px var(--line)}
+.btn.text{background:transparent;color:var(--brand);padding:0 12px}
+.btn.block{width:100%}
+.btn:hover{filter:brightness(1.06)}
+
+/* Chips (M3 filter/assist) */
+.chips{display:flex;flex-wrap:wrap;gap:var(--s2)}
+.chip{display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:0 14px;border-radius:var(--r-sm);border:1px solid var(--line);background:var(--bg);color:var(--ink);font:var(--t-label);cursor:pointer;position:relative}
+.chip::after{content:"";position:absolute;inset:-6px 0}
+.chip[aria-pressed=true]{background:var(--brand-soft);border-color:transparent;color:var(--on-brand-soft);padding-left:8px}
+.chip .ck{display:none}
+.chip[aria-pressed=true] .ck{display:block}
+
+/* Segmenterad knapp */
+.seg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border:1px solid var(--line);border-radius:var(--r-full);overflow:hidden;background:var(--bg)}
+.seg button{min-height:44px;border:0;border-left:1px solid var(--line);background:none;font:var(--t-label);color:var(--ink);cursor:pointer;display:grid;line-height:1.15;padding:4px 2px}
+.seg button:first-child{border-left:0}
+.seg button small{font:var(--t-small);font-size:.72rem;color:var(--ink-2)}
+.seg button[aria-pressed=true]{background:var(--brand-soft);color:var(--on-brand-soft)}
+
+/* Stegare */
+.count{display:flex;justify-content:space-between;align-items:center;gap:var(--s3);min-height:var(--tap)}
+.count span{font-weight:600}
+.stepper{display:inline-flex;align-items:center;background:var(--bg);border-radius:var(--r-full);padding:4px}
+.stepper button{width:40px;height:40px;border-radius:50%;border:0;background:none;color:var(--brand);display:grid;place-items:center;cursor:pointer}
+.stepper button:hover{background:var(--brand-soft)}
+.stepper output{min-width:2.2rem;text-align:center;font-weight:700;font-size:1.125rem;font-variant-numeric:tabular-nums}
+
+/* Listrader (val som öppnar en egen vy eller ett blad) */
+.rows{background:var(--surface);border-radius:var(--r-lg);overflow:hidden}
+.row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:var(--s2);min-height:56px;padding:8px var(--s4);border-top:1px solid var(--line);color:inherit;text-decoration:none}
+.row:first-child{border-top:0}
+.row b{font-weight:600}
+.row em{font-style:normal;color:var(--ink-2);font:var(--t-small);font-size:.875rem;white-space:nowrap}
+.row svg{color:var(--ink-2)}
+
+/* Startsidans vägar */
+.way{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--s3);align-items:end;padding:var(--s5);border-radius:var(--r-xl);background:var(--surface);color:inherit;text-decoration:none;min-height:132px;position:relative;overflow:hidden}
+.way.main{background:var(--brand);color:var(--on-brand)}
+.way h3{font:700 1.25rem/1.2 var(--font)}
+.way p{font:var(--t-small);font-size:.9rem;opacity:.85;margin-top:4px;max-width:15rem}
+.way .go{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:var(--bg);color:var(--brand)}
+.way.main .go{background:rgb(255 255 255/.16);color:var(--on-brand)}
+.way .art{position:absolute;right:-18px;top:-22px;width:120px;opacity:.95}
+
+/* Receptkort */
+.recipe{display:grid;grid-template-columns:76px minmax(0,1fr);gap:var(--s3);background:var(--surface);border-radius:var(--r-lg);padding:var(--s3)}
+.tile{border-radius:var(--r-md);display:grid;place-items:center;aspect-ratio:1;color:#fff}
+.tile svg{width:40px;height:40px}
+.recipe h3{font:650 1rem/1.3 var(--font)}
+.recipe .meta{font:var(--t-small);color:var(--ink-2);display:flex;flex-wrap:wrap;gap:2px 10px;margin-top:4px}
+.recipe .meta span{white-space:nowrap}
+.recipe .acts{display:flex;justify-content:space-between;align-items:center;margin-top:6px}
+.price{font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
+.tag{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:var(--r-full);font:600 .75rem/1.5 var(--font);white-space:nowrap}
+.tag.like{background:var(--brand-soft);color:var(--on-brand-soft)}
+.tag.deal{background:var(--deal-soft);color:var(--deal)}
+.sum{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px var(--s3);align-items:baseline;padding:var(--s4);border-radius:var(--r-lg);background:var(--brand-soft);color:var(--on-brand-soft)}
+.sum strong{font:700 1.75rem/1 var(--font);font-variant-numeric:tabular-nums;white-space:nowrap}
+.sum p{font:var(--t-small)}
+
+/* Handla */
+.store-h{display:flex;justify-content:space-between;align-items:baseline;gap:var(--s3);padding:0 2px}
+.store-h h3{font:var(--t-title)}
+.store-h .note{display:block}
+.bar{height:6px;border-radius:6px;background:var(--surface-2);overflow:hidden}
+.bar span{display:block;height:100%;background:var(--good);border-radius:inherit}
+.aisle{font:var(--t-small);font-weight:600;color:var(--ink-2);padding:12px var(--s4) 4px;background:var(--surface)}
+.item{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:var(--s3);align-items:center;min-height:56px;padding:8px var(--s4);border-top:1px solid var(--line);cursor:pointer}
+.aisle+.item{border-top:0}
+.box{width:24px;height:24px;border-radius:6px;border:2px solid var(--ink-2);display:grid;place-items:center;color:var(--on-brand)}
+.item.done .box{background:var(--brand);border-color:var(--brand)}
+.item.done .box svg{display:block}
+.box svg{display:none;width:16px;height:16px}
+.item b{font-weight:600;display:block}
+.item small{font:var(--t-small);color:var(--ink-2)}
+.item.done b,.item.done .price{text-decoration:line-through;color:var(--ink-2)}
+
+/* Fält, blad, botten */
+.field{display:grid;gap:6px;font:var(--t-label)}
+.field input{min-height:52px;padding:0 var(--s4);border-radius:var(--r-md);border:1px solid var(--line);background:var(--bg);font:var(--t-body);color:var(--ink);width:100%}
+.dock{background:var(--raised);box-shadow:var(--shadow-sheet);padding:var(--s3) var(--s4);display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--s3);align-items:center;position:relative;z-index:2}
+.dock b{display:block;font-size:1.0625rem;font-variant-numeric:tabular-nums}
+.dock small{font:var(--t-small);color:var(--ink-2)}
+.nav{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));background:var(--surface);padding:10px 0 12px;position:relative;z-index:2}
+.nav a{display:grid;justify-items:center;gap:4px;font:600 .72rem/1.2 var(--font);color:var(--ink-2);text-decoration:none}
+.nav a i{display:grid;place-items:center;width:56px;height:30px;border-radius:var(--r-full)}
+.nav a[aria-current=page]{color:var(--ink)}
+.nav a[aria-current=page] i{background:var(--brand-soft);color:var(--on-brand-soft)}
+.scrim{position:absolute;inset:0;background:rgb(0 0 0/.36);z-index:3}
+.sheet{position:absolute;left:0;right:0;bottom:0;z-index:4;background:var(--raised);border-radius:var(--r-xl) var(--r-xl) 0 0;padding:10px var(--s4) var(--s5);display:grid;gap:var(--s4);box-shadow:var(--shadow-sheet)}
+.grab{width:32px;height:4px;border-radius:4px;background:var(--line);justify-self:center}
+.sheet h3{font:var(--t-title)}
+.check{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:var(--s3);align-items:center;min-height:52px;border-top:1px solid var(--line)}
+.check .box{border-color:var(--brand)}
+.check.on .box{background:var(--brand)}
+.check.on .box svg{display:block}
+
+/* Skärmgalleri och tokentavlor */
+.screens{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:var(--s8);justify-items:center}
+.screens figure{margin:0;display:grid;gap:var(--s3);justify-items:center;width:100%}
+.screens figcaption{font:var(--t-label);color:var(--ink-2);text-align:center;max-width:22rem}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s8)}
+@media(max-width:900px){.grid3{grid-template-columns:minmax(0,1fr)}}
+.board h3{font:var(--t-title);margin-bottom:var(--s4)}
+.sw{display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:var(--s3);align-items:center;padding:6px 0;border-top:1px solid var(--line)}
+.sw i{width:44px;height:32px;border-radius:var(--r-sm);box-shadow:inset 0 0 0 1px rgb(0 0 0/.08)}
+.sw code,.ty code{font:var(--t-small);color:var(--ink-2);white-space:nowrap}
+.ty{display:grid;gap:var(--s3)}
+.ty div{display:flex;justify-content:space-between;align-items:baseline;gap:var(--s3);border-top:1px solid var(--line);padding-top:var(--s2)}
+.sp{display:grid;gap:8px}
+.sp div{display:grid;grid-template-columns:3rem minmax(0,1fr);gap:var(--s3);align-items:center;font:var(--t-small);color:var(--ink-2)}
+.sp span{height:14px;background:var(--brand);border-radius:3px}
+.radii{display:flex;flex-wrap:wrap;gap:var(--s3);margin-top:var(--s5)}
+.radii div{width:64px;height:48px;background:var(--brand-soft);display:grid;place-items:center;font:var(--t-small);color:var(--on-brand-soft)}
+.comp{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:var(--s6)}
+.demo{border:1px solid var(--line);border-radius:var(--r-lg);padding:var(--s5);display:grid;gap:var(--s4);align-content:start}
+.demo>h3{font:var(--t-label);color:var(--ink-2)}
+.desk{border:1px solid var(--line);border-radius:var(--r-lg);overflow:hidden;display:grid;grid-template-columns:88px minmax(0,1.3fr) minmax(0,1fr);min-height:340px}
+.rail{background:var(--surface);display:grid;align-content:start;gap:var(--s5);padding:var(--s5) 0;justify-items:center}
+.rail a{display:grid;justify-items:center;gap:4px;font:600 .72rem/1.2 var(--font);color:var(--ink-2);text-decoration:none}
+.rail a i{display:grid;place-items:center;width:56px;height:30px;border-radius:var(--r-full)}
+.rail a[aria-current=page] i{background:var(--brand-soft);color:var(--on-brand-soft)}
+.desk .col{padding:var(--s6);display:grid;gap:var(--s4);align-content:start}
+.desk .col+.col{border-left:1px solid var(--line);background:var(--surface)}
+.ph{height:14px;border-radius:7px;background:var(--surface-2)}
+@media(max-width:700px){.desk{grid-template-columns:64px minmax(0,1fr)}.desk .col+.col{display:none}}
+.principles{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:var(--s6);counter-reset:p}
+.principles div{display:grid;gap:6px}
+.principles h3{font:var(--t-title)}
+.principles p{color:var(--ink-2)}
+footer{padding-block:var(--s8);color:var(--ink-2);font:var(--t-small)}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-plate" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="13" cy="12" r="6"/><path d="M5 4v7a2 2 0 0 0 4 0V4M7 4v16"/></g></symbol>
+  <symbol id="i-bag" viewBox="0 0 24 24"><path d="M5 8h14l-1.5 11h-11zM9 8a3 3 0 0 1 6 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
+  <symbol id="i-pantry" viewBox="0 0 24 24"><path d="M5 4h14v16H5zM5 10h14M9 7h.01M9 14h.01" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></symbol>
+  <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s-6-5.6-6-11a6 6 0 0 1 12 0c0 5.4-6 11-6 11z" fill="currentColor"/><circle cx="12" cy="10" r="2.2" fill="var(--bg)"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></symbol>
+  <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></symbol>
+  <symbol id="i-swap" viewBox="0 0 24 24"><path d="M7 7h11l-3-3M17 17H6l3 3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-pot" viewBox="0 0 48 48"><path d="M8 20h32v12a8 8 0 0 1-8 8H16a8 8 0 0 1-8-8z" fill="currentColor" opacity=".95"/><path d="M4 22h4M40 22h4M14 14c0-3 3-3 3-6M22 14c0-3 3-3 3-6M30 14c0-3 3-3 3-6" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></symbol>
+  <symbol id="i-fish" viewBox="0 0 48 48"><path d="M6 24c6-9 18-12 28-4l8-6v20l-8-6C24 36 12 33 6 24z" fill="currentColor"/><circle cx="16" cy="22" r="2" fill="#0003"/></symbol>
+  <symbol id="i-bowl" viewBox="0 0 48 48"><path d="M6 22h36a18 14 0 0 1-36 0z" fill="currentColor"/><circle cx="18" cy="17" r="4" fill="currentColor" opacity=".7"/><circle cx="27" cy="15" r="5" fill="currentColor" opacity=".55"/><circle cx="34" cy="18" r="3" fill="currentColor" opacity=".7"/></symbol>
+</svg>
+
+<header class="hero band">
+  <div class="wrap">
+    <h1>Smako stilgrund: lugnare, luftigare, lättare att trycka på</h1>
+    <p>Ett förslag på färger, typsnitt, avstånd och komponenter för webbappen och mobilvyn, efter Oda, Mealime och Material 3. Inget i appen är ändrat ännu. Telefonerna nedan är byggda med samma CSS-variabler som appen skulle få.</p>
+    <nav class="toc" aria-label="Innehåll"><a href="#fore-efter">Före och efter</a><a href="#principer">Sju ändringar</a><a href="#grund">Färg, typ och form</a><a href="#komponenter">Komponenter</a><a href="#skarmar">Fler skärmar</a></nav>
+  </div>
+</header>
+
+<section class="band" id="fore-efter">
+  <div class="wrap">
+    <div class="sec-h"><h2>Före och efter</h2><p>Till vänster dagens Alternativ A (lokal körning 2026-12-08), i mitten förslaget. Priser och rätter i förslaget är exempel.</p></div>
+    <div class="pairs">
+      <div class="pair">
+        <figure><img class="shot" src="fore-hem.png" alt="Dagens startsida: två numrerade kort och en postnummerruta" width="390" height="760"><figcaption>Hem i dag</figcaption></figure>
+        <figure>
+          <div class="phone">
+            <div class="a-top"><span class="logo">Smako</span><button class="loc"><svg class="icon sm"><use href="#i-pin"/></svg>Lund · 3 butiker</button></div>
+            <div class="a-main">
+              <div><h2 class="a-h1">Hej! Vad behöver du?</h2><p class="a-lead">Smako jämför priserna i butikerna nära dig.</p></div>
+              <a class="way main" href="#"><svg class="art" viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="44" fill="none" stroke="rgb(255 255 255/.18)" stroke-width="14"/><path d="M38 70l14 12 30-34" fill="none" stroke="rgb(255 255 255/.5)" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/></svg><div><h3>Skriv en inköpslista</h3><p>Smako letar upp butikerna där hela listan blir billigast.</p></div><span class="go"><svg class="icon"><use href="#i-chev"/></svg></span></a>
+              <a class="way" href="#"><svg class="art" viewBox="0 0 120 120" aria-hidden="true"><circle cx="64" cy="58" r="40" fill="var(--brand-soft)"/><circle cx="64" cy="58" r="24" fill="none" stroke="var(--bg)" stroke-width="6"/></svg><div><h3>Planera veckans mat</h3><p>Recept efter dina val och en inköpslista för allt.</p></div><span class="go"><svg class="icon"><use href="#i-chev"/></svg></span></a>
+              <div class="rows">
+                <a class="row" href="#"><b>Skafferi</b><em>4 varor</em><svg class="icon sm"><use href="#i-chev"/></svg></a>
+                <a class="row" href="#"><b>Senaste matplanen</b><em>3 middagar</em><svg class="icon sm"><use href="#i-chev"/></svg></a>
+              </div>
+            </div>
+            <nav class="nav"><a href="#" aria-current="page"><i><svg class="icon"><use href="#i-home"/></svg></i>Hem</a><a href="#"><i><svg class="icon"><use href="#i-list"/></svg></i>Inköpslista</a><a href="#"><i><svg class="icon"><use href="#i-plate"/></svg></i>Matplan</a><a href="#"><i><svg class="icon"><use href="#i-bag"/></svg></i>Handla</a><a href="#"><i><svg class="icon"><use href="#i-pantry"/></svg></i>Skafferi</a></nav>
+          </div>
+          <figcaption>Hem, förslag</figcaption>
+        </figure>
+        <div class="why"><h3>Vad som ändras</h3><ul>
+          <li>Platsen flyttar upp i en knapp i toppen (<b>Lund · 3 butiker</b>) och öppnar ett blad. Postnummerrutan försvinner från Hem, Inköpslista och Matplan.</li>
+          <li>Siffrorna 1 och 2 byts mot stora ytor med en pil. Ordningen är densamma.</li>
+          <li>Kort utan kantlinje, på en tonad yta. Det ger lugnare sidor.</li>
+          <li>Menyn längst ner får en tonad markering runt den valda ikonen.</li>
+        </ul><p class="src">Oda: vit sida, tonade ytor. M3: navigation bar.</p></div>
+      </div>
+
+      <div class="pair">
+        <figure><img class="shot" src="fore-mat.png" alt="Dagens matplan: postnummerruta, middagskort med stegare och en grå knapp" width="390" height="760"><figcaption>Matplan i dag</figcaption></figure>
+        <figure>
+          <div class="phone">
+            <div class="a-top"><span class="logo">Smako</span><button class="loc"><svg class="icon sm"><use href="#i-pin"/></svg>Lund · 3 butiker</button></div>
+            <div class="a-main">
+              <div class="steps" aria-label="Steg 1 av 3"><i class="on"></i><i></i><i></i></div>
+              <div><h2 class="a-h1">Veckans mat</h2><p class="a-lead">Välj hur mycket ni äter. Resten kan du ändra sen.</p></div>
+              <div class="card">
+                <h3>Middag</h3>
+                <div class="count"><span>Middagar</span><span class="stepper"><button aria-label="Färre"><svg class="icon"><use href="#i-minus"/></svg></button><output>3</output><button aria-label="Fler"><svg class="icon"><use href="#i-plus"/></svg></button></span></div>
+                <div class="count"><span>Portioner</span><span class="stepper"><button aria-label="Färre"><svg class="icon"><use href="#i-minus"/></svg></button><output>2</output><button aria-label="Fler"><svg class="icon"><use href="#i-plus"/></svg></button></span></div>
+              </div>
+              <div class="chips"><button class="chip"><svg class="icon sm"><use href="#i-plus"/></svg>Frukost</button><button class="chip"><svg class="icon sm"><use href="#i-plus"/></svg>Mellanmål</button></div>
+              <div class="group"><h3>Vad äter ni?</h3><div class="chips" data-one>
+                <button class="chip" aria-pressed="true"><svg class="icon sm ck"><use href="#i-check"/></svg>Allt</button><button class="chip" aria-pressed="false"><svg class="icon sm ck"><use href="#i-check"/></svg>Kött</button><button class="chip" aria-pressed="false"><svg class="icon sm ck"><use href="#i-check"/></svg>Fisk och vegetariskt</button><button class="chip" aria-pressed="false"><svg class="icon sm ck"><use href="#i-check"/></svg>Vegetariskt</button><button class="chip" aria-pressed="false"><svg class="icon sm ck"><use href="#i-check"/></svg>Veganskt</button></div></div>
+              <div class="group"><h3>Tid i köket</h3><div class="seg" data-one><button aria-pressed="false">Snabbt<small>30 min</small></button><button aria-pressed="false">Vardag<small>45 min</small></button><button aria-pressed="true">Spelar ingen roll</button></div></div>
+              <div class="rows">
+                <a class="row" href="#"><b>Har du hemma?</b><em>Salt, peppar, rapsolja</em><svg class="icon sm"><use href="#i-chev"/></svg></a>
+                <a class="row" href="#"><b>Allergier</b><em>Inga</em><svg class="icon sm"><use href="#i-chev"/></svg></a>
+                <a class="row" href="#"><b>Ät inte</b><em>Inget</em><svg class="icon sm"><use href="#i-chev"/></svg></a>
+                <a class="row" href="#"><b>Näring och fördelning</b><em>Standard</em><svg class="icon sm"><use href="#i-chev"/></svg></a>
+                <a class="row" href="#"><b>Ekologiskt</b><em>Spelar ingen roll</em><svg class="icon sm"><use href="#i-chev"/></svg></a>
+              </div>
+            </div>
+            <div class="dock"><div><b>3 middagar</b><small>2 portioner var</small></div><button class="btn fill">Visa recept</button></div>
+            <nav class="nav"><a href="#"><i><svg class="icon"><use href="#i-home"/></svg></i>Hem</a><a href="#"><i><svg class="icon"><use href="#i-list"/></svg></i>Inköpslista</a><a href="#" aria-current="page"><i><svg class="icon"><use href="#i-plate"/></svg></i>Matplan</a><a href="#"><i><svg class="icon"><use href="#i-bag"/></svg></i>Handla</a><a href="#"><i><svg class="icon"><use href="#i-pantry"/></svg></i>Skafferi</a></nav>
+          </div>
+          <figcaption>Matplan, förslag (tryck på chipsen)</figcaption>
+        </figure>
+        <div class="why"><h3>Vad som ändras</h3><ul>
+          <li>Hela flödet blir tre steg: välj, se recepten, få inköpslistan. En stapel visar var man är.</li>
+          <li>Valen som man sällan ändrar blir listrader med nuvarande värde. De öppnar ett eget blad i stället för en lång utfälld sida.</li>
+          <li>Valda chips får en bock, inte bara en ljusare färg.</li>
+          <li>Tid i köket blir en segmenterad knapp.</li>
+          <li>Knappen längst ner är aldrig grå och död. Saknas plats står det <b>Välj var du handlar</b> och bladet öppnas.</li>
+        </ul><p class="src">Mealime: få steg, stora val. M3: filter chips, segmented button, list.</p></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="principer">
+  <div class="wrap">
+    <div class="sec-h"><h2>Sju ändringar som gäller hela appen</h2></div>
+    <div class="principles">
+      <div><h3>Vitt i botten, tonat för grupper</h3><p>Sidan blir vit. Kort och grupper ligger på en svagt grön yta utan kantlinje. Kantlinjer används bara för fält och chips.</p></div>
+      <div><h3>En stark färg</h3><p>Smakos gröna är knappar, valda saker och aktiv flik. Orange betyder bara kampanjpris, grönt bara billigast eller sparat.</p></div>
+      <div><h3>Platsen en gång</h3><p>Postnummer och butiker väljs i ett blad från toppen. Ingen sida upprepar rutan.</p></div>
+      <div><h3>Få val synliga</h3><p>Det som de flesta ändrar syns direkt. Resten blir listrader med sitt värde och öppnas vid behov.</p></div>
+      <div><h3>48 px att trycka på</h3><p>Knappar, rader och stegare är minst 48 px höga, chips har en osynlig tryckyta som når samma höjd.</p></div>
+      <div><h3>Fyra textstorlekar</h3><p>28, 20, 16 och 14 px, plus 13 px för små notiser. Siffror i listor står i samma bredd.</p></div>
+      <div><h3>Två kolumner på dator</h3><p>Från 900 px flyttar menyn till vänster. Valen står i mitten och summan med knappen till höger.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="grund">
+  <div class="wrap">
+    <div class="sec-h"><h2>Färg, typ och form</h2><p>Allt finns i <code>tokens.css</code> och följer ljust och mörkt läge.</p></div>
+    <div class="grid3">
+      <div class="board"><h3>Färger</h3>
+        <div class="sw"><i style="background:var(--bg)"></i><span>Sida</span><code>--bg</code></div>
+        <div class="sw"><i style="background:var(--surface)"></i><span>Kort, grupper</span><code>--surface</code></div>
+        <div class="sw"><i style="background:var(--ink)"></i><span>Text</span><code>--ink</code></div>
+        <div class="sw"><i style="background:var(--ink-2)"></i><span>Hjälptext</span><code>--ink-2</code></div>
+        <div class="sw"><i style="background:var(--brand)"></i><span>Smako-grön</span><code>--brand</code></div>
+        <div class="sw"><i style="background:var(--brand-soft)"></i><span>Valt</span><code>--brand-soft</code></div>
+        <div class="sw"><i style="background:var(--deal)"></i><span>Kampanj</span><code>--deal</code></div>
+        <div class="sw"><i style="background:var(--good)"></i><span>Billigast, sparat</span><code>--good</code></div>
+        <div class="sw"><i style="background:var(--danger)"></i><span>Fel</span><code>--danger</code></div>
+      </div>
+      <div class="board"><h3>Text</h3>
+        <div class="ty">
+          <div><span style="font:var(--t-display)">Veckans mat</span><code>28/34 · 700</code></div>
+          <div><span style="font:var(--t-title)">Stora Coop Lund</span><code>20/26 · 650</code></div>
+          <div><span style="font:var(--t-body)">Lägg till det du behöver.</span><code>16/24 · 400</code></div>
+          <div><span style="font:var(--t-label)">Visa recept</span><code>14/19 · 600</code></div>
+          <div><span style="font:var(--t-small);color:var(--ink-2)">Jämförpris 42 kr/kg</span><code>13/18 · 400</code></div>
+          <div><span style="font:var(--font-brand);font-weight:700;font-size:1.5rem;color:var(--brand)">Smako</span><code>bara logotypen</code></div>
+        </div>
+      </div>
+      <div class="board"><h3>Avstånd och hörn</h3>
+        <div class="sp"><div>4<span style="width:4px"></span></div><div>8<span style="width:8px"></span></div><div>12<span style="width:12px"></span></div><div>16<span style="width:16px"></span></div><div>24<span style="width:24px"></span></div><div>32<span style="width:32px"></span></div><div>40<span style="width:40px"></span></div></div>
+        <div class="radii"><div style="border-radius:var(--r-sm)">8 chip</div><div style="border-radius:var(--r-md)">12 fält</div><div style="border-radius:var(--r-lg)">16 kort</div><div style="border-radius:var(--r-xl)">24 blad</div><div style="border-radius:var(--r-full)">knapp</div></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="komponenter">
+  <div class="wrap">
+    <div class="sec-h"><h2>Komponenter</h2><p>Samma byggstenar på alla sidor. Chipsen och raderna i listan går att trycka på.</p></div>
+    <div class="comp">
+      <div class="demo"><h3>Knappar</h3><div class="chips" style="gap:12px"><button class="btn fill">Visa recept</button><button class="btn tonal">Byt rätt</button><button class="btn line">Avbryt</button><button class="btn text">Läs mer</button></div><p class="note">En fylld knapp per vy. Tonad för det näst viktigaste.</p></div>
+      <div class="demo"><h3>Filterchips, flera val</h3><div class="chips"><button class="chip" aria-pressed="true"><svg class="icon sm ck"><use href="#i-check"/></svg>Salt</button><button class="chip" aria-pressed="true"><svg class="icon sm ck"><use href="#i-check"/></svg>Svartpeppar</button><button class="chip" aria-pressed="true"><svg class="icon sm ck"><use href="#i-check"/></svg>Rapsolja</button><button class="chip" aria-pressed="false"><svg class="icon sm ck"><use href="#i-check"/></svg>Olivolja</button><button class="chip" aria-pressed="false"><svg class="icon sm ck"><use href="#i-check"/></svg>Socker</button><button class="chip" aria-pressed="false"><svg class="icon sm ck"><use href="#i-check"/></svg>Vetemjöl</button></div></div>
+      <div class="demo"><h3>Fält och stegare</h3><label class="field">Ditt postnummer<input id="pn-demo" inputmode="numeric" placeholder="223 50"></label><div class="count"><span>Portioner</span><span class="stepper" style="background:var(--surface)"><button aria-label="Färre"><svg class="icon"><use href="#i-minus"/></svg></button><output>2</output><button aria-label="Fler"><svg class="icon"><use href="#i-plus"/></svg></button></span></div></div>
+      <div class="demo"><h3>Receptkort</h3>
+        <article class="recipe"><div class="tile" style="background:#2f6f5e"><svg><use href="#i-fish"/></svg></div><div><h3>Ugnsbakad lax med dillpotatis</h3><div class="meta"><span>35 min</span><span>9 ingredienser</span><span>31 kr/portion</span></div><div class="acts"><span class="tag like">Du gillar lax · +12 kr</span><button class="btn text"><svg class="icon sm"><use href="#i-swap"/></svg>Byt</button></div></div></article>
+        <p class="note">Rätterna har inga foton. Rutan får en färg och en bild per sorts rätt.</p></div>
+      <div class="demo"><h3>Rad i handlingslistan</h3><div class="rows">
+        <div class="item"><span class="box"><svg><use href="#i-check"/></svg></span><span><b>Krossade tomater</b><small>2 × 500 g</small></span><span><span class="price">22,90 kr</span></span></div>
+        <div class="item"><span class="box"><svg><use href="#i-check"/></svg></span><span><b>Gul lök</b><small>1 kg · <span class="tag deal">2 för 30 kr</span></small></span><span class="price">15,00 kr</span></div></div></div>
+      <div class="demo"><h3>Botten med summa</h3><div class="dock" style="border-radius:var(--r-lg)"><div><b>418 kr</b><small>3 middagar · 2 butiker</small></div><button class="btn fill">Till inköpslistan</button></div><p class="note">Summan och nästa steg syns alltid. Ersätter dagens grå knapp med text under.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="skarmar">
+  <div class="wrap">
+    <div class="sec-h"><h2>Fler skärmar</h2><p>Steg två och tre i matplanen, platsbladet och datorläget. Exempeldata, inga riktiga priser.</p></div>
+    <div class="screens">
+      <figure>
+        <div class="phone">
+          <div class="a-top"><span class="logo">Smako</span><button class="loc"><svg class="icon sm"><use href="#i-pin"/></svg>Lund · 3 butiker</button></div>
+          <div class="a-main">
+            <div class="steps"><i class="on"></i><i class="on"></i><i></i></div>
+            <h2 class="a-h1">Veckans middagar</h2>
+            <div class="sum"><span>Hela veckan</span><strong>418 kr</strong><p>3 middagar × 2 portioner · 70 kr per portion</p></div>
+            <article class="recipe"><div class="tile" style="background:#2f6f5e"><svg><use href="#i-fish"/></svg></div><div><h3>Ugnsbakad lax med dillpotatis</h3><div class="meta"><span>35 min</span><span>31 kr/portion</span></div><div class="acts"><span class="tag like">Du gillar lax · +12 kr</span><button class="btn text"><svg class="icon sm"><use href="#i-swap"/></svg>Byt</button></div></div></article>
+            <article class="recipe"><div class="tile" style="background:#a4532b"><svg><use href="#i-pot"/></svg></div><div><h3>Pasta med köttfärssås</h3><div class="meta"><span>30 min</span><span>21 kr/portion</span></div><div class="acts"><span></span><button class="btn text"><svg class="icon sm"><use href="#i-swap"/></svg>Byt</button></div></div></article>
+            <article class="recipe"><div class="tile" style="background:#7a6a1f"><svg><use href="#i-bowl"/></svg></div><div><h3>Röd linsgryta med ris</h3><div class="meta"><span>40 min</span><span>14 kr/portion</span></div><div class="acts"><span></span><button class="btn text"><svg class="icon sm"><use href="#i-swap"/></svg>Byt</button></div></div></article>
+          </div>
+          <div class="dock"><div><b>418 kr</b><small>2 butiker</small></div><button class="btn fill">Till inköpslistan</button></div>
+          <nav class="nav"><a href="#"><i><svg class="icon"><use href="#i-home"/></svg></i>Hem</a><a href="#"><i><svg class="icon"><use href="#i-list"/></svg></i>Inköpslista</a><a href="#" aria-current="page"><i><svg class="icon"><use href="#i-plate"/></svg></i>Matplan</a><a href="#"><i><svg class="icon"><use href="#i-bag"/></svg></i>Handla</a><a href="#"><i><svg class="icon"><use href="#i-pantry"/></svg></i>Skafferi</a></nav>
+        </div>
+        <figcaption>Steg 2: recepten, med summan överst och byt-knapp på varje rätt</figcaption>
+      </figure>
+      <figure>
+        <div class="phone">
+          <div class="a-top"><span class="logo">Smako</span><button class="loc"><svg class="icon sm"><use href="#i-pin"/></svg>Lund · 3 butiker</button></div>
+          <div class="a-main">
+            <h2 class="a-h1">Handla</h2>
+            <div class="group"><div class="store-h"><div><h3>Stora Coop Lund</h3><span class="note">2,1 km · 9 varor</span></div><span class="price">286 kr</span></div><div class="bar" role="img" aria-label="2 av 9 i korgen"><span style="width:22%"></span></div></div>
+            <div class="rows" id="shop">
+              <div class="aisle">Frukt och grönt</div>
+              <div class="item done"><span class="box"><svg><use href="#i-check"/></svg></span><span><b>Gul lök</b><small>1 kg</small></span><span class="price">15,00 kr</span></div>
+              <div class="item"><span class="box"><svg><use href="#i-check"/></svg></span><span><b>Dill</b><small>1 kruka</small></span><span class="price">19,90 kr</span></div>
+              <div class="item done"><span class="box"><svg><use href="#i-check"/></svg></span><span><b>Fast potatis</b><small>2 kg · <span class="tag deal">Kampanj</span></small></span><span class="price">25,00 kr</span></div>
+              <div class="aisle">Fisk</div>
+              <div class="item"><span class="box"><svg><use href="#i-check"/></svg></span><span><b>Laxfilé</b><small>400 g</small></span><span class="price">89,00 kr</span></div>
+              <div class="aisle">Torrvaror</div>
+              <div class="item"><span class="box"><svg><use href="#i-check"/></svg></span><span><b>Röda linser</b><small>500 g</small></span><span class="price">24,90 kr</span></div>
+            </div>
+          </div>
+          <nav class="nav"><a href="#"><i><svg class="icon"><use href="#i-home"/></svg></i>Hem</a><a href="#"><i><svg class="icon"><use href="#i-list"/></svg></i>Inköpslista</a><a href="#"><i><svg class="icon"><use href="#i-plate"/></svg></i>Matplan</a><a href="#" aria-current="page"><i><svg class="icon"><use href="#i-bag"/></svg></i>Handla</a><a href="#"><i><svg class="icon"><use href="#i-pantry"/></svg></i>Skafferi</a></nav>
+        </div>
+        <figcaption>Steg 3: per butik och avdelning, bocka av i butiken (tryck på raderna)</figcaption>
+      </figure>
+      <figure>
+        <div class="phone">
+          <div class="a-top"><span class="logo">Smako</span><button class="loc"><svg class="icon sm"><use href="#i-pin"/></svg>Välj plats</button></div>
+          <div class="a-main"><h2 class="a-h1">Veckans mat</h2><div class="card"><div class="ph" style="width:60%"></div><div class="ph"></div><div class="ph" style="width:80%"></div></div></div>
+          <div class="scrim"></div>
+          <div class="sheet" role="dialog" aria-label="Var handlar du?">
+            <span class="grab"></span>
+            <h3>Var handlar du?</h3>
+            <label class="field">Ditt postnummer<input id="pn-sheet" value="223 50" inputmode="numeric"></label>
+            <div>
+              <div class="check on"><span class="box"><svg><use href="#i-check"/></svg></span><span><b>Stora Coop Lund</b><br><small class="note">2,1 km</small></span><span></span></div>
+              <div class="check on"><span class="box"><svg><use href="#i-check"/></svg></span><span><b>Lidl Lund</b><br><small class="note">1,4 km</small></span><span></span></div>
+              <div class="check"><span class="box"><svg><use href="#i-check"/></svg></span><span><b>City Gross Lund</b><br><small class="note">3,8 km</small></span><span></span></div>
+            </div>
+            <button class="btn fill block">Använd 2 butiker</button>
+          </div>
+        </div>
+        <figcaption>Platsbladet, öppnas från knappen i toppen eller från knappen längst ner</figcaption>
+      </figure>
+    </div>
+
+    <div style="margin-top:var(--s10)">
+      <div class="sec-h"><h2 style="font:var(--t-title)">På dator</h2><p>Menyn blir en smal kolumn till vänster (M3 navigation rail). Valen står i mitten och summan med nästa steg ligger fast till höger, så den aldrig täcker innehållet.</p></div>
+      <div class="desk" aria-label="Skiss av datorläget">
+        <div class="rail"><span class="logo" style="font-size:1.1rem">S</span><a href="#"><i><svg class="icon"><use href="#i-home"/></svg></i>Hem</a><a href="#"><i><svg class="icon"><use href="#i-list"/></svg></i>Lista</a><a href="#" aria-current="page"><i><svg class="icon"><use href="#i-plate"/></svg></i>Matplan</a><a href="#"><i><svg class="icon"><use href="#i-bag"/></svg></i>Handla</a><a href="#"><i><svg class="icon"><use href="#i-pantry"/></svg></i>Skafferi</a></div>
+        <div class="col"><h3 style="font:var(--t-display)">Veckans mat</h3><div class="card"><div class="ph" style="width:40%"></div><div class="ph"></div><div class="ph" style="width:70%"></div></div><div class="chips"><span class="chip" aria-pressed="true">Allt</span><span class="chip">Kött</span><span class="chip">Vegetariskt</span></div><div class="rows"><div class="row"><b>Allergier</b><em>Inga</em><svg class="icon sm"><use href="#i-chev"/></svg></div><div class="row"><b>Ät inte</b><em>Inget</em><svg class="icon sm"><use href="#i-chev"/></svg></div></div></div>
+        <div class="col"><div class="sum" style="background:var(--bg)"><span>Hela veckan</span><strong>418 kr</strong><p>3 middagar · 2 butiker</p></div><button class="btn fill block">Visa recept</button><div class="ph" style="width:70%"></div><div class="ph" style="width:50%"></div></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<footer class="wrap">Förslag 2026-12-08 på grenen ui-stilgrund-2026-12. Rätter, priser, avstånd och butiksval är exempel. Texterna följer docs/UI-LANGUAGE.md.</footer>
+
+<script>
+{
+  document.querySelectorAll(".chip[aria-pressed]").forEach(c => c.addEventListener("click", () => {
+    const group = c.closest("[data-one]");
+    if (group) group.querySelectorAll(".chip").forEach(o => o.setAttribute("aria-pressed", String(o === c)));
+    else c.setAttribute("aria-pressed", String(c.getAttribute("aria-pressed") !== "true"));
+  }));
+  document.querySelectorAll(".seg button").forEach(b => b.addEventListener("click", () => {
+    b.parentElement.querySelectorAll("button").forEach(o => o.setAttribute("aria-pressed", String(o === b)));
+  }));
+  document.querySelectorAll(".item").forEach(i => i.addEventListener("click", () => i.classList.toggle("done")));
+  document.querySelectorAll(".check").forEach(i => i.addEventListener("click", () => i.classList.toggle("on")));
+  document.querySelectorAll(".stepper").forEach(s => {
+    const out = s.querySelector("output"), [less, more] = s.querySelectorAll("button");
+    less.addEventListener("click", () => { out.textContent = Math.max(1, Number(out.textContent) - 1); });
+    more.addEventListener("click", () => { out.textContent = Math.min(8, Number(out.textContent) + 1); });
+  });
+  document.querySelectorAll("a[href='#']").forEach(a => a.addEventListener("click", e => e.preventDefault()));
+}
+</script>
+</body>
+</html>

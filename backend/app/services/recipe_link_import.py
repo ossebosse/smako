@@ -26,6 +26,7 @@ from contextvars import ContextVar
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from functools import lru_cache
+from itertools import pairwise
 from pathlib import Path
 from typing import get_args
 from urllib.parse import urljoin, urlsplit, urlunsplit
@@ -33,6 +34,7 @@ from urllib.parse import urljoin, urlsplit, urlunsplit
 from app.models.personal import Staple
 from app.models.recipe import LINKED_RECIPE_SITES, linked_recipe_site
 from app.services.ingredient_normalizer import canonicalize_ingredient_name, normalize_quantity
+from app.services.staples import DRIED_SPICES
 
 MAX_PAGE_BYTES = 3_000_000
 MAX_REDIRECTS = 4
@@ -852,6 +854,12 @@ def _portion(known: str, portions: float, recipe_unit: str | None) -> tuple[floa
 
 PANTRY_NOTE = "efter smak; Smako räknar med att du har det hemma (Har du hemma?)"
 SALT_NOTE = "Smako räknar med att du har salt hemma"
+# Owner decision 2026-12-07: pepper of any colour without an amount is at home,
+# like salt. Other dried spices without an amount, or counted in pieces ("1
+# lagerblad"), are one package of the smallest size (fill_packs).
+_PEPPER = {"vitpeppar", "svartpeppar", "peppar", "kryddpeppar", "rosépeppar", "grönpeppar"}
+PEPPER_NOTE = "Smako räknar med att du har peppar hemma"
+SPICE_NOTE = "kryddan köps som en förpackning"
 # Plain salt in any grain. Flavoured salt (örtsalt, vitlökssalt) is another food.
 _SALT = {"salt", "bordssalt", "havssalt", "grovt salt", "fint salt", "grovsalt", "flingsalt", "kosher salt",
          "finkornigt salt", "grovkornigt salt", "fingsalt", "salt flingor", "saltflingor", "malt salt"}
@@ -903,8 +911,22 @@ def parse_line(text: str, *, library_use=None) -> IngredientLine:
         amount = re.sub(r"\s*\(.*?\)", "", original).strip()
         line.status, line.quantity, line.unit, line.packs = "pantry", None, None, None
         line.note = "; ".join(filter(None, [f"{amount} i receptet", SALT_NOTE]))
+    elif line.status == "no_amount" and line.name.casefold() in _PEPPER:
+        line.status = "pantry"
+        line.note = "; ".join(filter(None, [line.note, PEPPER_NOTE]))
+    elif line.status in ("no_amount", "unit_differs", "matched") and (
+            line.status == "no_amount" or line.unit == "st") and _spice(line.name, library_use):
+        # "muskot, finriven", "1 lagerblad": one small package, never a guessed weight.
+        line.recipe_unit = _lookup(line.name, library_use)[1]
+        line.status, line.quantity, line.unit, line.packs = "needs_amount", None, None, 1.0
+        line.note = "; ".join(filter(None, [line.note, SPICE_NOTE]))
     line.optional = optional or bool(taste and line.status in ("no_amount", "pantry"))
     return line
+
+
+def _spice(name: str, library_use) -> bool:
+    known = _lookup(name, library_use)[0]
+    return bool(known) and canonicalize_ingredient_name(known) in DRIED_SPICES
 
 
 def _staples_only(name: str, library_use) -> bool:
@@ -1086,6 +1108,13 @@ def draft_from_page(page: str, url: str, *, today: str | None = None, library_us
         words = line.text.casefold().split()
         if line.status == "no_amount" and len(words) >= 2 and name.casefold().startswith(line.text.casefold()):
             line.status, line.name, line.note = "heading", "", ""
+    lowercase = sum(1 for line in lines if line.text[:1].islower() or line.text[:1].isdigit())
+    for line, after in pairwise(lines):
+        # A part of the dish ("Köttfärssås", "Ostbechamel") heads the lines that make it.
+        # Only on a page whose lines otherwise start in lower case or with an amount.
+        if (line.status == "no_amount" and line.text[:1].isupper() and not re.search(r"[\d,(]", line.text)
+                and after.status != "heading" and after.text[:1].isdigit() and lowercase * 2 > len(lines)):
+            line.status, line.name, line.note = "heading", "", ""
     ingredient_lines = [line for line in lines if line.status != "heading"]
     digest = hashlib.sha256("\n".join(line.text for line in ingredient_lines).encode()).hexdigest()
     draft = {
@@ -1133,7 +1162,8 @@ def fill_packs(draft: dict, one_package) -> dict:
         if line["status"] != "needs_amount" or not line.get("packs") or not line.get("recipe_unit"):
             continue
         pack_word = _LINE.match(_OPTIONAL.sub("", line["text"]).strip())
-        smallest = bool(pack_word and (pack_word["unit"] or "").casefold().rstrip(".") in _SMALLEST_PACKAGE)
+        smallest = bool(pack_word and (pack_word["unit"] or "").casefold().rstrip(".") in _SMALLEST_PACKAGE
+                        ) or SPICE_NOTE in line["note"]
         found = one_package(line["name"], smallest=smallest)
         if not found or found["unit"] != line["recipe_unit"] or not found["quantity"] > 0:
             continue
