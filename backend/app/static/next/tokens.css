@@ -1,0 +1,57 @@
+/* Smako stilgrund 2026-12 (design/stil-2026-12): färger, typ, avstånd och form.
+   Förebilder: Oda, Mealime och Material 3. Används av Alternativ A. */
+:root{
+  color-scheme:light dark;
+
+  /* Färg: yta och text */
+  --bg:light-dark(#ffffff,#0f1513);
+  --surface:light-dark(#f3f6f2,#18201d);        /* fyllda kort, sektioner */
+  --surface-2:light-dark(#e8eee8,#222c28);      /* inmatning, inaktiva spår */
+  --raised:light-dark(#ffffff,#1d2622);         /* bottom sheet, sticky fält */
+  --ink:light-dark(#14201b,#e6ede9);
+  --ink-2:light-dark(#56625c,#a9b6af);          /* hjälptext, minst 4.5:1 */
+  --line:light-dark(#dde3dd,#2e3a35);
+
+  /* Färg: märke och betydelse */
+  --brand:light-dark(#173e35,#9fd3bd);          /* primärknapp, aktiv flik */
+  --on-brand:light-dark(#ffffff,#0b2019);
+  --brand-soft:light-dark(#d9ece2,#23413a);     /* valda chips, aktiv indikator */
+  --on-brand-soft:light-dark(#0e2a22,#cfeadf);
+  --deal:light-dark(#b54708,#ffb68a);           /* kampanjpris */
+  --deal-soft:light-dark(#fff1e6,#3a2416);
+  --good:light-dark(#1f7a4d,#8fd9b0);           /* billigast, sparat */
+  --danger:light-dark(#b3261e,#ffb4ab);
+  --danger-soft:light-dark(#fdecea,#3b1715);
+  --focus:light-dark(#e0a458,#f2c27c);
+
+  /* Typ: systemtypsnitt, fyra storlekar plus etikett */
+  --font:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",sans-serif;
+  --font-brand:Georgia,"Times New Roman",serif;  /* bara logotypen */
+  --t-display:700 1.75rem/1.15 var(--font);      /* 28 px, sidrubrik */
+  --t-title:650 1.25rem/1.3 var(--font);         /* 20 px, kort- och sektionsrubrik */
+  --t-body:400 1rem/1.5 var(--font);             /* 16 px */
+  --t-label:600 .875rem/1.35 var(--font);        /* 14 px, knappar, chips */
+  --t-small:400 .8125rem/1.4 var(--font);        /* 13 px, aldrig mindre */
+
+  /* Avstånd: 4-punktsskala */
+  --s1:4px;--s2:8px;--s3:12px;--s4:16px;--s5:20px;--s6:24px;--s8:32px;--s10:40px;
+
+  /* Form */
+  --r-sm:8px;--r-md:12px;--r-lg:16px;--r-xl:24px;--r-full:999px;
+  --tap:48px;                                    /* minsta tryckyta (M3) */
+
+  /* Höjd: inga kantlinjer runt kort; skugga bara på det som ligger över */
+  --shadow-1:0 1px 2px rgb(0 0 0/.06),0 1px 3px rgb(0 0 0/.06);
+  --shadow-2:0 4px 12px rgb(0 0 0/.08),0 1px 3px rgb(0 0 0/.06);
+  --shadow-sheet:0 -8px 24px rgb(0 0 0/.12);
+
+  /* Rörelse */
+  --ease:cubic-bezier(.2,0,0,1);
+  --fast:150ms;--normal:250ms;
+
+  /* Layout */
+  --content:36rem;      /* en kolumn på mobil och läsplatta */
+  --content-wide:72rem; /* två kolumner från 900 px */
+}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
