@@ -614,6 +614,33 @@ påse hel muskotnöt (10 g) och balsamvinäger en flaska (150 ml). Parmesanen
 hittade varor i referensen redan före ändringen; i Lund på betan prövas den
 först efter släppet.
 
+### Snacks och fel form för egna recept, 2026-12-09
+
+Ett test på betan i Lund (gäst, 12 butiker) med lasagnen ovan gav pris på alla
+rader, men tre fel varor: ”smör” blev Majskakor Smör & havssalt, ”vällagrad
+ost” blev Ost-och Chiaruta och ”torkad rosmarin” (Smakos rosmarin är torkad)
+blev en färsk Rosmarin Klass 1. För en rad i ett eget recept utan form, krav
+eller vald vara tar planeraren nu bort (`PersonalPlanner._library_whole_identity`):
+
+- en vara vars namn är ett tilltugg, kex eller en smörgås (`_SNACK`: kakor,
+  snack, chips, kex, ruta, popcorn, baguette, smörgås …), om inte radens eget
+  namn är ett sådant ord;
+- en färsk vara (Klass 1, kruka, frukt och grönt) där bibliotekets rader med
+  namnet vill ha det torkade (`pantry_usage.library_form` = `dry`).
+
+Granskade kopplingar och ägargodkända varor stannar alltid. Om ingen vara
+skulle bli kvar tas inget bort. Bibliotekets slutna helvarulistor
+(`complete_recipes._whole_food_identity`) prövades först men avvisades: de tog
+bort vanliga varor som laktosfri mjölk, matlagningsgrädde och de flesta
+olivoljor, och 148 av 172 korgar blev dyrare, två gick inte att handla.
+
+Mätning med samma 249 recept och referens som ovan: inga rader ändrades (2 048
+ifyllda, 350 efter inskriven mängd, 107 utan vara), 172 korgar klarar
+kontrollen som före. 79 korgar blev 1–23 kr dyrare (oftast cirka 9–15 kr)
+eftersom riktigt smör, riktig ost och torkade örter ersätter popcorn, majskakor
+och krukor. Kvar att lösa: ”rosmarin, färsk” (formordet efter kommatecken)
+läses i dag som Smakos torkade rosmarin.
+
 ### Egna middagar i biblioteksläget
 
 `/personal` planerar alltid i biblioteksläget och skickar `recipe_choices`.
