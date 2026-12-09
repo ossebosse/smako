@@ -67,6 +67,18 @@ def library_identity(name: str) -> tuple[str, tuple[str, ...]] | None:
     return form, tuple(lent)
 
 
+def library_form(name: str) -> str | None:
+    """The form most of the library's rows with this name ask for, or None.
+
+    Used to check an own recipe's products as the library checks its own
+    (owner request 2026-12-09); cooked or drained forms are not returned.
+    """
+    from app.services.meal_library_content import manifest_entries
+
+    form = _usage(len(manifest_entries()["current"]))[0].get(canonicalize_ingredient_name(name))
+    return None if form in COOKED_OR_DRAINED else form
+
+
 def _usable(typed: str, unit: str | None, rows) -> list[int]:
     """In how many recipe uses a row typed like this is accepted, and of how many.
 

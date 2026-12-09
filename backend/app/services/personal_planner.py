@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 from collections import Counter, OrderedDict, defaultdict
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -267,6 +268,12 @@ def _qualification_meal(meal):
         update["recipe_choices"] = type(meal.recipe_choices)()
     return meal.model_copy(update=update)
 
+
+
+# Snack and biscuit words at the end of a product word ("Majskakor",
+# "Chiaruta", "Proteinkakor", "Havssalt Snack") and sandwiches ("Baguette
+# Ost&Skinka"); see _library_whole_identity.
+_SNACK = re.compile(r"\w*(?:kakor|kaka|snacks?|chips|kex|ruta|rutor|crisps?|popcorn|godis|baguette|sandwich|smörgås|mackor?)\b")
 
 
 def _library_identity(recipe, canonical):
@@ -1243,6 +1250,8 @@ class PersonalPlanner:
                 elif score == closest[key][0]:
                     closest[key][1].append((i, candidate))
             candidates = sorted((row for _score, rows in closest.values() for row in rows), key=lambda row: row[0])
+        if candidates and recipe is not None and not product_key and self.complete:
+            candidates = self._library_whole_identity(recipe, canonical, lent, candidates, note)
         self._resolution_trace[cache_key] = observed
         if not candidates:
             failure = conflicts[0] if conflicts else PolicyConflict(
@@ -1262,6 +1271,51 @@ class PersonalPlanner:
         self.lookup_cache[cache_key] = candidates
         self._share_resolution(scope, cache_key, "candidates", candidates, observed)
         return candidates
+
+    def _library_whole_identity(self, recipe, canonical, lent, candidates, note):
+        """Own recipes do not buy a snack or the wrong form when the food itself is sold.
+
+        Owner request 2026-12-09: a linked lasagne's "smör" was bought as
+        "Majskakor Smör & havssalt", "ost" as "Ost-och Chiaruta" and
+        "torkad rosmarin" (Smako's rosmarin is dried) as a fresh pot. For a row
+        with no form, requirements or picked product, a product whose name is a
+        snack or biscuit is dropped, and so is a fresh product where the
+        library's rows with the name ask for the dried food. The library's own
+        closed whole-food lists are not applied: they would drop ordinary
+        products (lactose-free milk, cooking cream) that own recipes may use.
+        When nothing would remain, nothing is taken away.
+        """
+        if getattr(recipe, "design", None) is not None or _SNACK.search(canonical):
+            return candidates
+        row = next((i for i in recipe.ingredients if canonicalize_ingredient_name(i.name) == canonical), None)
+        if row is None or row.form or row.product_requirements or row.product_keys:
+            return candidates
+        from app.services.owner_product_approvals import approval_for
+        from app.services.pantry_usage import library_form
+
+        dry = (lent[0] if lent else library_form(canonical)) == "dry"
+        verdict = {}
+        for i, candidate in candidates:
+            if i in verdict:
+                continue
+            product = self.prepared.universe.products[i]
+            if candidate.product_role == "reviewed_whole_food" or approval_for(canonical, product) is not None:
+                verdict[i] = None
+                continue
+            name = product.name.casefold()
+            category = (product.category or "").casefold()
+            if _SNACK.search(name):
+                verdict[i] = "own recipe: a snack or biscuit is not this food"
+            elif dry and (re.search(r"klass [12]|kruka", name) or re.search(r"frukt|grönt|grönsak|kryddväxt", category)):
+                verdict[i] = "own recipe: the library uses this food dried"
+            else:
+                verdict[i] = None
+        if all(verdict.values()) or not any(verdict.values()):
+            return candidates
+        for i, reason in verdict.items():
+            if reason:
+                note(i, "recipe_match", "stopped", reason)
+        return [(i, candidate) for i, candidate in candidates if not verdict[i]]
 
     @staticmethod
     def _share_resolution(scope, cache_key, kind, value, observed):
