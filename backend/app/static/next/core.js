@@ -931,6 +931,7 @@
         summary.append(el("strong", `${filled} av ${d.lines} ingredienser fick en mängd.`), " Fyll i de markerade raderna om du kan. Rader utan mängd, och varor Smako inte hittar i butikerna, står sist i inköpslistan med okänt pris.");
         info.append(summary);
         if (!d.servings) info.append(el("p", "Receptet anger inte antal portioner. Fyll i det nedan.", "hint warn"));
+        if (guest()?.servings && d.servings > guest().servings) info.append(el("p", `Som gäst planerar du högst ${guest().servings} portioner. Smako räknar om mängderna till ${guest().servings} portioner när du lägger receptet i planen.`, "hint"));
         const facts = el("ul", null, "link-facts");
         if (elsewhere.length) facts.append(el("li", `Köps på Systembolaget och finns inte med i inköpslistan: ${elsewhere.join(", ")}.`));
         if (atHome.length) facts.append(el("li", `Efter smak, räknas som något du har hemma: ${[...new Set(atHome)].join(", ")}.`));
@@ -952,7 +953,11 @@
         }
         if (!ingredients.length) throw new Error("Minst en ingrediens behöver en mängd.");
         if (!name.value.trim()) throw new Error("Skriv vad receptet heter.");
-        const count = Number(servings.value); if (!(count >= 1 && count <= 12)) throw new Error("Ange 1–12 portioner.");
+        let count = Number(servings.value); if (!(count >= 1 && count <= 12)) throw new Error("Ange 1–12 portioner.");
+        // A guest plans at most guest().servings portions: a recipe written for more
+        // is counted down, as the sheet says, instead of being refused (beta 2026-12-10).
+        const limit = guest()?.servings;
+        if (limit && count > limit) { for (const i of ingredients) i.quantity = Math.max(0.01, Math.round(i.quantity * limit / count * 100) / 100); count = limit; }
         const recipe = { name: name.value.trim(), servings: count, ingredients, instructions: instructions.length ? instructions : [`Gör som på ${source.site}.`], source, ...(unpriced.length ? { unpriced: unpriced.slice(0, 40) } : {}) };
         const target = where.value; dialog.close();
         if (target === "new") await change("Lägger till receptet och räknar om inköpen", "add_recipe", { recipe });

@@ -614,6 +614,37 @@ påse hel muskotnöt (10 g) och balsamvinäger en flaska (150 ml). Parmesanen
 hittade varor i referensen redan före ändringen; i Lund på betan prövas den
 först efter släppet.
 
+### Prov i Lund på betan, 2026-12-10
+
+Efter släppet `app-1c510e6100bf-899dd9c4` planerades lasagnen från Köket som
+gäst i Lund (22350, 12 butiker). Därefter planerades 24 andra länkade recept,
+tre i varje plan. Två hinder hittades:
+
+- Smör köptes som "Baguetter Örtsmör 2-pack" (frysta vitlöksbaguetter).
+  Snacksorden saknade pluralformerna. Nu ingår baguetter, sandwiches och
+  smörgåsar. Testkatalogen kopplar inte det namnet till smör, så testet
+  kontrollerar själva ordlistan med betans produktnamn.
+- Varje plan med tre egna middagar stoppades med "Vi hittade ingen meny som
+  uppfyller alla dina krav". Egna recept saknar granskad receptfamilj, så alla
+  fick reservfamiljen "övrigt". Gränsen på två middagar per familj stoppade då
+  den tredje. Ett eget recept tas som det är valt (ägarbeslut 2026-12-05), så
+  variationskontrollen jämför nu bara bibliotekets middagar. Kapacitetsbeviset
+  för rättformer räknar inte heller de egna middagarna.
+
+Mätningen på 249 länkade recept (Malmö, oktoberdata) är oförändrad: samma
+rader, 172 inköpslistor som klarar kontrollen, och samma priser.
+
+Ägarbeslut 2026-12-10: "vällagrad ost" är bibliotekets hårdost. En rad i ett
+eget recept som heter vällagrad, lagrad, extralagrad eller mellanlagrad ost,
+eller hårdost, behåller bara de varor som bibliotekets egen lista för "ost"
+godtar (`complete_recipes._whole_food_identity`). Mozzarella väljs inte längre.
+Finns ingen sådan vara tas inget bort.
+
+Gästens portioner: länkdialogen fyllde i receptets portioner, oftast 4. En gäst
+får planera högst 2, så receptet nekades (403) och dialogen stängdes. Nu räknar
+båda gränssnitten om mängderna till gästens antal portioner och säger det i
+dialogen.
+
 ### Snacks och fel form för egna recept, 2026-12-09
 
 Ett test på betan i Lund (gäst, 12 butiker) med lasagnen ovan gav pris på alla
