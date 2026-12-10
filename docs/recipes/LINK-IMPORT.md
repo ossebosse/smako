@@ -660,6 +660,16 @@ Länkimporten:
   som "1 kruka". Ett tal utan "st" ("10 smådillvippor") är kvistar och räknas
   inte om.
 
+Mätning (lokalt, Malmö, oktoberdata, alla 249 länkade recept ensamma i en
+plan): 248 får en plan som förut, med 10,9 s i mittvärde och 39 s som längst.
+Romantisk skaldjurspasta stoppas fortfarande av två butiker. Rader att fylla
+i minskade från 315 till 278, och recept utan sådana rader ökade från 75 till
+85. Ingen inköpslista har längre växtbaserad grädde, smörblandning, chips,
+färdigrätt, pålägg, barnmat eller korv för en rad som inte är det. Grädde
+blev till exempel "Mat Grädde Lång Hållbarhet 10%" i stället för Imat i 40
+recept, och smör "Smör Normalsaltat 82%" i stället för en blandning i 63
+recept. Rådata: `.local/link-recipes/each-plan-20261210f.json`.
+
 Vikter för chiliflakes, ströbröd och sambal oelek finns varken i
 Matvaretabellen eller i Livsmedelsverkets tabeller över volymvikter
 (PM 2024, Portionsguiden, Matmallen 2008). De räknas inte om.
