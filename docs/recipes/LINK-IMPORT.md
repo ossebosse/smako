@@ -634,8 +634,16 @@ tre i varje plan. Två hinder hittades:
 Mätningen på 249 länkade recept (Malmö, oktoberdata) är oförändrad: samma
 rader, 172 inköpslistor som klarar kontrollen, och samma priser.
 
-Kvar: "vällagrad ost" planeras som "ost" och kan bli Mozzarella. Att knyta
-namnet till bibliotekets hårdost är ett granskningsbeslut.
+Ägarbeslut 2026-12-10: "vällagrad ost" är bibliotekets hårdost. En rad i ett
+eget recept som heter vällagrad, lagrad, extralagrad eller mellanlagrad ost,
+eller hårdost, behåller bara de varor som bibliotekets egen lista för "ost"
+godtar (`complete_recipes._whole_food_identity`). Mozzarella väljs inte längre.
+Finns ingen sådan vara tas inget bort.
+
+Gästens portioner: länkdialogen fyllde i receptets portioner, oftast 4. En gäst
+får planera högst 2, så receptet nekades (403) och dialogen stängdes. Nu räknar
+båda gränssnitten om mängderna till gästens antal portioner och säger det i
+dialogen.
 
 ### Snacks och fel form för egna recept, 2026-12-09
 

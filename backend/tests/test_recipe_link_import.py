@@ -1290,7 +1290,7 @@ def test_an_own_recipes_aged_cheese_is_the_librarys_hard_cheese():
                                            product("Prästost Lagrad 31%", 500, "g", 50), row=row, quantity=80)
         candidates = [(i, SimpleNamespace(product_role=None)) for i in range(len(planner.prepared.universe.products))]
         found = planner._library_whole_identity(own, "ost", None, candidates,
-                                                lambda i, *a: stopped.append((row, i, a[-1])))
+                                                lambda i, *a, row=row: stopped.append((row, i, a[-1])))
         assert sorted(planner.prepared.universe.products[i].name for i, _c in found) == kept, row
     assert {reason for _row, _i, reason in stopped} == {"own recipe: an aged cheese is the library's hard cheese"}
 
