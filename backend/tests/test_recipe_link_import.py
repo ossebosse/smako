@@ -1184,3 +1184,64 @@ def test_the_resolution_cache_keeps_recipes_with_different_identities_apart():
         except ValueError:
             pass
     assert len({key for key in [*planner.lookup_cache, *planner.lookup_failures] if key[0] == "muskot"}) == 2
+
+
+def _own_butter_planner(*products, row="smör", quantity=50):
+    from app.config import Settings
+    from app.models.personal import MealSettings, MealSlot
+    from app.models.recipe import RecipeIngredient
+    from app.services.personal_planner import PersonalPlanner
+
+    from backend.tests.test_personal_planning_v2 import NOW, prepared, recipe, request, state
+
+    own = recipe(ingredients=[RecipeIngredient(name=row, quantity=quantity, unit="g"),
+                              RecipeIngredient(name="mjölk", quantity=200, unit="ml")])
+    own = own.model_copy(update={"source": RecipeSource(url="https://www.koket.se/x", site="Köket",
+                                                        retrieved_at="2026-12-09")})
+    meal = MealSettings.model_validate({"meal_type": "dinner", "count": 1, "servings": 1,
+                                        "recipe_choices": {"min_ingredients": 2, "max_ingredients": 6}})
+    planner = PersonalPlanner(request(slots=[MealSlot(id="d", day=1, meal_type="dinner", recipe=own)], meals=[meal]),
+                              Settings(price_provider="mock", complete_recipes_enabled=True),
+                              prepared(*products), state(), now=NOW)
+    return planner, own
+
+
+def test_an_own_recipe_drops_flavoured_snacks_when_the_food_itself_is_sold():
+    # Owner request 2026-12-09: "smör" in a linked lasagne was bought as
+    # "Majskakor Smör & havssalt". A snack is dropped when plain butter is sold.
+    from app.services.pantry_usage import library_form
+
+    from backend.tests.test_personal_planning_v2 import product
+
+    assert library_form("smör") == "as_sold"
+    planner, own = _own_butter_planner(product("Smör Normalsaltat", 500, "g", 60),
+                                       product("Majskakor Smör & havssalt", 120, "g", 17))
+    found = planner.resolve("smör", 50, "g", profile=planner._merged_profile(planner.meals["dinner"]),
+                            organic_animals=False, recipe=own)
+    assert {candidate.product_id for _i, candidate in found} == {"Smör Normalsaltat"}
+
+
+def test_an_own_recipe_keeps_what_its_name_finds_when_no_whole_food_is_sold():
+    # Nothing is taken away when no product passes the rule: the person sees
+    # what the name finds rather than an unpriced row.
+    from backend.tests.test_personal_planning_v2 import product
+
+    planner, own = _own_butter_planner(product("Majskakor Smör & havssalt", 120, "g", 17))
+    found = planner.resolve("smör", 50, "g", profile=planner._merged_profile(planner.meals["dinner"]),
+                            organic_animals=False, recipe=own)
+    assert [candidate.product_id for _i, candidate in found] == ["Majskakor Smör & havssalt"]
+
+
+def test_an_own_recipe_buys_dried_rosemary_as_the_library_does():
+    # Smako's rosmarin is dried (the link sheet says so); a fresh pot is bought
+    # only when no shop sells the dried herb.
+    from app.services.pantry_usage import library_form
+
+    from backend.tests.test_personal_planning_v2 import product
+
+    assert library_form("rosmarin") == "dry"
+    planner, own = _own_butter_planner(product("Rosmarin Klass 1", 15, "g", 14), product("Rosmarin Burk", 20, "g", 18),
+                                       row="rosmarin", quantity=1)
+    found = planner.resolve("rosmarin", 1, "g", profile=planner._merged_profile(planner.meals["dinner"]),
+                            organic_animals=False, recipe=own)
+    assert {candidate.product_id for _i, candidate in found} == {"Rosmarin Burk"}

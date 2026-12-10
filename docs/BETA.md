@@ -1,3 +1,11 @@
+# 2026-12-08 kväll: Egna recept hittar bibliotekets varor
+
+Main `0c83e60`, releasegren `release/main-20261208b` (`5bc0753`). App
+`app-5bc075350119-21f6a655` (20:39 UTC), `--whole-files`, 12 filer: egna recept
+lånar bibliotekets granskade varor, hela muskotnötter, smaksättare utan mängd,
+och länkformuläret med ett kort per ingrediens från `9271d18`.
+[Aktiveringsjournal](releases/main-20261208b/ACTIVATED.md).
+
 # 2026-12-08: Stilgrunden 2026-12 i Alternativ A
 
 Main `e3f0cf3` (PR 118), releasegren `release/main-20261208` (`4e2d9af`).
