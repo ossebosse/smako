@@ -283,6 +283,8 @@ _BUTTER_BLEND = re.compile(r"raps|olja|flytande|bregott|lätt|mellan|matfett|mar
 _RAW_ANIMAL = re.compile(r"kyckling\w*|\w*färs|lax|torsk\w*|sej\w*|högrev|fläskfilé|fläskkarré|kalkon\w*")
 # Snack shelves: "Brynt Smör Ramslök" is crisps (Snacks > Chips).
 _SNACK_SHELF = re.compile(r"\bsnacks\b|\bchips\b|kex & tilltugg|\bgodis\b")
+# Flavoured oils: "Olivolja Vit Tryffel" is not olive oil for cooking.
+_FLAVOURED_OIL = r"tryffel|chili|vitlök|citron|basilika|rosmarin|smaksatt"
 # Ready meals: one-portion frozen dishes and the stores' ready-meal shelves.
 _READY_MEAL = re.compile(r"/\s*\d+\s*port\b|\bport\.?$")
 _READY_MEAL_SHELF = re.compile(r"färdigmat|färdiga rätter|färdigrätt|husdjur")
@@ -1352,6 +1354,12 @@ class PersonalPlanner:
             fat = re.search(r"(\d+(?:[,.]\d+)?)\s*%", name)
             if _SNACK.search(name) or _SNACK_SHELF.search(category):
                 verdict[i] = "own recipe: a snack or biscuit is not this food"
+            elif "korv" in name and "korv" not in written and "korv" not in canonical:
+                # "Kryddkorv Högrev" is not högrev, "Ost&bacon Grillkorv" not bacon.
+                verdict[i] = "own recipe: a sausage is not this food"
+            elif (canonical.endswith("olja") and re.search(_FLAVOURED_OIL, name)
+                    and not re.search(_FLAVOURED_OIL, written)):
+                verdict[i] = "own recipe: a flavoured oil is not this oil"
             elif (_READY_MEAL.search(name) or _READY_MEAL_SHELF.search(category)) and not _READY_MEAL_SHELF.search(written):
                 verdict[i] = "own recipe: a ready meal or pet food is not this food"
             elif (_DAIRY.search(canonical) and not _PLANT_BASED.search(written)

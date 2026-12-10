@@ -637,6 +637,9 @@ En rad i ett eget recept utan vald vara, form eller krav
   pålägget "Mortadella Nöt Kyckling Skivad" och sedan barnmaten "Sötpotatis
   Kyckling Linser". Listan tar bort pålägg, korv, barnmat, djurmat, gravad och
   rökt fisk.
+- En korv köps inte för en rad som inte skriver korv ("Kryddkorv Högrev",
+  "Ost&bacon Grillkorv"), och en smaksatt olja inte för en olja ("Olivolja
+  Vit Tryffel").
 - Som tidigare gäller det bara när varan själv säljs. Annars tas inget bort.
 - Skriven kycklingfilé eller kycklingbröst är bibliotekets kycklingbröst
   (`pack:chicken_breast`) och lårfilé kycklinglår (`_library_identity`).
