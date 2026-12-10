@@ -1274,6 +1274,27 @@ def test_snack_words_include_plural_forms():
         assert not _SNACK.search(food.casefold()), food
 
 
+def test_an_own_recipes_aged_cheese_is_the_librarys_hard_cheese():
+    # Owner decision 2026-12-10: "vällagrad ost" in the linked lasagne was
+    # planned as "ost" and bought as Mozzarella. An aged cheese (vällagrad,
+    # lagrad, hårdost) keeps only what the library's own list for "ost" accepts.
+    from types import SimpleNamespace
+
+    from backend.tests.test_personal_planning_v2 import product
+
+    stopped = []
+    for row, kept in (("vällagrad ost", ["Prästost Lagrad 31%"]),
+                      ("hårdost", ["Prästost Lagrad 31%"]),
+                      ("ost", ["Mozzarella", "Prästost Lagrad 31%"])):
+        planner, own = _own_butter_planner(product("Mozzarella", 125, "g", 10),
+                                           product("Prästost Lagrad 31%", 500, "g", 50), row=row, quantity=80)
+        candidates = [(i, SimpleNamespace(product_role=None)) for i in range(len(planner.prepared.universe.products))]
+        found = planner._library_whole_identity(own, "ost", None, candidates,
+                                                lambda i, *a: stopped.append((row, i, a[-1])))
+        assert sorted(planner.prepared.universe.products[i].name for i, _c in found) == kept, row
+    assert {reason for _row, _i, reason in stopped} == {"own recipe: an aged cheese is the library's hard cheese"}
+
+
 def test_an_own_recipe_keeps_what_its_name_finds_when_no_whole_food_is_sold():
     # Nothing is taken away when no product passes the rule: the person sees
     # what the name finds rather than an unpriced row.

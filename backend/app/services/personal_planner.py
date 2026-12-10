@@ -1295,11 +1295,21 @@ class PersonalPlanner:
         from app.services.pantry_usage import library_form
 
         dry = (lent[0] if lent else library_form(canonical)) == "dry"
+        # Owner decision 2026-12-10: "vällagrad ost" (and lagrad ost, hårdost) is
+        # the library's hard cheese, judged by the library's own list for "ost";
+        # Mozzarella is not an aged cheese.
+        aged = canonical == "ost" and re.search(r"lagrad|hårdost", row.name.casefold())
         verdict = {}
         for i, candidate in candidates:
             if i in verdict:
                 continue
             product = self.prepared.universe.products[i]
+            if aged:
+                from app.services.complete_recipes import _whole_food_identity
+
+                verdict[i] = (None if _whole_food_identity("ost", "as_sold", product, self.source_facts(product))
+                              else "own recipe: an aged cheese is the library's hard cheese")
+                continue
             if candidate.product_role == "reviewed_whole_food" or approval_for(canonical, product) is not None:
                 verdict[i] = None
                 continue
