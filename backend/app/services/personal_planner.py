@@ -1333,6 +1333,11 @@ class PersonalPlanner:
             if i in verdict:
                 continue
             product = self.prepared.universe.products[i]
+            if ("korv" in product.name.casefold() and "korv" not in row.name.casefold()
+                    and "korv" not in canonical):
+                # "Kryddkorv Högrev" is not högrev, "Ost&bacon Grillkorv" not bacon.
+                verdict[i] = "own recipe: a sausage is not this food"
+                continue
             if aged:
                 from app.services.complete_recipes import _whole_food_identity
 
@@ -1342,7 +1347,9 @@ class PersonalPlanner:
             if form == "raw_edible" and _RAW_ANIMAL.fullmatch(canonical):
                 from app.services.complete_recipes import _whole_food_identity
 
-                verdict[i] = (None if _whole_food_identity(canonical, "raw_edible", product, self.source_facts(product))
+                # The library's reviewed intake links for the name decide where they exist (högrev).
+                verdict[i] = (None if _whole_food_identity(canonical, "raw_edible", product, self.source_facts(product),
+                                                           lent[1] if lent else ())
                               else "own recipe: raw meat or fish is the library's raw food")
                 continue
             if candidate.product_role == "reviewed_whole_food" or approval_for(canonical, product) is not None:
@@ -1354,9 +1361,6 @@ class PersonalPlanner:
             fat = re.search(r"(\d+(?:[,.]\d+)?)\s*%", name)
             if _SNACK.search(name) or _SNACK_SHELF.search(category):
                 verdict[i] = "own recipe: a snack or biscuit is not this food"
-            elif "korv" in name and "korv" not in written and "korv" not in canonical:
-                # "Kryddkorv Högrev" is not högrev, "Ost&bacon Grillkorv" not bacon.
-                verdict[i] = "own recipe: a sausage is not this food"
             elif (canonical.endswith("olja") and re.search(_FLAVOURED_OIL, name)
                     and not re.search(_FLAVOURED_OIL, written)):
                 verdict[i] = "own recipe: a flavoured oil is not this oil"
