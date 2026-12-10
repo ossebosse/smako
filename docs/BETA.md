@@ -1,3 +1,11 @@
+# 2026-12-10 kväll: Egna veckor, vällagrad ost och gästens portioner
+
+Main `078c027`, releasegrenar `release/main-20261210b` (`8b04cee`) och
+`release/main-20261210c` (`df0efdd`). App `app-df0efddfc9f8-0f0534dd`
+(16:27 UTC). Veckor med tre egna middagar stoppas inte längre, vällagrad ost
+är bibliotekets hårdost, och en gästs länkade recept räknas om till 2 portioner.
+[Aktiveringsjournal](releases/main-20261210b/ACTIVATED.md).
+
 # 2026-12-10: Egna recept köper inte snacks eller fel form
 
 Main `b5274bd`, releasegren `release/main-20261210` (`1c510e6`). App
