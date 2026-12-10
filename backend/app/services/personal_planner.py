@@ -276,7 +276,11 @@ def _qualification_meal(meal):
 # "Havssalt med Smör 70%"). See _library_whole_identity.
 _DAIRY = re.compile(r"^(?!jordnöt|mandel|cashew|kokos|havre|soja).*(?:mjölk|grädde|smör|ost|yoghurt|fraiche|fraîche|kvarg|keso|gräddfil|kesella)$")
 _PLANT_BASED = re.compile(r"\b(?:imat|oatly|havre\w*|soja|soya|växtbaserad\w*|vegansk\w*|vegan|planta|mandel\w*|kokos\w*)\b")
-_BUTTER_BLEND = re.compile(r"raps|olja|flytande|bregott|lätt|mellan|matfett|margarin")
+_BUTTER_BLEND = re.compile(r"raps|olja|flytande|bregott|lätt|mellan|matfett|margarin|med smör")
+# Raw meat, poultry and fish: an own recipe's row keeps the library's own list
+# for the food. Owner request 2026-12-10: once the ready meal and the cold cut
+# were gone, "kyckling" was bought as baby food ("Sötpotatis Kyckling Linser").
+_RAW_ANIMAL = re.compile(r"kyckling\w*|\w*färs|lax|torsk\w*|sej\w*|högrev|fläskfilé|fläskkarré|kalkon\w*")
 # Snack shelves: "Brynt Smör Ramslök" is crisps (Snacks > Chips).
 _SNACK_SHELF = re.compile(r"\bsnacks\b|\bchips\b|kex & tilltugg|\bgodis\b")
 # Ready meals: one-portion frozen dishes and the stores' ready-meal shelves.
@@ -1333,6 +1337,12 @@ class PersonalPlanner:
                 verdict[i] = (None if _whole_food_identity("ost", "as_sold", product, self.source_facts(product))
                               else "own recipe: an aged cheese is the library's hard cheese")
                 continue
+            if form == "raw_edible" and _RAW_ANIMAL.fullmatch(canonical):
+                from app.services.complete_recipes import _whole_food_identity
+
+                verdict[i] = (None if _whole_food_identity(canonical, "raw_edible", product, self.source_facts(product))
+                              else "own recipe: raw meat or fish is the library's raw food")
+                continue
             if candidate.product_role == "reviewed_whole_food" or approval_for(canonical, product) is not None:
                 verdict[i] = None
                 continue
@@ -1342,9 +1352,6 @@ class PersonalPlanner:
             fat = re.search(r"(\d+(?:[,.]\d+)?)\s*%", name)
             if _SNACK.search(name) or _SNACK_SHELF.search(category):
                 verdict[i] = "own recipe: a snack or biscuit is not this food"
-            elif form == "raw_edible" and re.search(r"chark|pålägg", category):
-                # "Mortadella Nöt Kyckling Skivad" is a cold cut, not raw chicken.
-                verdict[i] = "own recipe: a cold cut is not this raw food"
             elif (_READY_MEAL.search(name) or _READY_MEAL_SHELF.search(category)) and not _READY_MEAL_SHELF.search(written):
                 verdict[i] = "own recipe: a ready meal or pet food is not this food"
             elif (_DAIRY.search(canonical) and not _PLANT_BASED.search(written)

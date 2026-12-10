@@ -1316,8 +1316,10 @@ def test_an_own_recipe_does_not_buy_a_blend_substitute_or_ready_meal():
             ("kyckling", "kyckling", ["Kyckling Jacob Fryst/1 Port", "Kyckling Bröstfilé"], ["Kyckling Bröstfilé"]),
             # Crisps and cold cuts are known by the store's shelf.
             ("smör", "smör", ["Brynt Smör Ramslök|Snacks > Chips", "Smör Osaltat 82%"], ["Smör Osaltat 82%"]),
-            ("kyckling", "kyckling", ["Mortadella Nöt Kyckling Skivad|Chark > Pålägg", "Kyckling Bröstfilé"],
-             ["Kyckling Bröstfilé"])):
+            ("kyckling", "kyckling", ["Mortadella Nöt Kyckling Skivad|Chark > Pålägg",
+                                      "Sötpotatis Kyckling Linser Från 1 År|Barn > Barnmat", "Kyckling Bröstfilé"],
+             ["Kyckling Bröstfilé"]),
+            ("pasta", "pasta", ["Penne Rosse Piccanti Fryst/1 Port", "Penne"], ["Penne"])):
         made = [product(n.split("|")[0], 500, "g", 50) for n in names]
         made = [p.model_copy(update={"canonical_name": canonical, **({"category": n.split("|")[1]} if "|" in n else {})})
                 for p, n in zip(made, names, strict=True)]
@@ -1329,7 +1331,7 @@ def test_an_own_recipe_does_not_buy_a_blend_substitute_or_ready_meal():
     assert {reason for _row, _i, reason in stopped} == {
         "own recipe: a butter blend is not butter", "own recipe: a plant-based product is not this dairy food",
         "own recipe: a ready meal or pet food is not this food", "own recipe: a snack or biscuit is not this food",
-        "own recipe: a cold cut is not this raw food"}
+        "own recipe: raw meat or fish is the library's raw food"}
 
 
 def test_an_own_recipes_chicken_fillet_is_the_librarys_chicken_breast():

@@ -626,9 +626,17 @@ En rad i ett eget recept utan vald vara, form eller krav
 - En mejerirad (mjölk, grädde, smör, ost, yoghurt, crème fraiche, kvarg och
   liknande) köper inte en växtbaserad vara (Imat, Oatly, havre, soja,
   vegansk). Det gäller inte när receptet själv skriver havre, soja eller kokos.
-- Smör köper inte en blandning med olja eller ett matfett under 80 %.
+- Smör köper inte en blandning med olja ("Smör & raps", "Havssalt med Smör")
+  eller ett matfett under 80 %.
 - Ingen rad köper en färdigrätt (".../1 Port", butikens färdigmathylla) eller
-  djurmat.
+  djurmat. En vara på butikens hylla för chips, snacks eller godis räknas som
+  snacks ("Brynt Smör Ramslök" är chips).
+- Rått kött, fågel och fisk (kyckling, färs, lax, torsk, sej, högrev,
+  fläskfilé, kalkon) behåller bara det som bibliotekets egen lista för varan
+  godtar, som för vällagrad ost. Efter de första reglerna blev kyckling
+  pålägget "Mortadella Nöt Kyckling Skivad" och sedan barnmaten "Sötpotatis
+  Kyckling Linser". Listan tar bort pålägg, korv, barnmat, djurmat, gravad och
+  rökt fisk.
 - Som tidigare gäller det bara när varan själv säljs. Annars tas inget bort.
 - Skriven kycklingfilé eller kycklingbröst är bibliotekets kycklingbröst
   (`pack:chicken_breast`) och lårfilé kycklinglår (`_library_identity`).
