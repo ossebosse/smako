@@ -154,6 +154,13 @@
   grated nutmeg is nutmeg, so whole nutmegs are approved for muskot; a
   long-keeping condiment without an amount in a linked recipe is one smallest
   package (`LONG_KEEPING_CONDIMENTS`). See docs/recipes/LINK-IMPORT.md.
+- Owner decisions 2026-12-10: in a person's own recipe, vällagrad/lagrad ost
+  and hårdost are the library's hard cheese; dairy rows skip plant-based
+  products, butter skips blends, and no row buys a ready meal, when the food
+  itself is sold; a written chicken fillet is the library's chicken breast.
+  A linked red onion counts as a yellow onion's weight, shown as approximate;
+  one written piece of a fresh herb is one smallest package. See
+  docs/recipes/LINK-IMPORT.md.
 - PriceUniverse is shared and source-driven, and `USER_SPECIFIC` offers must
   never enter the shared artifact. Owner decision 2026-11-24: items and store
   prices learned from members' receipts (`member_rewards.py`) may be planned.

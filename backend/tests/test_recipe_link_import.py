@@ -1313,16 +1313,23 @@ def test_an_own_recipe_does_not_buy_a_blend_substitute_or_ready_meal():
                                       "Vispgrädde 36%"], ["Vispgrädde 36%"]),
             ("havregrädde", "havregrädde", ["Imat Matlagningsgrädde 13%", "Vispgrädde 36%"],
              ["Imat Matlagningsgrädde 13%", "Vispgrädde 36%"]),
-            ("kyckling", "kyckling", ["Kyckling Jacob Fryst/1 Port", "Kyckling Bröstfilé"], ["Kyckling Bröstfilé"])):
-        planner, own = _own_butter_planner(*[product(n, 500, "g", 50).model_copy(update={"canonical_name": canonical})
-                                             for n in names], row=row, quantity=100)
+            ("kyckling", "kyckling", ["Kyckling Jacob Fryst/1 Port", "Kyckling Bröstfilé"], ["Kyckling Bröstfilé"]),
+            # Crisps and cold cuts are known by the store's shelf.
+            ("smör", "smör", ["Brynt Smör Ramslök|Snacks > Chips", "Smör Osaltat 82%"], ["Smör Osaltat 82%"]),
+            ("kyckling", "kyckling", ["Mortadella Nöt Kyckling Skivad|Chark > Pålägg", "Kyckling Bröstfilé"],
+             ["Kyckling Bröstfilé"])):
+        made = [product(n.split("|")[0], 500, "g", 50) for n in names]
+        made = [p.model_copy(update={"canonical_name": canonical, **({"category": n.split("|")[1]} if "|" in n else {})})
+                for p, n in zip(made, names, strict=True)]
+        planner, own = _own_butter_planner(*made, row=row, quantity=100)
         candidates = [(i, SimpleNamespace(product_role=None)) for i in range(len(planner.prepared.universe.products))]
         found = planner._library_whole_identity(own, canonical, None, candidates,
                                                 lambda i, *a, row=row: stopped.append((row, i, a[-1])))
         assert sorted(planner.prepared.universe.products[i].name for i, _c in found) == sorted(kept), row
     assert {reason for _row, _i, reason in stopped} == {
         "own recipe: a butter blend is not butter", "own recipe: a plant-based product is not this dairy food",
-        "own recipe: a ready meal or pet food is not this food"}
+        "own recipe: a ready meal or pet food is not this food", "own recipe: a snack or biscuit is not this food",
+        "own recipe: a cold cut is not this raw food"}
 
 
 def test_an_own_recipes_chicken_fillet_is_the_librarys_chicken_breast():

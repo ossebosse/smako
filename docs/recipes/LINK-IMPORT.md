@@ -614,6 +614,45 @@ påse hel muskotnöt (10 g) och balsamvinäger en flaska (150 ml). Parmesanen
 hittade varor i referensen redan före ändringen; i Lund på betan prövas den
 först efter släppet.
 
+### Fel varor i egna recept, namn, rödlök och örter (ägarbeslut 2026-12-10, kväll)
+
+Gästprovet i Lund med Marry me chicken från ICA visade tre fel. Smöret blev
+"Havssalt med Smör 70%", vispgrädden "Imat Matlagningsgrädde 13%" och
+"4 kycklingfiléer" färdigrätten "Kyckling Jacob Fryst/1 Port". Ägaren
+godkände allt som föreslogs ("Ja för allt").
+
+En rad i ett eget recept utan vald vara, form eller krav
+(`PersonalPlanner._library_whole_identity`):
+- En mejerirad (mjölk, grädde, smör, ost, yoghurt, crème fraiche, kvarg och
+  liknande) köper inte en växtbaserad vara (Imat, Oatly, havre, soja,
+  vegansk). Det gäller inte när receptet själv skriver havre, soja eller kokos.
+- Smör köper inte en blandning med olja eller ett matfett under 80 %.
+- Ingen rad köper en färdigrätt (".../1 Port", butikens färdigmathylla) eller
+  djurmat.
+- Som tidigare gäller det bara när varan själv säljs. Annars tas inget bort.
+- Skriven kycklingfilé eller kycklingbröst är bibliotekets kycklingbröst
+  (`pack:chicken_breast`) och lårfilé kycklinglår (`_library_identity`).
+
+Länkimporten:
+- Samma vara under annat namn (`name-aliases.json`): rött äpple och röda
+  äpplen → äpple, knippmorötter → morot, kruspersilja → persilja, hela
+  konserverade tomater → hela tomat, rostad sesamolja → sesamolja, Pecorino
+  Romano → pecorino, Kapris Små → kapris, dillvippor → dill och
+  delikatesspotatis → potatis. Ett alias får nu också peka på ett namn som är
+  bundet till granskade varor (pecorino, sesamolja).
+  - Grovkornig dijonsenap är en annan senap och har inget alias.
+- En rödlök i styck räknas som en gul lök enligt Matvaretabellen (160 g), med
+  texten "ungefärlig vikt, räknat som en gul lök (160 g)". Matvaretabellen har
+  ingen styckvikt för rödlök. Rödlök i dl eller msk räknas inte om.
+- "1 st koriander" (persilja, bladpersilja, dill, basilika, mynta, gräslök,
+  körvel) är en kruka eller ett knippe: den minsta förpackningen i området,
+  som "1 kruka". Ett tal utan "st" ("10 smådillvippor") är kvistar och räknas
+  inte om.
+
+Vikter för chiliflakes, ströbröd och sambal oelek finns varken i
+Matvaretabellen eller i Livsmedelsverkets tabeller över volymvikter
+(PM 2024, Portionsguiden, Matmallen 2008). De räknas inte om.
+
 ### Prov i Lund på betan, 2026-12-10
 
 Efter släppet `app-1c510e6100bf-899dd9c4` planerades lasagnen från Köket som

@@ -277,6 +277,8 @@ def _qualification_meal(meal):
 _DAIRY = re.compile(r"^(?!jordnöt|mandel|cashew|kokos|havre|soja).*(?:mjölk|grädde|smör|ost|yoghurt|fraiche|fraîche|kvarg|keso|gräddfil|kesella)$")
 _PLANT_BASED = re.compile(r"\b(?:imat|oatly|havre\w*|soja|soya|växtbaserad\w*|vegansk\w*|vegan|planta|mandel\w*|kokos\w*)\b")
 _BUTTER_BLEND = re.compile(r"raps|olja|flytande|bregott|lätt|mellan|matfett|margarin")
+# Snack shelves: "Brynt Smör Ramslök" is crisps (Snacks > Chips).
+_SNACK_SHELF = re.compile(r"\bsnacks\b|\bchips\b|kex & tilltugg|\bgodis\b")
 # Ready meals: one-portion frozen dishes and the stores' ready-meal shelves.
 _READY_MEAL = re.compile(r"/\s*\d+\s*port\b|\bport\.?$")
 _READY_MEAL_SHELF = re.compile(r"färdigmat|färdiga rätter|färdigrätt|husdjur")
@@ -1314,7 +1316,8 @@ class PersonalPlanner:
         from app.services.owner_product_approvals import approval_for
         from app.services.pantry_usage import library_form
 
-        dry = (lent[0] if lent else library_form(canonical)) == "dry"
+        form = lent[0] if lent else library_form(canonical)
+        dry = form == "dry"
         # Owner decision 2026-12-10: "vällagrad ost" (and lagrad ost, hårdost) is
         # the library's hard cheese, judged by the library's own list for "ost";
         # Mozzarella is not an aged cheese.
@@ -1337,8 +1340,11 @@ class PersonalPlanner:
             category = (product.category or "").casefold()
             written = row.name.casefold()
             fat = re.search(r"(\d+(?:[,.]\d+)?)\s*%", name)
-            if _SNACK.search(name):
+            if _SNACK.search(name) or _SNACK_SHELF.search(category):
                 verdict[i] = "own recipe: a snack or biscuit is not this food"
+            elif form == "raw_edible" and re.search(r"chark|pålägg", category):
+                # "Mortadella Nöt Kyckling Skivad" is a cold cut, not raw chicken.
+                verdict[i] = "own recipe: a cold cut is not this raw food"
             elif (_READY_MEAL.search(name) or _READY_MEAL_SHELF.search(category)) and not _READY_MEAL_SHELF.search(written):
                 verdict[i] = "own recipe: a ready meal or pet food is not this food"
             elif (_DAIRY.search(canonical) and not _PLANT_BASED.search(written)
