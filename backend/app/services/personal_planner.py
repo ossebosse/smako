@@ -270,6 +270,25 @@ def _qualification_meal(meal):
 
 
 
+# Dairy rows of an own recipe, and words that make a product something else:
+# a plant-based substitute or, for butter, a blend with oil. Owner request
+# 2026-12-10 (vispgrädde bought as "Imat Matlagningsgrädde 13%", smör as
+# "Havssalt med Smör 70%"). See _library_whole_identity.
+_DAIRY = re.compile(r"^(?!jordnöt|mandel|cashew|kokos|havre|soja).*(?:mjölk|grädde|smör|ost|yoghurt|fraiche|fraîche|kvarg|keso|gräddfil|kesella)$")
+_PLANT_BASED = re.compile(r"\b(?:imat|oatly|havre\w*|soja|soya|växtbaserad\w*|vegansk\w*|vegan|planta|mandel\w*|kokos\w*)\b")
+_BUTTER_BLEND = re.compile(r"raps|olja|flytande|bregott|lätt|mellan|matfett|margarin|med smör")
+# Raw meat, poultry and fish: an own recipe's row keeps the library's own list
+# for the food. Owner request 2026-12-10: once the ready meal and the cold cut
+# were gone, "kyckling" was bought as baby food ("Sötpotatis Kyckling Linser").
+_RAW_ANIMAL = re.compile(r"kyckling\w*|\w*färs|lax|torsk\w*|sej\w*|högrev|fläskfilé|fläskkarré|kalkon\w*")
+# Snack shelves: "Brynt Smör Ramslök" is crisps (Snacks > Chips).
+_SNACK_SHELF = re.compile(r"\bsnacks\b|\bchips\b|kex & tilltugg|\bgodis\b")
+# Flavoured oils: "Olivolja Vit Tryffel" is not olive oil for cooking.
+_FLAVOURED_OIL = r"tryffel|chili|vitlök|citron|basilika|rosmarin|smaksatt"
+# Ready meals: one-portion frozen dishes and the stores' ready-meal shelves.
+_READY_MEAL = re.compile(r"/\s*\d+\s*port\b|\bport\.?$")
+_READY_MEAL_SHELF = re.compile(r"färdigmat|färdiga rätter|färdigrätt|husdjur")
+
 # Snack and biscuit words at the end of a product word ("Majskakor",
 # "Chiaruta", "Proteinkakor", "Havssalt Snack") and sandwiches ("Baguette
 # Ost&Skinka", "Baguetter Örtsmör"); plural forms included. See
@@ -291,6 +310,15 @@ def _library_identity(recipe, canonical):
     row = next((i for i in recipe.ingredients if canonicalize_ingredient_name(i.name) == canonical), None)
     if row is None or row.form or row.product_requirements or row.product_keys:
         return None
+    # Owner request 2026-12-10: "4 kycklingfiléer" was bought as the ready meal
+    # "Kyckling Jacob Fryst/1 Port". A written fillet or breast is the library's
+    # chicken breast; a thigh fillet its chicken thigh.
+    if canonical == "kyckling":
+        written = row.name.casefold()
+        if re.search(r"lår", written):
+            return ("raw_edible", ("pack:chicken_thigh",))
+        if re.search(r"fil[ée]|bröst", written):
+            return ("raw_edible", ("pack:chicken_breast",))
     from app.services.pantry_usage import library_identity
 
     return library_identity(canonical)
@@ -1294,7 +1322,8 @@ class PersonalPlanner:
         from app.services.owner_product_approvals import approval_for
         from app.services.pantry_usage import library_form
 
-        dry = (lent[0] if lent else library_form(canonical)) == "dry"
+        form = lent[0] if lent else library_form(canonical)
+        dry = form == "dry"
         # Owner decision 2026-12-10: "vällagrad ost" (and lagrad ost, hårdost) is
         # the library's hard cheese, judged by the library's own list for "ost";
         # Mozzarella is not an aged cheese.
@@ -1304,19 +1333,45 @@ class PersonalPlanner:
             if i in verdict:
                 continue
             product = self.prepared.universe.products[i]
+            if ("korv" in product.name.casefold() and "korv" not in row.name.casefold()
+                    and "korv" not in canonical):
+                # "Kryddkorv Högrev" is not högrev, "Ost&bacon Grillkorv" not bacon.
+                verdict[i] = "own recipe: a sausage is not this food"
+                continue
             if aged:
                 from app.services.complete_recipes import _whole_food_identity
 
                 verdict[i] = (None if _whole_food_identity("ost", "as_sold", product, self.source_facts(product))
                               else "own recipe: an aged cheese is the library's hard cheese")
                 continue
+            if form == "raw_edible" and _RAW_ANIMAL.fullmatch(canonical):
+                from app.services.complete_recipes import _whole_food_identity
+
+                # The library's reviewed intake links for the name decide where they exist (högrev).
+                verdict[i] = (None if _whole_food_identity(canonical, "raw_edible", product, self.source_facts(product),
+                                                           lent[1] if lent else ())
+                              else "own recipe: raw meat or fish is the library's raw food")
+                continue
             if candidate.product_role == "reviewed_whole_food" or approval_for(canonical, product) is not None:
                 verdict[i] = None
                 continue
             name = product.name.casefold()
             category = (product.category or "").casefold()
-            if _SNACK.search(name):
+            written = row.name.casefold()
+            fat = re.search(r"(\d+(?:[,.]\d+)?)\s*%", name)
+            if _SNACK.search(name) or _SNACK_SHELF.search(category):
                 verdict[i] = "own recipe: a snack or biscuit is not this food"
+            elif (canonical.endswith("olja") and re.search(_FLAVOURED_OIL, name)
+                    and not re.search(_FLAVOURED_OIL, written)):
+                verdict[i] = "own recipe: a flavoured oil is not this oil"
+            elif (_READY_MEAL.search(name) or _READY_MEAL_SHELF.search(category)) and not _READY_MEAL_SHELF.search(written):
+                verdict[i] = "own recipe: a ready meal or pet food is not this food"
+            elif (_DAIRY.search(canonical) and not _PLANT_BASED.search(written)
+                    and (_PLANT_BASED.search(name) or re.search(r"havre- & soja|vegetarisk", category))):
+                verdict[i] = "own recipe: a plant-based product is not this dairy food"
+            elif canonical == "smör" and "smör" in written and (
+                    _BUTTER_BLEND.search(name) or (fat and float(fat.group(1).replace(",", ".")) < 80)):
+                verdict[i] = "own recipe: a butter blend is not butter"
             elif dry and (re.search(r"klass [12]|kruka", name) or re.search(r"frukt|grönt|grönsak|kryddväxt", category)):
                 verdict[i] = "own recipe: the library uses this food dried"
             else:

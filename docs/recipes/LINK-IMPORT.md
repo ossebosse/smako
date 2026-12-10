@@ -614,6 +614,66 @@ påse hel muskotnöt (10 g) och balsamvinäger en flaska (150 ml). Parmesanen
 hittade varor i referensen redan före ändringen; i Lund på betan prövas den
 först efter släppet.
 
+### Fel varor i egna recept, namn, rödlök och örter (ägarbeslut 2026-12-10, kväll)
+
+Gästprovet i Lund med Marry me chicken från ICA visade tre fel. Smöret blev
+"Havssalt med Smör 70%", vispgrädden "Imat Matlagningsgrädde 13%" och
+"4 kycklingfiléer" färdigrätten "Kyckling Jacob Fryst/1 Port". Ägaren
+godkände allt som föreslogs ("Ja för allt").
+
+En rad i ett eget recept utan vald vara, form eller krav
+(`PersonalPlanner._library_whole_identity`):
+- En mejerirad (mjölk, grädde, smör, ost, yoghurt, crème fraiche, kvarg och
+  liknande) köper inte en växtbaserad vara (Imat, Oatly, havre, soja,
+  vegansk). Det gäller inte när receptet själv skriver havre, soja eller kokos.
+- Smör köper inte en blandning med olja ("Smör & raps", "Havssalt med Smör")
+  eller ett matfett under 80 %.
+- Ingen rad köper en färdigrätt (".../1 Port", butikens färdigmathylla) eller
+  djurmat. En vara på butikens hylla för chips, snacks eller godis räknas som
+  snacks ("Brynt Smör Ramslök" är chips).
+- Rått kött, fågel och fisk (kyckling, färs, lax, torsk, sej, högrev,
+  fläskfilé, kalkon) behåller bara det som bibliotekets egen lista för varan
+  godtar, som för vällagrad ost. Efter de första reglerna blev kyckling
+  pålägget "Mortadella Nöt Kyckling Skivad" och sedan barnmaten "Sötpotatis
+  Kyckling Linser". Listan tar bort pålägg, korv, barnmat, djurmat, gravad och
+  rökt fisk.
+- En korv köps inte för en rad som inte skriver korv ("Kryddkorv Högrev",
+  "Ost&bacon Grillkorv"), och en smaksatt olja inte för en olja ("Olivolja
+  Vit Tryffel").
+- Som tidigare gäller det bara när varan själv säljs. Annars tas inget bort.
+- Skriven kycklingfilé eller kycklingbröst är bibliotekets kycklingbröst
+  (`pack:chicken_breast`) och lårfilé kycklinglår (`_library_identity`).
+
+Länkimporten:
+- Samma vara under annat namn (`name-aliases.json`): rött äpple och röda
+  äpplen → äpple, knippmorötter → morot, kruspersilja → persilja, hela
+  konserverade tomater → hela tomat, rostad sesamolja → sesamolja, Pecorino
+  Romano → pecorino, Kapris Små → kapris, dillvippor → dill och
+  delikatesspotatis → potatis. Ett alias får nu också peka på ett namn som är
+  bundet till granskade varor (pecorino, sesamolja).
+  - Grovkornig dijonsenap är en annan senap och har inget alias.
+- En rödlök i styck räknas som en gul lök enligt Matvaretabellen (160 g), med
+  texten "ungefärlig vikt, räknat som en gul lök (160 g)". Matvaretabellen har
+  ingen styckvikt för rödlök. Rödlök i dl eller msk räknas inte om.
+- "1 st koriander" (persilja, bladpersilja, dill, basilika, mynta, gräslök,
+  körvel) är en kruka eller ett knippe: den minsta förpackningen i området,
+  som "1 kruka". Ett tal utan "st" ("10 smådillvippor") är kvistar och räknas
+  inte om.
+
+Mätning (lokalt, Malmö, oktoberdata, alla 249 länkade recept ensamma i en
+plan): 248 får en plan som förut, med 10,9 s i mittvärde och 39 s som längst.
+Romantisk skaldjurspasta stoppas fortfarande av två butiker. Rader att fylla
+i minskade från 315 till 278, och recept utan sådana rader ökade från 75 till
+85. Ingen inköpslista har längre växtbaserad grädde, smörblandning, chips,
+färdigrätt, pålägg, barnmat eller korv för en rad som inte är det. Grädde
+blev till exempel "Mat Grädde Lång Hållbarhet 10%" i stället för Imat i 40
+recept, och smör "Smör Normalsaltat 82%" i stället för en blandning i 63
+recept. Rådata: `.local/link-recipes/each-plan-20261210f.json`.
+
+Vikter för chiliflakes, ströbröd och sambal oelek finns varken i
+Matvaretabellen eller i Livsmedelsverkets tabeller över volymvikter
+(PM 2024, Portionsguiden, Matmallen 2008). De räknas inte om.
+
 ### Prov i Lund på betan, 2026-12-10
 
 Efter släppet `app-1c510e6100bf-899dd9c4` planerades lasagnen från Köket som
