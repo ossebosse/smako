@@ -272,8 +272,9 @@ def _qualification_meal(meal):
 
 # Snack and biscuit words at the end of a product word ("Majskakor",
 # "Chiaruta", "Proteinkakor", "Havssalt Snack") and sandwiches ("Baguette
-# Ost&Skinka"); see _library_whole_identity.
-_SNACK = re.compile(r"\w*(?:kakor|kaka|snacks?|chips|kex|ruta|rutor|crisps?|popcorn|godis|baguette|sandwich|smörgås|mackor?)\b")
+# Ost&Skinka", "Baguetter Örtsmör"); plural forms included. See
+# _library_whole_identity.
+_SNACK = re.compile(r"\w*(?:kakor|kaka|snacks?|chips|kex|ruta|rutor|crisps?|popcorn|godis|baguetter?|sandwich(?:es)?|smörgås(?:ar)?|mackor?)\b")
 
 
 def _library_identity(recipe, canonical):
@@ -5163,8 +5164,13 @@ class PersonalPlanner:
                 return False
             # Repeated breakfasts/snacks are permitted. Dinner variation follows
             # the existing actual ingredient/preparation constraints.
+            # A person's own recipe is accepted as chosen (owner 2026-12-05) and
+            # has no reviewed family: inferred as "övrigt", three own dinners
+            # broke the family cap (beta 2026-12-10). Only the library's dinners
+            # are compared here.
             accepted = self.service.menu_optimizer.accepts_recipes(
-                dinners, constraints, profile_cache=self.recipe_computations)
+                [r for r in dinners if r.design] if self.complete else dinners,
+                constraints, profile_cache=self.recipe_computations)
             if not accepted:
                 self.diagnostics.branch(len(chosen), "variation")
             return accepted
@@ -5343,8 +5349,12 @@ class PersonalPlanner:
         self._ignore_likes = bool(self._required_likes)
         try:
             with performance_span("personal_week_search"):
+                # Own dinners are accepted as chosen and take no library capacity.
+                own_dinners = sum(1 for group in options if len(group) == 1 and group[0].meal_type == "dinner"
+                                  and group[0].recipe and not group[0].recipe.design) if self.complete else 0
                 capacity = (self.service.menu_optimizer.dish_form_capacity_conflict(
-                    dinner_pool, constraints, dinner_count)
+                    [r for r in dinner_pool if r.design] if self.complete else dinner_pool,
+                    constraints, dinner_count - own_dinners)
                     if type(self.service.menu_optimizer) is MenuOptimizer and prepared_menu is None else None)
                 if capacity is not None:
                     self.diagnostics.branch(dinner_count, "variation")

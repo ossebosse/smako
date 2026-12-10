@@ -355,6 +355,45 @@ def test_own_dinner_is_accepted_whatever_the_meal_choices():
     assert result.optimized_basket.total == 45
 
 
+def test_a_week_of_three_own_dinners_is_not_stopped_by_variation():
+    # Beta 2026-12-10: every week of three linked recipes failed with "Vi
+    # hittade ingen meny". Own recipes have no reviewed family, all three were
+    # inferred as "övrigt" and broke the cap of two dinners per family. Own
+    # recipes are accepted as chosen; variation compares the library's dinners.
+    from app.config import Settings
+    from app.models.diversity import DiversityMode
+    from app.models.personal import MealSettings, MealSlot
+    from app.models.recipe_preferences import RecipePreferences
+    from app.services.personal_planner import PersonalPlanner
+
+    from backend.tests.test_personal_planning_v2 import (
+        NOW,
+        prepared,
+        product,
+        recipe,
+        request,
+        state,
+    )
+
+    meal = MealSettings.model_validate({"meal_type": "dinner", "count": 3, "servings": 1})
+    from app.models.recipe import RecipeIngredient
+
+    own = [recipe(name=name, ingredients=[RecipeIngredient(name="mjölk", quantity=ml, unit="ml"),
+                                          RecipeIngredient(name="bröd", quantity=80, unit="g")])
+           for name, ml in (("Korvstroganoff", 100), ("Tacopaj", 200), ("Pannkakor", 300))]
+    req = request(slots=[MealSlot(id=f"d{i}", day=i, meal_type="dinner", recipe=r) for i, r in enumerate(own, 1)],
+                  meals=[meal])
+    req = req.model_copy(update={"diversity_mode": DiversityMode.BALANCED,
+                                 "recipe_preferences": RecipePreferences(mode="complete"),
+                                 "recipe_diversity_overrides":
+                                 {"max_same_recipe_family": 2}})
+    planner = PersonalPlanner(req, Settings(price_provider="mock", complete_recipes_enabled=True),
+                              prepared(product("mjölk", 1000, "ml", 20), product("bröd", 500, "g", 25)),
+                              state(), now=NOW)
+    result = planner.create()
+    assert [slot.recipe.name for slot in result.personal.slots] == ["Korvstroganoff", "Tacopaj", "Pannkakor"]
+
+
 def test_garlic_cloves_use_the_clove_weight(monkeypatch):
     monkeypatch.setitem(KNOWN, "vitlöksklyfta", "g")
     for text in ("2 klyftor vitlök", "2 vitlöksklyftor", "2 st vitlöksklyftor"):
@@ -1219,6 +1258,20 @@ def test_an_own_recipe_drops_flavoured_snacks_when_the_food_itself_is_sold():
     found = planner.resolve("smör", 50, "g", profile=planner._merged_profile(planner.meals["dinner"]),
                             organic_animals=False, recipe=own)
     assert {candidate.product_id for _i, candidate in found} == {"Smör Normalsaltat"}
+
+
+def test_snack_words_include_plural_forms():
+    # Beta 2026-12-10, plan in Lund: "smör" in the linked lasagne was bought as
+    # "Baguetter Örtsmör 2-pack" (frozen garlic bread). The test catalogue does
+    # not match that name to smör, so the word list itself is checked here.
+    from app.services.personal_planner import _SNACK
+
+    for snack in ("Baguetter Örtsmör 2-pack", "Baguette Ost&Skinka", "Majskakor Smör & havssalt",
+                  "Smörgåsar Ost", "Sandwiches Kyckling", "Havssalt Snack"):
+        assert _SNACK.search(snack.casefold()), snack
+    for food in ("Smör Normalsaltat", "Lasagneplattor Färsk Pasta", "Vällagrad Ost 28%", "Rosmarin Påse",
+                 "Kakao", "Grädde 40%"):
+        assert not _SNACK.search(food.casefold()), food
 
 
 def test_an_own_recipe_keeps_what_its_name_finds_when_no_whole_food_is_sold():
