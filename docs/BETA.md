@@ -1,3 +1,11 @@
+# 2026-12-10: Egna recept köper inte snacks eller fel form
+
+Main `b5274bd`, releasegren `release/main-20261210` (`1c510e6`). App
+`app-1c510e6100bf-899dd9c4` (13:10 UTC), `--whole-files`, 2 filer: ett eget
+recept väljer inte smörkakor eller popcorn när varan själv finns, och köper
+torkade örter som biblioteket gör.
+[Aktiveringsjournal](releases/main-20261210/ACTIVATED.md).
+
 # 2026-12-08 kväll: Egna recept hittar bibliotekets varor
 
 Main `0c83e60`, releasegren `release/main-20261208b` (`5bc0753`). App
