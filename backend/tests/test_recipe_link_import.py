@@ -437,7 +437,8 @@ def test_reviewed_weights_and_names_fit_smakos_library():
         assert (use["used_in_recipes"] and use["unit"] == "g") or catalogue.get(name) == "g", name
         assert food.get("g_per_ml", 1) > 0 and food.get("piece_g", 1) > 0 and food["food_id"]
     for alias, target in link.name_aliases().items():
-        assert usual_recipe_use(target["name"])["used_in_recipes"], alias
+        # A library name, or a name bound to reviewed products (pecorino, sesamolja).
+        assert usual_recipe_use(target["name"])["used_in_recipes"] or target["name"] in catalogue, alias
         assert not usual_recipe_use(alias)["used_in_recipes"], alias
         assert target["basis"].endswith(".")
 
@@ -950,7 +951,8 @@ def test_names_of_the_seventh_reviewed_batch():
                        ("1 msk vit balsamvinäger", "vit balsamvinäger"), ("1 burk inläggningssill", "inläggningssill"),
                        ("0,5 vitt surdegsbröd", "ljust surdegsbröd")):
         assert parse(text).name == name, text
-    assert parse("60 g finriven Pecorino Romano").status == "unknown"
+    # Owner decision 2026-12-10: Pecorino Romano is pecorino.
+    assert parse("60 g finriven Pecorino Romano").name == "pecorino"
 
 
 @pytest.mark.parametrize(("text", "name", "status"), [
@@ -1295,6 +1297,49 @@ def test_an_own_recipes_aged_cheese_is_the_librarys_hard_cheese():
     assert {reason for _row, _i, reason in stopped} == {"own recipe: an aged cheese is the library's hard cheese"}
 
 
+def test_an_own_recipe_does_not_buy_a_blend_substitute_or_ready_meal():
+    # Owner request 2026-12-10 (Marry me chicken in Lund): smör was bought as
+    # "Havssalt med Smör 70%", vispgrädde as "Imat Matlagningsgrädde 13%" and
+    # kycklingfilé as "Kyckling Jacob Fryst/1 Port".
+    from types import SimpleNamespace
+
+    from backend.tests.test_personal_planning_v2 import product
+
+    stopped = []
+    for row, canonical, names, kept in (
+            ("smör", "smör", ["Havssalt med Smör 70%", "Normalsaltat Smör & Rapsolja 70% Ekologisk",
+                              "Smör Normalsaltat 82%"], ["Smör Normalsaltat 82%"]),
+            ("grädde", "grädde", ["Imat Matlagningsgrädde 13%", "Cooking Soya Matlagningsgrädde 14%",
+                                      "Vispgrädde 36%"], ["Vispgrädde 36%"]),
+            ("havregrädde", "havregrädde", ["Imat Matlagningsgrädde 13%", "Vispgrädde 36%"],
+             ["Imat Matlagningsgrädde 13%", "Vispgrädde 36%"]),
+            ("kyckling", "kyckling", ["Kyckling Jacob Fryst/1 Port", "Kyckling Bröstfilé"], ["Kyckling Bröstfilé"])):
+        planner, own = _own_butter_planner(*[product(n, 500, "g", 50).model_copy(update={"canonical_name": canonical})
+                                             for n in names], row=row, quantity=100)
+        candidates = [(i, SimpleNamespace(product_role=None)) for i in range(len(planner.prepared.universe.products))]
+        found = planner._library_whole_identity(own, canonical, None, candidates,
+                                                lambda i, *a, row=row: stopped.append((row, i, a[-1])))
+        assert sorted(planner.prepared.universe.products[i].name for i, _c in found) == sorted(kept), row
+    assert {reason for _row, _i, reason in stopped} == {
+        "own recipe: a butter blend is not butter", "own recipe: a plant-based product is not this dairy food",
+        "own recipe: a ready meal or pet food is not this food"}
+
+
+def test_an_own_recipes_chicken_fillet_is_the_librarys_chicken_breast():
+    from types import SimpleNamespace
+
+    from app.services.personal_planner import _library_identity
+
+    def own(name):
+        return SimpleNamespace(design=None, ingredients=[SimpleNamespace(
+            name=name, form=None, product_requirements=(), product_keys=())])
+
+    assert _library_identity(own("kycklingfilé"), "kyckling") == ("raw_edible", ("pack:chicken_breast",))
+    assert _library_identity(own("kycklingbröst"), "kyckling") == ("raw_edible", ("pack:chicken_breast",))
+    assert _library_identity(own("kycklinglårfilé"), "kyckling") == ("raw_edible", ("pack:chicken_thigh",))
+    assert _library_identity(own("kyckling"), "kyckling") is None
+
+
 def test_an_own_recipe_keeps_what_its_name_finds_when_no_whole_food_is_sold():
     # Nothing is taken away when no product passes the rule: the person sees
     # what the name finds rather than an unpriced row.
@@ -1319,3 +1364,38 @@ def test_an_own_recipe_buys_dried_rosemary_as_the_library_does():
     found = planner.resolve("rosmarin", 1, "g", profile=planner._merged_profile(planner.meals["dinner"]),
                             organic_animals=False, recipe=own)
     assert {candidate.product_id for _i, candidate in found} == {"Rosmarin Burk"}
+
+
+def test_owner_reviewed_names_of_2026_12_10():
+    # Owner decision 2026-12-10: the same food under another name.
+    for text, name in (("100 g rött äpple", "äpple"), ("300 g knippmorötter", "morot"),
+                       ("ca 800 g hela konserverade tomater", "hela tomat"), ("3 msk rostad sesamolja", "sesamolja"),
+                       ("60 g finriven Pecorino Romano", "pecorino"), ("1 msk Zeta Kapris Små", "kapris"),
+                       ("800 g Delikatesspotatis", "potatis"), ("1 knippe färsk kruspersilja", "persilja")):
+        line = link.parse_line(text)
+        assert line.name == name, text
+        assert line.status in ("matched", "converted", "needs_amount"), text
+        assert "Ägarbeslut 2026-12-10" in line.note, text
+    # Grainy Dijon is another mustard: no alias.
+    assert "grovkornig dijonsenap" not in link.name_aliases()
+
+
+def test_a_red_onion_is_counted_as_a_yellow_onion():
+    # Owner decision 2026-12-10: no published piece weight for a red onion.
+    line = link.parse_line("1/2 rödlök")
+    assert (line.name, line.quantity, line.unit, line.status) == ("rödlök", 80, "g", "converted")
+    assert "räknat som en gul lök (160 g)" in line.note
+    assert link.parse_line("2 msk rödlök").status == "unit_differs"  # no volume weight is borrowed
+
+
+def test_one_piece_of_a_fresh_herb_is_one_smallest_package():
+    # Owner decision 2026-12-10: "1 st koriander" is a bunch or pot, like "1 kruka".
+    from dataclasses import asdict
+
+    seen = []
+    line = asdict(link.parse_line("0.5 st Koriander"))
+    assert (line["status"], line["packs"]) == ("needs_amount", 0.5)
+    link.fill_packs({"ingredients": [line]}, lambda name, smallest: seen.append(smallest) or {"quantity": 30, "unit": "g"})
+    assert seen == [True] and (line["quantity"], line["unit"], line["status"]) == (15, "g", "converted")
+    # A bare count is sprigs or leaves, not packages.
+    assert link.parse_line("10 smådillvippor").status == "unit_differs"

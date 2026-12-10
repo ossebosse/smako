@@ -270,6 +270,17 @@ def _qualification_meal(meal):
 
 
 
+# Dairy rows of an own recipe, and words that make a product something else:
+# a plant-based substitute or, for butter, a blend with oil. Owner request
+# 2026-12-10 (vispgrädde bought as "Imat Matlagningsgrädde 13%", smör as
+# "Havssalt med Smör 70%"). See _library_whole_identity.
+_DAIRY = re.compile(r"^(?!jordnöt|mandel|cashew|kokos|havre|soja).*(?:mjölk|grädde|smör|ost|yoghurt|fraiche|fraîche|kvarg|keso|gräddfil|kesella)$")
+_PLANT_BASED = re.compile(r"\b(?:imat|oatly|havre\w*|soja|soya|växtbaserad\w*|vegansk\w*|vegan|planta|mandel\w*|kokos\w*)\b")
+_BUTTER_BLEND = re.compile(r"raps|olja|flytande|bregott|lätt|mellan|matfett|margarin")
+# Ready meals: one-portion frozen dishes and the stores' ready-meal shelves.
+_READY_MEAL = re.compile(r"/\s*\d+\s*port\b|\bport\.?$")
+_READY_MEAL_SHELF = re.compile(r"färdigmat|färdiga rätter|färdigrätt|husdjur")
+
 # Snack and biscuit words at the end of a product word ("Majskakor",
 # "Chiaruta", "Proteinkakor", "Havssalt Snack") and sandwiches ("Baguette
 # Ost&Skinka", "Baguetter Örtsmör"); plural forms included. See
@@ -291,6 +302,15 @@ def _library_identity(recipe, canonical):
     row = next((i for i in recipe.ingredients if canonicalize_ingredient_name(i.name) == canonical), None)
     if row is None or row.form or row.product_requirements or row.product_keys:
         return None
+    # Owner request 2026-12-10: "4 kycklingfiléer" was bought as the ready meal
+    # "Kyckling Jacob Fryst/1 Port". A written fillet or breast is the library's
+    # chicken breast; a thigh fillet its chicken thigh.
+    if canonical == "kyckling":
+        written = row.name.casefold()
+        if re.search(r"lår", written):
+            return ("raw_edible", ("pack:chicken_thigh",))
+        if re.search(r"fil[ée]|bröst", written):
+            return ("raw_edible", ("pack:chicken_breast",))
     from app.services.pantry_usage import library_identity
 
     return library_identity(canonical)
@@ -1315,8 +1335,18 @@ class PersonalPlanner:
                 continue
             name = product.name.casefold()
             category = (product.category or "").casefold()
+            written = row.name.casefold()
+            fat = re.search(r"(\d+(?:[,.]\d+)?)\s*%", name)
             if _SNACK.search(name):
                 verdict[i] = "own recipe: a snack or biscuit is not this food"
+            elif (_READY_MEAL.search(name) or _READY_MEAL_SHELF.search(category)) and not _READY_MEAL_SHELF.search(written):
+                verdict[i] = "own recipe: a ready meal or pet food is not this food"
+            elif (_DAIRY.search(canonical) and not _PLANT_BASED.search(written)
+                    and (_PLANT_BASED.search(name) or re.search(r"havre- & soja|vegetarisk", category))):
+                verdict[i] = "own recipe: a plant-based product is not this dairy food"
+            elif canonical == "smör" and "smör" in written and (
+                    _BUTTER_BLEND.search(name) or (fat and float(fat.group(1).replace(",", ".")) < 80)):
+                verdict[i] = "own recipe: a butter blend is not butter"
             elif dry and (re.search(r"klass [12]|kruka", name) or re.search(r"frukt|grönt|grönsak|kryddväxt", category)):
                 verdict[i] = "own recipe: the library uses this food dried"
             else:

@@ -734,6 +734,9 @@ def _lookup(name: str, library_use) -> tuple[str | None, str | None, str]:
         alias = aliases.get(candidate)
         if alias:
             known, unit = library_use(alias["name"])
+            if known is None and alias["name"] in reviewed_catalogue():
+                # The alias names a food bound to reviewed products (pecorino, sesamolja).
+                known, unit = reviewed_catalogue()[alias["name"]]
             if known is not None:
                 return known, unit, f"Smako använder namnet {known}. {alias['basis']}"
     catalogue = reviewed_catalogue()
@@ -781,6 +784,15 @@ def _suspended(name: str, library_use) -> str | None:
     return None
 
 
+# Owner decision 2026-12-10: Matvaretabellen publishes no piece weight for a red
+# onion; one is counted as a yellow onion, shown as approximate.
+_PIECE_LIKE = {"rödlök": "gul lök"}
+# Owner decision 2026-12-10: "1 st koriander" is one bunch or pot of the fresh
+# herb, like "1 kruka": the smallest package in the person's area.
+_FRESH_HERBS = {"persilja", "bladpersilja", "koriander", "dill", "basilika", "mynta", "gräslök", "körvel"}
+HERB_NOTE = "ett styck färsk ört räknas som en kruka eller ett knippe"
+
+
 def _converted(known: str, amount: float, unit: str, recipe_unit: str | None, *,
                clove: bool = False) -> tuple[float, str] | None:
     """Grams for a volume or piece amount from a reviewed weight; None when there is none."""
@@ -793,14 +805,17 @@ def _converted(known: str, amount: float, unit: str, recipe_unit: str | None, *,
 
         grams, note = amount * EGG_STANDARD_EDIBLE_G["m"], "räknat som medelstora ägg"
     else:
-        food = amount_conversions().get(canonical)
+        like = _PIECE_LIKE.get(canonical) if unit == "st" and not clove else None
+        food = amount_conversions().get(like or canonical)
         if not food:
             return None
         per = (food.get("g_per_ml") if unit == "ml"
                else food.get("clove_g") if clove else food.get("piece_g"))
         if not per:
             return None
-        grams, note = amount * per, "ungefärlig vikt enligt Matvaretabellen, ändra om du vet vikten"
+        grams, note = amount * per, (f"ungefärlig vikt, räknat som en {like} ({per:g} g) enligt Matvaretabellen, "
+                                     "ändra om du vet vikten" if like else
+                                     "ungefärlig vikt enligt Matvaretabellen, ändra om du vet vikten")
     grams = round(grams) if grams >= 10 else round(grams, 1)
     return (grams, note) if grams > 0 else None
 
@@ -1074,6 +1089,11 @@ def _parse_line(original: str, body: str, library_use) -> IngredientLine:
                 amount, unit = value, base
                 notes.append("mängden enligt receptets vikt")
                 break
+    if (known is not None and unit == "st" and raw_unit in ("st", "styck", "stycken") and recipe_unit and recipe_unit != unit
+            and canonicalize_ingredient_name(known) in _FRESH_HERBS):
+        notes.append(HERB_NOTE)
+        return IngredientLine(text=original, name=known, quantity=None, unit=None, status="needs_amount",
+                              note="; ".join(notes), recipe_unit=recipe_unit, packs=amount)
     if known is None:
         status = "unknown"
     elif recipe_unit and recipe_unit != unit:
@@ -1184,7 +1204,7 @@ def fill_packs(draft: dict, one_package) -> dict:
             continue
         pack_word = _LINE.match(_OPTIONAL.sub("", line["text"]).strip())
         smallest = bool(pack_word and (pack_word["unit"] or "").casefold().rstrip(".") in _SMALLEST_PACKAGE
-                        ) or SPICE_NOTE in line["note"] or CONDIMENT_NOTE in line["note"]
+                        ) or SPICE_NOTE in line["note"] or CONDIMENT_NOTE in line["note"] or HERB_NOTE in line["note"]
         found = one_package(line["name"], smallest=smallest)
         if not found or found["unit"] != line["recipe_unit"] or not found["quantity"] > 0:
             continue
