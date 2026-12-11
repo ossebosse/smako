@@ -202,7 +202,12 @@ def request(postal, stores, recipe, servings, max_stores=1):
 
 def plan(session, body):
     started = time.monotonic()
-    response = session.post("/api/plans", json=body, headers={"Prefer": "respond-async"})
+    for _ in range(20):
+        response = session.post("/api/plans", json=body, headers={"Prefer": "respond-async"})
+        if response.status_code != 429:
+            break
+        # The beta limits plans per visitor; wait as it asks instead of reporting a false gap.
+        time.sleep(int(response.headers.get("Retry-After") or 30) + 1)
     data = response.json() if response.content else {}
     while response.status_code == 202 and data.get("status_url"):
         response = session.get(data["status_url"] + "?wait=2", timeout=60)
