@@ -1,3 +1,11 @@
+# 2026-12-11 förmiddag: Lasagnen per kedja
+
+Main till `fe125fa`, releasegrenar `release/main-20261211b`–`d`. App
+`app-fe125fa71786-0db697ee`. ICA:s cirka-förpackningar prissätts rätt, smör,
+lasagneplattor och riven parmesan hittas i alla kedjor, krossade tomater får
+känd mängd (efter nattens uppdatering) och korgfel visas på svenska.
+[Aktiveringsjournal](releases/main-20261211b/ACTIVATED.md).
+
 # 2026-12-11: Egna recept köper rätt varor
 
 Main `02ad261`, releasegren `release/main-20261211` (`080221f`). App
