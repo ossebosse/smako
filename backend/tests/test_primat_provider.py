@@ -1626,6 +1626,31 @@ async def test_non_shallow_category_does_not_certify_bare_whole_produce_package(
 
 
 @pytest.mark.asyncio
+async def test_crushed_and_strained_tomatoes_use_the_whole_can() -> None:
+    """Beta 2026-12-11: Maxi ICA Gunnesbo's crushed tomatoes had UNKNOWN quantity."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return _json_response(request, {"data": [
+            _product_row(pid, name=name, amount=390, unit="g", prices=_prices(regular=9.5, comparison=(24.36, "kg")),
+                         chain="ica", store_id="1088004")
+            | {"category": "Skafferi > Grönsakskonserver > Tomatkonserver", "package": "390 g"}
+            for pid, name in (("crushed", "Krossade tomater ICA"), ("fine", "Finkrossade Tomater ICA"),
+                              ("strained", "Passerade tomater ICA"), ("whole", "Hela skalade tomater ICA"))
+        ]})
+
+    provider, client = _provider(handler)
+    try:
+        products = {p.name: p for p in await provider.search_products("tomat", ["ica:1088004"])}
+    finally:
+        await client.aclose()
+    for name in ("Krossade tomater ICA", "Finkrossade Tomater ICA", "Passerade tomater ICA"):
+        assert products[name].usable_quantity == 390
+        assert products[name].quantity_confidence != QuantityConfidence.UNKNOWN
+    # Whole tomatoes lie in juice: their drained amount stays unproven.
+    assert products["Hela skalade tomater ICA"].quantity_confidence == QuantityConfidence.UNKNOWN
+
+
+@pytest.mark.asyncio
 async def test_fixed_canned_whole_vegetable_without_drained_weight_is_unknown() -> None:
     """Anonymised live shape: gross can weight is not usable carrot weight."""
 

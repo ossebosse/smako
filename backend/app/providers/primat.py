@@ -939,6 +939,11 @@ class PrimatPriceProvider(GroceryPriceProvider):
             marker in category_text
             for marker in ("gronsakskonserv", "inlagda gronsaker", "picklade gronsaker")
         )
+        # Beta 2026-12-11: crushed or strained tomatoes are a purée in the
+        # vegetable-preserve category; nothing is drained, the whole can is
+        # used. Their quantity stayed UNKNOWN and no ICA basket had them.
+        if re.search(r"(?:fin|grov)?krossade?|passerade?|polpa|pur[eé]", folded_name) and "tomat" in folded_name:
+            return False
         if "lins" in folded_name and not any(
             marker in folded_name for marker in ("kokt", "färdigkokt", "burk", "tetra", "konserv")
         ):

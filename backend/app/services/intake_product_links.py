@@ -222,7 +222,8 @@ PACKAGE_WEIGHT_IDENTITIES = {
     # Dry wheat lasagne sheets; not fresh, bean/lentil or ready lasagne.
     ("lasagneplattor", "dry"): (
         r"(?:pasta )?lasagne(?:plattor)?(?: (?:pasta|eko|ekologisk|ekologiska|torra|plattor|durum|durumvete|fullkorn|classic|classiche|all uovo|\d+-pack))*",
-        r"pasta|skafferi|torrvar", r"färsk|fryst|kyl|färdig|bolognese|vegetarisk|spenat|glutenfri|bön|lins|kikärt|majs|portion|gratäng|lax",
+        # Coop shelves dry sheets under "Lasagne" alone.
+        r"pasta|skafferi|torrvar|^lasagne\s", r"färsk|fryst|kyl|färdig|bolognese|vegetarisk|spenat|glutenfri|bön|lins|kikärt|majs|portion|gratäng|lax",
         r"bönor|bönmjöl|linser|linsmjöl|kikärt|majs|rismjöl|spenat|kött|tomat"),
     # Grated Parmigiano Reggiano only (no rind); not Grana Padano or pecorino.
     ("parmesan", "as_sold"): (

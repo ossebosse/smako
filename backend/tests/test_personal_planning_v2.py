@@ -150,7 +150,7 @@ def test_generic_and_exact_without_recipes_share_whole_store_cap():
     assert result.portions == 0 and result.recipes == []
     assert result.optimized_basket.total == 50
     assert result.optimized_basket.store_count == 2
-    with pytest.raises(Exception, match="complete basket"):
+    with pytest.raises(Exception, match="Ingen av de valda butikerna har allt du behöver"):
         run(p, req.model_copy(update={"max_stores": 1}))
 
 
