@@ -25,7 +25,7 @@ på betan med rättningarna om det krävs."
 |---|---|---|
 | `release/main-20261211b` (`5f0f986`) | `app-5f0f986dd1f8-ac3f2fa5` | 09:24 |
 | `release/main-20261211c` (`2cb83b6`) | `app-2cb83b64bf79-e2949b06` | 10:34 |
-| `release/main-20261211d` (`fe125fa`) | `app-fe125fa71786-0db697ee` | ca 11:00 |
+| `release/main-20261211d` (`fe125fa`) | `app-fe125fa71786-0db697ee` | 11:03 |
 
 Alla tre: `prepare --whole-files`, endast granskade filer ändrade,
 importkontroll utan nätverk, backup före byte, `/ready` för 22350 och 21120.
