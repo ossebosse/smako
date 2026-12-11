@@ -112,3 +112,40 @@ def test_shelf_items_on_exact_package_mass(name, form, label, category, ingredie
 def test_flavoured_processed_or_other_products_stay_rejected(name, form, label, category, ingredients):
     fact = SimpleNamespace(ingredients=ingredients, field_sources={}, conflicts=()) if ingredients else None
     assert not compatible(row_key(name, form), item(label, category, 200.0), fact)
+
+
+def bottle(name, category, ml=500.0, **changes):
+    return item(name, category, ml, **({"package_unit": "ml", "usable_unit": "ml"} | changes))
+
+
+OLIVE_OIL = key_for("olivolja", "as_sold")
+
+
+@pytest.mark.parametrize("name,category", [
+    # Owner request 2026-12-11: Coop's own olive oils were missing from the reviewed list.
+    ("Olivolja", "Olivolja"), ("Olivolja Extra virgin Eko", "Olivolja"),
+    ("Olivolja Classico", "Olivolja"), ("Olivolja Arbequina", "Olivolja"),
+    ("Extra virgin Olivolja Florens", "Skafferi > Kryddor & smaksättare > Olja"),
+    ("Olivolja Grekisk", "Skafferi > Olja & vinäger > Olivolja"),
+])
+def test_plain_olive_oil_is_bought_by_its_declared_volume(name, category):
+    assert compatible(OLIVE_OIL, bottle(name, category))
+
+
+@pytest.mark.parametrize("product", [
+    bottle("Olivolja Extra virgin Spray", "Olivolja", 200.0),
+    bottle("Raps- & olivolja", "Olja & vinäger", 1000.0),
+    bottle("Olivolja Citron", "Olivolja"),
+    item("Tonfisk i Olivolja", "Konserver", 160.0),
+    item("Digestive Olivolja", "Kex", 400.0),
+    # A bottle sold without a declared volume (or by weight) is not planned on a guess.
+    item("Olivolja", "Olivolja", 460.0),
+    bottle("Olivolja", "Olivolja", quantity_confidence=QuantityConfidence.ESTIMATED),
+])
+def test_olive_oil_rule_keeps_blends_flavours_foods_and_unknown_volumes_out(product):
+    assert not compatible(OLIVE_OIL, product)
+
+
+def test_olive_oil_declared_with_another_oil_is_rejected():
+    fact = SimpleNamespace(ingredients=["olivolja", "rapsolja"], field_sources={}, conflicts=())
+    assert not package_weight_alternative(entries()[OLIVE_OIL], bottle("Olivolja", "Olivolja"), fact)

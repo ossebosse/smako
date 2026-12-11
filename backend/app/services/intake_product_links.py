@@ -234,6 +234,15 @@ PACKAGE_WEIGHT_IDENTITIES = {
     ("saltgurka", "preserved_drained"): (
         r"saltgurk(?:a|or)(?: (?:hel|hela|skivad|skivade|eko|ekologisk))*",
         r"gurka|inlagd|konserv|pickles|skafferi", r"chips|majonnäs|smörgås|relish", r"\bsötningsmedel\b"),
+    # Owner request 2026-12-11 ("Varför kommer inte olivoljan"): the reviewed
+    # list held ICA, Zeta, Grappolini and Fontana bottles only, so Coop could
+    # not cook lasagne al ragù. Plain olive oil by its declared volume. Blends
+    # ("Raps- & olivolja") and foods in oil do not match the whole label;
+    # spray and flavoured oils are excluded.
+    ("olivolja", "as_sold"): (
+        r"(?:extra (?:virgin|vergine) )?olivolja(?: (?:extra|virgin|vergine|jungfru|eko|ekologisk|ekologiska|classico|classic|mild|fruktig|fruttato|tradición|tradicion|unfiltered|ofiltrerad|italiensk|spansk|grekisk|kalamata|florens|arbequina|koroneiki|picual|gentile))*",
+        r"olja|skafferi", r"spray|citron|chili|vitlök|basilika|tryffel|smaksatt",
+        r"rapsolja|solrosolja|arom|citron|chili|vitlök|basilika|tryffel"),
 }
 
 
@@ -243,12 +252,13 @@ PACKAGE_WEIGHT_KINDS = {"definition_only", "dairy", "dry", "plain", "mixture"}
 
 
 def _package_label(product):
-    return " ".join(re.sub(r"\b\d+(?:[,.]\d+)?\s*(?:kg|g)\b", "", product.name.casefold()).split())
+    return " ".join(re.sub(r"\b\d+(?:[,.]\d+)?\s*(?:kg|g|ml|cl|l)\b", "", product.name.casefold()).split())
 
 
 def package_weight_alternative(row, product, fact=None):
     entry = PACKAGE_WEIGHT_IDENTITIES.get((row["name"], row["form"]))
-    if entry is None or row["kind"] not in PACKAGE_WEIGHT_KINDS or row["unit"] != "g":
+    # Grams for solids; a liquid (olive oil) by its declared millilitres.
+    if entry is None or row["kind"] not in PACKAGE_WEIGHT_KINDS or row["unit"] not in {"g", "ml"}:
         return False
     pattern, shelf, excluded, composition_excluded = entry
     label = _package_label(product)
@@ -267,7 +277,7 @@ def package_weight_alternative(row, product, fact=None):
         if _mass_blocking(fact.conflicts) or identity_conflicts(fact):
             return False
     return (getattr(product, "sale_model", None) == "fixed_package" and product.purchase_terms is None
-            and product.package_unit == product.usable_unit == "g"
+            and product.package_unit == product.usable_unit == row["unit"]
             and product.usable_quantity == product.package_quantity and product.usable_quantity > 0
             and getattr(product, "quantity_confidence", None) == QuantityConfidence.EXACT)
 
