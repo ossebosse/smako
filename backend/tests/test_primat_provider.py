@@ -2284,3 +2284,57 @@ async def test_approximate_ca_weight_is_an_estimated_package() -> None:
         assert (product.sale_price, product.sale_unit) == (rate, "kg")
     # Without "ca" and without kilo-price evidence nothing is guessed.
     assert products["loose"].usable_quantity is None
+
+
+@pytest.mark.asyncio
+async def test_approximate_ca_pack_costs_its_own_price_after_user_pricing() -> None:
+    """Beta 2026-12-11: "Lök gul ca 180 g" for 1,96 kr cost 0,35 kr in a plan.
+
+    The pack price was read as a kg rate and prorated by the weight again.
+    """
+    from app.services.user_pricing import UserPricingContext, price_candidate_for_context
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        onion = _product_row("onion", name="Lök gul ca Klass 1 ICA", amount=180, unit="g",
+                             prices=_prices(regular=1.96, comparison=(10.89, "kg")), chain="ica", store_id="1088004")
+        onion |= {"sold_by_weight": True, "package": "180 g", "category": "Frukt & Grönt > Lök > Gul lök"}
+        return _json_response(request, {"data": [onion]})
+
+    provider, client = _provider(handler)
+    try:
+        product = (await provider.search_products("lök", ["ica:1088004"]))[0]
+    finally:
+        await client.aclose()
+
+    assert product.sale_model == SaleModel.VARIABLE_WEIGHT_PACKAGE
+    priced = price_candidate_for_context(ProductCandidate.from_product(product, 1), UserPricingContext(),
+                                         planning_mode="estimated")
+    assert (priced.sale_price, priced.sale_unit) == (10.89, "kg")
+    quote = BasketCalculator().quote_item(
+        NormalizedIngredient(canonical_name="gul lök", required_quantity=80, unit="g"), priced)
+    assert quote.packages_needed == 1
+    assert float(quote.total_price) == pytest.approx(1.96, abs=0.01)
+
+
+@pytest.mark.asyncio
+async def test_an_old_ca_pack_row_is_priced_per_kg_by_user_pricing() -> None:
+    """Price universes built before the fix keep the pack price as ``price``."""
+    from app.services.user_pricing import UserPricingContext, price_candidate_for_context
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        carrot = _product_row("carrot", name="Morötter Tvättade ca Klass 1 ICA", amount=100, unit="g",
+                              prices=_prices(regular=1.41, comparison=(14.1, "kg")), chain="ica", store_id="1088004")
+        carrot |= {"sold_by_weight": True, "package": "100 g", "category": "Frukt & Grönt > Rotfrukter > Morötter"}
+        return _json_response(request, {"data": [carrot]})
+
+    provider, client = _provider(handler)
+    try:
+        product = (await provider.search_products("morot", ["ica:1088004"]))[0]
+    finally:
+        await client.aclose()
+    old = ProductCandidate.from_product(product, 1).model_copy(update={"price": 1.41, "effective_price": 1.41})
+    priced = price_candidate_for_context(old, UserPricingContext(), planning_mode="estimated")
+    assert (priced.sale_price, priced.sale_unit) == (14.1, "kg")
+    quote = BasketCalculator().quote_item(
+        NormalizedIngredient(canonical_name="morot", required_quantity=80, unit="g"), priced)
+    assert float(quote.total_price) == pytest.approx(1.41, abs=0.01)
