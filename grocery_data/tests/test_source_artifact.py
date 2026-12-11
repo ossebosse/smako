@@ -13,7 +13,7 @@ from grocery_data.app.services import source_artifact as m
 NOW = datetime.now(UTC)
 
 
-def artifact(tmp_path, observed=None):
+def artifact(tmp_path, observed=None, sizes=(30, 30, 30, 30)):
     observed = observed or NOW - timedelta(minutes=2)
     documents = []
 
@@ -71,18 +71,20 @@ def artifact(tmp_path, observed=None):
             },
             ctx,
         )
-        for n in range(4):
+        starts = [sum(sizes[:k]) for k in range(len(sizes))]
+        pages = [n for n in range(len(sizes)) if starts[n] < 100]
+        for n in pages:
             data = []
-            for i in range(n * 30, min(100, (n + 1) * 30)):
+            for i in range(starts[n], min(100, starts[n] + sizes[n])):
                 row = deepcopy(product)
                 row["code"] = f"product-{i}"
                 data.append(row)
             raw(
                 "catalog_page",
                 "c/pasta",
-                {"results": data, "pagination": {"currentPage": n, "numberOfPages": 4}},
+                {"results": data, "pagination": {"currentPage": n, "numberOfPages": len(pages)}},
                 ctx,
-                {"page": str(n), "size": "30"},
+                {"page": str(n), "size": str(sizes[n])},
                 n,
             )
     docs = tuple(documents)
@@ -130,6 +132,19 @@ def test_valid_container_preserves_original_observation_and_complete_pages(tmp_p
     v = m.verify_source_artifact(p, now=NOW)
     assert all(d.fetched_at == NOW - timedelta(minutes=2) for d in v.documents)
     assert {c.pages_fetched for c in v.completion.values()} == {4}
+
+
+def test_the_relays_hundred_per_page_is_accepted(tmp_path):
+    """2026-12-11: since acee3a2 the relay asks for 100 a page; the check wanted 30."""
+    v = m.verify_source_artifact(artifact(tmp_path, sizes=(100,)), now=NOW)
+    assert {c.pages_fetched for c in v.completion.values()} == {1}
+    assert {c.products_observed for c in v.completion.values()} == {100}
+
+
+@pytest.mark.parametrize("sizes", [(50, 50), (30, 100)])
+def test_unapproved_or_mixed_page_sizes_are_rejected(tmp_path, sizes):
+    with pytest.raises(m.SourceArtifactError):
+        artifact(tmp_path, sizes=sizes)
 
 
 def test_truncated_container_is_rejected(tmp_path):
