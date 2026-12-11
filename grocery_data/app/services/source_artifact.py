@@ -8,7 +8,6 @@ import re
 import zipfile
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
-from grocery_data.app.services.freshness import price_max_age
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
@@ -35,11 +34,13 @@ from grocery_data.app.domain import (
 )
 from grocery_data.app.normalization import ProductNormalizer
 from grocery_data.app.services.durable_files import _fsync_directory, require_free_space
+from grocery_data.app.services.freshness import price_max_age
 from grocery_data.app.services.prepared_universe_activation import _assert_credential_free
 from grocery_data.app.services.raw_storage import sanitize_json_payload
 
 SCHEMA = "smako-source-snapshot-v1"
 APPROVED_WILLYS_CONTEXTS = ("2176", "2354")
+APPROVED_CATALOG_PAGE_SIZES = frozenset({"30", "100"})
 MAX_BYTES = 256 * 1024 * 1024
 MAX_DOCUMENTS = 6000
 HASH = re.compile(r"^[0-9a-f]{64}$")
@@ -177,12 +178,18 @@ def _willys_completion(documents: tuple[RawFetch, ...], *, area=None, boundary=N
         if not leaves or len(set(leaves)) != len(leaves):
             raise SourceArtifactError("category tree is empty or duplicated")
         pages: dict[str, dict[int, RawFetch]] = defaultdict(dict)
+        sizes: dict[str, str] = {}
         for d in by_kind["catalog_page"]:
             path = urlsplit(d.url).path.removeprefix("/axfood/rest/v1/c/")
             n = d.page_number
             if path not in leaves or n is None or n < 0 or n in pages[path]:
                 raise SourceArtifactError("unapproved category or duplicate page")
-            if d.query != {"page": str(n), "size": "30"}:
+            # 2026-12-11: the relay asks for 100 per page since acee3a2 (Willys
+            # accepts it); this check still demanded 30, so every Willys run
+            # from 2026-12-03 stopped. One approved size per store traversal.
+            size = d.query.get("size")
+            if (set(d.query) != {"page", "size"} or d.query.get("page") != str(n)
+                    or size not in APPROVED_CATALOG_PAGE_SIZES or sizes.setdefault(context, size) != size):
                 raise SourceArtifactError("catalog page request shape changed")
             if not activation.fetched_at <= active.fetched_at <= tree.fetched_at <= d.fetched_at:
                 raise SourceArtifactError("catalog observation precedes context activation")
@@ -208,6 +215,8 @@ def _willys_completion(documents: tuple[RawFetch, ...], *, area=None, boundary=N
                 if count != expected or d.fetched_at < previous:
                     raise SourceArtifactError("pagination count or observation order changed")
                 previous = d.fetched_at
+                if len(rows) > int(sizes[context]):
+                    raise SourceArtifactError("catalog page holds more rows than requested")
                 for row in rows:
                     if not isinstance(row, dict) or not row.get("code"):
                         raise SourceArtifactError("catalog product identity missing")
