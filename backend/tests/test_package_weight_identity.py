@@ -80,6 +80,9 @@ SHELF = [
     ("lasagneplattor", "dry", "Lasagne Pasta", "Skafferi > Pasta", None),
     ("lasagneplattor", "dry", "Lasagneplattor Eko", "Skafferi > Pasta, ris & matgryn > Pasta", None),
     ("parmesan", "as_sold", "Parmigiano Reggiano 22mån Riven", "Mejeri, ost & ägg > Ost > Riven ost", None),
+    ("parmesan", "as_sold", "Riven Parmigiano Reggiano", "Riven ost", None),
+    ("parmesan", "as_sold", "Riven Parmigiano Regggiano", "Riven ost", None),
+    ("parmesan", "as_sold", "Grovriven Parmesanost", "Riven ost", None),
 ]
 
 
@@ -103,6 +106,8 @@ def test_shelf_items_on_exact_package_mass(name, form, label, category, ingredie
     ("lasagneplattor", "dry", "Lasagne Pasta Glutenfri", "Skafferi > Glutenfritt > Glutenfri pasta", None),
     ("parmesan", "as_sold", "Parmigiano Reggiano 22månader", "Mejeri, ost & ägg > Ost > Matlagningsost", None),
     ("parmesan", "as_sold", "Parmesan Chips", "Glass, godis & snacks > Chips", None),
+    ("parmesan", "as_sold", "Riven Grana Padano", "Riven ost", None),
+    ("parmesan", "as_sold", "Riven Pizzaost", "Riven ost", None),
 ])
 def test_flavoured_processed_or_other_products_stay_rejected(name, form, label, category, ingredients):
     fact = SimpleNamespace(ingredients=ingredients, field_sources={}, conflicts=()) if ingredients else None
