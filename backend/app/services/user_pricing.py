@@ -488,6 +488,32 @@ def _ordinary_weight_rate(candidate, context, target_date):
     })
 
 
+def _variable_pack_price_per_kg(candidate: ProductCandidate) -> ProductCandidate:
+    """State an approximate pack's ordinary and offer prices per kg, as its sale unit.
+
+    Beta 2026-12-11: Primat rows built before primat.py stated them per kg
+    kept the pack price ("Lök gul ca 180 g", 1,96 kr) as ``price`` beside a
+    10,89 kr/kg ``sale_price``. Pricing then read 1,96 kr as the kg rate and
+    the onion cost 0,35 kr. Only that exact shape (price = kg rate x pack
+    weight, not equal to the rate) is converted; consistent rows are kept.
+    """
+    if (candidate.sale_model != SaleModel.VARIABLE_WEIGHT_PACKAGE or candidate.sale_unit != "kg"
+            or candidate.package_unit != "g" or not candidate.package_quantity
+            or candidate.price is None or candidate.sale_price is None or candidate.purchase_terms is not None):
+        return candidate
+    kg = float(candidate.package_quantity) / 1000
+    rate, price = float(candidate.sale_price), float(candidate.price)
+    if kg == 1 or abs(price - rate) <= 0.005 or abs(price - rate * kg) > max(0.05, price * 0.02):
+        return candidate
+    per_kg = lambda value: round(float(value) / kg, 6) if value is not None else None
+    return candidate.model_copy(update={
+        "price": per_kg(candidate.price), "effective_price": per_kg(candidate.effective_price),
+        "member_price": per_kg(candidate.member_price),
+        "offers": [o.model_copy(update={"price": per_kg(o.price)}) if o.price_basis_unit == "package" and o.price is not None
+                   else o for o in candidate.offers],
+    })
+
+
 def price_candidate_for_context(
     candidate: ProductCandidate,
     context: UserPricingContext,
@@ -502,6 +528,7 @@ def price_candidate_for_context(
     from app.services.receipt_prices import apply_store_price
 
     candidate = apply_store_price(candidate, on_date or current_pricing_date())
+    candidate = _variable_pack_price_per_kg(candidate)
     terms = candidate.purchase_terms
     source_quantity_confidence = candidate.quantity_confidence
     estimated_deposit = any(o.deposit and o.deposit.confidence == 'estimated' for o in candidate.offers)

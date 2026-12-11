@@ -54,3 +54,20 @@ def test_a_basket_that_needs_more_stores_says_so():
     conflict = PolicyConflict("No complete basket can be built with the selected stores.", stage="store_cap")
     text = p._data_blocked_text(conflict, p.spec.meals[0])
     assert "butiker" in text and "näringsuppgifter" not in text
+
+
+def test_a_store_cap_names_the_closest_store_and_what_it_lacks():
+    """Beta 2026-12-11: one ICA store alone got "No complete basket can be built with the selected stores."."""
+    from types import SimpleNamespace
+
+    p = planner()
+    a = SimpleNamespace(store_id="context:ica:a", name="ICA Nära Lund")
+    b = SimpleNamespace(store_id="context:hemkop:b", name="Hemköp Lund")
+    p.view = SimpleNamespace(stores=[a, b])
+    line = lambda *ids: tuple(SimpleNamespace(store_id=i) for i in ids)
+    text = p._store_cap_text({"lasagneplattor [9]": line(b.store_id), "smör [4]": line(a.store_id),
+                              "parmesan [10]": line(b.store_id), "mjölk [8]": line(a.store_id, b.store_id)})
+    assert "No complete basket" not in text
+    # Hemköp lacks one line, ICA two: the closest store is named.
+    assert text.startswith("Ingen av de valda butikerna har allt du behöver. I Hemköp Lund saknas smör.")
+    assert text.endswith("Välj fler butiker eller tillåt fler butiker per inköp.")
