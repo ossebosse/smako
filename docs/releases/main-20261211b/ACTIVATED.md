@@ -27,7 +27,7 @@ på betan med rättningarna om det krävs."
 | `release/main-20261211c` (`2cb83b6`) | `app-2cb83b64bf79-e2949b06` | 10:34 |
 | `release/main-20261211d` (`fe125fa`) | `app-fe125fa71786-0db697ee` | 11:03 |
 | `release/main-20261211e` (`0cb3469`) | `app-0cb3469397f9-cbc93465` | aldrig aktiv, återställd |
-| `release/main-20261211f` (`de2169a`) | `app-de2169a79b1e-b7948e32` | 18:10 |
+| `release/main-20261211f` (`de2169a`) | `app-de2169a79b1e-b7948e32` | 17:21 |
 
 Alla tre: `prepare --whole-files`, endast granskade filer ändrade,
 importkontroll utan nätverk, backup före byte, `/ready` för 22350 och 21120.
