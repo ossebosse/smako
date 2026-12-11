@@ -58,3 +58,12 @@ def test_lemon_juice_nutrition_from_pressed_lemons():
     lemons = project_quantity("citronjuice", item("Citron Klass 1", "ICA", "7318690183945", 500.0, "g"), "ml")
     evidence = volume_evidence(lemons, "citronjuice", None)
     assert evidence is not None and evidence.nutrition_unit == "ml"
+
+
+@pytest.mark.parametrize("store,name", [("ica", "Rött matlagningsvin"), ("ica", "Matlagningsvin rött"),
+                                        ("coop", "Matlagningsvin Rött 2%")])
+def test_ica_and_coop_red_cooking_wine_serve_a_library_lasagne(store, name):
+    """2026-12-11: lasagne al ragù found red cooking wine only at Hemköp and Willys."""
+    wine = item(name, None, None, 250.0, "ml", store=store)
+    assert approval_for("rött matlagningsvin", wine, "as_sold") is not None
+    assert approval_for("vitt matlagningsvin", wine, "as_sold") is None
