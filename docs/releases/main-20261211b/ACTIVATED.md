@@ -26,6 +26,8 @@ på betan med rättningarna om det krävs."
 | `release/main-20261211b` (`5f0f986`) | `app-5f0f986dd1f8-ac3f2fa5` | 09:24 |
 | `release/main-20261211c` (`2cb83b6`) | `app-2cb83b64bf79-e2949b06` | 10:34 |
 | `release/main-20261211d` (`fe125fa`) | `app-fe125fa71786-0db697ee` | 11:03 |
+| `release/main-20261211e` (`0cb3469`) | `app-0cb3469397f9-cbc93465` | aldrig aktiv, återställd |
+| `release/main-20261211f` (`de2169a`) | `app-de2169a79b1e-b7948e32` | 17:21 |
 
 Alla tre: `prepare --whole-files`, endast granskade filer ändrade,
 importkontroll utan nätverk, backup före byte, `/ready` för 22350 och 21120.
@@ -45,3 +47,45 @@ Två butiker valfritt: Lund 186,47, Malmö 178,41.
 Kvar: "billigaste av kedjans butiker" för Coop och ICA i Malmö hinner inte
 inom tidsgränsen (63 s), fast varje butik för sig svarar på 7 s. Willys data är
 från 2026-11-26 och innehåller bara färska lasagneplattor.
+
+## Släpp e och f (kväll)
+
+- e (Willys sidstorlek) byttes in men aktiveringen avbröts efter bytet:
+  `docker inspect` på en behållare som försvann mellan `docker ps` och
+  inspektionen (en tillfällig profileringsbehållare med `--rm`, startad från
+  denna session). Aktiveringen återställde `app-fe125fa71786-0db697ee`; betan
+  svarade 502 i cirka två minuter. Kör inga egna behållare under en aktivering.
+- f = main `2b71c32`: Willys reläsidor om 100 godtas (30 eller 100, samma
+  storlek inom en körning), rött och vitt matlagningsvin för ICA och Coop
+  (ägarbeslut 2026-12-05: matlagningsvin är dagligvara), butikslistan märker
+  butiker med bara veckans erbjudanden och `scripts/chain_recipe_check.py`.
+  Första försöket stoppades säkert ("Planner CPU active"), andra lyckades.
+
+## Kontroll efter f (`scripts/chain_recipe_check.py`, 2 portioner, en butik)
+
+| Recept | Kedja | Lund | Malmö |
+|---|---|---|---|
+| Bolognese | Coop | 207,84 (Stora Coop Lund) | 209,12 (Stora Coop Stadion) |
+| Bolognese | Hemköp | 221,57 (Brunnshög) | 218,58 (Kronprinsen) |
+| Bolognese | ICA | inget fullt pris | inget fullt pris |
+| Bolognese | Willys | saknar lasagneplattor | saknar lasagneplattor |
+| Al ragù | Hemköp | 391,57 | 383,88 |
+| Al ragù | Coop | stoppas av olivolja | stoppas av olivolja |
+
+Kvar:
+- Willys: det lokala reläet har inte levererat sedan 2026-11-26. 3 dec
+  stoppades det av sidstorleken (rättat i f); 10 dec och 11 dec av att
+  SSH-namnet `smako` saknas i `~/.ssh/config` (filen ändrad 2026-12-04).
+  Ny reläversion `e4b4cc219317` är installerad och klarar `-CheckInstall`;
+  den schemalagda uppgiften pekar fortfarande på `acee3a203466`.
+- Al ragù hos Coop: olivoljeraden kräver granskade produkter
+  (`owner-approved-products-20261130.json`), och listan har inga Coop-GTIN.
+- Selleri: Coop har både Stjälkselleri 350 g (21,90) och Eko 200 g (30,90);
+  planen tar Eko och 350 g syns inte bland kandidaterna. Orsak ej funnen;
+  nästa steg är produktspårning. Coops eget jämförpris för Eko (56,18 kr/kg)
+  motsvarar 550 g, inte de angivna 200 g.
+- Malmö "billigaste av kedjan": kall kostnad är skalning av hela biblioteket
+  i varje planprocess (`_registered_portions`, cirka 45 s). Ett försök att
+  värma upp i webbprocessen gav ingen mätbar vinst i en isolerad behållare och
+  togs inte med.
+- CI på main: 63 tester faller, samma uppsättning sedan 2026-12-10; inga nya.

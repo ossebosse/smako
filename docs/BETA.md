@@ -1,3 +1,11 @@
+# 2026-12-11 kväll: Willys sidstorlek, matlagningsvin, erbjudandebutiker
+
+Main till `2b71c32`, releasegren `release/main-20261211f`. App
+`app-de2169a79b1e-b7948e32`. Betan tar emot Willys reläsidor om 100, ICA och
+Coop säljer matlagningsvin till lasagne al ragù och butikslistan visar vilka
+butiker som bara har veckans erbjudanden.
+[Aktiveringsjournal](releases/main-20261211b/ACTIVATED.md).
+
 # 2026-12-11 förmiddag: Lasagnen per kedja
 
 Main till `fe125fa`, releasegrenar `release/main-20261211b`–`d`. App
