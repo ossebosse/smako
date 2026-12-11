@@ -227,7 +227,7 @@ PACKAGE_WEIGHT_IDENTITIES = {
         r"bönor|bönmjöl|linser|linsmjöl|kikärt|majs|rismjöl|spenat|kött|tomat"),
     # Grated Parmigiano Reggiano only (no rind); not Grana Padano or pecorino.
     ("parmesan", "as_sold"): (
-        r"(?=.*\b(?:riven|grovriven|finriven|flakes|flingor)\b)(?:parmesan |parmigiano )*(?:parmigiano reggiano|parmesan)(?: (?:parmigiano reggiano|parmesan|riven|grovriven|finriven|flakes|flingor|eko|ekologisk|dop|lagrad|\d+ ?mån(?:ader)?|\d+(?:[,.]\d+)? ?%))*",
+        r"(?=.*\b(?:riven|grovriven|finriven|flakes|flingor)\b)(?:(?:riven|grovriven|finriven) )?(?:parmesan |parmigiano )*(?:parmigiano reg+iano|parmesan(?:ost)?)(?: (?:parmigiano reg+iano|parmesan|riven|grovriven|finriven|flakes|flingor|eko|ekologisk|dop|lagrad|\d+ ?mån(?:ader)?|\d+(?:[,.]\d+)? ?%))*",
         r"ost|parmesan|parmigiano", r"grana|padano|pecorino|crème|creme|fraiche|chips|salami|snacks|sås|pesto|krutong|dressing|smaksatt|tryffel|mix|blandning|vegansk|bit\b",
         r"grana|pecorino|vegetabil|olja|kryddor"),
     # Salt-brined dill cucumbers; mass includes brine.
