@@ -75,6 +75,11 @@ SHELF = [
     ("varmrökt lax", "as_sold", "Varmrökt Lax Naturell Portionsbit", "Fisk & skaldjur > Fisk > Rökt & gravat", None),
     ("ädelost", "as_sold", "Ädelost Danablu", "Mejeri > Ädelost > Mjuka dessertostar",
      ["pastöriserad komjölk", "salt", "penicillium roqueforti"]),
+    # Owner request 2026-12-11: dry sheets and grated parmesan in every chain.
+    ("lasagneplattor", "dry", "Lasagneplattor", "Lasagne", None),
+    ("lasagneplattor", "dry", "Lasagne Pasta", "Skafferi > Pasta", None),
+    ("lasagneplattor", "dry", "Lasagneplattor Eko", "Skafferi > Pasta, ris & matgryn > Pasta", None),
+    ("parmesan", "as_sold", "Parmigiano Reggiano 22mån Riven", "Mejeri, ost & ägg > Ost > Riven ost", None),
 ]
 
 
@@ -92,6 +97,12 @@ def test_shelf_items_on_exact_package_mass(name, form, label, category, ingredie
     ("ädelost", "as_sold", "Ädelost Mjukost", "Mejeri, ost & ägg > Mjukost", None),
     ("ädelost", "as_sold", "Ädelost Päron", "Mejeri, ost & ägg > Mjukost", None),
     ("ädelost", "as_sold", "Ädelost", "Mjukost", ["grönmögelost", "vatten", "hårdost", "smältsalter"]),
+    ("lasagneplattor", "dry", "Färsk Pasta Lasagneplattor", "Lasagne > Färsk pasta", None),
+    ("lasagneplattor", "dry", "Lasagneplattor Spenat", "Lasagne", None),
+    ("lasagneplattor", "dry", "Middagskit Lasagne", "Lasagne", None),
+    ("lasagneplattor", "dry", "Lasagne Pasta Glutenfri", "Skafferi > Glutenfritt > Glutenfri pasta", None),
+    ("parmesan", "as_sold", "Parmigiano Reggiano 22månader", "Mejeri, ost & ägg > Ost > Matlagningsost", None),
+    ("parmesan", "as_sold", "Parmesan Chips", "Glass, godis & snacks > Chips", None),
 ])
 def test_flavoured_processed_or_other_products_stay_rejected(name, form, label, category, ingredients):
     fact = SimpleNamespace(ingredients=ingredients, field_sources={}, conflicts=()) if ingredients else None

@@ -2009,7 +2009,10 @@ class PersonalPlanner:
             except IncompleteBasketError as exc:
                 covers = _covered_within(candidate_map.values(), self.request.max_stores)
                 raise PolicyConflict(
-                    str(exc) if covers else self._store_cap_text(candidate_map),
+                    # Plain Swedish either way (docs/UI-LANGUAGE.md): the
+                    # optimizer's English text reached beta users.
+                    ("Vi kan inte räkna ut ett pris för allt du behöver i de valda butikerna. "
+                     "Välj fler butiker.") if covers else self._store_cap_text(candidate_map),
                     stage="price_basket" if covers else "store_cap"
                 ) from exc
             ordinary_total = basket.total

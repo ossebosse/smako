@@ -235,7 +235,7 @@ def test_fixed_group_works_with_campaign_prices_without_inventing_ordinary_price
     assert BasketAuditor(pantry_items=frozenset()).audit(result.ingredients,result.optimized_basket).passed
     # A discount off an unknown base may not masquerade as a fixed total.
     bad=group(pricing_rule='group_discount',amount=15)
-    with pytest.raises(ValueError,match='No complete basket'):
+    with pytest.raises(ValueError,match='räkna ut ett pris'):
         run(prepared(*[p.model_copy(update={'promotion_groups':(bad,)}) for p in rows]),request(extras=extras()))
 
 
