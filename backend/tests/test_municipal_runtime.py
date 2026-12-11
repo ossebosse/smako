@@ -22,13 +22,14 @@ from grocery_data.tests.test_municipal_rollout import (
 )
 
 
-async def build(manager, city, postal, identities):
+async def build(manager, city, postal, identities, offers_only=()):
     class Provider(_CountingProvider):
         async def find_stores(self, postal_code):
             return self.stores if postal_code == postal else []
 
     stores = [_store(store_id=identity, snapshot_id=identity).model_copy(update={
-        "city": city, "postal_code": postal, "latitude": 55.60 + i * .02, "longitude": 13.00})
+        "city": city, "postal_code": postal, "latitude": 55.60 + i * .02, "longitude": 13.00,
+        **({"coverage": "offers_only"} if identity in offers_only else {})})
         for i, identity in enumerate(identities)]
     products = [_product("product-" + identity, canonical, store_id=identity, snapshot_id=identity,
                          price=10+i, quantity=1000, index=i)
@@ -124,3 +125,16 @@ async def test_real_public_calculation_obeys_selection_and_separates_cached_resu
         totals.append(result.optimized_basket.total)
     assert totals[0] > totals[1]
     assert len(prepared.stores) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_store_with_only_offers_is_marked_in_the_store_list(registry, monkeypatch):  # noqa: F811 - imported pytest fixture
+    """2026-12-11: ICA Nära and Willys Hemma could never sell a whole lasagne alone."""
+    manager = PreparedPriceUniverseManager()
+    await build(manager, "Malmö", "21120", ["own:hemkop:4247", "own:hemkop:malmo-other"], offers_only=("own:hemkop:malmo-other",))
+    monkeypatch.setattr(plan, "GLOBAL_PREPARED_PRICE_UNIVERSES", manager)
+    monkeypatch.setattr(plan, "get_settings", lambda: Settings(max_price_age_hours=NON_FRESHNESS_TEST_MAX_AGE_HOURS))
+    rows = {r["context_id"]: r for r in (await plan.available_price_contexts(postal_code="21120"))["contexts"]}
+    assert rows["own:hemkop:malmo-other"]["offers_only"] is True
+    assert rows["own:hemkop:malmo-other"]["range_note"] == "bara veckans erbjudanden"
+    assert rows["own:hemkop:4247"]["offers_only"] is False and "range_note" not in rows["own:hemkop:4247"]

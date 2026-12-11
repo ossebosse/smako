@@ -485,7 +485,7 @@
           } };
         settle(); requestAnimationFrame(settle);
         again.focus({ preventScroll: true }); });
-      label.append(check, el("span", [context.display_name, context.address, context.distance_km == null ? null : `${number(Math.round(context.distance_km * 10) / 10)} km`].filter(Boolean).join(" · ")));
+      label.append(check, el("span", [context.display_name, context.address, context.distance_km == null ? null : `${number(Math.round(context.distance_km * 10) / 10)} km`, context.range_note].filter(Boolean).join(" · ")));
       list.append(label);
     }
     box.append(list, none); filter();

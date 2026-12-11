@@ -1170,6 +1170,12 @@ async def available_price_contexts(postal_code: str = "22350",
         distance, basis = distance_to_store(store, latitude, longitude) if store else (None, None)
         value.update(distance_km=distance, distance_basis=basis,
                      address=store.address if store else None, city=store.city if store else None)
+        # 2026-12-11: most ICA Nära/Supermarket, Willys Hemma and Lidl shops
+        # have only the week's offers in Smako, so a whole recipe can never be
+        # bought there alone. Say so where the store is chosen.
+        value["offers_only"] = bool(store and store.coverage == "offers_only")
+        if value["offers_only"]:
+            value["range_note"] = "bara veckans erbjudanden"
         contexts.append(value)
     if latitude is not None:
         contexts.sort(key=lambda row: (row["distance_km"] is None, row["distance_km"] or 0, row["display_name"]))
