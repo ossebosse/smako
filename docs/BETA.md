@@ -1,3 +1,11 @@
+# 2026-12-11: Egna recept köper rätt varor
+
+Main `02ad261`, releasegren `release/main-20261211` (`080221f`). App
+`app-080221fd6b87-fabe4b56` (08:05 UTC), `--whole-files`, 3 filer: egna recept
+köper inte smörblandningar, växtbaserat, färdigrätter eller snacks, och rått kött
+och fisk följer bibliotekets lista. Lasagneprovet visar att ingen kedja ensam
+klarar bibliotekets lasagner. [Aktiveringsjournal](releases/main-20261211/ACTIVATED.md).
+
 # 2026-12-10 kväll: Egna veckor, vällagrad ost och gästens portioner
 
 Main `078c027`, releasegrenar `release/main-20261210b` (`8b04cee`) och
