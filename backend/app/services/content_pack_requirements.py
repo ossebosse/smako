@@ -11,7 +11,11 @@ PACK_KEYS = frozenset(["chicken_thigh", "chicken_breast", "cod", "salmon", "pork
 # accent/whitespace normalization, never as a substring of a composite food.
 # Raw produce remains pending edible-yield evidence in the intake review.
 INTAKE_IDENTITIES = {
-    "smör": ("as_sold", r"smor(?: normalsaltat| osaltat| extrasaltat| extra saltat| saltat| svenskt)*", "butter"),
+    # Owner request 2026-12-11: the chains' own butter names carry the fat
+    # share, "stav" and the dairy ("Smör Normalsaltat 80%", "Smörstav
+    # normalsaltat 82% från Arla"); only Smör Normalsaltat/Extra Saltat
+    # matched, so Willys and Hemköp had no butter at all.
+    "smör": ("as_sold", r"(?:svenskt )?smor(?:stav)?(?: normalsaltat| osaltat| extrasaltat| extra saltat| saltat| svenskt| 8[0-2]| fran arla| arla| garant| ica| coop| x?tra)*", "butter"),
     "timjan": ("dry", r"timjan", "herb"),
     "rosmarin": ("dry", r"rosmarin", "herb"),
     "majsstärkelse": ("dry", r"(?:majsstarkelse|maizena majsstarkelse)", "starch"),

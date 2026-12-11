@@ -1600,6 +1600,26 @@ class PrimatPriceProvider(GroceryPriceProvider):
                 )
             )
 
+        if (
+            purchase.get("sale_model") == SaleModel.VARIABLE_WEIGHT_PACKAGE
+            and purchase.get("sale_unit") == "kg"
+            and purchase.get("package_unit") == "g"
+            and purchase.get("package_quantity")
+        ):
+            # Primat prices an approximate pack ("Lök gul ca 180 g": 1,96 kr)
+            # while sale_price is its kg rate. Pricing and checkout read
+            # ``price`` and package-basis offers as the rate of the sale unit,
+            # as every other chain supplies them, so state them per kg too.
+            # Otherwise 1,96 kr becomes "1,96 kr/kg" and is prorated again
+            # (0,35 kr for the onion).
+            kg = float(purchase["package_quantity"]) / 1000
+            regular = round(regular / kg, 6)
+            member_price = round(member_price / kg, 6) if member_price is not None else None
+            offers = [
+                o.model_copy(update={"price": round(o.price / kg, 6)}) if o.price_basis_unit == "package" else o
+                for o in offers
+            ]
+
         store = self._stores.get(store_id)
         # A ranked catalogue search can legitimately return adjacent products
         # (for example taco sauce for a ``tortillas`` query).  The query is not

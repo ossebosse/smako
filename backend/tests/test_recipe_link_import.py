@@ -1262,6 +1262,18 @@ def test_an_own_recipe_drops_flavoured_snacks_when_the_food_itself_is_sold():
     assert {candidate.product_id for _i, candidate in found} == {"Smör Normalsaltat"}
 
 
+def test_a_shopping_list_row_drops_flavoured_snacks_when_the_food_itself_is_sold():
+    # Beta 2026-12-11: a lasagne's ingredients put in the shopping list bought
+    # "smör" at Hemköp as "Smör Havssalt Majskakor".
+    from backend.tests.test_personal_planning_v2 import product
+
+    planner, _own = _own_butter_planner(product("Smör Normalsaltat 80%", 500, "g", 60),
+                                        product("Smör Havssalt Majskakor", 120, "g", 17))
+    found = planner.resolve("smör", 50, "g", profile=planner._merged_profile(planner.meals["dinner"]),
+                            organic_animals=False)
+    assert {candidate.product_id for _i, candidate in found} == {"Smör Normalsaltat 80%"}
+
+
 def test_snack_words_include_plural_forms():
     # Beta 2026-12-10, plan in Lund: "smör" in the linked lasagne was bought as
     # "Baguetter Örtsmör 2-pack" (frozen garlic bread). The test catalogue does

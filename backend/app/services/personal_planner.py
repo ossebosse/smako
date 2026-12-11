@@ -1281,6 +1281,15 @@ class PersonalPlanner:
             candidates = sorted((row for _score, rows in closest.values() for row in rows), key=lambda row: row[0])
         if candidates and recipe is not None and not product_key and self.complete:
             candidates = self._library_whole_identity(recipe, canonical, lent, candidates, note)
+        elif candidates and recipe is None and generic_row and not product_key and self.complete:
+            # Beta 2026-12-11: the shopping-list row "smör" (a recipe's
+            # ingredients put in the list) was bought as "Smör Havssalt
+            # Majskakor". A written food in the list gets the same snack,
+            # ready-meal, plant-based and butter-blend checks as own recipes.
+            from types import SimpleNamespace
+            written = SimpleNamespace(name=name, form=None, product_requirements=None, product_keys=None)
+            candidates = self._library_whole_identity(SimpleNamespace(design=None, ingredients=[written]),
+                                                      canonical, None, candidates, note, generic=True)
         self._resolution_trace[cache_key] = observed
         if not candidates:
             failure = conflicts[0] if conflicts else PolicyConflict(
@@ -1301,7 +1310,7 @@ class PersonalPlanner:
         self._share_resolution(scope, cache_key, "candidates", candidates, observed)
         return candidates
 
-    def _library_whole_identity(self, recipe, canonical, lent, candidates, note):
+    def _library_whole_identity(self, recipe, canonical, lent, candidates, note, *, generic=False):
         """Own recipes do not buy a snack or the wrong form when the food itself is sold.
 
         Owner request 2026-12-09: a linked lasagne's "smör" was bought as
@@ -1327,7 +1336,7 @@ class PersonalPlanner:
         # Owner decision 2026-12-10: "vällagrad ost" (and lagrad ost, hårdost) is
         # the library's hard cheese, judged by the library's own list for "ost";
         # Mozzarella is not an aged cheese.
-        aged = canonical == "ost" and re.search(r"lagrad|hårdost", row.name.casefold())
+        aged = not generic and canonical == "ost" and re.search(r"lagrad|hårdost", row.name.casefold())
         verdict = {}
         for i, candidate in candidates:
             if i in verdict:
@@ -1344,7 +1353,7 @@ class PersonalPlanner:
                 verdict[i] = (None if _whole_food_identity("ost", "as_sold", product, self.source_facts(product))
                               else "own recipe: an aged cheese is the library's hard cheese")
                 continue
-            if form == "raw_edible" and _RAW_ANIMAL.fullmatch(canonical):
+            if not generic and form == "raw_edible" and _RAW_ANIMAL.fullmatch(canonical):
                 from app.services.complete_recipes import _whole_food_identity
 
                 # The library's reviewed intake links for the name decide where they exist (högrev).
@@ -1372,7 +1381,7 @@ class PersonalPlanner:
             elif canonical == "smör" and "smör" in written and (
                     _BUTTER_BLEND.search(name) or (fat and float(fat.group(1).replace(",", ".")) < 80)):
                 verdict[i] = "own recipe: a butter blend is not butter"
-            elif dry and (re.search(r"klass [12]|kruka", name) or re.search(r"frukt|grönt|grönsak|kryddväxt", category)):
+            elif not generic and dry and (re.search(r"klass [12]|kruka", name) or re.search(r"frukt|grönt|grönsak|kryddväxt", category)):
                 verdict[i] = "own recipe: the library uses this food dried"
             else:
                 verdict[i] = None
@@ -2000,7 +2009,8 @@ class PersonalPlanner:
             except IncompleteBasketError as exc:
                 covers = _covered_within(candidate_map.values(), self.request.max_stores)
                 raise PolicyConflict(
-                    str(exc), stage="price_basket" if covers else "store_cap"
+                    str(exc) if covers else self._store_cap_text(candidate_map),
+                    stage="price_basket" if covers else "store_cap"
                 ) from exc
             ordinary_total = basket.total
             if _retained is not None and self._eco_percent(basket, groups) + 1e-8 < self.spec.organic_percent:
@@ -3818,6 +3828,26 @@ class PersonalPlanner:
         other.product_trace = ProductPlanningTrace.unrecorded(recipe_cache=other.recipe_computations)
         other.diagnostics.product_trace = other.product_trace
         return other
+
+    def _store_cap_text(self, candidate_map):
+        """Plain Swedish when no allowed set of stores sells every line (docs/UI-LANGUAGE.md).
+
+        Beta 2026-12-11: one ICA store alone answered "No complete basket can
+        be built with the selected stores." Name the store that lacks the
+        fewest goods and those goods, so the person knows what to change.
+        """
+        names = {s.store_id: s.name for s in self.view.stores}
+        lines = {re.sub(r"\s*\[\d+\]$", "", str(key)): {c.store_id for c in group}
+                 for key, group in candidate_map.items()}
+        missing = {store: sorted(name for name, stores in lines.items() if store not in stores) for store in names}
+        best = min(missing, key=lambda store: (len(missing[store]), names[store]), default=None)
+        many = "flera butiker per inköp" if self.request.max_stores == 1 else "fler butiker per inköp"
+        if best is None or not missing[best]:
+            return f"Vi kan inte handla allt du behöver i de valda butikerna. Välj fler butiker eller tillåt {many}."
+        goods = ", ".join(missing[best][:4]) + (" med flera" if len(missing[best]) > 4 else "")
+        stores = "Ingen av de valda butikerna har" if len(names) > 1 else f"{names[best]} har inte"
+        return (f"{stores} allt du behöver. I {names[best]} saknas {goods}. "
+                f"Välj fler butiker eller tillåt {many}.")
 
     def _data_blocked_text(self, first, meal):
         """What to tell the person when Smako lacks the product data a choice needs (docs/UI-LANGUAGE.md)."""

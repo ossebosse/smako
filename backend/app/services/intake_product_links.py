@@ -215,6 +215,20 @@ PACKAGE_WEIGHT_IDENTITIES = {
     ("guanciale", "as_sold"): (
         r"guanciale(?: (?:stagionato|dolce|tärnad|skivad|i bit|bit))*",
         r"chark|delikatess|bacon|stekfläsk|kött", r"pancetta|bacon|pasta|sås", r"\b(?:kryddor|peppar|chili|vitlök)\b"),
+    # Owner request 2026-12-11 ("Åtgärda alla fel"): no chain could buy the
+    # library's lasagne on its own. Reviewed links covered only Hemköp's
+    # Barilla sheets and Hemköp/Willys parmesan, while ICA, Coop and Willys
+    # sell the same dry sheets and grated Parmigiano Reggiano.
+    # Dry wheat lasagne sheets; not fresh, bean/lentil or ready lasagne.
+    ("lasagneplattor", "dry"): (
+        r"(?:pasta )?lasagne(?:plattor)?(?: (?:pasta|eko|ekologisk|ekologiska|torra|plattor|durum|durumvete|fullkorn|classic|classiche|all uovo|\d+-pack))*",
+        r"pasta|skafferi|torrvar", r"färsk|fryst|kyl|färdig|bolognese|vegetarisk|spenat|glutenfri|bön|lins|kikärt|majs|portion|gratäng|lax",
+        r"bönor|bönmjöl|linser|linsmjöl|kikärt|majs|rismjöl|spenat|kött|tomat"),
+    # Grated Parmigiano Reggiano only (no rind); not Grana Padano or pecorino.
+    ("parmesan", "as_sold"): (
+        r"(?=.*\b(?:riven|grovriven|finriven|flakes|flingor)\b)(?:parmesan |parmigiano )*(?:parmigiano reggiano|parmesan)(?: (?:parmigiano reggiano|parmesan|riven|grovriven|finriven|flakes|flingor|eko|ekologisk|dop|lagrad|\d+ ?mån(?:ader)?|\d+(?:[,.]\d+)? ?%))*",
+        r"ost|parmesan|parmigiano", r"grana|padano|pecorino|crème|creme|fraiche|chips|salami|snacks|sås|pesto|krutong|dressing|smaksatt|tryffel|mix|blandning|vegansk|bit\b",
+        r"grana|pecorino|vegetabil|olja|kryddor"),
     # Salt-brined dill cucumbers; mass includes brine.
     ("saltgurka", "preserved_drained"): (
         r"saltgurk(?:a|or)(?: (?:hel|hela|skivad|skivade|eko|ekologisk))*",
