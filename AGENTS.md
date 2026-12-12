@@ -162,6 +162,11 @@
   A linked red onion counts as a yellow onion's weight, shown as approximate;
   one written piece of a fresh herb is one smallest package. See
   docs/recipes/LINK-IMPORT.md.
+- Owner decision 2026-12-12: fresh leek, spring onion, beetroot, fennel and
+  mint count as the package weight times Matvaretabellen's edible part
+  (`fresh-produce-edible-20261212.json`), always estimated and shown as
+  approximate. Only a plain label on a fresh-produce shelf qualifies; add a
+  food only with its own reviewed percentage.
 - PriceUniverse is shared and source-driven, and `USER_SPECIFIC` offers must
   never enter the shared artifact. Owner decision 2026-11-24: items and store
   prices learned from members' receipts (`member_rewards.py`) may be planned.

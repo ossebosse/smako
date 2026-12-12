@@ -156,6 +156,7 @@ STRICT_EXCLUSIONS: dict[str, tuple[str, ...]] = {
         "sås",
     ),
     "tortillas": ("chips",),
+    "rödbeta": ("förkokt", "förkokta", "kokt", "kokta", "inlagd", "inlagda", "skivad", "skivade", "juice", "mangold"),
     "vitlök": (
         "krossade tomater",
         "krossad tomat",
@@ -2061,6 +2062,9 @@ _STRICT_EXCLUSION_SCOPES = {
         for phrase in phrases)
     for canonical, phrases in STRICT_EXCLUSIONS.items()
 }
+# Willys keeps soft tortillas on the shelf "Bröd, chips & skal": only the
+# product's own name says that it is chips.
+_STRICT_EXCLUSION_SCOPES["tortillas"] = tuple((phrase, True) for phrase in STRICT_EXCLUSIONS["tortillas"])
 
 
 def _visible_generic_identity(name_text: str, canonical: str) -> bool:

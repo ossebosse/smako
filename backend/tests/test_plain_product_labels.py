@@ -52,3 +52,32 @@ def test_a_store_class_and_brand_exclusions_still_decide():
     assert not evaluate_product_semantics("lagerblad", classified).compatible
     # Butter keeps its margarine brand exclusions.
     assert not evaluate_product_semantics("smör", product("Smör", "Milda")).compatible
+
+
+def test_a_shared_shelf_with_chips_does_not_reject_soft_tortillas():
+    from types import SimpleNamespace
+
+    def verdict(name):
+        return evaluate_product_semantics("tortillas", SimpleNamespace(
+            name=name, category="Skafferi > Texmex > Bröd, chips & skal", brand=None)).compatible
+
+    assert verdict("Tortilla Original Medium 8-pack")
+    assert not verdict("Tortilla Chips Salta")
+
+
+def test_beetroots_are_beetroot_but_pickled_ones_are_not():
+    from app.services.ingredient_normalizer import canonicalize_ingredient_name as canonical
+
+    assert canonical("rödbetor") == canonical("Rödbetor Klass 1") == "rödbeta"
+    assert canonical("inlagda rödbetor") != "rödbeta"
+    assert canonical("kokta rödbetor") != "rödbeta"
+    assert canonical("förkokta rödbetor") != "rödbeta"
+    assert canonical("rödbetssallad") != "rödbeta"
+
+
+@pytest.mark.parametrize("name,raw", [("Rödbetor Klass 1", True), ("Rödbeta Klass 1", True), ("Rödbetor Förkokt Klass 1", False),
+                                      ("Rödbeta Röd Mangold Klass 1", False), ("Rödbeta Skivad", False)])
+def test_raw_beetroot_is_not_cooked_sliced_or_leaves(name, raw):
+    from types import SimpleNamespace
+
+    assert evaluate_product_semantics("rödbeta", SimpleNamespace(name=name, category="Frukt & grönt", brand=None)).compatible is raw
