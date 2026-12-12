@@ -630,7 +630,9 @@ def _whole_food_identity(canonical, form, product, fact, requirements=()):
                 return False
         return simple(f"(?:{legumes[canonical]})", "kokta|avrunna|naturell|naturella|i vatten|sweet corn|extra fina|små fina|små|söta|2-p|3-pack|utan tillsatt socker")
     if canonical == "tortillas":
-        return bool(re.fullmatch(r"(?:(?:street|corn|glutenfria|glutenfri) )*(?:tortilla|tortillas|vetetortilla|vetetortillas)(?: original| medium| large| small| fullkorn| vete| majs| soft| mini| wraps| glutenfri| glutenfria| ekologiska| eko)*", label))
+        # Shelf names count the breads: "Tortilla Original Medium 8-pack",
+        # "Soft tortillas Large 6-p", "Tortilla Original L 6-p" (owner request 2026-12-12).
+        return bool(re.fullmatch(r"(?:(?:street|corn|soft|glutenfria|glutenfri) )*(?:tortilla|tortillas|vetetortilla|vetetortillas|tortillabröd)(?: original| medium| large| small| l| m| s| fullkorn| fiber| flour| vete| majs| soft| mini| wraps| glutenfri| glutenfria| ekologiska| ekologiskt| eko| \d+-?p| \d+-?pack)*", label))
     if canonical == "bröd":
         if (form != "as_sold" or _retained_classification(product, fact, "not_ready_plain_bread")
                 or _retained_classification(product, fact, "frozen")
