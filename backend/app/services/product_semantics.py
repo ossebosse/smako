@@ -1536,6 +1536,50 @@ def _culinary_label_match(canonical, product):
     )
 
 
+# Neutral words a store adds to a plain product's name: grade, origin, organic
+# label, pack size, bunch, frozen. A preparation (malen, torkad, hel, burk,
+# marinerad ...) is not neutral and keeps a product out.
+_PLAIN_LABEL_NEUTRAL = (
+    r"(?:ca|klass [12]|eko|ekologisk|ekologiska|ekologiskt|krav|svensk|svenska|sverige|import|"
+    r"prima|bunt|knippe|kruka|i kruka|ask|i ask|fryst|frysta|"
+    r"\d+(?:[.,]\d+)? ?(?:g|kg|ml|cl|l|p|st|pack)|\d+ ?p|i love eco|ica|coop|garant|"
+    r"anglamark|eldorado|xtra|willys|hemkop|city gross)"
+)
+
+
+def _complete_plain_label(requirement: SemanticRequirement, product: Any) -> bool:
+    """The product's whole name is the requested food (owner request 2026-12-12).
+
+    Stores name most plain foods exactly ("Lagerblad", "Haricots verts Fryst",
+    "Ingefära ca Klass 1 ICA"). Where the store gives no food class of its own,
+    Smako kept the whole name as the product's food ("lagerblad hela") and so
+    rejected it as another food. Only a complete label counts: the brand and
+    the neutral words above may surround the food's name, nothing else; a
+    flavour, dish or preparation keeps the product out. A store's own
+    classification of the product as something else still wins, and only foods
+    without a reviewed rule of their own use this.
+    """
+    if requirement.canonical_name in _RULES:
+        return False
+    if _value(product, "semantic_confidence") in {SemanticConfidence.HIGH, SemanticConfidence.EXACT, "high", "exact"}:
+        return False
+    name = str(_value(product, "name", "") or "")
+    if is_non_human_food(name, str(_value(product, "category", "") or "")):
+        return False
+    label = _search_text(name)
+    brand = _search_text(str(_value(product, "brand", "") or ""))
+    if brand and f" {brand} " in f" {label} " and brand != label:
+        label = " ".join(f" {label} ".replace(f" {brand} ", " ").split())
+    terms = {_search_text(term) for term in
+             CANONICAL_ALIASES.get(requirement.canonical_name, ()) + (requirement.canonical_name,)}
+    terms.discard("")
+    if not label or not terms:
+        return False
+    identity = "|".join(re.escape(term) for term in sorted(terms, key=len, reverse=True))
+    return bool(re.fullmatch(
+        rf"(?:{_PLAIN_LABEL_NEUTRAL} )*(?:{identity})(?: {_PLAIN_LABEL_NEUTRAL})*", label))
+
+
 def semantic_requirement(canonical_name: str) -> SemanticRequirement:
     """Resolve an external canonical ingredient to food/role constraints."""
 
@@ -2362,6 +2406,16 @@ def evaluate_product_semantics(
                 evidence=[*evidence, "variant_mismatch:requires_red_lentils"],
             )
 
+    if (product_food is not None and product_food != requirement.canonical_food
+            and product_role in {None, "generic_fish", "secondary_component"}
+            and _complete_plain_label(requirement, product)):
+        # The whole name is the food; the other "food" was a word in the name
+        # ("fisk" in Fisksås) or the name kept as the food (owner request 2026-12-12).
+        evidence.append("complete_plain_product_label")
+        product_food = requirement.canonical_food
+        product_family = product_family or requirement.food_family
+        if product_role in {"generic_fish", "secondary_component"}:
+            product_role = None
     if product_food is not None and product_food != requirement.canonical_food:
         return SemanticMatchResult(
             compatible=False,

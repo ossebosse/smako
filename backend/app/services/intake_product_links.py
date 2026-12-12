@@ -243,6 +243,29 @@ PACKAGE_WEIGHT_IDENTITIES = {
         r"(?:extra (?:virgin|vergine) )?olivolja(?: (?:extra|virgin|vergine|jungfru|eko|ekologisk|ekologiska|classico|classic|mild|fruktig|fruttato|tradición|tradicion|unfiltered|ofiltrerad|italiensk|spansk|grekisk|kalamata|florens|arbequina|koroneiki|picual|gentile))*",
         r"olja|skafferi", r"spray|citron|chili|vitlök|basilika|tryffel|smaksatt",
         r"rapsolja|solrosolja|arom|citron|chili|vitlök|basilika|tryffel"),
+    # Owner request 2026-12-12 (chain survey): plain bottles and spice packs
+    # that the reviewed lists held only for Willys and Hemköp. Each by its
+    # declared volume or net weight; flavoured, sweetened or ground variants
+    # and dressings do not match the whole label.
+    ("fisksås", "as_sold"): (
+        r"(?:fisksås|fish sauce)(?: (?:fish sauce|fisksås|thai|premium|original|eko|ekologisk))*",
+        r"sås|asia|asiat|världen|skafferi", r"dill|pepparrot|söt|sweet|chili|vitlök|lime|vegansk|vegan",
+        r"grädde|dill|pepparrot|chili|vitlök"),
+    ("äppelcidervinäger", "as_sold"): (
+        r"(?:äppelcidervinäger|äppelcider vinäger|äppelvinäger)(?: (?:eko|ekologisk|krav|ofiltrerad|naturell|\d+(?:[,.]\d+)? ?%))*",
+        r"vinäger|ättika|skafferi|smaksättare|olja", r"dressing|honung|shot|dryck|kapsl|tablett|gummies",
+        r"honung|socker|arom"),
+    ("rödvinsvinäger", "as_sold"): (
+        r"rödvinsvinäger(?: (?:reserva|eko|ekologisk|\d+(?:[,.]\d+)? ?%))*",
+        r"vinäger|ättika|skafferi|smaksättare|olja", r"dressing|balsam|glaze|kräm",
+        r"socker|druvmust|arom"),
+    ("lagerblad", "dry"): (
+        r"(?:krydda )?lagerblad(?: (?:hela|hel|eko|ekologisk|ekologiska|påse|burk|torkade))*",
+        r"krydd|skafferi", r"malen|mald|färsk|fryst", r"\bsalt\b|socker"),
+    ("garam masala", "dry"): (
+        r"garam masala(?: (?:indian spices|eko|ekologisk|påse|burk|krydda|kryddblandning))*",
+        r"krydd|skafferi|asia|världen|indi", r"sås|pasta|paste|kit|gryta|marinad|curry",
+        r"\bsocker\b|stärkelse|vetemjöl"),
 }
 
 
