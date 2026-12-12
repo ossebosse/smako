@@ -404,8 +404,8 @@ def fresh_produce_alternative(row, product, fact=None):
     if (row["form"] != "raw_edible" or row["unit"] != "g" or row["kind"] != "definition_only"
             or row["requirements"][0].removeprefix("pack:") in _LEAF_ONLY_KEYS):
         return False
-    return (fresh_produce_usable(product, fact) == (row["name"], product.usable_quantity)
-            and product.usable_unit == "g" and product.quantity_confidence == QuantityConfidence.ESTIMATED)
+    return (product.usable_unit == "g" and product.quantity_confidence == QuantityConfidence.ESTIMATED
+            and fresh_produce_usable(product, fact) == (row["name"], product.usable_quantity))
 
 
 def compatible(key, product, fact=None):

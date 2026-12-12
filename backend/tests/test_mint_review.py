@@ -28,6 +28,9 @@ def mint(monkeypatch):
         'source_provenance': SourceProvenance.model_validate({**proof['source_provenance'],
             'retailer_product_id': proof['retailer_product_id']})})
     monkeypatch.setattr(links, 'entries', lambda: registry)
+    # The exact reviewed link on its own; the label rule for any plain mint
+    # (owner decision 2026-12-12) is tested in test_fresh_produce_edible_weight.
+    monkeypatch.setattr(links, 'FRESH_PRODUCE_LABELS', {})
     links._quantity_reviews.cache_clear()
     yield registry, proof, p
     links._quantity_reviews.cache_clear()

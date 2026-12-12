@@ -165,7 +165,6 @@ CANONICAL_ALIASES: dict[str, tuple[str, ...]] = {
     ),
     "kokosmjölk": ("kokosmjölk", "kokosmjolk"),
     "tortillas": ("tortilla", "tortillas", "tortillabröd", "tortillabrod"),
-    "rödbeta": ("rödbeta", "rodbeta", "rödbetor", "rodbetor"),
     "vitlök": ("vitlök", "vitlok", "vitlöksklyfta", "vitloksklyfta"),
     "majs": ("majs", "majskorn", "sockermajs"),
     "oliver": ("oliv", "oliver", "olive", "olives"),
@@ -175,6 +174,11 @@ CANONICAL_ALIASES: dict[str, tuple[str, ...]] = {
     "buljong": ("buljong",),
     "tomatpuré": ("tomatpuré", "tomatpure"),
 }
+
+
+# Shelf spellings used only to find products. Unlike an alias they never rename
+# an ingredient, so "kokta rödbetor" in a person's recipe stays cooked beetroot.
+SEARCH_SPELLINGS = {"rödbeta": ("rödbetor",)}
 
 
 def _search_text(value: str) -> str:
@@ -216,7 +220,6 @@ _PRECISE_NAMES = {
         "kondenserad mjölk", "puffat ris",
         "bruna bönor", "evaporerad mjölk", "svartögda bönor", "färska majskorn",
         "grönsaksbuljong", "hel kyckling",
-        "kokta rödbetor", "förkokta rödbetor",
     )
 }
 _PRECISE_NAMES.update({"farsk koriander": "koriander", "radisor": "rädisa"})

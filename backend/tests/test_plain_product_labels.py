@@ -65,14 +65,13 @@ def test_a_shared_shelf_with_chips_does_not_reject_soft_tortillas():
     assert not verdict("Tortilla Chips Salta")
 
 
-def test_beetroots_are_beetroot_but_pickled_ones_are_not():
+def test_beetroots_are_searched_for_but_cooked_ones_keep_their_name():
+    from app.services.ingredient_normalizer import SEARCH_SPELLINGS
     from app.services.ingredient_normalizer import canonicalize_ingredient_name as canonical
 
-    assert canonical("rödbetor") == canonical("Rödbetor Klass 1") == "rödbeta"
-    assert canonical("inlagda rödbetor") != "rödbeta"
-    assert canonical("kokta rödbetor") != "rödbeta"
-    assert canonical("förkokta rödbetor") != "rödbeta"
-    assert canonical("rödbetssallad") != "rödbeta"
+    assert "rödbetor" in SEARCH_SPELLINGS["rödbeta"]
+    for cooked in ("kokta rödbetor", "kokt rödbetor", "förkokta rödbetor", "inlagda rödbetor", "rödbetssallad"):
+        assert canonical(cooked) != "rödbeta"
 
 
 @pytest.mark.parametrize("name,raw", [("Rödbetor Klass 1", True), ("Rödbeta Klass 1", True), ("Rödbetor Förkokt Klass 1", False),
