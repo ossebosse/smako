@@ -80,3 +80,21 @@ def test_raw_beetroot_is_not_cooked_sliced_or_leaves(name, raw):
     from types import SimpleNamespace
 
     assert evaluate_product_semantics("rödbeta", SimpleNamespace(name=name, category="Frukt & grönt", brand=None)).compatible is raw
+
+
+@pytest.mark.parametrize("name,ok", [("Kapris Medelstora 100g", True), ("Kapris Små 100g", True), ("Kaprisdressing", False)])
+def test_capers_with_their_weight_in_the_name(name, ok):
+    from types import SimpleNamespace
+
+    assert evaluate_product_semantics("kapris", SimpleNamespace(name=name, category="Grönsakskonserver", brand=None)).compatible is ok
+
+
+@pytest.mark.parametrize("name,ok", [("Feta Ekologisk 23%", True), ("Feta Traditionell Smak 23%", True), ("Fetaost", True),
+                                     ("Feta Laktosfri 23%", True), ("Salladsost 21%", False), ("Vitost 21%", False),
+                                     ("Feta & Soltorkad Tomat Crème Fraiche 28%", False), ("Yoghurt & Feta Röra 21%", False),
+                                     ("Fetaostpaj Grekisk Fryst", False)])
+def test_feta_by_its_own_name_but_not_salad_cheese_or_feta_dishes(name, ok):
+    from types import SimpleNamespace
+
+    result = evaluate_product_semantics("fetaost", SimpleNamespace(name=name, category="Mejeri, ost & ägg", brand=None))
+    assert result.compatible is ok

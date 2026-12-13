@@ -184,3 +184,27 @@ def test_plain_packs_of_the_chain_survey_are_bought_by_their_declared_amount(foo
 ])
 def test_flavoured_ground_or_estimated_packs_stay_out(food, form, product):
     assert not compatible(row_key(food, form), product)
+
+
+@pytest.mark.parametrize("name,category", [("Vispgrädde 36%", "Mejeri > Grädde"), ("Laktosfri Vispgrädde 35%", "Laktosfri grädde"),
+                                           ("Vispgrädde 3Dl", "Mejeri & ägg > Grädde")])
+def test_whipping_cream_is_cream_in_every_chain(name, category):
+    assert _cream(name, category, ("GRÄDDE.",))
+
+
+@pytest.mark.parametrize("name,category,declared", [
+    ("Kaffegrädde 10%", "Kaffegrädde & Mellangrädde", ("GRÄDDE.",)),
+    ("Havre Vispgrädde", "Växtbaserad grädde", ("Havrebas",)),
+    ("Vispgrädde 36%", "Mejeri > Grädde", ("Grädde, vegetabiliskt fett",)),
+])
+def test_other_creams_and_imitations_are_not(name, category, declared):
+    assert not _cream(name, category, declared)
+
+
+def _cream(name, category, declared):
+    row = entries()["intake_all_2ba6bda1d4b2"]
+    product = SimpleNamespace(name=name, category=category, sale_model="fixed_package", purchase_terms=None,
+                              package_unit="ml", usable_unit="ml", package_quantity=500, usable_quantity=500,
+                              quantity_confidence=QuantityConfidence.EXACT)
+    fact = SimpleNamespace(ingredients=declared, conflicts=(), field_sources={}, product_classification=())
+    return package_weight_alternative(row, product, fact)

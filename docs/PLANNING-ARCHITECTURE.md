@@ -824,6 +824,45 @@ förpackningens vikt gånger Matvaretabellens ätbara andel
   blandningar och mynta i kruka faller bort.
 - Plockade myntablad har kvar sin egen beräkning.
 - Varor som bara har kilopris utan styckvikt får ingen påhittad vikt.
+- Äpplen av en namngiven sort ("Äpple Granny Smith ca Klass 1") räknas på
+  samma sätt, med 90 % ätbar andel (Matvaretabellen 06.758).
+
+## Kryddblandning, crème fraiche, tofu, örtknippen och bröd (ägarbeslut 2026-12-13)
+
+- **Garam masala** får innehålla lite salt och socker, som köpta blandningar
+  ofta gör. Stärkelse eller vetemjöl gör den fortfarande till en annan vara
+  (`PACKAGE_WEIGHT_IDENTITIES`).
+- **Crème fraiche** säljs i ml men recepten väger den i gram. En ren crème
+  fraiche räknas som 1 ml = 1 g, alltid uppskattat (`creme_fraiche_grams`).
+  Inköpslistan visar "räknat som ungefär … g". Smaksatt crème fraiche faller
+  bort.
+- **Tofu Naturell** räknas som fast tofu. Silkesmjuk, rökt, friterad och
+  marinerad tofu gör det inte (`_requirements_compatible`).
+- **Örtknippen utan vikt** ("Koriander bunt klass 1 ICA", 19,95 kr,
+  199,50 kr/kg) väger priset delat med butikens eget kilopris, här 100 g
+  (`herb_bundle_grams`). Vikten är alltid uppskattad och högst 150 g. Krukor,
+  blandade knippen och jämförpris per styck ger ingen vikt.
+- **Limejuice och citronjuice** kan köpas som färsk lime eller citron som
+  pressas hemma. Saften per gram hel frukt är Matvaretabellens ätbara andel
+  gånger USDA:s saft per frukt delat med fruktens ätbara vikt och saftens
+  densitet (`backend/app/data/nutrition/citrus-juice-yield-20261213.json`):
+  lime 0,475 ml/g (74 %, 44 g saft ur 67 g), citron 0,425 ml/g (53 %, 48 g
+  ur 58 g). Mängden är alltid uppskattad, och inköpslistan säger "pressa
+  saften, ungefär … ml". Bara ett rent fruktnamn på frukthyllan godtas
+  (`fresh_citrus_juice`); flaskad juice prövas som förut mot sin
+  ingrediensförteckning. Lime ersätter aldrig citron eller tvärtom.
+- **Bröd** i ett recept är vilket mjukt matbröd som helst från butikens egen
+  brödhylla, oavsett namn ("Fiberfrisk", "Surdegsbröd Lantgoda"): hyllor för
+  matbröd, ljust och mörkt bröd, surdegsbröd, butiksbakat bröd, rostbröd och
+  baguetter (`soft_bread_shelf`). Ingrediensförteckningen ska vara ett vanligt
+  bröd (`plain_bread_composition`): mjöl, vatten, jäst eller surdeg, salt,
+  socker och sirap, rapsolja, samt frön, kärnor, flingor, kli, skållning,
+  malt, enzymer och emulgeringsmedel. Mjölk, ägg, smör, ost, frukt, bär,
+  kryddor, palm- och annat vegetabiliskt fett gör det till ett annat bröd.
+  Fryst bröd, grädda hemma, glutenfritt, knäcke, tunnbröd, snabbmatsbröd,
+  söta bröd, vörtbröd och kavring räknas inte. Ett bröd utan förteckning
+  kräver som förut ett exakt brödnamn. Recept som vill ha rågbröd eller
+  pitabröd behåller sina krav.
 
 ## Egna recept och recept från länk (ägarbeslut 2026-12-05)
 
