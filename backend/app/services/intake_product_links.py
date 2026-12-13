@@ -62,7 +62,16 @@ def fresh_herb_alternative(row, product, fact=None):
             and product.package_unit == product.usable_unit == row["unit"] == "g"
             and product.usable_quantity == product.package_quantity
             and 0 < product.usable_quantity <= FRESH_HERB_MAX_GRAMS
-            and getattr(product, "quantity_confidence", None) in {QuantityConfidence.EXACT, QuantityConfidence.ESTIMATED})
+            and (getattr(product, "quantity_confidence", None) == QuantityConfidence.EXACT
+                 or (getattr(product, "quantity_confidence", None) == QuantityConfidence.ESTIMATED
+                     and _weighed_from_price(product))))
+
+
+def _weighed_from_price(product):
+    """An estimate is accepted only where it is the bundle weight from price and price per kilo."""
+    price, rate = getattr(product, "price", None), getattr(product, "comparison_price", None)
+    return bool(price and rate and (getattr(product, "comparison_unit", None) or "").casefold() == "kg"
+                and product.package_quantity == round(price / rate * 1000, 1))
 
 
 def herb_bundle_grams(product):
@@ -434,8 +443,9 @@ def fresh_produce_fractions():
 
 def fresh_produce_usable(product, fact=None):
     """(food, estimated edible grams) of a plain fresh vegetable, else None."""
-    if (product.sale_model not in {"fixed_package", "variable_weight_package"} or product.purchase_terms is not None
-            or product.package_unit != "g" or not product.package_quantity or product.source_provenance is None):
+    if (getattr(product, "sale_model", None) not in {"fixed_package", "variable_weight_package"}
+            or getattr(product, "purchase_terms", None) is not None or getattr(product, "package_unit", None) != "g"
+            or not getattr(product, "package_quantity", None) or getattr(product, "source_provenance", None) is None):
         return None
     # Facts from another collection say nothing about this product.
     if fact is not None and (fact.source_product_id != product.product_id

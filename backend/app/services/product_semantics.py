@@ -1570,10 +1570,7 @@ def _complete_plain_label(requirement: SemanticRequirement, product: Any) -> boo
 
         # A named variety on the fruit shelf ("Äpple Granny Smith ca Klass 1"),
         # counted by its edible weight (owner decision 2026-12-12).
-        try:
-            produce = fresh_produce_usable(product)
-        except AttributeError:
-            return False
+        produce = fresh_produce_usable(product)
         return bool(produce and produce[0] == "äpple")
     if requirement.canonical_name in _RULES:
         return False
