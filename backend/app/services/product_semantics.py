@@ -1484,6 +1484,11 @@ def _component_position(
     return None
 
 
+_FETA_LABEL = re.compile(
+    r"(?:grekisk )?(?:feta|fetaost)(?: (?:ekologisk|eko|laktosfri|traditionell smak|original|klassisk|grekisk|"
+    r"i bit|bit|block|krav|\d+(?:[,.]\d+)? ?(?:%|g)?))*")
+
+
 def has_semantic_rule(canonical_name: str) -> bool:
     """Whether a generic query has an authoritative shared identity/form rule."""
     return canonicalize_ingredient_name(canonical_name) in _RULES or canonicalize_ingredient_name(canonical_name) in {
@@ -2184,7 +2189,7 @@ def evaluate_product_semantics(
             ))
             role, form, food = "plain_cottage_cheese", "as_sold", "keso"
         elif requirement.canonical_name == "kapris":
-            compatible = bool(re.fullmatch(r"kapris(?: sma| medelstora| fina| non pareilles| i lag)*", label))
+            compatible = bool(re.fullmatch(r"kapris(?: sma| medelstora| medelstor| fina| fin| non pareilles| i lag| eko| ekologisk| \d+(?:[,.]\d+)? ?g)*", label))
             role, form, food = "capers", "preserved", "kapris"
         else:
             compatible = bool(re.fullmatch(
@@ -2197,6 +2202,12 @@ def evaluate_product_semantics(
             canonical_food=food, product_role=role, product_form=form,
             evidence=["exact_plain_culinary_product_label" if compatible else "different_culinary_product_or_flavour"],
         )
+    # Feta is sold as "Feta Ekologisk 23%" as well as "Fetaost". Salladsost and
+    # vitost are other cheeses and keep their own rules; this only adds labels.
+    if requirement.canonical_name == "fetaost" and _FETA_LABEL.fullmatch(_search_text(str(_value(product, "name", "")))):
+        return SemanticMatchResult(
+            compatible=True, confidence=SemanticConfidence.HIGH, canonical_food="fetaost",
+            product_role="feta", product_form="cheese", evidence=["exact_plain_culinary_product_label"])
     requires_red_lentils = _requires_red_lentil_identity(canonical_name)
     name = str(_value(product, "name", _value(product, "product_name", "")))
     name_text = _search_text(name)

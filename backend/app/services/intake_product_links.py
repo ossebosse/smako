@@ -266,6 +266,12 @@ PACKAGE_WEIGHT_IDENTITIES = {
         r"garam masala(?: (?:indian spices|eko|ekologisk|påse|burk|krydda|kryddblandning))*",
         r"krydd|skafferi|asia|världen|indi", r"sås|pasta|paste|kit|gryta|marinad|curry",
         r"\bsocker\b|stärkelse|vetemjöl"),
+    # Every reviewed cream product is whipping cream; a lactose-free one is
+    # still cream. Plant-based, cooking and coffee cream are other products.
+    ("grädde", "as_sold"): (
+        r"(?:laktosfri )?vispgrädde(?: (?:laktosfri|eko|ekologisk|krav|svensk|\d+(?:[,.]\d+)? ?%|\d+ ?dl))*",
+        r"grädde|mejeri|matlagning", r"växt|vegan|havre|soja|kokos|imitation|spray|vispad|ersättning",
+        r"vegetabil|palm|socker|kokos|havre|soja"),
 }
 
 
@@ -355,7 +361,11 @@ def same_chain_article(evidence, product, fact):
 # shelf and a label that says nothing but the food qualifies.
 FRESH_PRODUCE_PATH = Path(__file__).parents[1] / "data/nutrition/fresh-produce-edible-20261212.json"
 FRESH_PRODUCE_LABELS = {"purjolök": r"purjolök", "salladslök": r"salladslök", "rödbeta": r"rödbet(?:a|or)",
-                        "fänkål": r"fänkål", "mynta": r"mynta"}
+                        "fänkål": r"fänkål", "mynta": r"mynta",
+                        # A named variety is still an apple (owner decision 2026-12-12, "liknande").
+                        "äpple": r"äpple(?:n)?(?: (?:granny smith|golden delicious|golden|pink lady|royal gala|gala|"
+                                 r"jonagold|aroma|ingrid marie|red delicious|elstar|kanzi|fuji|braeburn|"
+                                 r"cripps pink|svenska|röda|gröna|gula|stora|små))*"}
 _FRESH_PRODUCE_WORDS = (r"(?: (?:st|ca|eko|ekologisk|ekologiska|krav|klass [12]|knippe|bunt|i bunt|svensk|svenska|sverige|"
                         r"import|ica(?: i(?: love(?: eco)?)?)?))*")
 # Coop names the produce shelf itself; the other chains nest it under fruit and vegetables.

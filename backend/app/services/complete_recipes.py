@@ -516,7 +516,14 @@ def _whole_food_identity(canonical, form, product, fact, requirements=()):
 
         # Reuse the reviewed plain fresh apple identity. The existing package
         # and edible-quantity checks still apply independently of this identity.
-        return form == 'raw_edible' and reviewed_reference(product, canonical, fact) == 588
+        if form != 'raw_edible':
+            return False
+        from app.services.intake_product_links import fresh_produce_usable
+
+        # A named variety on a fresh-produce shelf ("Äpple Granny Smith ca Klass 1")
+        # counts by its edible weight (owner decision 2026-12-12).
+        produce = fresh_produce_usable(product, fact)
+        return reviewed_reference(product, canonical, fact) == 588 or bool(produce and produce[0] == 'äpple')
     produce = {
         "potatis": r"(?:potatis|färskpotatis|delikatesspotatis|mandelpotatis|minipotatis|bakpotatis|gourmetpotatis)(?: mandel| amandine| fina| gourmet| lösvikt| i lösvikt)*",
         "tomat": r"(?:tomat|tomater|körsbärstomat|körsbärstomater|kvisttomat|kvisttomater|plommontomat|plommontomater|cocktailtomat|cocktailtomater|pärltomater|babyplommontomater)(?: runda(?: import)?| san marzano| babyplommon| cocktail| kumato| cockt| kvist| import)*",
@@ -577,7 +584,7 @@ def _whole_food_identity(canonical, form, product, fact, requirements=()):
     # Established semantic rules already distinguish the remaining canonical
     # staples. Add complete-label boundaries for compound branded alternatives.
     staples = {
-        "fetaost": r"fetaost(?: block| original| laktosfri| eko| ekologisk| \d+%)*",
+        "fetaost": r"(?:grekisk )?(?:feta|fetaost)(?: block| original| laktosfri| eko| ekologisk| traditionell smak| klassisk| grekisk| i bit| bit| krav| \d+%)*",
         "ost": r"(?:ost|hårdost|hushållsost|prästost|herrgårdsost|grevé|parmesan|parmigiano reggiano)(?: lagrad| mild| mellanlagrad| riven| skivad| eko| ekologisk| \d+%)*",
         "crème fraiche": r"(?:(?:lätt|laktosfri|naturell) )*cr[èée]me fra[iî]che(?: lätt| naturell| laktosfri| eko| ekologisk| \d+(?:[,.]\d+)?\s*%)*",
         "rapsolja": r"rapsolja(?: kallpressad| eko| ekologisk| d-vitaminberikad)*",

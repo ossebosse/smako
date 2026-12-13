@@ -83,3 +83,13 @@ def test_the_source_must_be_known_and_facts_must_belong_to_the_product():
     assert fresh_produce_usable(leek, fact(source_snapshot_id="older")) is None
     assert fresh_produce_usable(leek, fact(ingredients=("Purjolök, salt",))) is None
     assert fresh_produce_usable(shelf("Purjolök", 400, "Lök", source_provenance=None)) is None
+
+
+@pytest.mark.parametrize("name,edible", [("Äpple Granny Smith ca Klass 1", 171), ("Äpplen Röda", 180)])
+def test_an_apple_of_a_named_variety_is_an_apple(name, edible):
+    assert fresh_produce_usable(shelf(name, 190 if "Granny" in name else 200, "Frukt & Grönt > Frukt > Äpple")) == ("äpple", edible)
+
+
+@pytest.mark.parametrize("name", ["Äppelmos", "Äpple Kanel Yoghurt", "Äppelchips", "Lättdryck Äpple"])
+def test_apple_products_are_not_apples(name):
+    assert fresh_produce_usable(shelf(name, 200, "Frukt & Grönt > Frukt > Äpple")) is None
