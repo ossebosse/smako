@@ -842,6 +842,15 @@ förpackningens vikt gånger Matvaretabellens ätbara andel
   199,50 kr/kg) väger priset delat med butikens eget kilopris, här 100 g
   (`herb_bundle_grams`). Vikten är alltid uppskattad och högst 150 g. Krukor,
   blandade knippen och jämförpris per styck ger ingen vikt.
+- **Limejuice och citronjuice** kan köpas som färsk lime eller citron som
+  pressas hemma. Saften per gram hel frukt är Matvaretabellens ätbara andel
+  gånger USDA:s saft per frukt delat med fruktens ätbara vikt och saftens
+  densitet (`backend/app/data/nutrition/citrus-juice-yield-20261213.json`):
+  lime 0,475 ml/g (74 %, 44 g saft ur 67 g), citron 0,425 ml/g (53 %, 48 g
+  ur 58 g). Mängden är alltid uppskattad, och inköpslistan säger "pressa
+  saften, ungefär … ml". Bara ett rent fruktnamn på frukthyllan godtas
+  (`fresh_citrus_juice`); flaskad juice prövas som förut mot sin
+  ingrediensförteckning. Lime ersätter aldrig citron eller tvärtom.
 
 ## Egna recept och recept från länk (ägarbeslut 2026-12-05)
 

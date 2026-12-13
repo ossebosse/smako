@@ -92,3 +92,52 @@ def test_a_weighed_bundle_is_fresh_coriander():
     projected = project_reviewed_quantity(bundle("Koriander bunt klass 1 ICA", price=17.12, rate=171.2), None,
                                           allow_estimates=True, required_unit="g")
     assert compatible(key, projected)
+
+
+@pytest.mark.parametrize("name,category,grams,juice,ml", [
+    ("Lime Klass 1", "Frukt & grönt", 75.0, "limejuice", 35.6325),
+    ("Lime ca Klass 1 ICA", "Frukt & Grönt > Frukt > Citrusfrukt > Lime", 90.0, "limejuice", 42.759),
+    ("Lime 3-pack Eko", "Citrusfrukt", 300.0, "limejuice", 142.53),
+    ("Citron Klass 1", "Frukt & grönt", 150.0, "citronjuice", 63.795),
+    ("Citroner Klass 2", "Frukt & grönt > Citron & Lime", 500.0, "citronjuice", 212.65),
+])
+def test_limes_and_lemons_are_bought_for_their_juice(name, category, grams, juice, ml):
+    from app.services.complete_recipes import product_form_compatible
+
+    product = item(name, category=category, package_quantity=grams, package_unit="g", usable_quantity=grams, usable_unit="g")
+    projected = project_reviewed_quantity(product, None, allow_estimates=True, required_unit="ml")
+    assert (projected.usable_quantity, projected.usable_unit) == (ml, "ml")
+    assert projected.quantity_confidence == QuantityConfidence.ESTIMATED
+    recipe = SimpleNamespace(design=True, preparation=SimpleNamespace(input_forms={juice: "as_sold"}),
+                             ingredients=[SimpleNamespace(name=juice, product_requirements=["pure_juice"])])
+    assert product_form_compatible(recipe, juice, projected, None)
+    other = "citronjuice" if juice == "limejuice" else "limejuice"
+    recipe.preparation.input_forms = {other: "as_sold"}
+    recipe.ingredients = [SimpleNamespace(name=other, product_requirements=["pure_juice"])]
+    assert not product_form_compatible(recipe, other, projected, None)
+
+
+@pytest.mark.parametrize("name,category", [("Lime Pressad", "Skafferi"), ("Lime Blad Torkade", "Skafferi"),
+                                           ("Citron Lime Lättdryck", "Dryck"), ("Lime Klass 1", "Fryst > Frukt")])
+def test_other_lime_products_are_not_squeezed_fruit(name, category):
+    from app.services.intake_product_links import fresh_citrus_juice
+
+    product = item(name, category=category, package_quantity=75.0, package_unit="g", usable_quantity=75.0, usable_unit="g")
+    assert fresh_citrus_juice(product) is None
+
+
+def test_no_juice_estimate_without_consent():
+    product = item("Lime Klass 1", category="Frukt & grönt", package_quantity=75.0, package_unit="g",
+                   usable_quantity=75.0, usable_unit="g")
+    assert project_reviewed_quantity(product, None, allow_estimates=False, required_unit="ml").usable_unit == "g"
+
+
+def test_a_fresh_lime_is_a_confident_match_for_lime_juice():
+    from app.services.product_semantics import SemanticConfidence, evaluate_product_semantics
+
+    product = item("Lime Klass 1", category="Frukt & grönt", package_quantity=75.0, package_unit="g", usable_quantity=75.0,
+                   usable_unit="g", canonical_food="lime klass 1 75g", product_role=None, product_form=None,
+                   food_family=None, semantic_confidence="low")
+    result = evaluate_product_semantics("limejuice", product)
+    assert result.compatible and result.confidence == SemanticConfidence.HIGH
+    assert not evaluate_product_semantics("citronjuice", product).compatible

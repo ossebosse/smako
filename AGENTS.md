@@ -172,7 +172,10 @@
   and sugar (not starch or flour); plain crème fraiche sold in ml counts 1 ml
   as 1 g, shown as approximate; plain tofu ("Tofu Naturell") is firm tofu; a
   fresh herb bundle without a weight weighs its price divided by the store's
-  own price per kilo, estimated, at most 150 g, never a pot. See
+  own price per kilo, estimated, at most 150 g, never a pot. Lime and lemon
+  juice may be bought as the fresh fruit and squeezed: juice per gram of
+  whole fruit from Matvaretabellen's edible part and USDA's juice yield
+  (`citrus-juice-yield-20261213.json`), estimated and shown. See
   docs/PLANNING-ARCHITECTURE.md.
 - PriceUniverse is shared and source-driven, and `USER_SPECIFIC` offers must
   never enter the shared artifact. Owner decision 2026-11-24: items and store

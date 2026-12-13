@@ -471,6 +471,55 @@ def fresh_produce_usable(product, fact=None):
     return name, round(product.package_quantity * fresh_produce_fractions()[name], 8)
 
 
+# Owner decision 2026-12-13: lime and lemon juice may be bought as the fruit
+# and squeezed. Juice per gram of whole fruit is Matvaretabellen's edible part
+# times USDA's juice yield per fruit, always an estimate.
+CITRUS_JUICE_PATH = Path(__file__).parents[1] / "data/nutrition/citrus-juice-yield-20261213.json"
+_CITRUS_WORDS = r"(?: (?:eko|ekologisk|ekologiska|klass [12]|ca|ica|styck|i nät|nät|\d+-?p(?:ack)?|\d+ ?st))*"
+CITRUS_FRUIT_LABELS = {"limejuice": r"(?:ica )?(?:eko )?(?:lime|limefrukt|limefrukter)" + _CITRUS_WORDS,
+                       "citronjuice": r"(?:ica )?(?:eko )?(?:citron|citroner)" + _CITRUS_WORDS}
+
+
+@lru_cache(maxsize=1)
+def citrus_juice_fractions():
+    juices = json.loads(CITRUS_JUICE_PATH.read_bytes())["juices"]
+    return {name: juice["ml_per_g_whole_fruit"] for name, juice in juices.items()}
+
+
+def fresh_citrus_juice(product, fact=None):
+    """(juice, estimated ml) when a plain fresh lime or lemon is squeezed, else None."""
+    if (getattr(product, "sale_model", None) not in {"fixed_package", "variable_weight_package"}
+            or getattr(product, "purchase_terms", None) is not None or getattr(product, "package_unit", None) != "g"
+            or not getattr(product, "package_quantity", None) or getattr(product, "source_provenance", None) is None):
+        return None
+    if fact is not None and (fact.source_product_id != product.product_id
+                             or fact.source_snapshot_id != product.source_provenance.source_snapshot_id):
+        return None
+    category = " ".join((getattr(product, "category", None) or "").casefold().split())
+    if not re.search(r"frukt|grönt|citrus|citron & lime", category) or re.search(r"torkad|juice|dryck|skafferi|fryst|konserv", category):
+        return None
+    label = _package_label(product)
+    name = next((name for name, pattern in CITRUS_FRUIT_LABELS.items() if re.fullmatch(pattern, label)), None)
+    if name is None:
+        return None
+    if fact is not None:
+        from app.services.complete_recipes import identity_conflicts
+        from app.services.official_product_facts import _mass_blocking
+
+        composition = " ".join(fact.ingredients).casefold().split("kan innehålla")[0]
+        if _mass_blocking(fact.conflicts) or identity_conflicts(fact) or re.search(r"\b(?:socker|salt|olja|vatten|sirap)\b", composition):
+            return None
+    return name, round(product.package_quantity * citrus_juice_fractions()[name], 8)
+
+
+def squeezed_citrus(canonical, product, fact=None):
+    """The projected product is fresh fruit whose estimated juice is the requested juice."""
+    juice = fresh_citrus_juice(product, fact)
+    return bool(juice and juice[0] == canonical and getattr(product, "usable_unit", None) == "ml"
+                and getattr(product, "quantity_confidence", None) == QuantityConfidence.ESTIMATED
+                and getattr(product, "usable_quantity", None) == juice[1])
+
+
 def fresh_produce_alternative(row, product, fact=None):
     if (row["form"] != "raw_edible" or row["unit"] != "g" or row["kind"] != "definition_only"
             or row["requirements"][0].removeprefix("pack:") in _LEAF_ONLY_KEYS):
@@ -738,6 +787,11 @@ def project_reviewed_quantity(product, fact, *, allow_estimates=False, required_
     Declared drained contents are exact; population edible yields need consent.
     Every review retains the exact source product, context and gross package.
     """
+    if allow_estimates and required_unit == "ml":
+        juice = fresh_citrus_juice(product, fact)
+        if juice:
+            return product.model_copy(update={"usable_quantity": juice[1], "usable_unit": "ml",
+                                              "quantity_confidence": QuantityConfidence.ESTIMATED})
     if required_unit not in {"g", "st"}:
         return product
     if allow_estimates and required_unit == "g":

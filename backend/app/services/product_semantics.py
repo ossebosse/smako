@@ -1565,6 +1565,13 @@ def _complete_plain_label(requirement: SemanticRequirement, product: Any) -> boo
     classification of the product as something else still wins, and only foods
     without a reviewed rule of their own use this.
     """
+    if requirement.canonical_name in {"limejuice", "citronjuice"}:
+        from app.services.intake_product_links import fresh_citrus_juice
+
+        # Fresh lime or lemon, squeezed at home (owner decision 2026-12-13).
+        juice = fresh_citrus_juice(product)
+        if juice and juice[0] == requirement.canonical_name:
+            return True
     if requirement.canonical_name == "äpple":
         from app.services.intake_product_links import fresh_produce_usable
 
@@ -2539,6 +2546,12 @@ def evaluate_product_semantics(
     elif visible_identity or inferred is not None:
         confidence = SemanticConfidence.HIGH
         evidence.append("visible_identity_match")
+    elif ("complete_plain_product_label" in evidence
+          and requirement.canonical_name in {"limejuice", "citronjuice"}):
+        # The visible name is the whole fresh fruit that is squeezed for the
+        # juice (owner decision 2026-12-13).
+        confidence = SemanticConfidence.HIGH
+        evidence.append("visible_fresh_fruit_for_juice")
     else:
         # Search-query canonical metadata without visible product evidence is
         # deliberately only medium. Production defaults reject it.

@@ -377,7 +377,11 @@ def _requirements_compatible(canonical, requirements, product, fact):
         if not re.search(r"grekisk|turkisk|avrunnen|strained", text) or fat is None or not 5 <= fat <= 10:
             return False
     if "pure_juice" in requirements and not plain_juice_composition(canonical, composition):
-        return False
+        from app.services.intake_product_links import squeezed_citrus
+
+        # Juice squeezed from the fresh fruit is pure juice.
+        if not squeezed_citrus(canonical, product, fact):
+            return False
     if ("plain" in requirements and canonical == "jordnötssmör"
             and not plain_peanut_composition(composition)):
         return False
@@ -465,6 +469,12 @@ def _whole_food_identity(canonical, form, product, fact, requirements=()):
         from app.services.intake_product_links import ingredient_product
 
         return ingredient_product(canonical, form, requirements, product, fact)
+    if canonical in {"limejuice", "citronjuice"} and form == "as_sold":
+        from app.services.intake_product_links import squeezed_citrus
+
+        # Fresh fruit squeezed at home (owner decision 2026-12-13).
+        if squeezed_citrus(canonical, product, fact):
+            return True
     if canonical == "ägg":
         # Every pack of whole shell eggs, judged on the full shelf name and the
         # published brand (owner decision 2026-10-22).
