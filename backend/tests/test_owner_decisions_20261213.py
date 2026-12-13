@@ -229,3 +229,20 @@ def test_a_bread_shelf_product_is_bread_for_the_matcher(name, category, ok):
     assert result.compatible is ok
     if ok:
         assert result.confidence == SemanticConfidence.HIGH
+
+
+@pytest.mark.parametrize("category, ok", [
+    ("Bröd & Kakor > Matbröd > Mörkt & Grovt bröd > Mörkt skivat bröd", True),
+    ("Bröd & Kakor > Matbröd > Ljust bröd > Lantbröd", True),
+    ("Bröd & Kakor > Matbröd > Surdegsbröd", True),
+    ("Bröd & Kakor > Bageribröd", True),
+    ("Bröd & Kakor > Matbröd > Mörkt & Grovt bröd > Vörtbröd", False),
+    ("Bröd & Kakor > Matbröd > Mjukt tunnbröd & Vetekakor > Vetekakor", False),
+    ("Bröd & Kakor > Matbröd > Fryst bröd", False),
+    ("Bröd & Kakor > Glutenfritt bröd & Kakor > Glutenfritt bröd > Glutenfritt färskt bröd", False),
+    ("Jul > Julmat > Julbröd & Ost", False),
+])
+def test_ica_bread_shelves_under_the_bread_and_cakes_department(category, ok):
+    from app.services.complete_recipes import soft_bread_shelf
+
+    assert soft_bread_shelf(category, "rågform") is ok

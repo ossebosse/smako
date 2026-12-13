@@ -733,13 +733,23 @@ _SOFT_BREAD_SHELF = re.compile(
     r"|^(?:ljust bröd|mörkt & grovt bröd|butiksbakat bröd|bröd)$")
 _NOT_SOFT_BREAD = re.compile(
     r"glutenfri|fryst|grädda hemma|knäck|tunnbröd|korvbröd|hamburgerbröd|tortilla|pita|kex|skorp"
-    r"|bulle|kaka|kakor|längd|söt|vört|jul|saffran|kanel|kardemumma|kavring|russin|frukt|choklad|ost\b")
+    r"|bulle|kaka|kakor|längd|söt|vört|jul|saffran|kanel|kardemumma|kavring|russin|frukt|choklad|\bost"
+    r"|lingon|tranbär|blåbär|nypon|aprikos|fikon|dadel|müsli|keso")
+
+
+_NOT_SOFT_BREAD_ANYWHERE = re.compile(r"glutenfri|fryst|grädda hemma|\bjul")
 
 
 def soft_bread_shelf(category, label):
-    """The store's own shelf for plain soft bread, and no other kind by name."""
+    """The store's own shelf for plain soft bread, and no other kind by name.
+
+    A department above the shelf may name other goods ("Bröd & Kakor >
+    Matbröd"); only the shelf's own sub-shelves and the name can exclude.
+    """
     category = " ".join((category or "").casefold().split())
-    return bool(_SOFT_BREAD_SHELF.search(category) and not _NOT_SOFT_BREAD.search(category)
+    shelf = _SOFT_BREAD_SHELF.search(category)
+    return bool(shelf and not _NOT_SOFT_BREAD_ANYWHERE.search(category)
+                and not _NOT_SOFT_BREAD.search(category[shelf.end():])
                 and not _NOT_SOFT_BREAD.search(label))
 
 
