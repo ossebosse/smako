@@ -365,7 +365,8 @@ def test_generic_pantry_cannot_bypass_reviewed_product_requirements(name, form, 
 
 @pytest.mark.parametrize("name,requirement,good,bad", [
     ("yoghurt naturell", "thick", "Grekisk Yoghurt Naturell 10%", "Mild Naturell Yoghurt 0,5%"),
-    ("tofu", "firm", "Tofu Naturell Extra Fast", "Tofu Naturell"),
+    # Owner decision 2026-12-13: plain "Tofu Naturell" is firm tofu; silken is not.
+    ("tofu", "firm", "Tofu Naturell Extra Fast", "Tofu Silkesmjuk"),
     ("spiskummin", "ground", "Spiskummin Malen", "Spiskummin Hel"),
     ("linser", "red_split", "Röda Linser Delade", "Röda Linser Hela"),
     ("ris", "white_rice", "Basmatiris", "Ris Fullkorn"),

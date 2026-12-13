@@ -393,9 +393,25 @@ def ingredient_search_positions(prepared_universe, name, *, complete):
         for alias in aliases:
             found, _, _ = index.retrieve(ProductSearchRequest(query=alias))
             matches.update(i for k in found for i in index.groups[k])
+        if complete:
+            matches.update(shelf_positions(prepared_universe, canonical))
         return frozenset(matches)
 
     return prepared_universe.product_search_cache.get_or_compute(key, compute)
+
+
+def shelf_positions(prepared_universe, canonical):
+    """Products on the store's own shelf for this food, whatever their name.
+
+    Owner decision 2026-12-13: a recipe's "bröd" is any plain soft bread from
+    the bread shelf ("Fiberfrisk", "Källarfranska"). The shelf only finds the
+    candidates; each still passes the full product and composition checks.
+    """
+    if canonical != "bröd":
+        return ()
+    from app.services.complete_recipes import soft_bread_shelf
+    return [i for i, product in enumerate(prepared_universe.universe.products)
+            if soft_bread_shelf(product.category, " ".join(product.name.casefold().split()))]
 
 
 def prepare_ingredient_search(prepared_universe):
@@ -435,6 +451,7 @@ def prepare_ingredient_search(prepared_universe):
                 for alias in aliases:
                     found, _, _ = index.retrieve(ProductSearchRequest(query=alias))
                     positions.update(i for k in found for i in index.groups[k])
+                positions.update(shelf_positions(prepared_universe, name))
                 rows[name] = sorted(positions)
             return rows
 

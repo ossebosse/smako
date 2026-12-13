@@ -1,0 +1,54 @@
+{
+  "decision": "Owner decision 2026-12-13: lime and lemon juice may be bought as the fruit and squeezed; always an estimate.",
+  "method": "ml juice per g whole fruit = Matvaretabellen edible part x (USDA juice yield per fruit / USDA edible fruit weight) / USDA juice density",
+  "sources": {
+    "usda": "https://api.nal.usda.gov/fdc/v1/food/<fdcId> (SR Legacy), retrieved 2026-12-13",
+    "matvaretabellen": "https://www.matvaretabellen.no/api/nb/foods.json, sha256 7c7ebb52…, retrieved 2026-12-12"
+  },
+  "juices": {
+    "limejuice": {
+      "fruit": "lime",
+      "usda_fruit": {
+        "fdc_id": 168155,
+        "description": "Limes, raw",
+        "edible_fruit_g": 67.0,
+        "sha256": "8dc849ac9708b80082c2f5a229404163281d1efcc2352688833b2746168f6eb6"
+      },
+      "usda_juice": {
+        "fdc_id": 168156,
+        "description": "Lime juice, raw",
+        "juice_per_fruit_g": 44.0,
+        "cup_g": 242.0,
+        "sha256": "0f3280630997cbf262f7f6526778ebf2f705cd4f5a6f8e2914908dc54c27fdc2"
+      },
+      "matvaretabellen": {
+        "food_id": "06.603",
+        "food_name": "Lime, rå",
+        "edible_percent": 74
+      },
+      "ml_per_g_whole_fruit": 0.4751
+    },
+    "citronjuice": {
+      "fruit": "citron",
+      "usda_fruit": {
+        "fdc_id": 167746,
+        "description": "Lemons, raw, without peel",
+        "edible_fruit_g": 58.0,
+        "sha256": "4e528a9a9b2fc9f76f8e27e9a05b88dc7eefe6d99b386e26d43619f4e5a9c0f7"
+      },
+      "usda_juice": {
+        "fdc_id": 167747,
+        "description": "Lemon juice, raw",
+        "juice_per_fruit_g": 48.0,
+        "cup_g": 244.0,
+        "sha256": "759654aa6e1f3fa2ee9bd3431a1bf829dfd0b4d414b32caca8c96016332c0e24"
+      },
+      "matvaretabellen": {
+        "food_id": "06.550",
+        "food_name": "Sitron, rå",
+        "edible_percent": 53
+      },
+      "ml_per_g_whole_fruit": 0.4253
+    }
+  }
+}

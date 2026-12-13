@@ -1484,6 +1484,11 @@ def _component_position(
     return None
 
 
+_FETA_LABEL = re.compile(
+    r"(?:grekisk )?(?:feta|fetaost)(?: (?:ekologisk|eko|laktosfri|traditionell smak|original|klassisk|grekisk|"
+    r"i bit|bit|block|krav|\d+(?:[,.]\d+)? ?(?:%|g)?))*")
+
+
 def has_semantic_rule(canonical_name: str) -> bool:
     """Whether a generic query has an authoritative shared identity/form rule."""
     return canonicalize_ingredient_name(canonical_name) in _RULES or canonicalize_ingredient_name(canonical_name) in {
@@ -1560,6 +1565,28 @@ def _complete_plain_label(requirement: SemanticRequirement, product: Any) -> boo
     classification of the product as something else still wins, and only foods
     without a reviewed rule of their own use this.
     """
+    if requirement.canonical_name in {"limejuice", "citronjuice"}:
+        from app.services.intake_product_links import fresh_citrus_juice
+
+        # Fresh lime or lemon, squeezed at home (owner decision 2026-12-13).
+        juice = fresh_citrus_juice(product)
+        if juice and juice[0] == requirement.canonical_name:
+            return True
+    if requirement.canonical_name == "bröd":
+        from app.services.complete_recipes import soft_bread_shelf
+
+        # A soft bread on the store's own bread shelf, whatever its name
+        # ("Fiberfrisk", "Bergis"); its declaration is checked later
+        # (owner decision 2026-12-13).
+        name = " ".join(str(_value(product, "name", "") or "").casefold().split())
+        return soft_bread_shelf(str(_value(product, "category", "") or ""), name)
+    if requirement.canonical_name == "äpple":
+        from app.services.intake_product_links import fresh_produce_usable
+
+        # A named variety on the fruit shelf ("Äpple Granny Smith ca Klass 1"),
+        # counted by its edible weight (owner decision 2026-12-12).
+        produce = fresh_produce_usable(product)
+        return bool(produce and produce[0] == "äpple")
     if requirement.canonical_name in _RULES:
         return False
     if _value(product, "semantic_confidence") in {SemanticConfidence.HIGH, SemanticConfidence.EXACT, "high", "exact"}:
@@ -2184,7 +2211,7 @@ def evaluate_product_semantics(
             ))
             role, form, food = "plain_cottage_cheese", "as_sold", "keso"
         elif requirement.canonical_name == "kapris":
-            compatible = bool(re.fullmatch(r"kapris(?: sma| medelstora| fina| non pareilles| i lag)*", label))
+            compatible = bool(re.fullmatch(r"kapris(?: sma| medelstora| medelstor| fina| fin| non pareilles| i lag| eko| ekologisk| \d+(?:[,.]\d+)? ?g)*", label))
             role, form, food = "capers", "preserved", "kapris"
         else:
             compatible = bool(re.fullmatch(
@@ -2197,6 +2224,12 @@ def evaluate_product_semantics(
             canonical_food=food, product_role=role, product_form=form,
             evidence=["exact_plain_culinary_product_label" if compatible else "different_culinary_product_or_flavour"],
         )
+    # Feta is sold as "Feta Ekologisk 23%" as well as "Fetaost". Salladsost and
+    # vitost are other cheeses and keep their own rules; this only adds labels.
+    if requirement.canonical_name == "fetaost" and _FETA_LABEL.fullmatch(_search_text(str(_value(product, "name", "")))):
+        return SemanticMatchResult(
+            compatible=True, confidence=SemanticConfidence.HIGH, canonical_food="fetaost",
+            product_role="feta", product_form="cheese", evidence=["exact_plain_culinary_product_label"])
     requires_red_lentils = _requires_red_lentil_identity(canonical_name)
     name = str(_value(product, "name", _value(product, "product_name", "")))
     name_text = _search_text(name)
@@ -2521,6 +2554,16 @@ def evaluate_product_semantics(
     elif visible_identity or inferred is not None:
         confidence = SemanticConfidence.HIGH
         evidence.append("visible_identity_match")
+    elif ("complete_plain_product_label" in evidence
+          and requirement.canonical_name in {"limejuice", "citronjuice"}):
+        # The visible name is the whole fresh fruit that is squeezed for the
+        # juice (owner decision 2026-12-13).
+        confidence = SemanticConfidence.HIGH
+        evidence.append("visible_fresh_fruit_for_juice")
+    elif "complete_plain_product_label" in evidence and requirement.canonical_name == "bröd":
+        # The store's own bread shelf names the food (owner decision 2026-12-13).
+        confidence = SemanticConfidence.HIGH
+        evidence.append("store_bread_shelf")
     else:
         # Search-query canonical metadata without visible product evidence is
         # deliberately only medium. Production defaults reject it.

@@ -28,7 +28,8 @@ def entries():
 # on its own exact published package mass (no density, yield or per-piece
 # estimate) and only from a fresh-produce shelf, so dried jars stay out.
 FRESH_HERBS = {"koriander": r"koriander", "gräslök": r"gräslök"}
-FRESH_HERB_DESCRIPTORS = r"(?:eko|ekologisk|ekologiska|svensk|svenska|sverige|klass [12]|krav|färsk|färska|knippe|i knippe|i ask|ask|blad)"
+FRESH_HERB_DESCRIPTORS = (r"(?:eko|ekologisk|ekologiska|svensk|svenska|sverige|klass [12]|krav|färsk|färska|knippe|i knippe|"
+                          r"i ask|ask|blad|bunt|i bunt|flowpack|\d+-p)")
 # Cut-herb bunches weigh grams to tens of grams. A larger "package" on a fresh
 # herb row is a source quantity we cannot trust as edible leaves.
 FRESH_HERB_MAX_GRAMS = 150.0
@@ -42,6 +43,10 @@ def fresh_herb_alternative(row, product, fact=None):
     brand = " ".join((getattr(product, "brand", None) or "").casefold().split())
     if brand and brand != canonical and label.startswith(brand + " "):
         label = label[len(brand) + 1:]
+    # The store's own brand after the name ("Koriander bunt klass 1 ICA").
+    for part in (brand, "ica"):
+        if part and part != canonical and label.endswith(" " + part):
+            label = label[:-len(part) - 1]
     label = re.sub(r"\b\d+(?:[,.]\d+)?\s*(?:g|gr)\b", "", label)
     label = " ".join(label.split())
     descriptor = FRESH_HERB_DESCRIPTORS
@@ -57,7 +62,60 @@ def fresh_herb_alternative(row, product, fact=None):
             and product.package_unit == product.usable_unit == row["unit"] == "g"
             and product.usable_quantity == product.package_quantity
             and 0 < product.usable_quantity <= FRESH_HERB_MAX_GRAMS
-            and getattr(product, "quantity_confidence", None) == QuantityConfidence.EXACT)
+            and (getattr(product, "quantity_confidence", None) == QuantityConfidence.EXACT
+                 or (getattr(product, "quantity_confidence", None) == QuantityConfidence.ESTIMATED
+                     and _weighed_from_price(product))))
+
+
+def _weighed_from_price(product):
+    """An estimate is accepted only where it is the bundle weight from price and price per kilo."""
+    price, rate = getattr(product, "price", None), getattr(product, "comparison_price", None)
+    return bool(price and rate and (getattr(product, "comparison_unit", None) or "").casefold() == "kg"
+                and product.package_quantity == round(price / rate * 1000, 1))
+
+
+def herb_bundle_grams(product):
+    """Owner decision 2026-12-13: a fresh herb bundle without a stated weight
+    weighs its price divided by the store's own price per kilo, as an estimate.
+    Only a plain bundle on a fresh shelf; never a pot or a mixed bundle."""
+    if (getattr(product, "sale_model", None) not in {"unknown", None} or product.package_quantity is not None
+            or product.usable_quantity is not None or product.purchase_terms is not None
+            or product.source_provenance is None):
+        return None
+    price, rate = product.price, getattr(product, "comparison_price", None)
+    unit = (getattr(product, "comparison_unit", None) or "").casefold()
+    if not price or not rate or unit != "kg" or price <= 0 or rate <= 0:
+        return None
+    label = " ".join(product.name.casefold().replace(",", " ").split())
+    brand = " ".join((getattr(product, "brand", None) or "").casefold().split())
+    for part in (brand, "ica"):
+        if part and label.endswith(" " + part):
+            label = label[:-len(part) - 1]
+    if not any(re.fullmatch(rf"(?:{FRESH_HERB_DESCRIPTORS} )*{herb}(?: {FRESH_HERB_DESCRIPTORS})*", label)
+               for herb in FRESH_HERBS.values()):
+        return None
+    category = (getattr(product, "category", None) or "").casefold()
+    if not re.search(r"frukt|grönt|grönsak|kryddväxt|färska kryddor", category) or re.search(r"fryst|skafferi|torkad|kruka", category):
+        return None
+    grams = round(price / rate * 1000, 1)
+    return grams if 0 < grams <= FRESH_HERB_MAX_GRAMS else None
+
+
+# Owner decision 2026-12-13: plain crème fraiche sold in millilitres counts
+# one millilitre as one gram, always shown as approximate.
+CREME_FRAICHE_LABEL = re.compile(
+    r"(?:(?:lätt|laktosfri|naturell|ekologisk|eko) )*cr[èée]me fra[iî]che(?: (?:lätt|naturell|laktosfri|eko|ekologisk|kokbar|"
+    r"eko/kokbar|lätt/kokbar|original|\d+(?:[,.]\d+)?\s*%))*")
+
+
+def creme_fraiche_grams(product):
+    if (getattr(product, "sale_model", None) != "fixed_package" or product.purchase_terms is not None
+            or product.package_unit != "ml" or product.usable_unit != "ml"
+            or not product.package_quantity or product.usable_quantity != product.package_quantity
+            or getattr(product, "quantity_confidence", None) != QuantityConfidence.EXACT):
+        return None
+    label = " ".join(re.sub(r"\b\d+(?:[,.]\d+)?\s*(?:ml|cl|dl|l)\b", "", product.name.casefold()).split())
+    return float(product.package_quantity) if CREME_FRAICHE_LABEL.fullmatch(label) else None
 
 
 # Owner decision 2026-11-07: where an authored identity has no supplier
@@ -265,7 +323,15 @@ PACKAGE_WEIGHT_IDENTITIES = {
     ("garam masala", "dry"): (
         r"garam masala(?: (?:indian spices|eko|ekologisk|påse|burk|krydda|kryddblandning))*",
         r"krydd|skafferi|asia|världen|indi", r"sås|pasta|paste|kit|gryta|marinad|curry",
-        r"\bsocker\b|stärkelse|vetemjöl"),
+        # Owner decision 2026-12-13: a little salt and sugar in a bought blend
+        # is still garam masala; a filler such as starch or flour is not.
+        r"stärkelse|vetemjöl"),
+    # Every reviewed cream product is whipping cream; a lactose-free one is
+    # still cream. Plant-based, cooking and coffee cream are other products.
+    ("grädde", "as_sold"): (
+        r"(?:laktosfri )?vispgrädde(?: (?:laktosfri|eko|ekologisk|krav|svensk|\d+(?:[,.]\d+)? ?%|\d+ ?dl))*",
+        r"grädde|mejeri|matlagning", r"växt|vegan|havre|soja|kokos|imitation|spray|vispad|ersättning",
+        r"vegetabil|palm|socker|kokos|havre|soja"),
 }
 
 
@@ -355,7 +421,11 @@ def same_chain_article(evidence, product, fact):
 # shelf and a label that says nothing but the food qualifies.
 FRESH_PRODUCE_PATH = Path(__file__).parents[1] / "data/nutrition/fresh-produce-edible-20261212.json"
 FRESH_PRODUCE_LABELS = {"purjolök": r"purjolök", "salladslök": r"salladslök", "rödbeta": r"rödbet(?:a|or)",
-                        "fänkål": r"fänkål", "mynta": r"mynta"}
+                        "fänkål": r"fänkål", "mynta": r"mynta",
+                        # A named variety is still an apple (owner decision 2026-12-12, "liknande").
+                        "äpple": r"äpple(?:n)?(?: (?:granny smith|golden delicious|golden|pink lady|royal gala|gala|"
+                                 r"jonagold|aroma|ingrid marie|red delicious|elstar|kanzi|fuji|braeburn|"
+                                 r"cripps pink|cosmic crisp|jazz|cox orange|olika sorter|svenska|röda|gröna|gula|stora|små))*"}
 _FRESH_PRODUCE_WORDS = (r"(?: (?:st|ca|eko|ekologisk|ekologiska|krav|klass [12]|knippe|bunt|i bunt|svensk|svenska|sverige|"
                         r"import|ica(?: i(?: love(?: eco)?)?)?))*")
 # Coop names the produce shelf itself; the other chains nest it under fruit and vegetables.
@@ -373,8 +443,9 @@ def fresh_produce_fractions():
 
 def fresh_produce_usable(product, fact=None):
     """(food, estimated edible grams) of a plain fresh vegetable, else None."""
-    if (product.sale_model not in {"fixed_package", "variable_weight_package"} or product.purchase_terms is not None
-            or product.package_unit != "g" or not product.package_quantity or product.source_provenance is None):
+    if (getattr(product, "sale_model", None) not in {"fixed_package", "variable_weight_package"}
+            or getattr(product, "purchase_terms", None) is not None or getattr(product, "package_unit", None) != "g"
+            or not getattr(product, "package_quantity", None) or getattr(product, "source_provenance", None) is None):
         return None
     # Facts from another collection say nothing about this product.
     if fact is not None and (fact.source_product_id != product.product_id
@@ -398,6 +469,55 @@ def fresh_produce_usable(product, fact=None):
                 or re.search(r"\b(?:salt|socker|olja|smör|ättika|vinäger|vatten|lag)\b", composition)):
             return None
     return name, round(product.package_quantity * fresh_produce_fractions()[name], 8)
+
+
+# Owner decision 2026-12-13: lime and lemon juice may be bought as the fruit
+# and squeezed. Juice per gram of whole fruit is Matvaretabellen's edible part
+# times USDA's juice yield per fruit, always an estimate.
+CITRUS_JUICE_PATH = Path(__file__).parents[1] / "data/nutrition/citrus-juice-yield-20261213.json"
+_CITRUS_WORDS = r"(?: (?:eko|ekologisk|ekologiska|klass [12]|ca|ica|styck|i nät|nät|\d+-?p(?:ack)?|\d+ ?st))*"
+CITRUS_FRUIT_LABELS = {"limejuice": r"(?:ica )?(?:eko )?(?:lime|limefrukt|limefrukter)" + _CITRUS_WORDS,
+                       "citronjuice": r"(?:ica )?(?:eko )?(?:citron|citroner)" + _CITRUS_WORDS}
+
+
+@lru_cache(maxsize=1)
+def citrus_juice_fractions():
+    juices = json.loads(CITRUS_JUICE_PATH.read_bytes())["juices"]
+    return {name: juice["ml_per_g_whole_fruit"] for name, juice in juices.items()}
+
+
+def fresh_citrus_juice(product, fact=None):
+    """(juice, estimated ml) when a plain fresh lime or lemon is squeezed, else None."""
+    if (getattr(product, "sale_model", None) not in {"fixed_package", "variable_weight_package"}
+            or getattr(product, "purchase_terms", None) is not None or getattr(product, "package_unit", None) != "g"
+            or not getattr(product, "package_quantity", None) or getattr(product, "source_provenance", None) is None):
+        return None
+    if fact is not None and (fact.source_product_id != product.product_id
+                             or fact.source_snapshot_id != product.source_provenance.source_snapshot_id):
+        return None
+    category = " ".join((getattr(product, "category", None) or "").casefold().split())
+    if not re.search(r"frukt|grönt|citrus|citron & lime", category) or re.search(r"torkad|juice|dryck|skafferi|fryst|konserv", category):
+        return None
+    label = _package_label(product)
+    name = next((name for name, pattern in CITRUS_FRUIT_LABELS.items() if re.fullmatch(pattern, label)), None)
+    if name is None:
+        return None
+    if fact is not None:
+        from app.services.complete_recipes import identity_conflicts
+        from app.services.official_product_facts import _mass_blocking
+
+        composition = " ".join(fact.ingredients).casefold().split("kan innehålla")[0]
+        if _mass_blocking(fact.conflicts) or identity_conflicts(fact) or re.search(r"\b(?:socker|salt|olja|vatten|sirap)\b", composition):
+            return None
+    return name, round(product.package_quantity * citrus_juice_fractions()[name], 8)
+
+
+def squeezed_citrus(canonical, product, fact=None):
+    """The projected product is fresh fruit whose estimated juice is the requested juice."""
+    juice = fresh_citrus_juice(product, fact)
+    return bool(juice and juice[0] == canonical and getattr(product, "usable_unit", None) == "ml"
+                and getattr(product, "quantity_confidence", None) == QuantityConfidence.ESTIMATED
+                and getattr(product, "usable_quantity", None) == juice[1])
 
 
 def fresh_produce_alternative(row, product, fact=None):
@@ -667,12 +787,26 @@ def project_reviewed_quantity(product, fact, *, allow_estimates=False, required_
     Declared drained contents are exact; population edible yields need consent.
     Every review retains the exact source product, context and gross package.
     """
+    if allow_estimates and required_unit == "ml":
+        juice = fresh_citrus_juice(product, fact)
+        if juice:
+            return product.model_copy(update={"usable_quantity": juice[1], "usable_unit": "ml",
+                                              "quantity_confidence": QuantityConfidence.ESTIMATED})
     if required_unit not in {"g", "st"}:
         return product
     if allow_estimates and required_unit == "g":
         produce = fresh_produce_usable(product, fact)
         if produce:
             return product.model_copy(update={"usable_quantity": produce[1], "usable_unit": "g",
+                                              "quantity_confidence": QuantityConfidence.ESTIMATED})
+        grams = creme_fraiche_grams(product)
+        if grams:
+            return product.model_copy(update={"usable_quantity": grams, "usable_unit": "g",
+                                              "quantity_confidence": QuantityConfidence.ESTIMATED})
+        grams = herb_bundle_grams(product)
+        if grams:
+            return product.model_copy(update={"sale_model": "fixed_package", "package_quantity": grams,
+                                              "package_unit": "g", "usable_quantity": grams, "usable_unit": "g",
                                               "quantity_confidence": QuantityConfidence.ESTIMATED})
     chain = _chain(product.store_id)
     keys = [('gtin', chain, getattr(product, 'gtin', None)),
