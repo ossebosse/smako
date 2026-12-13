@@ -827,7 +827,7 @@ förpackningens vikt gånger Matvaretabellens ätbara andel
 - Äpplen av en namngiven sort ("Äpple Granny Smith ca Klass 1") räknas på
   samma sätt, med 90 % ätbar andel (Matvaretabellen 06.758).
 
-## Kryddblandning, crème fraiche, tofu och örtknippen (ägarbeslut 2026-12-13)
+## Kryddblandning, crème fraiche, tofu, örtknippen och bröd (ägarbeslut 2026-12-13)
 
 - **Garam masala** får innehålla lite salt och socker, som köpta blandningar
   ofta gör. Stärkelse eller vetemjöl gör den fortfarande till en annan vara
@@ -851,6 +851,18 @@ förpackningens vikt gånger Matvaretabellens ätbara andel
   saften, ungefär … ml". Bara ett rent fruktnamn på frukthyllan godtas
   (`fresh_citrus_juice`); flaskad juice prövas som förut mot sin
   ingrediensförteckning. Lime ersätter aldrig citron eller tvärtom.
+- **Bröd** i ett recept är vilket mjukt matbröd som helst från butikens egen
+  brödhylla, oavsett namn ("Fiberfrisk", "Surdegsbröd Lantgoda"): hyllor för
+  matbröd, ljust och mörkt bröd, surdegsbröd, butiksbakat bröd, rostbröd och
+  baguetter (`soft_bread_shelf`). Ingrediensförteckningen ska vara ett vanligt
+  bröd (`plain_bread_composition`): mjöl, vatten, jäst eller surdeg, salt,
+  socker och sirap, rapsolja, samt frön, kärnor, flingor, kli, skållning,
+  malt, enzymer och emulgeringsmedel. Mjölk, ägg, smör, ost, frukt, bär,
+  kryddor, palm- och annat vegetabiliskt fett gör det till ett annat bröd.
+  Fryst bröd, grädda hemma, glutenfritt, knäcke, tunnbröd, snabbmatsbröd,
+  söta bröd, vörtbröd och kavring räknas inte. Ett bröd utan förteckning
+  kräver som förut ett exakt brödnamn. Recept som vill ha rågbröd eller
+  pitabröd behåller sina krav.
 
 ## Egna recept och recept från länk (ägarbeslut 2026-12-05)
 

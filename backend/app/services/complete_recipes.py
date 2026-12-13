@@ -660,6 +660,10 @@ def _whole_food_identity(canonical, form, product, fact, requirements=()):
             return False
         if re.fullmatch(r"(?:bröd|fullkornsbröd|surdegsbröd|rågbröd|formbröd|rostbröd|lantbröd|pitabröd)(?: fullkorn| grovt| ljust| mörkt| skivat| skivor| original| vete| råg| ekologiskt| eko)*", label):
             return True
+        if composition and soft_bread_shelf(category, label) and plain_bread_composition(composition):
+            # Any plain soft bread from the bread shelf, whatever its name
+            # ("Fiberfrisk", "Surdegsbröd Lantgoda"); owner decision 2026-12-13.
+            return True
         return bool(fact and len(fact.ingredients) == 1 and plain_bread_composition(composition)
                     and _retained_classification(product, fact, "ready_baked_bread", raw_fields={
                         "name": product.name, "listOfIngredients": fact.ingredients[0]}))
@@ -719,24 +723,95 @@ def plain_peanut_composition(composition):
     return bool(words & {"jordnötter", "jordnöt"}) and words <= allowed
 
 
+# Owner decision 2026-12-13: "bröd" in a recipe is any plain soft bread from
+# the store's own bread shelf. Hard, flat, fast-food, sweet, gluten-free,
+# frozen and bake-at-home shelves are not; neither are spiced or fruit breads.
+_SOFT_BREAD_SHELF = re.compile(
+    r"bröd > (?:matbröd|ljust bröd|butiksbakat bröd|rostbröd|baguetter & lösbröd)\b"
+    r"|matbröd > (?:ljust bröd|mörkt & grovt bröd|surdegsbröd)\b"
+    r"|eget bageri > eget matbröd|bröd & kakor > bageribröd$|surdegsbröd, eb"
+    r"|^(?:ljust bröd|mörkt & grovt bröd|butiksbakat bröd|bröd)$")
+_NOT_SOFT_BREAD = re.compile(
+    r"glutenfri|fryst|grädda hemma|knäck|tunnbröd|korvbröd|hamburgerbröd|tortilla|pita|kex|skorp"
+    r"|bulle|kaka|kakor|längd|söt|vört|jul|saffran|kanel|kardemumma|kavring|russin|frukt|choklad|ost\b")
+
+
+def soft_bread_shelf(category, label):
+    """The store's own shelf for plain soft bread, and no other kind by name."""
+    category = " ".join((category or "").casefold().split())
+    return bool(_SOFT_BREAD_SHELF.search(category) and not _NOT_SOFT_BREAD.search(category)
+                and not _NOT_SOFT_BREAD.search(label))
+
+
+# Superscript and star footnote markers on declared ingredients ("vetemjöl¹").
+_FOOTNOTE = re.compile(r"[¹²³⁴⁵⁶⁷⁸⁹⁰*†]")
+
+
+_BREAD_NOTE = re.compile(
+    r"\s*[\d°]*\s*(?:andel|andelen|ande len|brödet|bröden|ursprung|fullkornsingrediens|ekologisk|"
+    r"innehåller naturligt|bra att veta|bäst före|förvaring|förvaras|produkten|källsortering|"
+    r"tillverkad|bakad|se separat|för bästa|skurna|fullkornshalt)")
+
+
 def plain_bread_composition(composition):
-    """A reviewed plain cereal formula; this does not prove allergen absence."""
-    words, declared = _culinary_words(composition)
+    """A reviewed plain cereal formula; this does not prove allergen absence.
+
+    Owner decision 2026-12-13: seeds, kernels, flakes, bran, scalded flour,
+    malt, enzymes and emulsifiers belong in a plain bread; milk, egg, cheese,
+    fruit, spices, palm or other fat, and baking mixes do not.
+    """
+    # "vegetabilisk olja (raps)" names rapeseed oil; other vegetable fats stay out.
+    source = re.sub(r"vegetabilisk(?:a|t)? olj(?:a|or) \((?:raps|solros)(?:, ?(?:raps|solros))*\)", "rapsolja",
+                    _FOOTNOTE.sub("", composition.casefold()))
+    # Only these E numbers, by their own names; any other stays unknown.
+    source = re.sub(r"\be ?300\b", "askorbinsyra", source)
+    source = re.sub(r"\be ?47[12](?: ?[a-f])?\b", "emulgeringsmedel", source)
+    source = re.sub(r"antioxidationsmedel ?\(askorbinsyra\)", "askorbinsyra", source)
+    # Sentences after the list that only describe the bread ("Andelen fullkorn
+    # är 32%", "Ursprung: Sverige", "Bäst före"); every other sentence stays.
+    sentences = re.split(r"\.(?=\s|$)", source)
+    source = ". ".join(s for s in sentences if not _BREAD_NOTE.match(s))
+    words, declared = _culinary_words(source)
     flours = {"vetemjöl", "rågmjöl", "fullkornsvetemjöl", "fullkornsrågmjöl", "havremjöl",
-              "kornmjöl", "dinkelmjöl", "durumvetemjöl"}
+              "kornmjöl", "dinkelmjöl", "durumvetemjöl", "fullkornsmjöl", "grahamsmjöl",
+              "fullkornsdinkelmjöl", "rågsikt", "vetesikt", "mjöl"}
     allowed = flours | {"ingredienser", "vatten", "jäst", "surdeg", "surdegspulver", "vete", "råg",
         "korn", "havre", "dinkel", "malt", "vetemalt", "rågmalt", "kornmalt", "maltmjöl",
         "rågkärnor", "vetekärnor", "havregryn", "vetegluten", "gluten", "fullkorn", "fullkorns",
         "socker", "sirap", "rapsolja", "solrosolja", "olivolja", "salt", "havssalt",
         "mjölbehandlingsmedel", "askorbinsyra", "enzym", "enzymer", "av", "och",
         "grovt", "grova", "klippta", "krossade", "fermenterat", "siktat", "torkad", "torkat",
-        "ekologisk", "ekologiskt", "ekologiska"}
+        "ekologisk", "ekologiskt", "ekologiska",
+        # Plain grains, seeds and their processing (owner decision 2026-12-13).
+        "fullkornsråg", "fullkornsvete", "fullkornsdinkel", "durumvete", "dinkelvete", "vetekorn", "rågkorn",
+        "kärnor", "fullkornskärnor", "rågkross", "vetekross", "krossat", "krossad", "klippt",
+        "sammalet", "sammalt", "groddade", "groddat", "groddad", "mältat", "mältad", "mältade", "vört",
+        "skållat", "skållad", "skållning", "rågskållning", "veteskållning", "rågsurdeg", "vetesurdeg",
+        "linfrö", "linfrön", "solrosfrön", "solroskärnor", "pumpakärnor", "pumpafrön", "sesamfrö",
+        "sesamfrön", "chiafrö", "chiafrön", "vallmofrö", "vallmofrön", "hampafrön", "hirs", "quinoa",
+        "havreflingor", "rågflingor", "veteflingor", "kornflingor", "dinkelflingor",
+        "vetekli", "rågkli", "havrekli", "havrefiber", "rågfiber", "vetefiber",
+        "olja", "raps", "solros", "jod", "jodberikat", "jodberikad", "med", "på", "från", "ingrediens",
+        "emulgeringsmedel", "mono", "diglycerider", "fettsyror", "amylas", "xylanas", "lipas",
+        "glukosoxidas", "honung", "melass", "druvsocker", "dextros", "glukossirap",
+        "solrosfrö", "hampafrö", "frön", "valsade", "malda", "korngryn", "råggryn", "vetegryn",
+        "fullkornshavremjöl", "fullkornsdurumvete", "fullkornsdurumvetemjöl", "vetemaltmjöl", "maltextrakt",
+        "ölmalt", "fermenterad", "inaktiv", "inaktiverad", "syrningskultur", "startkultur", "jästnäring",
+        "veteprotein", "vetegroddar", "vetegrodda", "pumpafrö", "kruskakli", "bagerisikt", "siktatrågmjöl",
+        "fullkornsmjölmix", "vörtextrakt", "kornmaltextrakt", "kallpressad", "medelhavssalt", "innehåller", "består", "som",
+        # A bakery's flour premix, whose declared contents are each checked here.
+        "brödmix", "bakmix", "rågbas", "rågmjölmix", "multiseed", "fryspulver", "bakhjälpmedel", "gourmetbas",
+        "rapslecitin", "mjölbehandlings", "medel", "rågmaltsmjöl", "rågmaltmjöl", "kornmaltsextrakt",
+        "extrakt", "vetegrits", "endast", "gula", "bruna",
+        # Norwegian and Danish words on Nordic labels, and origin.
+        "gjær", "gær", "gjaer", "vann", "vand", "hvedemel", "hvetemel", "rug", "rugmel", "bygg",
+        "eu", "sverige", "svensk", "svenskt", "ursprung", "råvara", "råvaror"}
     first = re.sub(r"^\s*ingredienser\s*:?\s*", "", declared)
     first = re.sub(r"^ekologisk(?:t|a)?\s+", "", first)
     first_word = re.match(r"[^\W\d_]+", first)
     return bool(words <= allowed and words & flours and "vatten" in words
                 and words & {"jäst", "surdeg", "surdegspulver"}
-                and first_word and first_word[0] in flours | {"vatten"})
+                and first_word and first_word[0] in flours | {"vatten", "surdeg", "brödmix", "bakmix", "rågmjölmix"})
 
 
 # Owner decision 2026-11-13: what a user puts in the pantry is uncooked. A

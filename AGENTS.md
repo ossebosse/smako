@@ -175,7 +175,10 @@
   own price per kilo, estimated, at most 150 g, never a pot. Lime and lemon
   juice may be bought as the fresh fruit and squeezed: juice per gram of
   whole fruit from Matvaretabellen's edible part and USDA's juice yield
-  (`citrus-juice-yield-20261213.json`), estimated and shown. See
+  (`citrus-juice-yield-20261213.json`), estimated and shown. A recipe's
+  "bröd" is any plain soft bread from the store's own bread shelf, whatever
+  its name; seeds, bran, enzymes and emulsifiers are allowed, milk, egg,
+  cheese, fruit, spices and other fats are not. See
   docs/PLANNING-ARCHITECTURE.md.
 - PriceUniverse is shared and source-driven, and `USER_SPECIFIC` offers must
   never enter the shared artifact. Owner decision 2026-11-24: items and store

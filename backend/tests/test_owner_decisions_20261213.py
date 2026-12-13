@@ -141,3 +141,91 @@ def test_a_fresh_lime_is_a_confident_match_for_lime_juice():
     result = evaluate_product_semantics("limejuice", product)
     assert result.compatible and result.confidence == SemanticConfidence.HIGH
     assert not evaluate_product_semantics("citronjuice", product).compatible
+
+
+# Owner decision 2026-12-13: "bröd" is any plain soft bread from the bread shelf.
+def bread(name, category, ingredients):
+    from app.services.complete_recipes import _whole_food_identity
+
+    product = SimpleNamespace(name=name, brand=None, category=category, product_id="b",
+                              source_provenance=None, product_form=None)
+    fact = SimpleNamespace(ingredients=(ingredients,), product_classification=(), field_sources={})
+    return _whole_food_identity("bröd", "as_sold", product, fact)
+
+
+@pytest.mark.parametrize("name, category, ingredients", [
+    ("Fiberfrisk", "Bröd & Bageri > Bröd > Matbröd",
+     ("Ingredienser: vatten, vetemjöl*, rågkärnor* (16%), fullkornsmjöl av vete*, surdeg av råg* (3%), "
+     "vetegluten, fullkornsmjöl av råg*, rågmjöl*, salt, fermenterat vetemjöl, jäst. *Ekologisk råvara.")),
+    ("Surdegsbröd Lantgoda", "Bröd & Bageri > Bröd > Ljust bröd",
+     ("vetemjöl, vatten, fullkornsvetemjöl*, surdeg på vete (10%), havregryn*, krossade fullkornskärnor "
+     "av dinkelvete* och vete*, vetegluten, linfrö, solrosfrön, salt med jod, jäst, emulgeringsmedel "
+     "(mono- och diglycerider av fettsyror), enzymer (amylas, xylanas).")),
+    ("Frönuftig", "Mörkt & grovt bröd",
+     ("Ingredienser: vetemjöl¹, vatten, surdeg (råg)¹ (7%), fullkornsrågmjöl¹, hampafrö (1,9%), vetegluten, "
+     "rapsolja¹, salt, jäst¹. ¹Ekologisk ingrediens.")),
+    ("Källarfranska", "Bröd & Bageri > Bröd > Butiksbakat bröd",
+     ("Ingredienser: brödmix (vetemjöl, vetegluten, vetemalt, mjölbehandlingsmedel (askorbinsyra, amylas, "
+     "xylanas)), vatten, jäst, vegetabilisk olja (raps), salt.")),
+])
+def test_plain_soft_bread_from_the_bread_shelf(name, category, ingredients):
+    assert bread(name, category, ingredients)
+
+
+PLAIN = "vetemjöl, vatten, jäst, rapsolja, salt"
+
+
+@pytest.mark.parametrize("name, category, ingredients", [
+    ("Vörtbröd med Russin", "Bröd & Bageri > Bröd > Matbröd", "vetemjöl, vatten, vört, russin, jäst, salt"),
+    ("Osttriangel", "Ljust bröd", "vetemjöl, vatten, ost 4,8%, jäst, salt"),
+    ("Mjölklimpa", "Ljust bröd", "vetemjöl, vatten, mjölk, jäst, salt"),
+    ("Långfranska", "Ljust bröd", "vetemjöl, vatten, jäst, vegetabiliskt fett och olja (palm, raps), salt"),
+    ("Brioche", "Ljust bröd", "vetemjöl, vatten, ägg, smör, socker, jäst, salt"),
+    ("Kavring", "Bröd & Bageri > Bröd > Matbröd", PLAIN),
+    ("Korvbröd", "Bröd & Bageri > Snabbmatsbröd > Korvbröd torrt", PLAIN),
+    ("Knäckebröd Råg", "Knäckebröd hel", PLAIN),
+    ("Grovbröd", "Bröd & Bageri > Glutenfritt > Bröd GF", PLAIN),
+    ("Baguette", "Fryst > Fryst bröd & bageri > Bröd", PLAIN),
+    ("Frallor", "Bröd & kakor > Matbröd > Grädda hemma", PLAIN),
+    ("Grovbröd", "Bröd & Bageri > Fikabröd > Kaffebröd", PLAIN),
+    ("Grovbröd", "Ljust bröd", "vetemjöl, vatten, jäst, salt, e621"),
+])
+def test_other_breads_and_shelves_are_not_plain_bread(name, category, ingredients):
+    assert not bread(name, category, ingredients)
+
+
+def test_a_bread_without_a_declaration_still_needs_its_exact_name():
+    from app.services.complete_recipes import _whole_food_identity
+
+    product = SimpleNamespace(name="Fiberfrisk", brand=None, category="Bröd & Bageri > Bröd > Matbröd",
+                              product_id="b", source_provenance=None, product_form=None)
+    assert not _whole_food_identity("bröd", "as_sold", product, None)
+
+
+def test_the_bread_shelf_supplies_candidates_only_for_bread():
+    from app.services.meal_prepared_artifacts import shelf_positions
+
+    products = [SimpleNamespace(name="Fiberfrisk", category="Bröd & Bageri > Bröd > Matbröd"),
+                SimpleNamespace(name="Kanelbulle", category="Bröd & Bageri > Bröd > Matbröd"),
+                SimpleNamespace(name="Knäckebröd", category="Knäckebröd hel"),
+                SimpleNamespace(name="Gurka", category="Frukt & Grönt")]
+    universe = SimpleNamespace(universe=SimpleNamespace(products=products))
+    assert shelf_positions(universe, "bröd") == [0]
+    assert shelf_positions(universe, "gurka") == ()
+
+
+@pytest.mark.parametrize("name, category, ok", [
+    ("Fiberfrisk", "Bröd & bageri > Bröd > Matbröd", True),
+    ("Bergis", "Bröd & bageri > Bröd > Butiksbakat bröd", True),
+    ("Kanelbulle", "Bröd & bageri > Bröd > Matbröd", False),
+    ("Fiberfrisk", "Bröd & bageri > Fikabröd > Kaffebröd", False),
+])
+def test_a_bread_shelf_product_is_bread_for_the_matcher(name, category, ok):
+    from app.services.product_semantics import SemanticConfidence, evaluate_product_semantics
+
+    product = SimpleNamespace(name=name, category=category, canonical_food=name.casefold(), brand=None,
+                              product_role=None, product_form=None, semantic_confidence="low")
+    result = evaluate_product_semantics("bröd", product)
+    assert result.compatible is ok
+    if ok:
+        assert result.confidence == SemanticConfidence.HIGH

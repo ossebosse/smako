@@ -1572,6 +1572,14 @@ def _complete_plain_label(requirement: SemanticRequirement, product: Any) -> boo
         juice = fresh_citrus_juice(product)
         if juice and juice[0] == requirement.canonical_name:
             return True
+    if requirement.canonical_name == "bröd":
+        from app.services.complete_recipes import soft_bread_shelf
+
+        # A soft bread on the store's own bread shelf, whatever its name
+        # ("Fiberfrisk", "Bergis"); its declaration is checked later
+        # (owner decision 2026-12-13).
+        name = " ".join(str(_value(product, "name", "") or "").casefold().split())
+        return soft_bread_shelf(str(_value(product, "category", "") or ""), name)
     if requirement.canonical_name == "äpple":
         from app.services.intake_product_links import fresh_produce_usable
 
@@ -2552,6 +2560,10 @@ def evaluate_product_semantics(
         # juice (owner decision 2026-12-13).
         confidence = SemanticConfidence.HIGH
         evidence.append("visible_fresh_fruit_for_juice")
+    elif "complete_plain_product_label" in evidence and requirement.canonical_name == "bröd":
+        # The store's own bread shelf names the food (owner decision 2026-12-13).
+        confidence = SemanticConfidence.HIGH
+        evidence.append("store_bread_shelf")
     else:
         # Search-query canonical metadata without visible product evidence is
         # deliberately only medium. Production defaults reject it.
