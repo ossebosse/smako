@@ -176,6 +176,11 @@ CANONICAL_ALIASES: dict[str, tuple[str, ...]] = {
 }
 
 
+# Shelf spellings used only to find products. Unlike an alias they never rename
+# an ingredient, so "kokta rödbetor" in a person's recipe stays cooked beetroot.
+SEARCH_SPELLINGS = {"rödbeta": ("rödbetor",)}
+
+
 def _search_text(value: str) -> str:
     """Return a comparison form without accents or punctuation."""
 

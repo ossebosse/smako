@@ -149,3 +149,38 @@ def test_olive_oil_rule_keeps_blends_flavours_foods_and_unknown_volumes_out(prod
 def test_olive_oil_declared_with_another_oil_is_rejected():
     fact = SimpleNamespace(ingredients=["olivolja", "rapsolja"], field_sources={}, conflicts=())
     assert not package_weight_alternative(entries()[OLIVE_OIL], bottle("Olivolja", "Olivolja"), fact)
+
+
+
+ICA_SAUCE = "Skafferi > Smaker från världen > Asien > Asiatiska såser > Fisksås"
+ICA_VINEGAR = "Skafferi > Kryddor & smaksättare > Vinäger & ättika > Vinäger"
+ICA_SPICE = "Skafferi > Kryddor & smaksättare > Kryddor > Krydda, påse"
+
+
+@pytest.mark.parametrize("food,form,product", [
+    # Owner request 2026-12-12: the chain survey found these plain packs
+    # rejected at Coop and ICA while Willys and Hemköp could use them.
+    ("fisksås", "as_sold", bottle("Fisksås", ICA_SAUCE, 200.0)),
+    ("fisksås", "as_sold", bottle("Fisksås", "Sås", 700.0)),
+    ("äppelcidervinäger", "as_sold", bottle("Äppelcidervinäger", ICA_VINEGAR, 300.0)),
+    ("äppelcidervinäger", "as_sold", bottle("Äppelcidervinäger ofiltrerad KRAV", ICA_VINEGAR, 500.0)),
+    ("rödvinsvinäger", "as_sold", bottle("Rödvinsvinäger Reserva", "Vinäger", 250.0)),
+    ("lagerblad", "dry", item("Krydda Lagerblad Hela påse", ICA_SPICE, 4.0)),
+    ("lagerblad", "dry", item("Lagerblad Hela", "Kryddor", 6.0)),
+    ("garam masala", "dry", item("Garam Masala Indian Spices", "Skafferi", 33.0)),
+])
+def test_plain_packs_of_the_chain_survey_are_bought_by_their_declared_amount(food, form, product):
+    assert compatible(row_key(food, form), product)
+
+
+@pytest.mark.parametrize("food,form,product", [
+    ("fisksås", "as_sold", bottle("Dill Pepparrot Fisksås", "Sås", 250.0)),
+    ("fisksås", "as_sold", bottle("Fisksås", ICA_SAUCE, 200.0, quantity_confidence=QuantityConfidence.ESTIMATED)),
+    ("äppelcidervinäger", "as_sold", bottle("Äppelcidervinäger Shot Ingefära", "Dryck", 60.0)),
+    ("rödvinsvinäger", "as_sold", bottle("Rödvinsvinäger Balsamico Kräm", "Vinäger", 250.0)),
+    ("lagerblad", "dry", item("Lagerblad Malen", ICA_SPICE, 10.0)),
+    ("garam masala", "dry", bottle("Garam Masala Sås", "Skafferi", 400.0)),
+    ("garam masala", "dry", item("Garam Masala Curry Paste", "Skafferi", 200.0)),
+])
+def test_flavoured_ground_or_estimated_packs_stay_out(food, form, product):
+    assert not compatible(row_key(food, form), product)

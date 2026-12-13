@@ -373,10 +373,14 @@ def prepare_current_sources(prepared_universe, facts, *, portions=(4,), progress
 
 def ingredient_search_positions(prepared_universe, name, *, complete):
     """Share existing text/alias retrieval; all qualification remains live."""
-    from app.services.ingredient_normalizer import CANONICAL_ALIASES, canonicalize_ingredient_name
+    from app.services.ingredient_normalizer import (
+        CANONICAL_ALIASES,
+        SEARCH_SPELLINGS,
+        canonicalize_ingredient_name,
+    )
     from app.services.product_search import ProductSearchRequest
     canonical = canonicalize_ingredient_name(name)
-    aliases = tuple(dict.fromkeys((name, *CANONICAL_ALIASES.get(canonical, ())))) if complete else (name,)
+    aliases = tuple(dict.fromkeys((name, *CANONICAL_ALIASES.get(canonical, ()), *SEARCH_SPELLINGS.get(canonical, ())))) if complete else (name,)
     if complete:
         common = prepare_ingredient_search(prepared_universe)
         if name in common:
@@ -401,16 +405,20 @@ def prepare_ingredient_search(prepared_universe):
     complete inventory, exact aliases and method code bind both hits and
     absences. A replacement universe owns a fresh in-memory cache.
     """
-    from app.services.ingredient_normalizer import CANONICAL_ALIASES, canonicalize_ingredient_name
+    from app.services.ingredient_normalizer import (
+        CANONICAL_ALIASES,
+        SEARCH_SPELLINGS,
+        canonicalize_ingredient_name,
+    )
     from app.services.product_search import ProductSearchRequest
     from app.services.recipe_library import _registered, library_version
     key = "recipe-ingredient-index:" + digest(payload_bytes([
-        library_version(), CANONICAL_ALIASES, method_signature()]))
+        library_version(), CANONICAL_ALIASES, SEARCH_SPELLINGS, method_signature()]))
 
     def load():
         names = sorted({canonicalize_ingredient_name(i.name)
                         for r in _registered() for i in r.ingredients})
-        queries = {name: tuple(dict.fromkeys((name, *CANONICAL_ALIASES.get(name, ()))))
+        queries = {name: tuple(dict.fromkeys((name, *CANONICAL_ALIASES.get(name, ()), *SEARCH_SPELLINGS.get(name, ()))))
                    for name in names}
         inventory = hashlib.sha256()
         for product in prepared_universe.universe.products:

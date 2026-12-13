@@ -809,6 +809,22 @@ matplanen, inköpslistan, "Jag har handlat" och skafferiets valda varor.
 - Mätt mot den frysta Malmö-referensen: kikärtor, vita/svarta/kidneybönor,
   kapris och tonfisk får 8–22 nya godkända butiksrader var (Willys, Hemköp).
 
+## Ätbar vikt för färska grönsaker (ägarbeslut 2026-12-12)
+
+Butikerna säljer purjolök, salladslök, rödbeta, fänkål och mynta efter hel
+vikt, medan recepten väger den rensade grönsaken. Planeraren räknar därför
+förpackningens vikt gånger Matvaretabellens ätbara andel
+(`backend/app/data/nutrition/fresh-produce-edible-20261212.json`: purjolök
+83 %, salladslök 96 %, rödbeta 86 %, fänkål 93 %, mynta 85 %).
+
+- Mängden är alltid uppskattad (`ESTIMATED`) och används bara när uppskattade
+  mängder är tillåtna. Inköpslistan visar "ungefär … när du har rensat".
+- Bara ett rent varunamn på en hylla för färsk frukt och grönt godtas
+  (`intake_product_links.fresh_produce_usable`). Torkat, förkokt, fryst,
+  blandningar och mynta i kruka faller bort.
+- Plockade myntablad har kvar sin egen beräkning.
+- Varor som bara har kilopris utan styckvikt får ingen påhittad vikt.
+
 ## Egna recept och recept från länk (ägarbeslut 2026-12-05)
 
 En person som själv lägger in ett recept, skrivet eller från en länk
