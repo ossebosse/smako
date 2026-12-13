@@ -166,7 +166,14 @@
   mint count as the package weight times Matvaretabellen's edible part
   (`fresh-produce-edible-20261212.json`), always estimated and shown as
   approximate. Only a plain label on a fresh-produce shelf qualifies; add a
-  food only with its own reviewed percentage.
+  food only with its own reviewed percentage. Apples of a named variety count
+  the same way (90 %).
+- Owner decisions 2026-12-13: a bought garam masala may contain a little salt
+  and sugar (not starch or flour); plain crème fraiche sold in ml counts 1 ml
+  as 1 g, shown as approximate; plain tofu ("Tofu Naturell") is firm tofu; a
+  fresh herb bundle without a weight weighs its price divided by the store's
+  own price per kilo, estimated, at most 150 g, never a pot. See
+  docs/PLANNING-ARCHITECTURE.md.
 - PriceUniverse is shared and source-driven, and `USER_SPECIFIC` offers must
   never enter the shared artifact. Owner decision 2026-11-24: items and store
   prices learned from members' receipts (`member_rewards.py`) may be planned.

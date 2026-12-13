@@ -1565,6 +1565,16 @@ def _complete_plain_label(requirement: SemanticRequirement, product: Any) -> boo
     classification of the product as something else still wins, and only foods
     without a reviewed rule of their own use this.
     """
+    if requirement.canonical_name == "äpple":
+        from app.services.intake_product_links import fresh_produce_usable
+
+        # A named variety on the fruit shelf ("Äpple Granny Smith ca Klass 1"),
+        # counted by its edible weight (owner decision 2026-12-12).
+        try:
+            produce = fresh_produce_usable(product)
+        except AttributeError:
+            return False
+        return bool(produce and produce[0] == "äpple")
     if requirement.canonical_name in _RULES:
         return False
     if _value(product, "semantic_confidence") in {SemanticConfidence.HIGH, SemanticConfidence.EXACT, "high", "exact"}:

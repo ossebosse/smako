@@ -363,7 +363,10 @@ def _requirements_compatible(canonical, requirements, product, fact):
             return False
         if not (re.search(r"malen|pulver", text + " " + composition) or canonical in {"paprikapulver", "chilipulver", "gurkmeja", "cayennepeppar"}):
             return False
-    if "firm" in requirements and not re.search(r"\bfast\b|\bfirm\b", text):
+    # Owner decision 2026-12-13: plain tofu ("Tofu Naturell") is firm tofu;
+    # silken, smoked, fried and marinated tofu are not.
+    if "firm" in requirements and not (re.search(r"\bfast\b|\bfirm\b", text) or (
+            canonical == "tofu" and re.fullmatch(r"(?:tofu naturell|naturell tofu)(?: eko| ekologisk| krav| \d+ ?g)*", text))):
         return False
     if "thick" in requirements:
         fat_label = re.search(r"(\d+(?:[,.]\d+)?)\s*%", text)
@@ -586,7 +589,7 @@ def _whole_food_identity(canonical, form, product, fact, requirements=()):
     staples = {
         "fetaost": r"(?:grekisk )?(?:feta|fetaost)(?: block| original| laktosfri| eko| ekologisk| traditionell smak| klassisk| grekisk| i bit| bit| krav| \d+%)*",
         "ost": r"(?:ost|hårdost|hushållsost|prästost|herrgårdsost|grevé|parmesan|parmigiano reggiano)(?: lagrad| mild| mellanlagrad| riven| skivad| eko| ekologisk| \d+%)*",
-        "crème fraiche": r"(?:(?:lätt|laktosfri|naturell) )*cr[èée]me fra[iî]che(?: lätt| naturell| laktosfri| eko| ekologisk| \d+(?:[,.]\d+)?\s*%)*",
+        "crème fraiche": r"(?:(?:lätt|laktosfri|naturell) )*cr[èée]me fra[iî]che(?: lätt| naturell| laktosfri| eko| ekologisk| kokbar| eko/kokbar| lätt/kokbar| \d+(?:[,.]\d+)?\s*%)*",
         "rapsolja": r"rapsolja(?: kallpressad| eko| ekologisk| d-vitaminberikad)*",
         "citronjuice": r"citronjuice(?: eko| ekologisk| från koncentrat)*",
         "limejuice": r"limejuice(?: eko| ekologisk| från koncentrat)*",

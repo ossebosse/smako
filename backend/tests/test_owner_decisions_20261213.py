@@ -1,0 +1,85 @@
+"""Owner decisions 2026-12-13: garam masala, crème fraiche, tofu, herb bundles."""
+from types import SimpleNamespace
+
+import pytest
+from app.models.product import QuantityConfidence
+from app.services.complete_recipes import _requirements_compatible
+from app.services.intake_product_links import (
+    creme_fraiche_grams,
+    entries,
+    herb_bundle_grams,
+    package_weight_alternative,
+    project_reviewed_quantity,
+)
+
+
+class Item(SimpleNamespace):
+    def model_copy(self, update):
+        return Item(**{**vars(self), **update})
+
+
+def item(name, **more):
+    fields = {"name": name, "brand": None, "category": "", "gtin": None, "store_id": "own:ica:1", "product_id": "p",
+              "sale_model": "fixed_package", "purchase_terms": None, "package_quantity": 200.0, "package_unit": "ml",
+              "usable_quantity": 200.0, "usable_unit": "ml", "quantity_confidence": QuantityConfidence.EXACT,
+              "price": 19.95, "comparison_price": None, "comparison_unit": None,
+              "source_provenance": SimpleNamespace(source_snapshot_id="s1")}
+    return Item(**{**fields, **more})
+
+
+def test_garam_masala_with_salt_and_sugar_counts():
+    key = next(k for k, r in entries().items() if r["name"] == "garam masala" and r["form"] == "dry")
+    product = item("Garam Masala Indian Spices", category="Kryddor", package_quantity=33.0, package_unit="g",
+                   usable_quantity=33.0, usable_unit="g")
+    fact = SimpleNamespace(ingredients=("Kryddor (ingefära, spiskummin, koriander), paprika, salt, lök, vitlök, socker.",),
+                           conflicts=(), field_sources={}, product_classification=())
+    assert package_weight_alternative(entries()[key], product, fact)
+    fact.ingredients = ("Kryddor, vetemjöl, salt.",)
+    assert not package_weight_alternative(entries()[key], product, fact)
+
+
+@pytest.mark.parametrize("name,grams", [("Crème Fraiche 32%", 200.0), ("Crème Fraiche Lätt/Kokbar", 200.0),
+                                        ("Laktosfri Créme Fraiche Lätt 13%", 200.0), ("Crème fraiche Paprika & Chili", None),
+                                        ("Bearnaise Lätt Crème Fraiche", None), ("Minifraiche 5%", None)])
+def test_creme_fraiche_millilitres_count_as_grams(name, grams):
+    assert creme_fraiche_grams(item(name)) == grams
+
+
+def test_creme_fraiche_projection_is_approximate():
+    projected = project_reviewed_quantity(item("Crème Fraiche"), None, allow_estimates=True, required_unit="g")
+    assert (projected.usable_quantity, projected.usable_unit) == (200.0, "g")
+    assert projected.quantity_confidence == QuantityConfidence.ESTIMATED
+    assert project_reviewed_quantity(item("Crème Fraiche"), None, allow_estimates=False, required_unit="g").usable_unit == "ml"
+
+
+@pytest.mark.parametrize("name,ok", [("Tofu Naturell Eko", True), ("Tofu naturell Eko", True), ("Tofu Fast", True),
+                                     ("Tofu Silkesmjuk Eko", False), ("Tofu Bokspånsrökt", False), ("Tofu Friterad", False)])
+def test_plain_tofu_is_firm(name, ok):
+    product = item(name, package_unit="g", usable_unit="g")
+    assert _requirements_compatible("tofu", ("firm",), product, None) is ok
+
+
+def bundle(name, price=19.95, rate=199.5, **more):
+    fields = {"category": "Frukt & Grönt > Färska kryddor > Koriander", "sale_model": "unknown", "package_quantity": None,
+              "package_unit": None, "usable_quantity": None, "usable_unit": None, "price": price, "comparison_price": rate,
+              "comparison_unit": "kg", "quantity_confidence": QuantityConfidence.UNKNOWN}
+    return item(name, **{**fields, **more})
+
+
+def test_herb_bundle_weight_from_price_and_price_per_kilo():
+    assert herb_bundle_grams(bundle("Koriander bunt klass 1 ICA")) == 100.0
+    projected = project_reviewed_quantity(bundle("Koriander bunt klass 1 ICA"), None, allow_estimates=True, required_unit="g")
+    assert (projected.package_quantity, projected.usable_quantity, projected.sale_model) == (100.0, 100.0, "fixed_package")
+    assert projected.quantity_confidence == QuantityConfidence.ESTIMATED
+
+
+@pytest.mark.parametrize("product", [
+    bundle("Koriander i kruka Ekologisk 1-p KRAV Klass 1", category="Frukt & Grönt > Färska kryddor > Koriander i kruka"),
+    bundle("Koriander i bunt, Mynta i bunt"),
+    bundle("Koriander bunt", rate=18.45, comparison_unit_override=True),
+    bundle("Koriander bunt", price=60.0, rate=100.0),
+])
+def test_no_weight_for_pots_mixed_bundles_or_implausible_weights(product):
+    if getattr(product, "comparison_unit_override", False):
+        product.comparison_unit = "st"
+    assert herb_bundle_grams(product) is None

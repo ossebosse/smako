@@ -93,3 +93,12 @@ def test_an_apple_of_a_named_variety_is_an_apple(name, edible):
 @pytest.mark.parametrize("name", ["Äppelmos", "Äpple Kanel Yoghurt", "Äppelchips", "Lättdryck Äpple"])
 def test_apple_products_are_not_apples(name):
     assert fresh_produce_usable(shelf(name, 200, "Frukt & Grönt > Frukt > Äpple")) is None
+
+
+@pytest.mark.parametrize("name", ["Äpple Granny Smith ca Klass 1", "Äpplen Svenska Olika Sorter ca Klass 1 ICA"])
+def test_apple_with_the_stores_whole_name_as_its_food(name):
+    from app.services.product_semantics import evaluate_product_semantics
+
+    product = shelf(name, 190, "Frukt & Grönt > Frukt > Äpple", canonical_food=name.casefold() + " 190g ica",
+                    product_role=None, product_form=None, food_family=None, semantic_confidence="low")
+    assert evaluate_product_semantics("äpple", product).compatible

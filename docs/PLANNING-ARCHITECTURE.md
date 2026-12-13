@@ -824,6 +824,24 @@ förpackningens vikt gånger Matvaretabellens ätbara andel
   blandningar och mynta i kruka faller bort.
 - Plockade myntablad har kvar sin egen beräkning.
 - Varor som bara har kilopris utan styckvikt får ingen påhittad vikt.
+- Äpplen av en namngiven sort ("Äpple Granny Smith ca Klass 1") räknas på
+  samma sätt, med 90 % ätbar andel (Matvaretabellen 06.758).
+
+## Kryddblandning, crème fraiche, tofu och örtknippen (ägarbeslut 2026-12-13)
+
+- **Garam masala** får innehålla lite salt och socker, som köpta blandningar
+  ofta gör. Stärkelse eller vetemjöl gör den fortfarande till en annan vara
+  (`PACKAGE_WEIGHT_IDENTITIES`).
+- **Crème fraiche** säljs i ml men recepten väger den i gram. En ren crème
+  fraiche räknas som 1 ml = 1 g, alltid uppskattat (`creme_fraiche_grams`).
+  Inköpslistan visar "räknat som ungefär … g". Smaksatt crème fraiche faller
+  bort.
+- **Tofu Naturell** räknas som fast tofu. Silkesmjuk, rökt, friterad och
+  marinerad tofu gör det inte (`_requirements_compatible`).
+- **Örtknippen utan vikt** ("Koriander bunt klass 1 ICA", 19,95 kr,
+  199,50 kr/kg) väger priset delat med butikens eget kilopris, här 100 g
+  (`herb_bundle_grams`). Vikten är alltid uppskattad och högst 150 g. Krukor,
+  blandade knippen och jämförpris per styck ger ingen vikt.
 
 ## Egna recept och recept från länk (ägarbeslut 2026-12-05)
 
