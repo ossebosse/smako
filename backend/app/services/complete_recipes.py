@@ -610,7 +610,7 @@ def _whole_food_identity(canonical, form, product, fact, requirements=()):
         if canonical == "pasta" and "pack:stewing_macaroni" in requirements:
             return form == "dry" and simple(r"(?:gammaldags idealmakaroner|idealmakaroner gammaldags)")
         return form == "dry" and simple(grains[canonical], "fullkorn|fullkorns|glutenfri|glutenfritt|snabb|original|durumvete|durum|malet|fint|finmalet|special|siktat|torkade|delade|skalade|split")
-    legumes = {"kikärtor": "kikärtor|kikärter", "kidneybönor": "kidneybönor|röda kidneybönor", "svarta bönor": "svarta bönor", "bönor": "bönor|vita bönor|stora vita bönor|vita bönor stora", "majs": "majs|majskorn|sockermajs", "ärtor": "ärtor|gröna ärtor"}
+    legumes = {"kikärtor": "kikärtor|kikärter", "kidneybönor": "kidneybönor|röda kidneybönor", "svarta bönor": "svarta bönor", "bönor": "bönor|vita bönor|stora vita bönor|vita bönor stora", "majs": "majs|majskorn|sockermajs", "ärtor": "ärtor|ärter|gröna ärtor|gröna ärter"}
     if canonical in legumes:
         if canonical == "majs" and frozen and declared:
             # Whole kernel metadata cannot override an actual declaration of
@@ -619,14 +619,20 @@ def _whole_food_identity(canonical, form, product, fact, requirements=()):
             # Preserve the retained source's explicit origin notation. Never
             # discard arbitrary parentheses: they can contain real additives.
             formula = re.sub(r"\b(majskorn|majs|sockermajs)\s*\(\s*ungern\s*\)", r"\1", declared)
+            # A stated country of origin closes the declaration, and frozen
+            # kernels are blanched: "Förvällda majskorn* *Ekologisk råvara.
+            # Ursprung: Ungern, Spanien" (Hemköp, Willys; owner request 2026-12-12).
+            formula = re.sub(r"\bursprung\b.*$", "", formula)
             words, _ = _culinary_words(formula)
             corn = {"majs", "majskorn", "sockermajs"}
-            allowed = corn | {"ingredienser", "ekologisk", "ekologiska", "ekologiskt", "råvara", "råvaror"}
+            allowed = corn | {"ingredienser", "ekologisk", "ekologiska", "ekologiskt", "råvara", "råvaror", "förvällda"}
             if not words.intersection(corn) or not words <= allowed:
                 return False
-        return simple(f"(?:{legumes[canonical]})", "kokta|avrunna|naturell|naturella|i vatten|sweet corn|extra fina|söta|2-p|3-pack|utan tillsatt socker")
+        return simple(f"(?:{legumes[canonical]})", "kokta|avrunna|naturell|naturella|i vatten|sweet corn|extra fina|små fina|små|söta|2-p|3-pack|utan tillsatt socker")
     if canonical == "tortillas":
-        return bool(re.fullmatch(r"(?:(?:street|corn|glutenfria|glutenfri) )*(?:tortilla|tortillas|vetetortilla|vetetortillas)(?: original| medium| large| small| fullkorn| vete| majs| soft| mini| wraps| glutenfri| glutenfria| ekologiska| eko)*", label))
+        # Shelf names count the breads: "Tortilla Original Medium 8-pack",
+        # "Soft tortillas Large 6-p", "Tortilla Original L 6-p" (owner request 2026-12-12).
+        return bool(re.fullmatch(r"(?:(?:street|corn|soft|glutenfria|glutenfri) )*(?:tortilla|tortillas|vetetortilla|vetetortillas|tortillabröd)(?: original| medium| large| small| l| m| s| fullkorn| fiber| flour| vete| majs| soft| mini| wraps| glutenfri| glutenfria| ekologiska| ekologiskt| eko| \d+-?p| \d+-?pack)*", label))
     if canonical == "bröd":
         if (form != "as_sold" or _retained_classification(product, fact, "not_ready_plain_bread")
                 or _retained_classification(product, fact, "frozen")

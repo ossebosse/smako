@@ -28,6 +28,7 @@ på betan med rättningarna om det krävs."
 | `release/main-20261211d` (`fe125fa`) | `app-fe125fa71786-0db697ee` | 11:03 |
 | `release/main-20261211e` (`0cb3469`) | `app-0cb3469397f9-cbc93465` | aldrig aktiv, återställd |
 | `release/main-20261211f` (`de2169a`) | `app-de2169a79b1e-b7948e32` | 17:21 |
+| `release/main-20261211g` (`43fed02`) | `app-43fed02c83dd-85926d32` | kväll |
 
 Alla tre: `prepare --whole-files`, endast granskade filer ändrade,
 importkontroll utan nätverk, backup före byte, `/ready` för 22350 och 21120.
@@ -89,3 +90,16 @@ Kvar:
   värma upp i webbprocessen gav ingen mätbar vinst i en isolerad behållare och
   togs inte med.
 - CI på main: 63 tester faller, samma uppsättning sedan 2026-12-10; inga nya.
+
+## Släpp g: olivolja i alla kedjor
+
+Olivoljeraden i expansionen har bara en definition; den granskade listan
+(2026-11-30) hade ICA, Zeta, Grappolini och Fontana men inga Coop-oljor. Ny
+namnregel med deklarerad ml-volym (`intake_product_links.PACKAGE_WEIGHT_IDENTITIES`),
+prövad mot alla produkter med "oliv" i Lund och Malmö. Al ragù efter g:
+Coop 335,23 (Lund) / 336,51 (Malmö), Hemköp 351,21 / 343,52.
+
+Genomgång av rader med bara definition (168 som dagens bibliotek använder):
+en statisk räkning med `product_form_compatible` gav falska nollor (mynta
+hos Hemköp köps i en riktig plan men räknades som 0), så den används inte som
+underlag. Ett tillförlitligt underlag kräver riktiga planer per kedja.

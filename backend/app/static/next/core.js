@@ -1071,6 +1071,7 @@
     if (offers.length) box.append(el("p", `${plural(offers.length, "vara", "varor")} på kampanj${saved >= 1 ? `, du sparar minst ${money(saved)}` : ""}. De är märkta Kampanj eller Medlemspris i listan.`, "offer-summary"));
     // One shop can be priced by two contexts (catalogue and its own campaigns).
     const shops = [];
+    const trimmed = row => row.quantity_confidence === "estimated" && row.package_unit === "g" && row.usable_unit === "g" && row.usable_quantity < row.package_quantity && row.purchased_usable_quantity;
     for (const store of b.stores) {
       const same = shops.find(shop => shop.store_name === store.store_name);
       if (same) { same.items = [...same.items, ...store.items]; same.subtotal = Number(same.subtotal) + Number(store.subtotal); }
@@ -1094,7 +1095,7 @@
           const weighed = row.variable_weight || ["sold_by_weight", "variable_weight_package"].includes(row.sale_model);
           text.append(el("span", row.product_name, "line-name"), el("span", [weighed ? `ca ${amount(row.purchased_quantity ?? row.packages_needed * row.package_quantity, row.purchased_unit || row.package_unit)}` : `${row.packages_needed} st × ${amount(row.package_quantity, row.package_unit)}`,
             wanted && wanted.toLowerCase() !== row.product_name.toLowerCase() ? `till ${wanted}` : null, onOffer(row) ? null : row.offer_description || offerNote(row),
-            row.drained_weight_from_package ? "vikten är med spad" : null].filter(Boolean).join(" · "), "line-note"));
+            row.drained_weight_from_package ? "vikten är med spad" : null, trimmed(row) ? `ungefär ${amount(Math.round(row.purchased_usable_quantity), "g")} när du har rensat` : null].filter(Boolean).join(" · "), "line-note"));
           if (onOffer(row)) { line.classList.add("is-offer"); text.append(el("span", offerNote(row), "line-offer")); }
           line.append(check, text, el("span", money(row.total_price), "line-price")); section.append(line);
         }

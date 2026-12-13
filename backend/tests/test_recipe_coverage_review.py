@@ -25,6 +25,9 @@ def scallion(monkeypatch):
     row['reviewed_links'] = [proof]
     proof.pop('composition_sha256', None)
     monkeypatch.setattr(links, 'entries', lambda: {key: row})
+    # These tests guard the exact reviewed link on its own. The label rule for
+    # any plain spring onion (owner decision 2026-12-12) has its own tests.
+    monkeypatch.setattr(links, 'FRESH_PRODUCE_LABELS', {})
     links._quantity_reviews.cache_clear()
     yield key, row, proof, p
     links._quantity_reviews.cache_clear()

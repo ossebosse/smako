@@ -243,6 +243,29 @@ PACKAGE_WEIGHT_IDENTITIES = {
         r"(?:extra (?:virgin|vergine) )?olivolja(?: (?:extra|virgin|vergine|jungfru|eko|ekologisk|ekologiska|classico|classic|mild|fruktig|fruttato|tradición|tradicion|unfiltered|ofiltrerad|italiensk|spansk|grekisk|kalamata|florens|arbequina|koroneiki|picual|gentile))*",
         r"olja|skafferi", r"spray|citron|chili|vitlök|basilika|tryffel|smaksatt",
         r"rapsolja|solrosolja|arom|citron|chili|vitlök|basilika|tryffel"),
+    # Owner request 2026-12-12 (chain survey): plain bottles and spice packs
+    # that the reviewed lists held only for Willys and Hemköp. Each by its
+    # declared volume or net weight; flavoured, sweetened or ground variants
+    # and dressings do not match the whole label.
+    ("fisksås", "as_sold"): (
+        r"(?:fisksås|fish sauce)(?: (?:fish sauce|fisksås|thai|premium|original|eko|ekologisk))*",
+        r"sås|asia|asiat|världen|skafferi", r"dill|pepparrot|söt|sweet|chili|vitlök|lime|vegansk|vegan",
+        r"grädde|dill|pepparrot|chili|vitlök"),
+    ("äppelcidervinäger", "as_sold"): (
+        r"(?:äppelcidervinäger|äppelcider vinäger|äppelvinäger)(?: (?:eko|ekologisk|krav|ofiltrerad|naturell|\d+(?:[,.]\d+)? ?%))*",
+        r"vinäger|ättika|skafferi|smaksättare|olja", r"dressing|honung|shot|dryck|kapsl|tablett|gummies",
+        r"honung|socker|arom"),
+    ("rödvinsvinäger", "as_sold"): (
+        r"rödvinsvinäger(?: (?:reserva|eko|ekologisk|\d+(?:[,.]\d+)? ?%))*",
+        r"vinäger|ättika|skafferi|smaksättare|olja", r"dressing|balsam|glaze|kräm",
+        r"socker|druvmust|arom"),
+    ("lagerblad", "dry"): (
+        r"(?:krydda )?lagerblad(?: (?:hela|hel|eko|ekologisk|ekologiska|påse|burk|torkade))*",
+        r"krydd|skafferi", r"malen|mald|färsk|fryst", r"\bsalt\b|socker"),
+    ("garam masala", "dry"): (
+        r"garam masala(?: (?:indian spices|eko|ekologisk|påse|burk|krydda|kryddblandning))*",
+        r"krydd|skafferi|asia|världen|indi", r"sås|pasta|paste|kit|gryta|marinad|curry",
+        r"\bsocker\b|stärkelse|vetemjöl"),
 }
 
 
@@ -325,11 +348,72 @@ def same_chain_article(evidence, product, fact):
                 and evidence["retailer_product_id"] in _articles(product, fact))
 
 
+# Owner decision 2026-12-12: stores sell leek, spring onion, beetroot, fennel and
+# mint by the gross weight of a piece, bunch or bag, while recipes weigh the
+# trimmed vegetable. The package weight times the edible part in
+# Matvaretabellen is used, and is always an estimate. Only a fresh-produce
+# shelf and a label that says nothing but the food qualifies.
+FRESH_PRODUCE_PATH = Path(__file__).parents[1] / "data/nutrition/fresh-produce-edible-20261212.json"
+FRESH_PRODUCE_LABELS = {"purjolök": r"purjolök", "salladslök": r"salladslök", "rödbeta": r"rödbet(?:a|or)",
+                        "fänkål": r"fänkål", "mynta": r"mynta"}
+_FRESH_PRODUCE_WORDS = (r"(?: (?:st|ca|eko|ekologisk|ekologiska|krav|klass [12]|knippe|bunt|i bunt|svensk|svenska|sverige|"
+                        r"import|ica(?: i(?: love(?: eco)?)?)?))*")
+# Coop names the produce shelf itself; the other chains nest it under fruit and vegetables.
+_FRESH_PRODUCE_SHELF = re.compile(
+    r"^frukt (?:&|och) grönt\b|^(?:lök|kål|övriga rotfrukter|övriga grönsaker|färska örter & smaksättare)$")
+# The picked-leaf recipe input has its own measured preparation.
+_LEAF_ONLY_KEYS = {"intake_all_3f61df003596"}
+
+
+@lru_cache(maxsize=1)
+def fresh_produce_fractions():
+    foods = json.loads(FRESH_PRODUCE_PATH.read_bytes())["foods"]
+    return {name: food["edible_percent"] / 100 for name, food in foods.items()}
+
+
+def fresh_produce_usable(product, fact=None):
+    """(food, estimated edible grams) of a plain fresh vegetable, else None."""
+    if (product.sale_model not in {"fixed_package", "variable_weight_package"} or product.purchase_terms is not None
+            or product.package_unit != "g" or not product.package_quantity or product.source_provenance is None):
+        return None
+    # Facts from another collection say nothing about this product.
+    if fact is not None and (fact.source_product_id != product.product_id
+                             or fact.source_snapshot_id != product.source_provenance.source_snapshot_id):
+        return None
+    category = " ".join((getattr(product, "category", None) or "").casefold().split())
+    if not _FRESH_PRODUCE_SHELF.search(category):
+        return None
+    label = _package_label(product)
+    name = next((name for name, pattern in FRESH_PRODUCE_LABELS.items()
+                 if re.fullmatch(pattern + _FRESH_PRODUCE_WORDS, label)), None)
+    # A pot or a source error, as for the other fresh herbs.
+    if name is None or name == "mynta" and product.package_quantity > FRESH_HERB_MAX_GRAMS:
+        return None
+    if fact is not None:
+        from app.services.complete_recipes import identity_conflicts
+        from app.services.official_product_facts import _mass_blocking
+
+        composition = " ".join(fact.ingredients).casefold().split("kan innehålla")[0]
+        if (_mass_blocking(fact.conflicts) or identity_conflicts(fact)
+                or re.search(r"\b(?:salt|socker|olja|smör|ättika|vinäger|vatten|lag)\b", composition)):
+            return None
+    return name, round(product.package_quantity * fresh_produce_fractions()[name], 8)
+
+
+def fresh_produce_alternative(row, product, fact=None):
+    if (row["form"] != "raw_edible" or row["unit"] != "g" or row["kind"] != "definition_only"
+            or row["requirements"][0].removeprefix("pack:") in _LEAF_ONLY_KEYS):
+        return False
+    return (product.usable_unit == "g" and product.quantity_confidence == QuantityConfidence.ESTIMATED
+            and fresh_produce_usable(product, fact) == (row["name"], product.usable_quantity))
+
+
 def compatible(key, product, fact=None):
     row = entries().get(key)
     if row is None:
         return False
-    if fresh_herb_alternative(row, product, fact) or package_weight_alternative(row, product, fact):
+    if (fresh_herb_alternative(row, product, fact) or package_weight_alternative(row, product, fact)
+            or fresh_produce_alternative(row, product, fact)):
         return True
     if (row["name"] == "grönsaksfond" and row["form"] == "as_sold" and row["unit"] == "ml"
             and product.usable_unit == "ml" and product.usable_quantity == product.package_quantity):
@@ -585,6 +669,11 @@ def project_reviewed_quantity(product, fact, *, allow_estimates=False, required_
     """
     if required_unit not in {"g", "st"}:
         return product
+    if allow_estimates and required_unit == "g":
+        produce = fresh_produce_usable(product, fact)
+        if produce:
+            return product.model_copy(update={"usable_quantity": produce[1], "usable_unit": "g",
+                                              "quantity_confidence": QuantityConfidence.ESTIMATED})
     chain = _chain(product.store_id)
     keys = [('gtin', chain, getattr(product, 'gtin', None)),
             *(('article', chain, article) for article in sorted(_articles(product, fact))),
