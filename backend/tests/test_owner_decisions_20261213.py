@@ -83,3 +83,12 @@ def test_no_weight_for_pots_mixed_bundles_or_implausible_weights(product):
     if getattr(product, "comparison_unit_override", False):
         product.comparison_unit = "st"
     assert herb_bundle_grams(product) is None
+
+
+def test_a_weighed_bundle_is_fresh_coriander():
+    from app.services.intake_product_links import compatible
+
+    key = next(k for k, r in entries().items() if r["name"] == "koriander" and r["kind"] == "frozen_edible")
+    projected = project_reviewed_quantity(bundle("Koriander bunt klass 1 ICA", price=17.12, rate=171.2), None,
+                                          allow_estimates=True, required_unit="g")
+    assert compatible(key, projected)

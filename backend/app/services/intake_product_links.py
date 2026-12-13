@@ -43,8 +43,10 @@ def fresh_herb_alternative(row, product, fact=None):
     brand = " ".join((getattr(product, "brand", None) or "").casefold().split())
     if brand and brand != canonical and label.startswith(brand + " "):
         label = label[len(brand) + 1:]
-    if brand and brand != canonical and label.endswith(" " + brand):
-        label = label[:-len(brand) - 1]
+    # The store's own brand after the name ("Koriander bunt klass 1 ICA").
+    for part in (brand, "ica"):
+        if part and part != canonical and label.endswith(" " + part):
+            label = label[:-len(part) - 1]
     label = re.sub(r"\b\d+(?:[,.]\d+)?\s*(?:g|gr)\b", "", label)
     label = " ".join(label.split())
     descriptor = FRESH_HERB_DESCRIPTORS
