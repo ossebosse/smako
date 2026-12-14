@@ -296,6 +296,31 @@ _READY_MEAL_SHELF = re.compile(r"färdigmat|färdiga rätter|färdigrätt|husdju
 _SNACK = re.compile(r"\w*(?:kakor|kaka|snacks?|chips|kex|ruta|rutor|crisps?|popcorn|godis|baguetter?|sandwich(?:es)?|smörgås(?:ar)?|mackor?)\b")
 
 
+def _named_first(words, product):
+    """The product's name begins with the food: only words such as eko, färsk,
+    a brand or the row's own qualifiers before it, and no "&"/"och" after it."""
+    from app.services.generic_items import (
+        _LEADING,
+        _LIST_AFTER,
+        _SEPARATORS,
+        _head_matches,
+        _tokens,
+        _words,
+        same_word,
+    )
+
+    if not words:
+        return False
+    tokens = list(_tokens(product.name))
+    brand = set(_words(getattr(product, "brand", None) or ""))
+    i = 0
+    while i < len(tokens) and (tokens[i] in _LEADING or tokens[i] in brand
+                               or any(same_word(m, tokens[i]) for m in words[:-1])):
+        i += 1
+    return (i < len(tokens) and tokens[i] not in _SEPARATORS and _head_matches(words[-1], tokens[i])
+            and (i + 1 == len(tokens) or tokens[i + 1] not in _LIST_AFTER))
+
+
 def _library_identity(recipe, canonical):
     """Owner decision 2026-12-08: an own recipe's row finds the library's reviewed products.
 
@@ -1338,6 +1363,11 @@ class PersonalPlanner:
         # Mozzarella is not an aged cheese.
         aged = not generic and canonical == "ost" and re.search(r"lagrad|hårdost", row.name.casefold())
         verdict = {}
+        # Owner report: an own recipe's "ingefära" was offered "Tofu Marinerad
+        # Sojasås & ingefära", and a survey found coffee for "riven ost", hand
+        # soap for "mjölk" and liquorice for "ris". A product that is not the
+        # goods at all is dropped even when nothing else remains.
+        goods, reviewed = {}, set()
         for i, candidate in candidates:
             if i in verdict:
                 continue
@@ -1346,6 +1376,7 @@ class PersonalPlanner:
                     and "korv" not in canonical):
                 # "Kryddkorv Högrev" is not högrev, "Ost&bacon Grillkorv" not bacon.
                 verdict[i] = "own recipe: a sausage is not this food"
+                goods[i] = False
                 continue
             if aged:
                 from app.services.complete_recipes import _whole_food_identity
@@ -1363,6 +1394,7 @@ class PersonalPlanner:
                 continue
             if candidate.product_role == "reviewed_whole_food" or approval_for(canonical, product) is not None:
                 verdict[i] = None
+                reviewed.add(i)
                 continue
             name = product.name.casefold()
             category = (product.category or "").casefold()
@@ -1385,12 +1417,57 @@ class PersonalPlanner:
                 verdict[i] = "own recipe: the library uses this food dried"
             else:
                 verdict[i] = None
-        if all(verdict.values()) or not any(verdict.values()):
+        for i, reason in list(verdict.items()):
+            if not generic and i not in reviewed and i not in goods and (
+                    why := self._not_the_goods(row, canonical, form, i, self.prepared.universe.products[i])):
+                verdict[i] = reason or why
+                goods[i] = False
+        for i, reason in verdict.items():
+            if reason and i in goods:
+                note(i, "recipe_match", "stopped", reason)
+        candidates = [(i, candidate) for i, candidate in candidates if i not in goods]
+        verdict = {i: reason for i, reason in verdict.items() if i not in goods}
+        if not candidates or all(verdict.values()) or not any(verdict.values()):
             return candidates
         for i, reason in verdict.items():
             if reason:
                 note(i, "recipe_match", "stopped", reason)
         return [(i, candidate) for i, candidate in candidates if not verdict[i]]
+
+    def _not_the_goods(self, row, canonical, form, i, product):
+        """Why a product is not the food an own recipe's row names, or None.
+
+        The shopping list's rule (generic_items): the row's word is the
+        product's own name, not a flavour or one part of a mix ("med
+        ingefära", "Sojasås & ingefära"), and the store's category agrees. The
+        written name or Smako's name for the food may pass; so may the
+        library's own reviewed identity for the food ("Gouda Riven" for ost).
+        """
+        from app.services.complete_recipes import _whole_food_identity
+        from app.services.generic_items import _category_names, _goods_words, generic_item_index
+
+        index = generic_item_index(self.prepared)
+        reasons = []
+        for query in dict.fromkeys((row.name, canonical)):
+            reason = index.reason(query, i)
+            words = _goods_words(query)
+            if (reason == "the words are not in the product name" and words
+                    and _category_names(words[-1], product.category or "")):
+                # Gouda is ost: the store's own category names the food.
+                reason = None
+            elif reason and _named_first(words, product):
+                # "Ingefära Ekologisk" and "Kapris Små" are the food whatever
+                # the store calls the shelf; "Tomatpuré Vitlök" is not vitlök.
+                reason = None
+            if reason is None:
+                return None
+            reasons.append(reason)
+        try:
+            if form and _whole_food_identity(canonical, form, product, self.source_facts(product)):
+                return None
+        except (KeyError, ValueError):
+            pass
+        return "own recipe: not this food (" + reasons[-1] + ")"
 
     @staticmethod
     def _share_resolution(scope, cache_key, kind, value, observed):

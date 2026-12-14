@@ -897,7 +897,17 @@ class ProductNormalizer:
         unit_price: Decimal | None = None
         sale_price = source.sale_price
 
-        if source.sale_unit in {"kg", "l"} and basket_type == "VIKT":
+        # City Gross packs meat, fish and cheese in the store and sells them
+        # by weight ("VIKT") with an approximate size ("CA900G"). Its product
+        # pages say it shows an estimated weight and a price from the kilo
+        # price, and charges the real weight: a variable-weight package, as
+        # Willys' averageWeight rows. A weight row without a size stays loose.
+        citygross_package = (
+            source.chain.value == "citygross"
+            and basket_type == "VIKT"
+            and source.average_weight_kg is not None
+        )
+        if source.sale_unit in {"kg", "l"} and basket_type == "VIKT" and not citygross_package:
             sale_model = SaleModel.SOLD_BY_WEIGHT
             confidence = Confidence.DERIVED
             unit_price = sale_price
@@ -907,7 +917,7 @@ class ProductNormalizer:
             usable_unit = None
         elif (
             source.sale_unit in {"kg", "l"}
-            and basket_type == "ST"
+            and (basket_type == "ST" or citygross_package)
             and source.average_weight_kg is not None
         ):
             sale_model = SaleModel.VARIABLE_WEIGHT_PACKAGE

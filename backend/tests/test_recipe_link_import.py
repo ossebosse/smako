@@ -1300,8 +1300,9 @@ def test_an_own_recipes_aged_cheese_is_the_librarys_hard_cheese():
     for row, kept in (("vällagrad ost", ["Prästost Lagrad 31%"]),
                       ("hårdost", ["Prästost Lagrad 31%"]),
                       ("ost", ["Mozzarella", "Prästost Lagrad 31%"])):
-        planner, own = _own_butter_planner(product("Mozzarella", 125, "g", 10),
-                                           product("Prästost Lagrad 31%", 500, "g", 50), row=row, quantity=80)
+        cheeses = [product(name, size, "g", price).model_copy(update={"category": "Mejeri & Ost > Ost"})
+                   for name, size, price in (("Mozzarella", 125, 10), ("Prästost Lagrad 31%", 500, 50))]
+        planner, own = _own_butter_planner(*cheeses, row=row, quantity=80)
         candidates = [(i, SimpleNamespace(product_role=None)) for i in range(len(planner.prepared.universe.products))]
         found = planner._library_whole_identity(own, "ost", None, candidates,
                                                 lambda i, *a, row=row: stopped.append((row, i, a[-1])))
@@ -1323,7 +1324,8 @@ def test_an_own_recipe_does_not_buy_a_blend_substitute_or_ready_meal():
                               "Smör Normalsaltat 82%"], ["Smör Normalsaltat 82%"]),
             ("grädde", "grädde", ["Imat Matlagningsgrädde 13%", "Cooking Soya Matlagningsgrädde 14%",
                                       "Vispgrädde 36%"], ["Vispgrädde 36%"]),
-            ("havregrädde", "havregrädde", ["Imat Matlagningsgrädde 13%", "Vispgrädde 36%"],
+            ("havregrädde", "havregrädde", ["Imat Matlagningsgrädde 13%|Mejeri > Havre- & sojaprodukter",
+                                            "Vispgrädde 36%|Mejeri > Grädde"],
              ["Imat Matlagningsgrädde 13%", "Vispgrädde 36%"]),
             ("kyckling", "kyckling", ["Kyckling Jacob Fryst/1 Port", "Kyckling Bröstfilé"], ["Kyckling Bröstfilé"]),
             # Crisps and cold cuts are known by the store's shelf.
@@ -1364,15 +1366,50 @@ def test_an_own_recipes_chicken_fillet_is_the_librarys_chicken_breast():
     assert _library_identity(own("kyckling"), "kyckling") is None
 
 
-def test_an_own_recipe_keeps_what_its_name_finds_when_no_whole_food_is_sold():
-    # Nothing is taken away when no product passes the rule: the person sees
-    # what the name finds rather than an unpriced row.
+def test_an_own_recipe_keeps_the_food_in_another_form_when_nothing_else_is_sold():
+    # A product that is the food but not the library's form is kept when no
+    # other is sold: the person sees what the name finds rather than an
+    # unpriced row. Smako's rosmarin is dried; a fresh pot is the only one here.
     from backend.tests.test_personal_planning_v2 import product
 
-    planner, own = _own_butter_planner(product("Majskakor Smör & havssalt", 120, "g", 17))
-    found = planner.resolve("smör", 50, "g", profile=planner._merged_profile(planner.meals["dinner"]),
+    planner, own = _own_butter_planner(product("Rosmarin Klass 1", 15, "g", 14), row="rosmarin", quantity=1)
+    found = planner.resolve("rosmarin", 1, "g", profile=planner._merged_profile(planner.meals["dinner"]),
                             organic_animals=False, recipe=own)
-    assert [candidate.product_id for _i, candidate in found] == ["Majskakor Smör & havssalt"]
+    assert [candidate.product_id for _i, candidate in found] == ["Rosmarin Klass 1"]
+
+
+def test_an_own_recipe_never_buys_a_product_that_is_not_the_food():
+    # Survey of own-recipe rows in Malmö, 2026-12-13: "ingefära" was offered
+    # "Tofu Marinerad Sojasås & ingefära", "riven ost" coffee ("Bryggkaffe
+    # Mellanrost"), "mjölk" a hand soap and "bacon" only sausages with bacon.
+    # Such a product is dropped even when nothing else is sold; the row is
+    # then left for the person to fill in.
+    import pytest
+    from app.services.personal_policy import PolicyConflict
+
+    from backend.tests.test_personal_planning_v2 import product
+
+    for row, names in (("smör", ["Majskakor Smör & havssalt"]),
+                       ("ingefära", ["Tofu Marinerad Sojasås & ingefära|Kylt > Tofu"]),
+                       ("ost", ["Bryggkaffe Mellanrost|Skafferi > Kaffe > Bryggkaffe"]),
+                       ("mjölk", ["Handtvål Mjölk & honung|Hem > Tvål"]),
+                       ("bacon", ["Grillkorv Bacon och Ost|Kött > Korv"])):
+        made = [product(n.split("|")[0], 500, "g", 30).model_copy(
+                    update={"category": n.split("|")[1]} if "|" in n else {}) for n in names]
+        planner, own = _own_butter_planner(*made, row=row, quantity=50)
+        with pytest.raises(PolicyConflict):
+            planner.resolve(row, 50, "g", profile=planner._merged_profile(planner.meals["dinner"]),
+                            organic_animals=False, recipe=own)
+    # The food itself still passes, by its name or by the store's category.
+    from types import SimpleNamespace
+
+    for row, name in (("ingefära", "Ingefära Klass 1|Frukt & Grönt > Grönsaker"),
+                      ("ost", "Gouda 28%|Mejeri & Ost > Ost > Hårdost")):
+        made = product(name.split("|")[0], 500, "g", 30).model_copy(update={"category": name.split("|")[1]})
+        planner, own = _own_butter_planner(made, row=row, quantity=50)
+        found = planner._library_whole_identity(own, row, None, [(0, SimpleNamespace(product_role=None))],
+                                                lambda *a: None)
+        assert [i for i, _c in found] == [0], row
 
 
 def test_an_own_recipe_buys_dried_rosemary_as_the_library_does():
@@ -1423,3 +1460,22 @@ def test_one_piece_of_a_fresh_herb_is_one_smallest_package():
     assert seen == [True] and (line["quantity"], line["unit"], line["status"]) == (15, "g", "converted")
     # A bare count is sprigs or leaves, not packages.
     assert link.parse_line("10 smådillvippor").status == "unit_differs"
+
+
+@pytest.mark.parametrize(("query", "name", "expected"), [
+    ("ingefära", "Ingefära Ekologisk", True),
+    ("kapris", "Kapris Små", True),
+    ("vitlök", "Vitlök Finhackad", True),
+    ("riven ost", "Riven Ost Mozzarella", True),
+    ("vitlök", "Tomatpuré Vitlök", False),
+    ("vitlök", "Vitlök & Örter Färskost", False),
+    ("skinka", "Lyckans Ost Skinka Mjukost", False),
+    ("mjölk", "Handtvål Mjölk & honung", False),
+])
+def test_a_product_named_first_for_the_food_is_the_food(query, name, expected):
+    from types import SimpleNamespace
+
+    from app.services.generic_items import _goods_words
+    from app.services.personal_planner import _named_first
+
+    assert _named_first(_goods_words(query), SimpleNamespace(name=name, brand=None)) is expected

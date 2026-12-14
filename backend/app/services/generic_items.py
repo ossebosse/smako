@@ -46,11 +46,11 @@ _PACK = re.compile(r"^\d+(p|pack|st|g|kg|ml|cl|l|dl)?$|^(pack|st|klass|styck|kg|
 # other goods: jordnötssmör is not smör and kokosmjölk is not mjölk.
 _COMPOUNDS = {
     "kaffe": {"bryggkaffe", "kokkaffe", "snabbkaffe", "bonkaffe", "espressokaffe"},
-    "mjolk": {"mellanmjolk", "lattmjolk", "standardmjolk", "minimjolk", "helmjolk"},
+    "mjolk": {"mellanmjolk", "lattmjolk", "standardmjolk", "minimjolk", "helmjolk", "lantmjolk"},
     "fars": {"notfars", "blandfars", "flaskfars", "kycklingfars", "hogrevsfars"},
-    "ris": {"jasminris", "basmatiris"},
+    "ris": {"jasminris", "basmatiris", "arborioris", "avorioris", "carnaroliris", "fullkornsris", "langkornsris"},
     "ost": {"hushallsost", "prastost", "herrgardsost", "greveost", "hardost"},
-    "gradde": {"vispgradde", "matlagningsgradde", "mellangradde"},
+    "gradde": {"vispgradde", "matlagningsgradde", "mellangradde", "matgradde", "kaffegradde"},
     "juice": {"apelsinjuice", "appeljuice"},
     "socker": {"strosocker"},
     "mjol": {"vetemjol"},
@@ -58,6 +58,8 @@ _COMPOUNDS = {
     "brod": {"formbrod", "rostbrod", "lantbrod"},
     "fil": {"filmjolk", "mellanfil", "lattfil"},
     "potatis": {"matpotatis"},
+    "pasta": {"fullkornspasta", "fullkornpasta", "bonpasta", "linspasta", "fiberpasta", "majspasta", "durumpasta",
+              "snabbpasta", "farskpasta"},
 }
 # Cuts and forms of the same goods: lax is also laxfilé and laxbitar.
 _CUTS = frozenset(["file", "fileer", "filer", "bitar", "portioner", "sida", "rygg", "ryggfile", "lar", "larfile", "brost", "brostfile", "vingar", "klubbor"])

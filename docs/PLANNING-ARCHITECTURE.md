@@ -864,6 +864,24 @@ förpackningens vikt gånger Matvaretabellens ätbara andel
   kräver som förut ett exakt brödnamn. Recept som vill ha rågbröd eller
   pitabröd behåller sina krav.
 
+## Osaltade jordnötter och City Gross viktvaror (2026-12-13)
+
+- **Jordnötter.** Recept med `pack:peanuts` vill ha rostade osaltade
+  jordnötter. ICA:s och Willys "Jordnötter osaltade" skriver inte "rostade"
+  men deklarerar bara jordnötter och olja ("JORDNÖTTER (96%), solrosolja,
+  shea-/kokosolja"). Jordnötter säljs inte råa i olja, så oljan är
+  rostningsfettet och varan godtas (`_oil_roasted_peanuts`). Salt, stärkelse,
+  kryddor eller en vara utan förteckning godtas inte.
+- **City Gross viktvaror.** City Gross säljer kött, fisk och ost som packas i
+  butiken med en ungefärlig vikt ("CA900G") och kilopris. Produktsidan säger
+  att butiken visar en uppskattad vikt och ett pris efter kilopriset och tar
+  betalt för den verkliga vikten. Importen kastade vikten, så varorna saknade
+  mängd och kunde inte planeras (fläskfärs, kycklingbröst, fläskfilé). Nu blir
+  en sådan rad en förpackning med uppskattad vikt, som Willys
+  `averageWeight` (`ProductNormalizer`). En viktvara utan angiven storlek
+  förblir lös vikt. Ändringen märks först när City Gross samlas in och
+  prisunderlaget byggs om.
+
 ## Egna recept och recept från länk (ägarbeslut 2026-12-05)
 
 En person som själv lägger in ett recept, skrivet eller från en länk

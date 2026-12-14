@@ -246,3 +246,26 @@ def test_ica_bread_shelves_under_the_bread_and_cakes_department(category, ok):
     from app.services.complete_recipes import soft_bread_shelf
 
     assert soft_bread_shelf(category, "rågform") is ok
+
+
+@pytest.mark.parametrize("name,declared,ok", [
+    # ICA and Willys: unsalted peanuts roasted in oil, the word "rostade" not written.
+    ("Jordnötter osaltade", "JORDNÖTTER (96%), solrosolja, shea-/ kokosolja. Kan innehålla spår av NÖTTER.", True),
+    ("Jordnötter Osaltade", "INGREDIENSER: JORDNÖTTER, solrosolja. Kan innehålla spår av CASHEWNÖT.", True),
+    ("Rostade Jordnötter Osaltade", None, True),
+    ("Jordnötter Salta", "JORDNÖTTER (94%), solrosolja, shea-/ kokosolja, salt.", False),
+    ("Jordnötter Torrostade", "JORDNÖTTER 95%, salt, rismjöl, förtjockningsmedel (gummi arabicum)", False),
+    ("Jordnötter osaltade", None, False),
+    ("Jordnötter med skal", "JORDNÖTTER.", False),
+])
+def test_unsalted_peanuts_roasted_in_oil_are_roasted_peanuts(name, declared, ok):
+    from app.services.complete_recipes import product_form_compatible
+
+    product = item(name, category="Snacks > Nötter", package_quantity=250.0, package_unit="g",
+                   usable_quantity=250.0, usable_unit="g")
+    fact = None if declared is None else SimpleNamespace(
+        ingredients=(declared,), conflicts=(), field_sources={}, product_classification=(),
+        source_product_id="p", source_snapshot_id="s1", ingredients_complete=True)
+    recipe = SimpleNamespace(design=True, preparation=SimpleNamespace(input_forms={"jordnötter": "as_sold"}),
+                             ingredients=[SimpleNamespace(name="jordnötter", product_requirements=["pack:peanuts"])])
+    assert bool(product_form_compatible(recipe, "jordnötter", product, fact)) is ok
