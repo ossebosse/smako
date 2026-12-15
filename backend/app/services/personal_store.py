@@ -206,6 +206,14 @@ class PersonalStore:
             state["profile"] = profile.model_dump()
             return write_state(connection, owner, state, revision)
 
+    def update_food_choices(self, owner, revision, choices):
+        """Mina matval (owner decision 2026-12-15); a plan's own choices are separate."""
+        with self.plans._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            state = read_state(connection, owner)
+            state["food_choices"] = choices.model_dump()
+            return write_state(connection, owner, state, revision)
+
     def update_shopping(self, owner, revision, items):
         """Owner-bound draft and bounded frequently chosen rows; never books stock."""
         self.plans._validate_owner_actor_hash(owner)

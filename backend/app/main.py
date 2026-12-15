@@ -124,12 +124,15 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     # per-profile failure boundary never swaps or invalidates the universe.
     # Nutrition evidence for the planner's shared cache (step 3, 2026-11-15),
     # only while the planner is idle; independent of the standard prewarm.
+    from app.services import campaign_recipes
     from app.services.nutrition_prewarm import schedule_nutrition_prewarm
     from app.services.plan_shape_prewarm import schedule_shape_prewarm
     for active in GLOBAL_PREPARED_PRICE_UNIVERSES.active_universes():
         # The choices people use, first (owner decision 2026-12-04).
         schedule_shape_prewarm(application, settings, active)
         schedule_nutrition_prewarm(application, settings, active)
+        # Which recipes fit the campaigns on the store map.
+        campaign_recipes.schedule(application, settings, active, GLOBAL_PREPARED_PRICE_UNIVERSES)
     if settings.price_universe_prewarm_enabled:
         from app.services.plan_prewarm import schedule_plan_prewarm
         for active in GLOBAL_PREPARED_PRICE_UNIVERSES.active_universes():
@@ -146,6 +149,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             await background.close()
         from app.services.nutrition_prewarm import close_nutrition_prewarm
         from app.services.plan_shape_prewarm import close_shape_prewarm
+        await campaign_recipes.close(application)
         await close_shape_prewarm(application)
         await close_nutrition_prewarm(application)
         await application.state.plan_jobs.close()
@@ -169,8 +173,12 @@ app.add_middleware(BetaRequestMiddleware, settings_factory=get_settings)
 app.include_router(plan_router)
 app.include_router(product_search_router)
 app.include_router(personal_router)
-from app.api.member import router as member_router  # noqa: E402
+from app.api.member import router as member_router
+
 app.include_router(member_router)
+from app.api.store_map import router as store_map_router
+
+app.include_router(store_map_router)
 install_handlers(app)
 install_account(app)
 app.include_router(beta_ops_router)

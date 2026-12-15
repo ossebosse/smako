@@ -26,6 +26,7 @@ FILES = (
     "next/core.js",
     "next/mine.js",
     "next/a.js",
+    "next/map.js",
     "next/b.js",
 )
 

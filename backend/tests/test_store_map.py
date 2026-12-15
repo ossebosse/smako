@@ -1,0 +1,324 @@
+"""The store map: campaigns per shop, recipes per item, and buying in the tapped shop."""
+
+from __future__ import annotations
+
+import json
+from datetime import date, timedelta
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import httpx
+import pytest
+from app.models.personal import FoodChoices, MealSettings, MealSlot, StorePick
+from app.models.product import OfferMetadata
+from app.models.recipe import RecipeIngredient
+from app.services import (
+    campaign_image_index,
+    campaign_images,
+    campaign_recipes,
+    external_recipes,
+    store_map,
+)
+from app.services.personal_store import PersonalConflict, PersonalStore
+from app.services.plan_store import PlanStore
+
+from backend.tests.test_personal_planning_v2 import key_for, prepared, product, recipe, request, run
+
+DATA = Path(store_map.__file__).parents[1] / "data/store_map"
+
+
+def deal(price, packages=1, days=3, **extra):
+    return OfferMetadata(kind="multipack" if packages > 1 else "campaign",
+                         description="Kampanj", price=price, required_packages=packages,
+                         valid_from=store_map.today() - timedelta(days=5),
+                         valid_to=store_map.today() + timedelta(days=days), **extra)
+
+
+def milk_dinner(*, store_picks=()):
+    dish = recipe(ingredients=[RecipeIngredient(name="mjölk", quantity=200, unit="ml")])
+    return request(slots=[MealSlot(id="d1", day=1, meal_type="dinner", recipe=dish)],
+                   meals=[MealSettings(count=1, servings=1)], store_picks=list(store_picks))
+
+
+def test_the_tapped_item_is_bought_in_its_shop_even_when_another_is_cheaper():
+    p = prepared(product("mjölk 1,5 %", 1000, "ml", 9, store="coop"), product("mjölk 3 %", 1000, "ml", 15, store="ica"))
+    assert run(p, milk_dinner()).optimized_basket.stores[0].store_id == "coop"
+    pick = StorePick(slot_id="d1", store_id="ica", store_name="ICA Testet", product_key=key_for(p, "mjölk 3 %"),
+                     name="mjölk 3 %", ingredient="mjölk")
+    plan = run(p, milk_dinner(store_picks=[pick]))
+    item = plan.optimized_basket.stores[0].items[0]
+    assert (item.store_id, item.product_name, plan.optimized_basket.total) == ("ica", "mjölk 3 %", 15)
+    assert [r["status"] for r in plan.personal.checks["store_picks"]] == ["bought"]
+
+
+def test_a_tapped_item_that_is_gone_is_said_and_the_meal_is_still_planned():
+    p = prepared(product("mjölk 1,5 %", 1000, "ml", 9, store="coop"))
+    pick = StorePick(slot_id="d1", store_id="ica", store_name="ICA Testet", product_key="a" * 32, name="mjölk 3 %", ingredient="mjölk")
+    plan = run(p, milk_dinner(store_picks=[pick]))
+    assert plan.optimized_basket.total == 9
+    assert [r["status"] for r in plan.personal.checks["store_picks"]] == ["not_available"]
+
+
+@pytest.fixture
+def area(monkeypatch):
+    """Two shops; a campaign on milk in one of them and two dishes that use milk."""
+    p = prepared(product("Mjölk 3 %", 1000, "ml", 15, identity="m", store="ica", offers=[deal(20, 2)]),
+                 product("Julgodis", 500, "g", 50, identity="g", store="ica", offers=[deal(30)]),
+                 product("Mjölk 3 %", 1000, "ml", 14, identity="m2", store="coop"))
+
+    def dish(base, *names):
+        from types import SimpleNamespace
+
+        items = [RecipeIngredient(name=n, quantity=100, unit="g") for n in names]
+        design = SimpleNamespace(base_id=base, variant_id="a", version="1", meal_types=["dinner"], cuisines=["swedish"], active_minutes=20,
+                                 content_source=None, total_minutes=30, estimated_minutes=30, waiting_minutes=0, scaled_from=None,
+                                 vegetarian=False, fish=False)
+        return SimpleNamespace(name=base, ingredients=items, design=design, servings=2)
+
+    dishes = (dish("Pannkakor", "mjölk", "ägg"), dish("Fisksoppa", "mjölk", "lax"))
+    monkeypatch.setattr(campaign_recipes, "library", lambda: dishes)
+    store_map._suitable.cache_clear()
+    store_map._cache.clear()
+    links = campaign_recipes.Links(p.universe.universe_id, (campaign_recipes.Need("mjölk", "ml", ((0, 0), (1, 0)), ("ica", "coop")),), {("ica", "m"): (0,)})
+    monkeypatch.setitem(campaign_recipes._links, id(p), links)
+    yield p
+    store_map._suitable.cache_clear()
+    store_map._cache.clear()
+
+
+def test_campaigns_with_recipes_come_first_with_price_and_ordinary_price(area):
+    first, others = store_map.offers_in(area, "ica", store_map.MapChoices())
+    assert [(r["name"], r["price"], r["packages"], r["regular_price"], r["recipes"], r["hidden"]) for r in first] == [
+        ("Mjölk 3 %", 20, 2, 15, 2, 0)]
+    assert [r["name"] for r in others] == ["Julgodis"]
+    assert store_map.offers_in(area, "coop", store_map.MapChoices()) == ([], [])
+
+
+def test_dishes_against_the_persons_choices_are_hidden_and_counted(area):
+    first, _ = store_map.offers_in(area, "ica", store_map.MapChoices(diet="vegetarian"))
+    assert (first[0]["recipes"], first[0]["hidden"]) == (1, 1)
+    first, _ = store_map.offers_in(area, "ica", store_map.MapChoices(exclusions=["ägg"]))
+    assert (first[0]["recipes"], first[0]["hidden"]) == (1, 1)
+    first, others = store_map.offers_in(area, "ica", store_map.MapChoices(allergies=["mjölk"]))
+    assert not first and {r["name"]: r["recipes"] for r in others} == {"Mjölk 3 %": 0, "Julgodis": 0}
+    quick = store_map.MapChoices(dinner={"max_active_minutes": 10})
+    assert store_map.offers_in(area, "ica", quick)[0] == []
+
+
+def test_shops_are_shown_before_the_recipes_are_ready(area):
+    campaign_recipes._links.pop(id(area))
+    row = store_map.shops(area, [{"context_id": "ica"}], store_map.MapChoices())[0]
+    assert (row["campaigns"], row["with_recipes"]) == (2, 0)
+    assert store_map.recipes_for(area, "ica", "m", store_map.MapChoices(), 2)["ready"] is False
+
+
+def test_an_ended_campaign_is_not_shown():
+    p = prepared(product("Mjölk", 1000, "ml", 15, store="ica", offers=[deal(10, days=-1)]))
+    assert campaign_recipes.campaign_positions(p) == []
+
+
+def test_reviewed_positions_are_in_skane():
+    stores = json.loads((DATA / "positions-20261215.json").read_text(encoding="utf-8"))["stores"]
+    assert len(stores) == 5
+    assert all(55.3 < s["latitude"] < 55.9 and 12.8 < s["longitude"] < 13.6 for s in stores.values())
+
+
+# ---- Recipes on other sites -------------------------------------------------
+
+
+def test_the_link_list_holds_only_names_and_addresses_of_the_agreed_sites():
+    data = external_recipes._data()
+    hosts = {"www.arla.se", "www.tasteline.com", "www.recepten.se", "www.zeta.nu"}
+    assert len(data["recipes"]) > 3000
+    for site, name, url in data["recipes"]:
+        parts = urlsplit(url)
+        assert parts.scheme == "https" and parts.hostname in hosts and parts.path.startswith("/recept/") and site and len(name) < 120
+    assert all(0 <= n < len(data["recipes"]) for rows in data["ingredients"].values() for n in rows)
+
+
+def test_other_sites_are_shown_with_allergies_but_marked(area):
+    day = date(2026, 12, 15)
+    plain = external_recipes.links_for(["lax"], store_map.MapChoices(), on_date=day)
+    assert len(plain) == 8 and all(r["check"] == [] for r in plain)
+    marked = external_recipes.links_for(["lax"], store_map.MapChoices(allergies=["senap"]), on_date=day)
+    assert marked and all(r["check"] == ["senap"] and "senap" not in r["name"].casefold() for r in marked)
+
+
+def test_names_that_show_meat_or_fish_are_hidden_for_vegetarians():
+    against = external_recipes._against_diet
+    assert against("Laxpaj", "vegetarian") and against("Kycklinggryta med ris", "pescetarian")
+    assert against("Pasta med skinka", "vegetarian") and against("Ostpaj", "vegan")
+    assert not against("Vegetarisk lasagne", "vegetarian") and not against("Laxpaj", "pescetarian")
+    assert not against("Rostade rotfrukter med potatis", "vegan")
+
+
+def test_a_read_recipe_is_compared_with_the_persons_choices():
+    def line(text, name, status="exact"):
+        return {"text": text, "name": name, "status": status, "quantity": 1, "unit": "g"}
+
+    draft = {"ingredients": [line("Såsen", "", "heading"), line("2 dl mjölk", "mjölk"), line("400 g laxfilé", "lax"),
+                             line("1 påse testmix", "testmix", "unknown"), line("2 morötter", "morot")]}
+    found = external_recipes.check_draft(draft, store_map.MapChoices(allergies=["mjölk"]))
+    assert [c["line"] for c in found["contains"]] == ["2 dl mjölk"] and "testmix" in found["unclear"] and "morot" not in found["unclear"]
+    found = external_recipes.check_draft(draft, store_map.MapChoices(diet="vegetarian"))
+    assert [c["line"] for c in found["contains"]] == ["400 g laxfilé"]
+
+
+# ---- Pictures ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize("address", ["http://assets.icanet.se/a.jpg", "https://example.com/a.jpg", "https://127.0.0.1/a.jpg",
+                                     "https://assets.icanet.se.example.com/a.jpg", "/a.jpg", ""])
+def test_pictures_come_only_from_the_retailers_own_hosts(address):
+    assert not campaign_images.allowed(address)
+
+
+@pytest.mark.asyncio
+async def test_a_picture_is_fetched_once_and_must_be_a_picture(tmp_path, monkeypatch):
+    monkeypatch.setenv("SMAKO_PREPARED_SNAPSHOT_ROOT", str(tmp_path))
+    monkeypatch.setenv("SMAKO_CAMPAIGN_IMAGES", "true")
+    asked = []
+
+    def answer(req):
+        asked.append(str(req.url))
+        body = b"<html>no</html>" if "bad" in str(req.url) else b"\x89PNG\r\n\x1a\n" + b"0" * 50
+        return httpx.Response(200, content=body, headers={"content-type": "image/png"})
+
+    transport = httpx.MockTransport(answer)
+    good, bad = campaign_image_index.ica_picture("7310865004703"), campaign_image_index.ica_picture("7310865004703").replace("7310865004703", "bad")
+    first = await campaign_images.fetch(good, transport=transport)
+    assert first is not None and first.read_bytes().startswith(b"\x89PNG")
+    assert await campaign_images.fetch(good, transport=transport) == first and len(asked) == 1
+    assert await campaign_images.fetch(bad, transport=transport) is None
+
+
+# ---- Mina matval ------------------------------------------------------------
+
+
+def test_food_choices_are_saved_with_the_owners_state(tmp_path):
+    plans = PlanStore(tmp_path / "p.sqlite")
+    store = PersonalStore(plans)
+    choices = FoodChoices(diet="vegetarian", allergies=["Nötter ", "nötter"], exclusions=["koriander"], cooking="quick")
+    state = store.update_food_choices("a" * 64, 0, choices)
+    assert state["food_choices"]["diet"] == "vegetarian" and len(state["food_choices"]["allergies"]) == 1
+    assert store.read("a" * 64)["food_choices"] == state["food_choices"]
+    with pytest.raises(PersonalConflict):
+        store.update_food_choices("a" * 64, 0, choices)
+
+
+# ---- Dishes that can be bought ----------------------------------------------
+
+
+def test_a_dish_is_suggested_only_when_the_allowed_shops_sell_all_of_it(area):
+    Need = campaign_recipes.Need
+
+    def links(*needs):
+        found = campaign_recipes.Links(area.universe.universe_id, (Need("mjölk", "ml", ((0, 0), (1, 0)), ("ica",)), *needs), {("ica", "m"): (0,)})
+        campaign_recipes._links[id(area)] = found
+        store_map._cache.clear()
+
+    def seen(**shopping):
+        store_map._cache.clear()
+        return store_map.recipes_for(area, "ica", "m", store_map.MapChoices(), 2, store_map.Shopping(**shopping))
+
+    links(Need("lingon", "g", ((0, 1),), ()))  # Nobody sells it.
+    found = seen()
+    assert (found["total"], found["missing"], found["hidden"]) == (1, 1, 0)
+    assert store_map.offers_in(area, "ica", store_map.MapChoices())[0][0]["recipes"] == 1
+    links(Need("lax", "g", ((1, 0),), ("coop",)))  # Only in the other shop.
+    assert seen(store_ids=["ica", "coop"], max_stores=2)["total"] == 2
+    assert seen(store_ids=["ica", "coop"], max_stores=1)["missing"] == 1
+    assert seen(store_ids=["ica"])["missing"] == 1
+
+
+def test_the_same_shops_must_cover_the_whole_dish():
+    Need, blocked = campaign_recipes.Need, store_map._unbuyable
+    links = campaign_recipes.Links("u", (Need("a", "g", ((0, 0),), ("s1",)), Need("b", "g", ((0, 0),), ("s2",))), {})
+    assert blocked(links, "t", True, ("s1", "s2"), 2) == {0}
+    assert blocked(links, "t", True, ("s1", "s2"), 3) == blocked(links, "t", True, ("s1", "s2"), None) == frozenset()
+    assert blocked(links, "s1", False, ("s2",), 1) == frozenset()  # Only campaigns there: another shop is added.
+
+
+# ---- Through the API --------------------------------------------------------
+
+
+@pytest.fixture
+def api(tmp_path, monkeypatch):
+    """An application with the plan, personal and map routes over one small price universe."""
+    from app.api import personal, plan
+    from app.api import store_map as map_api
+    from app.services.personal_planner import PersonalPlanner
+    from fastapi.testclient import TestClient
+
+    from backend.tests.test_personal_planning_v2 import NOW
+    from backend.tests.test_privacy_erasure import _application
+
+    application, _, settings = _application(tmp_path, price_provider="mock", library_search_policy="smako-current-library-v2")
+    for module in (plan, personal, map_api):
+        monkeypatch.setattr(module, "get_settings", lambda: settings)
+        application.include_router(module.router)
+    personal.install_handlers(application)
+    universe = prepared(product("mjölk", 1000, "ml", 9, store="coop"), product("mjölk 3 %", 1000, "ml", 15, store="ica", offers=[deal(12)]),
+                        product("bröd", 500, "g", 20, store="coop"))
+    planner = lambda r, s, prep, private, **kw: PersonalPlanner(r, s, prep, private, facts={}, now=NOW, **kw)
+    initial = run(universe, milk_dinner())
+
+    async def build(*args):
+        return initial
+
+    async def location(postal_code):
+        if postal_code != "22350":
+            return {"status": "unsupported", "contexts": []}
+        return {"status": "eligible", "area_postal_code": "22350", "area_name": "Lund", "latitude": 55.7, "longitude": 13.2,
+                "contexts": [{"context_id": "ica", "distance_km": 2.0}, {"context_id": "coop", "distance_km": 1.0}]}
+
+    monkeypatch.setattr(plan, "_run_admitted_plan", build)
+    monkeypatch.setattr(plan, "shopping_location", location)
+    monkeypatch.setattr(personal, "PersonalPlanner", planner)
+    monkeypatch.setattr(personal.GLOBAL_PREPARED_PRICE_UNIVERSES, "get_for_request", lambda *a, **kw: universe)
+    monkeypatch.setattr(campaign_recipes, "prepare", lambda *a: None)
+    store_map._cache.clear()
+    with TestClient(application) as client:
+        client.universe = universe
+        yield client
+    store_map._cache.clear()
+
+
+def test_the_map_answers_with_shops_by_distance_and_says_when_recipes_are_not_ready(api):
+    found = api.post("/api/store-map", json={"postal_code": "223 50"})
+    assert found.status_code == 200, found.text
+    data = found.json()
+    assert [s["store_id"] for s in data["stores"]] == ["coop", "ica"] and data["recipes_ready"] is False
+    assert found.headers["cache-control"] == "private, no-store"
+    offers = api.post("/api/store-map/store", json={"postal_code": "22350", "store_id": "ica"}).json()
+    assert [(o["name"], o["price"]) for o in offers["others"]] == [("mjölk 3 %", 12)]
+    assert api.post("/api/store-map", json={"postal_code": "11122"}).status_code == 404
+    assert api.post("/api/store-map/store", json={"postal_code": "22350", "store_id": "x"}).status_code == 404
+    assert api.post("/api/store-map/recipes", json={"postal_code": "22350", "store_id": "ica", "product_id": "x"}).status_code in (200, 404)
+    assert api.get("/api/store-map/image?store=ica&item=unknown").status_code == 404
+
+
+def test_a_recipe_from_the_map_is_added_to_the_plan_and_bought_in_the_tapped_shop(api):
+    saved = api.post("/api/plans", json=milk_dinner().model_dump(mode="json")).json()
+    pantry = api.get("/api/personal/state").json()
+    dish = recipe(name="Mjölkdryck", ingredients=[RecipeIngredient(name="mjölk", quantity=300, unit="ml")])
+    result = api.post(f"/api/personal/plans/{saved['plan_id']}/change", json={
+        "action": "add_recipe", "revision": saved["revision"], "pantry_revision": pantry["revision"], "meal_type": "snack",
+        "recipe": dish.model_dump(mode="json"),
+        "store_pick": {"slot_id": "new", "store_id": "ica", "store_name": "ICA Testet", "product_key": key_for(api.universe, "mjölk 3 %"),
+                       "name": "mjölk 3 %", "ingredient": "mjölk"}})
+    assert result.status_code == 200, result.text
+    plan = result.json()["saved"]["plan"]
+    assert [s["meal_type"] for s in plan["personal"]["slots"]] == ["dinner", "snack"]
+    assert [(r["status"], r["store_id"]) for r in plan["personal"]["checks"]["store_picks"]] == [("bought", "ica")]
+    assert "ica" in {s["store_id"] for s in plan["optimized_basket"]["stores"]}
+
+
+def test_mina_matval_are_saved_through_the_api(api):
+    state = api.get("/api/personal/state").json()
+    assert state["food_choices"] is None
+    body = {"revision": state["revision"], "choices": {"diet": "vegan", "allergies": ["sesam"], "exclusions": [], "cooking": "free"}}
+    saved = api.put("/api/personal/food-choices", json=body, headers={"Origin": "http://testserver"})
+    assert saved.status_code == 200, saved.text
+    assert api.get("/api/personal/state").json()["food_choices"]["allergies"] == ["sesam"]
+    assert api.put("/api/personal/food-choices", json=body, headers={"Origin": "http://testserver"}).status_code == 409

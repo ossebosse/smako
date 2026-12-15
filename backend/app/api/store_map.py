@@ -1,0 +1,129 @@
+"""The map of shops near a postcode, their campaigns and recipes for each item."""
+
+from __future__ import annotations
+
+import asyncio
+import re
+
+from app.config import get_settings
+from app.models.personal import PrivateModel
+from app.services import campaign_images, campaign_recipes, external_recipes, store_map
+from app.services.price_universe_runtime import GLOBAL_PREPARED_PRICE_UNIVERSES
+from fastapi import APIRouter, HTTPException, Query, Request, Response
+from fastapi.responses import FileResponse
+from pydantic import Field
+
+router = APIRouter(prefix="/api/store-map", tags=["store map"])
+_POSTCODE = r"^\d{3}\s?\d{2}$"
+
+
+class MapRequest(PrivateModel):
+    postal_code: str = Field(pattern=_POSTCODE)
+    choices: store_map.MapChoices = Field(default_factory=store_map.MapChoices)
+    shopping: store_map.Shopping = Field(default_factory=store_map.Shopping)
+
+
+class StoreRequest(MapRequest):
+    store_id: str = Field(min_length=1, max_length=200)
+
+
+class OfferRequest(StoreRequest):
+    product_id: str = Field(min_length=1, max_length=200)
+    servings: int = Field(default=2, ge=1, le=8)
+
+
+def _prepared(postal_code):
+    prepared = GLOBAL_PREPARED_PRICE_UNIVERSES.get_for_request(re.sub(r"\s", "", postal_code), {})
+    if prepared is None:
+        raise HTTPException(503, "Det finns inga priser för det området just nu. Försök igen om en stund.")
+    return prepared
+
+
+async def _location(postal_code):
+    from app.api.plan import shopping_location
+
+    found = await shopping_location(re.sub(r"\s", "", postal_code))
+    if found["status"] != "eligible" or not found.get("contexts"):
+        raise HTTPException(404, "Vi har inga butiker med priser nära det postnumret än. Just nu finns Smako i Lund och Malmö.")
+    return found
+
+
+def _private(response):
+    response.headers["Cache-Control"] = "private, no-store"
+
+
+@router.post("")
+async def map_of_stores(payload: MapRequest, request: Request, response: Response):
+    _private(response)
+    place = await _location(payload.postal_code)
+    prepared = _prepared(place["area_postal_code"])
+    if not getattr(request.app.state, "store_map_tasks", None):  # Otherwise it is already on its way.
+        await asyncio.to_thread(campaign_recipes.prepare, prepared, get_settings())
+    rows = await asyncio.to_thread(store_map.shops, prepared, place["contexts"], payload.choices, payload.shopping)
+    distances = {c["context_id"]: c["distance_km"] for c in place["contexts"]}
+    from app.services.municipal_runtime import distance_to_store
+
+    for row in rows:
+        row["distance_km"] = distances.get(row["store_id"])
+        if row["distance_km"] is None and row["latitude"] is not None:
+            from types import SimpleNamespace
+
+            spot = SimpleNamespace(latitude=row["latitude"], longitude=row["longitude"], price_context_type="physical_store")
+            row["distance_km"], _ = distance_to_store(spot, place["latitude"], place["longitude"])
+    rows.sort(key=lambda r: (r["distance_km"] is None, r["distance_km"] or 0, r["name"]))
+    return {
+        "area_postal_code": place["area_postal_code"], "area_name": place["area_name"],
+        "latitude": place["latitude"], "longitude": place["longitude"], "stores": rows,
+        "recipes_ready": campaign_recipes.current(prepared) is not None,
+    }
+
+
+@router.post("/store")
+async def store_offers(payload: StoreRequest, response: Response):
+    _private(response)
+    prepared = _prepared(payload.postal_code)
+    store = next((s for s in prepared.stores if s.store_id == payload.store_id), None)
+    if store is None:
+        raise HTTPException(404, "Butiken finns inte i listan längre. Ladda om kartan.")
+    with_recipes, others = await asyncio.to_thread(store_map.offers_in, prepared, store.store_id, payload.choices, payload.shopping)
+    return {"store_id": store.store_id, "name": store.name, "logo": store_map.logo_of(store),
+            "offers": with_recipes, "others": others[:store_map.MAX_OTHER_OFFERS], "others_total": len(others),
+            "recipes_ready": campaign_recipes.current(prepared) is not None}
+
+
+@router.post("/recipes")
+async def offer_recipes(payload: OfferRequest, response: Response):
+    _private(response)
+    prepared = _prepared(payload.postal_code)
+    found = await asyncio.to_thread(store_map.recipes_for, prepared, payload.store_id, payload.product_id,
+                                    payload.choices, payload.servings, payload.shopping)
+    if found is None:
+        raise HTTPException(404, "Kampanjen gäller inte längre. Ladda om butiken.")
+    found["external"] = external_recipes.links_for(found["ingredients"], payload.choices, on_date=store_map.today())
+    return found
+
+
+@router.get("/image")
+async def offer_image(store: str = Query(min_length=1, max_length=200), item: str = Query(min_length=1, max_length=200)):
+    """The item's picture, fetched once from the retailer and then served from here."""
+    for prepared in GLOBAL_PREPARED_PRICE_UNIVERSES.active_universes():
+        product = _campaign_products(prepared).get((store, item))
+        address = campaign_images.address_for(prepared.universe.universe_id, product) if product is not None else None
+        if address and (path := await campaign_images.fetch(address)) is not None:
+            return FileResponse(path, headers={
+                "Cache-Control": "public, max-age=604800", "X-Content-Type-Options": "nosniff",
+                "Content-Security-Policy": "default-src 'none'"})
+    return Response(status_code=404, headers={"Cache-Control": "public, max-age=600"})
+
+
+_products: dict[int, tuple[str, dict]] = {}
+
+
+def _campaign_products(prepared):
+    found = _products.get(id(prepared))
+    if found is None or found[0] != prepared.universe.universe_id:
+        products = (prepared.universe.products[i] for i in campaign_recipes.campaign_positions(prepared))
+        while len(_products) >= 4:
+            _products.pop(next(iter(_products)))
+        found = _products[id(prepared)] = (prepared.universe.universe_id, {(p.store_id, p.product_id): p for p in products})
+    return found[1]

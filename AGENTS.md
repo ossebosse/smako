@@ -185,6 +185,12 @@
   estimated, except in recipes that weigh the chili frozen. Meat is approved as
   boneless only when the name or declaration says so. See
   docs/PLANNING-ARCHITECTURE.md.
+- Owner decisions 2026-12-15 (store map): an item tapped in one shop on the map
+  is bought in that shop even when another is cheaper. Recipes from other sites
+  are shown despite allergies Smako cannot check, marked "Kontrollera själv";
+  known matches stay hidden. The chains' logos are used until the owner removes
+  them. The map suggests only recipes whose ingredients the allowed shops sell.
+  See docs/STORE-MAP.md.
 - PriceUniverse is shared and source-driven, and `USER_SPECIFIC` offers must
   never enter the shared artifact. Owner decision 2026-11-24: items and store
   prices learned from members' receipts (`member_rewards.py`) may be planned.

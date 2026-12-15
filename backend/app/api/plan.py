@@ -742,6 +742,10 @@ def _prepare_complete_request(request, http_request, settings):
     # The public form may now describe several meal types. Bind its implicit
     # pantry revision exactly as the existing public dinner translation does.
     prepared.personal.pantry_revision = state["revision"]
+    if prepared.personal.store_picks:
+        from app.services.store_picks import allow_pick_stores
+        prepared = allow_pick_stores(
+            prepared, GLOBAL_PREPARED_PRICE_UNIVERSES.get_for_request(prepared.postal_code, {}))
     from app.api.account import verified_owner
     from app.services.plan_variation import apply_variation
     return apply_variation(prepared, store=_store(http_request), owner=owner, state=state,

@@ -42,7 +42,8 @@ _YIELD_POLL_SECONDS = 0.25
 ATTEMPTS = 30
 
 _EMPTY_FIELDS = {"extras": [], "pantry_revision": 0, "slots": None, "product_locks": {},
-                 "variation_seed": None, "avoid_recipes": [], "liked_recipes": [], "disliked_recipes": []}
+                 "variation_seed": None, "avoid_recipes": [], "liked_recipes": [], "disliked_recipes": [],
+                 "store_picks": []}
 
 
 def enabled() -> bool:

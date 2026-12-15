@@ -604,6 +604,8 @@ class PersonalPlanner:
             owned.update(state.get("legacy_purchase_lots", {}).get(plan_id, []))
             self.items = [i for i in self.items if i["id"] in owned]
         self.meals = {m.meal_type: m for m in self.spec.meals}
+        from app.services.store_picks import picks_by_slot
+        self._store_picks = picks_by_slot(self.spec.store_picks)
         # Exact declarations may identify food classes absent from a brand's
         # short retail name. Keep this projection request-local; never change
         # the shared product identity, price or source scope.
@@ -653,6 +655,48 @@ class PersonalPlanner:
             raise PolicyConflict(
                 "Skafferiet har ändrats. Ladda om sidan och räkna om.", code="REVISION_CONFLICT"
             )
+
+    def _bought_alone(self, name, quantity, unit, candidates):
+        """The products that can be bought in this amount (household limits, missing prices)."""
+        need = NormalizedIngredient(canonical_name=name, required_quantity=quantity, unit=unit, source_recipes=[])
+        return [(i, c) for i, c in candidates if self.optimizer._candidate_quotes(need, (c,))]
+
+    def _narrow_to_pick(self, row, quantity, resolved, picks, picked):
+        """Owner decision 2026-12-15: what was tapped in a shop is bought there."""
+        from app.services.store_picks import narrow, shop_contexts
+
+        products = self.prepared.universe.products
+        for pick in picks:
+            if pick.ingredient and canonicalize_ingredient_name(pick.ingredient) != row["name"]:
+                continue
+            found = narrow(
+                resolved, pick, contexts=shop_contexts(self.prepared, pick.store_id),
+                product_key_of=self.product_keys.get, product_of=products.__getitem__,
+                usable=lambda some: self._bought_alone(row["name"], quantity, row["unit"], some))
+            if found is not None:
+                picked[(pick.slot_id, pick.product_key)] = (found[1], row["demand_key"])
+                return found[0], pick if found[1] != "not_available" else None
+        return resolved, None
+
+    def _fits_together(self, group, quantity, identities):
+        """A picked item is not joined with another need it cannot cover as well."""
+        shared = [(i, group["candidates"][i]) for i in group["positions"] & identities]
+        return bool(self._bought_alone(group["name"], group["quantity"] + quantity, group["unit"], shared))
+
+    def _pick_report(self, slots, picked, rows, basket):
+        """What became of each item tapped on the map, for the plan's own explanation."""
+        items = {i.ingredient: (i, store) for store in basket.stores for i in store.items}
+        keys = {row["demand_key"]: row.get("purchase_key") for row in rows}
+        report = []
+        for slot in slots:
+            for pick in self._store_picks.get(slot.id, ()):
+                status, demand = picked.get((pick.slot_id, pick.product_key), ("not_needed", None))
+                item, store = items.get(keys.get(demand), (None, None))
+                report.append({"slot_id": slot.id, "store_id": pick.store_id, "store_name": pick.store_name,
+                               "name": pick.name, "status": status,
+                               "bought": item.product_name if item else None,
+                               "bought_store": store.store_name if store else None})
+        return report
 
     def source_facts(self, product):
         facts = self.facts.get((product.store_id, product.product_id))
@@ -1817,6 +1861,7 @@ class PersonalPlanner:
         # packages, but two different exact variants never become interchangeable.
         rows.sort(key=lambda r: (not bool(r["product_key"] or r.get("alternatives")), not bool(r["properties"])))
         at_home, skipped = [], []
+        picked = {}  # Map picks of this basket: slot and product key -> what happened.
         for row in rows:
             if row["quantity"] <= 0:
                 continue
@@ -1951,6 +1996,9 @@ class PersonalPlanner:
                             and c.source_provenance == item.source_provenance]
                 if not resolved or item.purchase_date != self.pricing_date:
                     raise PolicyConflict("Tidigare produkt och prisunderlag uppfyller inte målbegäran.")
+            pick = None
+            if _retained is None and (picks := self._store_picks.get(row["source"])):
+                resolved, pick = self._narrow_to_pick(row, quantity, resolved, picks, picked)
             identities = {i for i, _ in resolved}
             group = next(
                 (
@@ -1960,6 +2008,7 @@ class PersonalPlanner:
                     and g.get("purchase_units", False) == row.get("purchase_units", False)
                     and g["food"] == row["food"]
                     and g["positions"] & identities
+                    and (not (pick or g.get("picked")) or self._fits_together(g, quantity, identities))
                 ),
                 None,
             )
@@ -1968,6 +2017,8 @@ class PersonalPlanner:
                 group["positions"] &= identities
                 group["sources"].append(row["source"])
                 group["demand_keys"].append(row["demand_key"])
+                if pick:
+                    group["picked"] = True
             else:
                 groups.append(
                     {
@@ -1980,6 +2031,7 @@ class PersonalPlanner:
                         "demand_keys": [row["demand_key"]],
                         "positions": identities,
                         "candidates": dict(resolved),
+                        **({"picked": True} if pick else {}),
                     }
                 )
         if skipped and not groups and not at_home and not allocations:
@@ -2203,6 +2255,8 @@ class PersonalPlanner:
                          for slot in slots if slot.recipe is not None for item in (slot.recipe.unpriced or ())]
             if unpriced:
                 checks["unpriced_ingredients"] = unpriced
+            if self._store_picks:
+                checks["store_picks"] = self._pick_report(slots, picked, rows, basket)
         return {
             "trace_inputs": (candidate_map, rows),
             "basket": basket,
@@ -5821,6 +5875,7 @@ class PersonalPlanner:
                 "slots": None,
                 "meals": [meal],
                 "product_locks": {},
+                "store_picks": [],
             }
         )
         request = self.request.model_copy(

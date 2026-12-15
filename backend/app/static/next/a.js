@@ -44,18 +44,22 @@
     sheet.showModal();
   }
 
+  // Recipes chosen on the map wait here until they are put in the plan.
+  const mapPicks = () => live(el("div"), () => N.storeMap.picksPanel({ onDone: () => { screens.mat.editing = false; go("#mat"); render(); } }));
+
   const screens = {
     hem() {
       const head = el("div"); head.append(el("h1", "Vad vill du göra?"), el("p", "Smako jämför priserna i butikerna nära dig och visar var du handlar vad.", "lead"));
       const ways = el("div", null, "ways");
       const way = (title, note, hash, cls = "") => { const a = el("a", null, `way ${cls}`, { href: hash }), text = el("span"), go = el("span", null, "way-go"); text.append(el("span", title, "way-title"), el("span", note, "way-note")); go.append(icon("chev")); a.append(text, go); return a; };
       ways.append(way("Skriv en inköpslista", "Lägg till det du behöver. Smako letar upp de butiker där hela listan blir billigast.", "#lista", "main"),
-        way("Planera veckans mat", "Få recept efter dina val och en inköpslista för alltihop.", "#mat"));
+        way("Planera veckans mat", "Få recept efter dina val och en inköpslista för alltihop.", "#mat"),
+        way("Kampanjer nära dig", "Se butikerna på karta och få recept på det som är nedsatt.", "#karta"));
       const current = live(el("div"), () => { if (!S.plan) return null; const p = el("section", null, "panel"), b = N.basket(), recipes = S.plan.plan.personal.slots.filter(s => s.recipe).length;
         p.append(el("p", "Senast", "eyebrow"), el("h2", recipes ? `${recipes} recept och inköpslista` : "Din inköpslista"), el("p", `${N.totalText()} i ${b.store_count} ${b.store_count === 1 ? "butik" : "butiker"}`, "meta"));
         const row = el("div", null, "links"); if (recipes) row.append(link("Visa recepten", "#mat")); row.append(link("Öppna handlingslistan", "#handla")); p.append(row); return p; });
       const navRow = (title, value, hash) => { const a = el("a", null, "row", { href: hash }); a.append(el("span", title, "row-title"), el("span", value, "row-value"), icon("chev", "icon sm")); return a; };
-      const mine = live(el("section", null, "rows"), () => [navRow("Skafferi", N.pantrySummary(), "#skafferi"), navRow(N.signedIn() ? "Mitt konto" : "Logga in eller skapa konto", "", "#konto")]);
+      const mine = live(el("section", null, "rows"), () => [navRow("Mina matval", N.foodText(), "#matval"), navRow("Skafferi", N.pantrySummary(), "#skafferi"), navRow(N.signedIn() ? "Mitt konto" : "Logga in eller skapa konto", "", "#konto")]);
       return [head, ways, current, mine];
     },
     lista() {
@@ -74,14 +78,15 @@
       if (N.planHasRecipes() && !screens.mat.editing) {
         const head = el("div"); head.append(el("h1", "Din matplan"), live(el("p", null, "lead"), () => document.createTextNode(`${N.totalText()} för recepten och dina egna varor.`)));
         const links = el("div", null, "links"); links.append(button("Ändra val och skapa en ny plan", () => { screens.mat.editing = true; render(); }, "btn small"));
-        return [steps(2), head, live(el("div"), () => N.usedView()), links, live(el("div"), () => N.recipesView()), N.recipeSearch(), sticky(button("Till handlingslistan", () => go("#handla"), "btn primary cta"))];
+        return [steps(2), head, mapPicks(), live(el("div"), () => N.storeMap.pickNotes()), live(el("div"), () => N.usedView()), links, live(el("div"), () => N.recipesView()), N.recipeSearch(), sticky(button("Till handlingslistan", () => go("#handla"), "btn primary cta"))];
       }
       const head = el("div"); head.append(el("h1", "Planera veckans mat"), el("p", "Välj hur mycket och vad ni äter. Smako föreslår recept som blir billiga att handla till just nu.", "lead"));
       const meals = live(el("div"), () => N.settings("meals")), basic = live(el("section", null, "panel"), () => N.settings("basic"));
       const more = el("section", null, "more"); more.append(el("h2", "Fler val"), choiceRows());
       const own = live(el("section", null, "panel"), () => [el("h2", "Egna varor"), el("p", S.items.length ? `${S.items.length} egna varor räknas ihop med recepten.` : "Behöver du något mer än maten? Lägg till det i inköpslistan, så räknas allt ihop.", "meta"), link(S.items.length ? "Ändra egna varor" : "Lägg till egna varor", "#lista")]);
-      const cta = live(el("div"), () => S.location ? button("Skapa matplan", async () => { if (await N.createPlan()) { screens.mat.editing = false; go("#mat"); render(); } }, "btn primary cta") : placeFirst());
-      const nodes = [steps(1), head, placePanel(), meals, basic, more, own, N.recipeSearch(), sticky(cta)];
+      // With recipes from the map chosen, their own buttons above make the plan.
+      const cta = live(el("div"), () => S.location && N.storeMap.picks().length ? button("Till recepten från kartan", () => document.querySelector(".picks")?.scrollIntoView({ behavior: "smooth", block: "center" }), "btn cta") : S.location ? button("Skapa matplan", async () => { if (await N.createPlan()) { screens.mat.editing = false; go("#mat"); render(); } }, "btn primary cta") : placeFirst());
+      const nodes = [steps(1), head, placePanel(), mapPicks(), meals, basic, live(el("div"), () => N.foodNote()), more, own, N.recipeSearch(), sticky(cta)];
       if (N.planHasRecipes()) nodes.splice(1, 0, button("‹ Tillbaka till recepten", () => { screens.mat.editing = false; render(); }, "btn quiet small"));
       return nodes;
     },
@@ -92,6 +97,15 @@
       const after = live(el("div"), () => N.afterShopping({ onPantry: () => go("#skafferi") }));
       const tools = el("div", null, "links"); tools.append(button("Börja om med en tom lista", () => { if (confirm("Ta bort den här handlingslistan?")) { N.forgetPlan(); go("#hem"); } }, "btn quiet small"));
       return [N.planHasRecipes() ? steps(3) : null, head, live(el("div"), () => N.usedView()), changed, live(el("div"), () => N.storesView()), after, tools];
+    },
+    karta() {
+      const map = N.storeMap.screen({ openPlace }); disposers.push(map.dispose);
+      let postcode = saved.postcode; disposers.push(N.on(() => { if (saved.postcode !== postcode) { postcode = saved.postcode; setTimeout(render); } }));
+      return [map.node];
+    },
+    matval() {
+      const head = el("div"); head.append(el("h1", "Mina matval"), el("p", "Gäller i matplanen, på kartan och när du söker recept från andra sidor.", "lead"));
+      return [head, N.foodView(), el("p", N.signedIn() ? "Sparas på ditt konto." : "Sparas i den här webbläsaren. Med ett konto följer de med till dina andra enheter.", "hint")];
     },
     skafferi() {
       const head = el("div"); head.append(el("h1", "Skafferi"), el("p", "Det du har hemma. Recepten använder det först, så du handlar mindre.", "lead"));
@@ -107,6 +121,7 @@
     for (const off of disposers) off(); disposers = [];
     for (const node of main.querySelectorAll(".items")) node.dispose?.();
     const name = (location.hash || "#hem").slice(1), screen = screens[name] ? name : "hem";
+    document.body.classList.toggle("on-map", screen === "karta");
     main.replaceChildren(live(el("div"), () => N.errorView()), ...screens[screen]().flat().filter(Boolean));
     for (const tab of document.querySelectorAll(".tabs a")) { if (tab.dataset.tab === screen) tab.setAttribute("aria-current", "page"); else tab.removeAttribute("aria-current"); }
     window.scrollTo(0, 0);
