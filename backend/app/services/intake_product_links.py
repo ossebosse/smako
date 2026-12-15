@@ -422,6 +422,8 @@ def same_chain_article(evidence, product, fact):
 FRESH_PRODUCE_PATH = Path(__file__).parents[1] / "data/nutrition/fresh-produce-edible-20261212.json"
 FRESH_PRODUCE_LABELS = {"purjolök": r"purjolök", "salladslök": r"salladslök", "rödbeta": r"rödbet(?:a|or)",
                         "fänkål": r"fänkål", "mynta": r"mynta",
+                        # The reviewed green chili is jalapeño (owner request 2026-12-15).
+                        "grön chili": r"(?:grön jalapeño|jalapeño grön)",
                         # A named variety is still an apple (owner decision 2026-12-12, "liknande").
                         "äpple": r"äpple(?:n)?(?: (?:granny smith|golden delicious|golden|pink lady|royal gala|gala|"
                                  r"jonagold|aroma|ingrid marie|red delicious|elstar|kanzi|fuji|braeburn|"
@@ -518,6 +520,13 @@ def squeezed_citrus(canonical, product, fact=None):
     return bool(juice and juice[0] == canonical and getattr(product, "usable_unit", None) == "ml"
                 and getattr(product, "quantity_confidence", None) == QuantityConfidence.ESTIMATED
                 and getattr(product, "usable_quantity", None) == juice[1])
+
+
+def frozen_chili_recipe(recipe):
+    """The method weighs the chili frozen, with its thaw liquid."""
+    return any(re.search(r"frys", step.casefold()) and re.search(r"jalapeñ|chili", step.casefold())
+               for text in getattr(recipe, "instructions", None) or ()
+               for step in re.split(r"(?<=[.!])\s+", text))
 
 
 def fresh_produce_alternative(row, product, fact=None):
@@ -985,6 +994,8 @@ def search_positions(prepared, facts=None):
         # a retailer may index "Glutenfri Polenta Eko" under polenta, not
         # majsgryn. Retrieval only; package_weight_alternative still decides.
         labelled = [(name, re.compile(entry[0])) for (name, _form), entry in PACKAGE_WEIGHT_IDENTITIES.items()]
+        # "Jalapeño Grön" does not say chili.
+        labelled.append(("grön chili", re.compile(FRESH_PRODUCE_LABELS.get("grön chili", r"(?!)") + _FRESH_PRODUCE_WORDS)))
         for n, product in enumerate(prepared.universe.products):
             provenance = product.source_provenance
             key = (product.store_id, product.product_id, provenance.source_snapshot_id if provenance else None)

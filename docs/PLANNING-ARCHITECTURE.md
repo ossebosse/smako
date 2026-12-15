@@ -882,6 +882,25 @@ förpackningens vikt gånger Matvaretabellens ätbara andel
   förblir lös vikt. Ändringen märks först när City Gross samlas in och
   prisunderlaget byggs om.
 
+## Färsk grön chili och benfri karré (ägarbeslut 2026-12-15)
+
+- **Grön chili.** Bibliotekets gröna chili är jalapeño, granskad som fryst
+  hackad vara. ICA och Coop säljer den bara färsk. "Grön jalapeño" och
+  "Jalapeño Grön" på hyllan för färska varor godtas nu med förpackningens
+  vikt gånger 92 % (Matvaretabellen 06.125, Jalapeño, rå), alltid
+  uppskattat. Ett recept vars text väger upp chilin fryst behåller den
+  frysta varan (`frozen_chili_recipe`).
+- **Fläskkarré.** Karré som enligt namn eller förteckning är benfri och
+  omarinerad är godkänd hos fler kedjor (owner-approved-products-20261130.json).
+  Karré med ben eller saltlake ingår inte.
+- **Nötkött är inte löst.** "Högrev" hos ICA och Coop säger inte att den är
+  benfri, och varken butikens, Scans eller Dabas uppgifter gör det
+  (kontrollerat 2026-12-15). Den godkänns först när det är belagt.
+  Ett ägargodkännande gäller hela ingrediensen nötkött, även recept som
+  kräver en annan styckdetalj, så högrev får inte läggas in där.
+- **Ancho hos Willys** finns bara som hel torkad frukt. Recepten vill ha
+  mald. Det är en lucka i sortimentet.
+
 ## Egna recept och recept från länk (ägarbeslut 2026-12-05)
 
 En person som själv lägger in ett recept, skrivet eller från en länk
