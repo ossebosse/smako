@@ -942,9 +942,10 @@ def test_a_recipe_from_a_link_is_put_in_the_plan_with_unknown_prices(ui):
     edit = [body for method, path, body in fake.calls if path.endswith("/change")][-1]
     assert edit["action"] == "edit" and edit["slot_id"] == "dinner-1"
     recipe = edit["recipe"]
-    assert recipe["name"] == "Köttbullar med potatismos" and recipe["servings"] == 4
+    # A guest plans at most two portions: the recipe for four is counted down (2026-12-10).
+    assert recipe["name"] == "Köttbullar med potatismos" and recipe["servings"] == 2
     assert recipe["source"] == LINK_DRAFT["source"] and recipe["instructions"] == LINK_DRAFT["instructions"]
-    assert [(i["name"], i["quantity"], i["unit"]) for i in recipe["ingredients"]] == [("blandfärs", 500, "g"), ("havredryck", 200, "ml")]
+    assert [(i["name"], i["quantity"], i["unit"]) for i in recipe["ingredients"]] == [("blandfärs", 250, "g"), ("havredryck", 100, "ml")]
     assert recipe["unpriced"] == [{"name": "lingonsylt", "text": "1 burk lingonsylt"}]
     # As a new dinner from the recipe search.
     page.get_by_role("button", name="Lägg till recept från en länk").click()

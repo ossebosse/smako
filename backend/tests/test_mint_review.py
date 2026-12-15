@@ -9,7 +9,6 @@ from app.services import intake_product_links as links
 from app.services.meal_library_content import ROOT, identity, load_entries, manifest_entries
 from app.services.official_product_facts import project_usable_quantity
 from app.services.purchase_quantity_resolver import PurchaseQuantityResolver
-from app.services.recipe_library import current_recipes
 
 from backend.tests.test_personal_planning_v2 import product
 
@@ -80,7 +79,9 @@ def test_mint_recipe_review_preserves_history_quantities_and_leaf_recipes():
     review = json.loads((ROOT.parents[3] / 'docs/reviews/recipe-four-staples-20261027/recipe-review.json').read_bytes())
     manifest = manifest_entries()
     issued = {identity(r): r for r in load_entries([*manifest['current'], *manifest['history']], ROOT)}
-    active = {identity(r): r for r in current_recipes()}
+    from backend.tests.recipe_language_history import WRITTEN_RECIPES, written_recipes
+
+    active = {identity(r): r for r in written_recipes()}
     egg = json.loads((ROOT.parents[3] / 'docs/reviews/egg-preparation-20261028/recipe-review.json').read_bytes())
     successors = {r['previous_id']: r['runtime_id'] for r in egg['corrected']}
     leaf = json.loads((ROOT.parents[3] / 'docs/reviews/mint-leaf-preparation-20261028/recipe-review.json').read_bytes())
@@ -92,7 +93,7 @@ def test_mint_recipe_review_preserves_history_quantities_and_leaf_recipes():
     from backend.tests.recipe_language_history import after_language_id
     successors = {key: after_language_id(value) for key, value in successors.items()}
     successors.update({r["runtime_id"]: after_language_id(r["runtime_id"]) for r in review["corrected"] + review["verified_unchanged"] if r["runtime_id"] not in successors})
-    assert len(active) == 3298 and len(review['corrected']) == 91 and len(review['verified_unchanged']) == 40
+    assert len(active) == WRITTEN_RECIPES and len(review['corrected']) == 91 and len(review['verified_unchanged']) == 40
     for row in review['corrected']:
         before, after = issued[row['previous_id']], issued[row['runtime_id']]
         assert successors.get(row['runtime_id'], row['runtime_id']) in active

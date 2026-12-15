@@ -78,8 +78,8 @@ def test_content_expansion_retains_real_revalidated_checkout(monkeypatch, budget
     expanded = planner(request, universe, facts, pantry)
     original_candidates = expanded._candidates
 
-    def expanded_pool(meal):
-        rows = original_candidates(meal)
+    def expanded_pool(meal, **kwargs):
+        rows = original_candidates(meal, **kwargs)
         # Simulate the expansion marker. Only this search is adversarial; the
         # old pool, real quantities, source qualification and audit stay real.
         expanded._supplement_qualified = True

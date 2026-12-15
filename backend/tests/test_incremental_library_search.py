@@ -221,7 +221,9 @@ def test_real_planner_qualifies_once_and_audits_winner_independently(monkeypatch
         return
     result = subject.create()
     assert subject._library_search_handled
-    assert len(subject.diagnostics.pools) == 1
+    # One qualification of the written recipes; no limits, so no scaled version is tried.
+    written, *scaled = subject.diagnostics.pools
+    assert written["qualified"] and all(p["raw"] == p["scaled_qualified"] == 0 for p in scaled)
     chosen = tuple(r.name for r in result.recipes)
     assert calls[-1] == (chosen, True)
     assert calls.count((chosen, True)) >= 2  # search cannot replace final audit

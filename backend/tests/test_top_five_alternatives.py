@@ -15,13 +15,15 @@ from app.services.complete_recipes import product_form_compatible
 from app.services.meal_library_content import ROOT, identity, load_entries, manifest_entries
 from app.services.personal_policy import PolicyConflict, ProductFacts, check_product
 from app.services.purchase_quantity_resolver import PurchaseQuantityResolver
-from app.services.recipe_library import _scaled, current_recipes, validate_recipe_design
+from app.services.recipe_library import _scaled, validate_recipe_design
 from app.services.recipe_preparation import input_evidence
 
 from backend.tests.recipe_language_history import (
+    WRITTEN_RECIPES,
     after_language_id,
     assert_current_language_version,
     before_malmo_id,
+    written_recipes,
 )
 
 REPORT = ROOT.parents[3] / 'docs/reviews/top-five-ingredients-20261028'
@@ -59,7 +61,7 @@ def reviewed(request, monkeypatch):
 def recipes():
     manifest = manifest_entries()
     issued = {identity(r): r for r in load_entries([*manifest['current'], *manifest['history']], ROOT)}
-    active = {identity(r): r for r in current_recipes()}
+    active = {identity(r): r for r in written_recipes()}
     return json.loads((REPORT / 'recipe-review.json').read_bytes()), issued, active
 
 
@@ -127,7 +129,7 @@ def test_tamarind_volume_never_acquires_a_gram_conversion():
 @pytest.mark.slow
 def test_successors_preserve_all_originals_other_ingredients_safety_and_scaling():
     review, issued, active = recipes()
-    assert len(active) == 3298 and len(review['corrected']) == 192
+    assert len(active) == WRITTEN_RECIPES and len(review['corrected']) == 192
     assert Counter(g for t in review['corrected'] for g in t['groups']) == {
         'tamarindpasta': 93, 'masa harina': 31, 'pärlkorn': 27, 'citrongräs': 27, 'klibbigt ris': 20}
     for t in review['corrected']:

@@ -156,14 +156,19 @@ def test_definition_declaration_cannot_cross_identity_quantity_or_form(field, va
     assert not compatible(key, p, f)
 
 
-def test_gross_bone_shell_pod_and_cob_mass_cannot_supply_edible_nutrients():
+def test_gross_bone_shell_pod_and_cob_mass_cannot_supply_edible_nutrients(monkeypatch):
+    from app.services import recipe_preparation
     from app.services.recipe_preparation import input_evidence
+
+    # Let the recipe pass its own checks, so that only the gross mass can stop the evidence.
+    monkeypatch.setattr(recipe_preparation, "validate", lambda recipe: True)
+    monkeypatch.setattr(recipe_preparation, "has_unmeasured_process", lambda recipe: False)
 
     for key, row in entries().items():
         if not row.get("gross_inedible_mass"):
             continue
         recipe = SimpleNamespace(ingredients=[SimpleNamespace(canonical_name=row["name"],
-            product_requirements=["pack:" + key])])
+            product_requirements=["pack:" + key])], preparation=SimpleNamespace(input_forms={row["name"]: row["form"]}))
         # Even qualified numbers must not certify 100 g edible food per 100 g
         # shell/bone/pod/cob purchase mass. No test or runtime yield is invented.
         assert input_evidence(recipe, None, row["name"], "g", True, None) is None
@@ -197,7 +202,13 @@ def test_entire_intake_is_imported_and_scales_without_changing_original_library(
     successors = {r["previous_id"]: r["runtime_id"] for r in leaf["corrected"]}
     replacements = {k: successors.get(v, v) for k, v in replacements.items()}
     replacements.update(successors)
-    current = {identity(r): r for r in current_recipes()}
+    from backend.tests.recipe_language_history import (
+        WRITTEN_DISHES,
+        WRITTEN_RECIPES,
+        written_recipes,
+    )
+
+    current = {identity(r): r for r in written_recipes()}
     corn = json.loads((ROOT.parents[3] / "docs/reviews/whole-corn-20261028/recipe-review.json").read_bytes())
     successors = {r["previous_id"]: r["runtime_id"] for r in corn["corrected"]}
     replacements = {k: successors.get(v, v) for k, v in replacements.items()}
@@ -213,8 +224,8 @@ def test_entire_intake_is_imported_and_scales_without_changing_original_library(
     assert len(report["recipes"]) == 2200
     assert len({r["source_id"] for r in report["recipes"]}) == 2200
     assert report["status"] == {"accepted": 2155, "already_imported": 45}
-    assert len(current) == 3298
-    assert len({r.design.base_id for r in current.values()}) == 1232
+    assert len(current) == WRITTEN_RECIPES
+    assert len({r.design.base_id for r in current.values()}) == WRITTEN_DISHES
     from backend.tests.recipe_language_history import assert_same_apart_from_name
     for original in current_recipes(13):
         assert_same_apart_from_name(current, original)

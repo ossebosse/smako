@@ -8,7 +8,7 @@ from app.services.personal_planner import PersonalPlanner
 
 
 def run_candidates(count, existing=0):
-    recipes = [SimpleNamespace(id=f"r{n}", name=f"Rätt {n}", design=SimpleNamespace(content_source=None))
+    recipes = [SimpleNamespace(id=f"r{n}", name=f"Rätt {n}", design=SimpleNamespace(content_source=None, scaled_from=None))
                for n in range(count)]
     qualified = {"basket": SimpleNamespace(stores=[], total=100), "trace_inputs": (None, None), "allocations": []}
     evidence = OrderedDict((("breakfast", f"b{n}"), object()) for n in range(existing))

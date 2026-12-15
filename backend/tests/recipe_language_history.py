@@ -4,6 +4,17 @@ from functools import lru_cache
 
 from app.services.meal_library_content import ROOT, identity, load_entries, manifest_entries
 from app.services.recipe_library import current_recipes
+from app.services.scalable_recipes import is_scaled
+
+# Reviewed written recipes: 3 298 on 2026-11-21, 145 protein dinners
+# (2026-11-25) and 90 varied dinners (2026-11-26). Update with each import.
+WRITTEN_RECIPES = 3298 + 145 + 90
+WRITTEN_DISHES = 1232 + 145 + 90
+
+
+def written_recipes(generation=None):
+    """Current authored recipes, without the scaled siblings made from them at load time."""
+    return tuple(r for r in current_recipes(generation) if not is_scaled(r))
 
 
 @lru_cache(maxsize=1)
@@ -19,7 +30,20 @@ def language_successors():
     # The dinner-name review (2026-11-20) only renames; steps and amounts stay identical.
     names = json.loads((ROOT.parents[3] / "docs/reviews/recipe-names-20261120/library-transition.json").read_bytes())
     core = json.loads((ROOT.parents[3] / "docs/reviews/recipe-names-core-20261121/library-transition.json").read_bytes())
-    return {r["previous_id"]: r for review in (language_review(), followup, malmo, names, core) for r in review["corrected"]}
+    # The flex versions (2026-11-25) only add reviewed scaling ranges.
+    flex = json.loads((ROOT.parents[3] / "docs/reviews/flex-dinners-20261125/library-transition.json").read_bytes())
+    return {r["previous_id"]: r for review in (language_review(), followup, malmo, names, core, flex) for r in review["corrected"]}
+
+
+@lru_cache(maxsize=1)
+def _flex_previous():
+    flex = json.loads((ROOT.parents[3] / "docs/reviews/flex-dinners-20261125/library-transition.json").read_bytes())
+    return {r["runtime_id"]: r["previous_id"] for r in flex["corrected"]}
+
+
+def before_flex_id(recipe_id):
+    """The version just before the reviewed scaling ranges (2026-11-25)."""
+    return _flex_previous().get(recipe_id, recipe_id)
 
 
 def after_language_id(recipe_id):
@@ -36,6 +60,7 @@ def _malmo_previous():
 
 def before_name_id(recipe_id):
     """The version just before the dinner-name review (2026-11-20)."""
+    recipe_id = before_flex_id(recipe_id)
     return {v: k for k, v in _renamed().items()}.get(recipe_id, recipe_id)
 
 
@@ -65,10 +90,16 @@ def _issued():
     return {identity(r): r for r in load_entries(manifest["current"] + manifest["history"])}
 
 
+@lru_cache(maxsize=1)
+def _active():
+    # Loading the library also builds every scaled sibling; once is enough here.
+    return {identity(r): r for r in written_recipes()}
+
+
 def assert_current_language_version(recipe_id, content_sha256):
     # The previous qualification still certifies exactly its original bytes.
     assert _issued()[recipe_id].design.content_sha256 == content_sha256
-    active = {identity(r): r for r in current_recipes()}
+    active = _active()
     while recipe_id in language_successors():
         successor = language_successors()[recipe_id]
         assert successor["previous_content_sha256"] == content_sha256
@@ -84,13 +115,23 @@ def _renamed():
 
 
 def assert_same_apart_from_name(current, original):
-    """A recipe untouched except by the dinner-name review (2026-11-20)."""
+    """A recipe untouched except by the dinner-name review (2026-11-20) and scaling ranges (2026-11-25)."""
     rid = identity(original)
-    if rid not in _renamed():
+    named = _renamed().get(rid, rid)
+    flexed = {v: k for k, v in _flex_previous().items()}.get(named, named)
+    if flexed == rid:
         assert current[rid].model_dump() == original.model_dump()
         return
-    renamed = current[_renamed()[rid]].model_dump()
+    renamed = current[flexed].model_dump()
     before = original.model_dump()
+    if flexed != named:
+        for dump in (renamed, before):
+            dump["design"].pop("scaling", None)
+            for ingredient in dump["ingredients"]:
+                for key in ("quantity_min", "quantity_max", "quantity_step", "scales_with"):
+                    ingredient.pop(key, None)
+    if named == rid:
+        assert renamed["name"] == before["name"]
     for dump in (renamed, before):
         dump.pop("name")
         for key in ("version", "content_sha256", "content_source", "review", "provenance"):

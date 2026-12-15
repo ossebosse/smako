@@ -11,6 +11,8 @@ from app.services.meal_library_content import identity, load_entries
 from app.services.recipe_authoring import language_warnings
 from app.services.recipe_library import _scaled, _structural_check, current_recipes
 
+from backend.tests.recipe_language_history import WRITTEN_DISHES, WRITTEN_RECIPES, written_recipes
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts/recipe_layer"))
 import rewrite_recipe_language as language
 from coverage_reference import (
@@ -27,9 +29,9 @@ def review():
 
 def test_full_transition_preserves_issued_history_and_all_current_identities(review):
     language.checked_transition(review)
-    active = current_recipes()
-    assert len(active) == 3298
-    assert len({r.design.base_id for r in active}) == 1232
+    active = written_recipes()
+    assert len(active) == WRITTEN_RECIPES
+    assert len({r.design.base_id for r in active}) == WRITTEN_DISHES
     for recipe in active:
         assert language.WAIT not in recipe.instructions
         assert not any(language.PREFIX in text or "Finhacka fasta bitar" in text for text in recipe.instructions)

@@ -4,8 +4,9 @@ from collections import Counter
 from pathlib import Path
 
 from app.services import intake_product_links as links
-from app.services.meal_library_content import manifest_entries
-from app.services.recipe_library import current_recipes, ingredient_count
+from app.services.recipe_library import ingredient_count
+
+from backend.tests.recipe_language_history import written_recipes
 
 PACK = "smako-cheap-bases-20261119"
 
@@ -16,7 +17,7 @@ BASES = {row["runtime_id"].split(":")[0] for row in json.loads(REVIEW.read_bytes
 
 def _pack():
     # By base: the 2026-11-20 name review issued successors in other packs.
-    return [r for r in current_recipes(len(manifest_entries()["current"])) if r.design.base_id in BASES]
+    return [r for r in written_recipes() if r.design.base_id in BASES]
 
 
 def test_pack_has_three_variants_per_base_across_six_cuisines():
