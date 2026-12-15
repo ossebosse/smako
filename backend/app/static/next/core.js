@@ -190,8 +190,9 @@
   }
   function foodView() {
     const box = el("div", null, "settings food"), status = el("p", null, "hint", { role: "status" }); let f = structuredClone(myFood());
-    const store = async change => { const before = f; f = { ...f, ...change }; draw(); status.textContent = "Sparar.";
-      try { await saveFood(f); f = structuredClone(myFood()); status.textContent = "Sparat."; } catch (error) { f = before; status.textContent = error.message; } draw(); };
+    let saving = 0;
+    const store = async change => { const before = f; f = { ...f, ...change }; saving++; draw(); status.textContent = "Sparar.";
+      try { await saveFood(f); f = structuredClone(myFood()); status.textContent = "Sparat."; } catch (error) { f = before; status.textContent = error.message; } saving--; draw(); };
     const words = (label, key, placeholder, options, note) => {
       const group = el("fieldset", null, "choice"), row = el("div", null, "chips"), form = el("form", null, "tag-form"), input = el("input", null, null, { placeholder, maxlength: "40", "aria-label": label }); group.append(el("legend", label));
       const put = word => { if (word && !f[key].includes(word)) void store({ [key]: [...f[key], word] }); };
@@ -204,7 +205,14 @@
       words("Ät inte", "exclusions", "Till exempel koriander", ["fläsk", "svamp", "oliver"], "Det du undviker tas bort ur recepten och ur varor som nämner det."),
       choice("Tid i köket", COOK, f.cooking, v => void store({ cooking: v })), status);
     // What is saved must be read first, or a quick tap would replace it.
-    if (S.state) draw(); else { box.append(el("p", "Hämtar dina matval.", "hint", { role: "status" })); const off = on(() => { if (S.state) { off(); f = structuredClone(myFood()); draw(); } }); }
+    let shown = Boolean(S.state);
+    if (shown) draw(); else box.append(el("p", "Hämtar dina matval.", "hint", { role: "status" }));
+    // The screen can be drawn again while a choice is on its way; then this one follows what was saved.
+    const off = on(() => {
+      if (!box.isConnected) { off(); return; }
+      if (!S.state || saving || (shown && foodKey(f) === foodKey(myFood()))) return;
+      shown = true; f = structuredClone(myFood()); draw();
+    });
     return box;
   }
   function foodNote() {
