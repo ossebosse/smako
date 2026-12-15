@@ -180,6 +180,11 @@
   its name; seeds, bran, enzymes and emulsifiers are allowed, milk, egg,
   cheese, fruit, spices and other fats are not. See
   docs/PLANNING-ARCHITECTURE.md.
+- Owner decisions 2026-12-15: lime never replaces lemon or the reverse. Fresh
+  green jalapeño counts as the library's green chili at 92 % edible weight,
+  estimated, except in recipes that weigh the chili frozen. Meat is approved as
+  boneless only when the name or declaration says so. See
+  docs/PLANNING-ARCHITECTURE.md.
 - PriceUniverse is shared and source-driven, and `USER_SPECIFIC` offers must
   never enter the shared artifact. Owner decision 2026-11-24: items and store
   prices learned from members' receipts (`member_rewards.py`) may be planned.

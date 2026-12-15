@@ -82,6 +82,23 @@ def declared_fat_g(fact):
     return fact.nutrition.get("fat_g")
 
 
+_ROASTING_OIL = re.compile(r"(?:solros|raps|jordnöts|shea|kokos|palm)?\s*-?\s*/?\s*(?:solros|raps|jordnöts|shea|kokos|palm)?olj[ae]")
+
+
+def _oil_roasted_peanuts(composition):
+    """Unsalted peanuts declared as nothing but peanuts and roasting oil.
+
+    "Jordnötter osaltade" at ICA and Willys declare "JORDNÖTTER (96%),
+    solrosolja, shea-/kokosolja": peanuts are not sold raw in oil, so the oil is
+    the roasting fat. Any other ingredient (salt, starch, spice) is another food.
+    """
+    declared = composition.split("kan innehålla")[0]
+    parts = [p.strip(" .") for p in re.split(r",|\boch\b", declared) if p.strip(" .")]
+    if not parts or not re.fullmatch(r"(?:ingredienser:?\s*)?jordnötter(?:\s*\(?\d+(?:[,.]\d+)?\s*%\)?)?", parts[0]):
+        return False
+    return len(parts) > 1 and all(_ROASTING_OIL.fullmatch(p) for p in parts[1:])
+
+
 def compatible(keys, product, fact):
     from app.services.complete_recipes import _supplier_classification
     if not set(keys) <= PACK_KEYS:
@@ -152,7 +169,8 @@ def compatible(keys, product, fact):
             return False
         if key == "spinach" and not re.search(r"\b(?:hackad|finhackad|hackat|chopped)\b", text + " " + composition):
             return False
-        if key == "peanuts" and ("rostade" not in text + composition or "osaltade" not in text or re.search(r"\bsalt\b", composition)):
+        if key == "peanuts" and ("osaltade" not in text or re.search(r"\bsalt\b", composition)
+                                 or ("rostade" not in text + composition and not _oil_roasted_peanuts(composition))):
             return False
         if key == "gnocchi" and ("potatis" not in composition or re.search(r"fylld|spenat|ost|pesto|sås", text)):
             return False

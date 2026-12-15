@@ -640,7 +640,8 @@ En rad i ett eget recept utan vald vara, form eller krav
 - En korv köps inte för en rad som inte skriver korv ("Kryddkorv Högrev",
   "Ost&bacon Grillkorv"), och en smaksatt olja inte för en olja ("Olivolja
   Vit Tryffel").
-- Som tidigare gäller det bara när varan själv säljs. Annars tas inget bort.
+- Som tidigare gäller det bara när varan själv säljs. Annars tas inget bort,
+  utom en korv eller en vara som inte är varan (se 2026-12-13 ovan).
 - Skriven kycklingfilé eller kycklingbröst är bibliotekets kycklingbröst
   (`pack:chicken_breast`) och lårfilé kycklinglår (`_library_identity`).
 
@@ -704,6 +705,33 @@ Gästens portioner: länkdialogen fyllde i receptets portioner, oftast 4. En gä
 får planera högst 2, så receptet nekades (403) och dialogen stängdes. Nu räknar
 båda gränssnitten om mängderna till gästens antal portioner och säger det i
 dialogen.
+
+### Varor som inte är varan, 2026-12-13
+
+En genomgång av 103 vanliga rader i egna recept i fem butiker i Malmö
+(oktober–decemberdata) fann varor som inte alls var det raden skrev:
+"ingefära" fick "Tofu Marinerad Sojasås & ingefära", "riven ost" bryggkaffe
+("Mellanrost"), "mjölk" en handtvål, "ris" lakrits och kapris, "bacon" hos ICA
+bara korv med bacon, "skinka" och "räkor" mjukost och "chili" ost med chili.
+De kom med därför att en rad utan form söker på namnet, och regeln "tas inget
+bort" behöll dem när inget annat fanns.
+
+För en rad i ett eget recept utan form, krav eller vald vara gäller nu
+(`PersonalPlanner._not_the_goods`) samma regel som för en rad i
+inköpslistan (`generic_items`): radens ord är varans eget namn och inte en
+smak eller en del av en blandning, och butikens kategori säger emot inte.
+Varan godtas också när
+
+- namnet börjar med varan, med bara ord som eko, färsk, ett märke eller
+  radens egna bestämningar före och inget "&" eller "och" efter
+  ("Ingefära Ekologisk", "Kapris Små"); "Tomatpuré Vitlök" är inte vitlök;
+- butikens kategori namnger varan (Gouda på osthyllan är ost);
+- bibliotekets egen lista för varan godtar den, eller den är granskad eller
+  ägargodkänd.
+
+En vara som inte är varan tas bort även när inget annat finns, och en korv
+lika så. Raden blir då en rad att fylla i. Övriga regler nedan (fel form,
+smakolja, smörblandning) tar som förut bort bara när varan själv säljs.
 
 ### Snacks och fel form för egna recept, 2026-12-09
 

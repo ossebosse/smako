@@ -261,6 +261,11 @@ def product_form_compatible(recipe, name, product, fact):
         # Owner decision 2026-11-30: an exact hand-approved product proves
         # identity and form; allergy, diet and nutrition gates stay separate.
         return True
+    if canonical == "grön chili":
+        from app.services.intake_product_links import fresh_produce_usable, frozen_chili_recipe
+
+        if fresh_produce_usable(product, fact) and frozen_chili_recipe(recipe):
+            return False
     ingredient = next((i for i in getattr(recipe, "ingredients", ()) if canonicalize_ingredient_name(i.name) == canonical), None)
     requirements = getattr(ingredient, "product_requirements", None) or ()
     if not _whole_food_identity(canonical, form, product, fact, requirements):
