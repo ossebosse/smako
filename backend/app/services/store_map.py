@@ -1,0 +1,383 @@
+"""Shops on a map, their campaigns now, and recipes for each campaign item.
+
+Reads the active price universe only; prices, shops and offers are the same
+ones the planner uses. A person's choices arrive with each request and are
+never stored here.
+"""
+
+from __future__ import annotations
+
+import json
+from collections import Counter, OrderedDict
+from datetime import datetime
+from functools import cache, lru_cache
+from itertools import combinations
+from pathlib import Path
+from threading import Lock
+from typing import Literal
+from zoneinfo import ZoneInfo
+
+from app.models.personal import MealRecipeChoices, PrivateModel, TasteProfile
+from app.models.recipe_preferences import Cuisine
+from app.services import campaign_images, campaign_recipes
+from app.services.store_picks import products_catalogue, shop_contexts
+from pydantic import Field
+
+MAX_RECIPES = 12
+MAX_OTHER_OFFERS = 80
+_NOT_FOOD = ("djur", "barn", "hem ", "hem,", "hem&", "hushåll", "städ", "skönhet", "hälsa", "apotek", "kiosk", "blommor",
+             "trädgård", "tobak", "kläder", "fritid", "elektronik", "papper")
+
+
+class MapChoices(PrivateModel):
+    """What the person eats, as chosen in Mina matval."""
+
+    diet: Literal["mixed", "meat", "pescetarian", "vegetarian", "vegan"] = "mixed"
+    exclusions: list[str] = Field(default_factory=list, max_length=30)
+    allergies: list[str] = Field(default_factory=list, max_length=30)
+    cuisines: list[Cuisine] = Field(default_factory=list, max_length=6)
+    dinner: MealRecipeChoices | None = None
+
+    def profile(self):
+        return TasteProfile(exclusions=self.exclusions, allergies=self.allergies)
+
+    @property
+    def avoided(self):
+        profile = self.profile()
+        return tuple(profile.exclusions + profile.allergies)
+
+
+def today():
+    return datetime.now(ZoneInfo("Europe/Stockholm")).date()
+
+
+@lru_cache(maxsize=1)
+def _positions():
+    path = Path(__file__).parents[1] / "data/store_map/positions-20261215.json"
+    return json.loads(path.read_text(encoding="utf-8"))["stores"]
+
+
+def position_of(store):
+    """(latitude, longitude, address) of the shop, or None when nobody has stated it."""
+    if store.latitude is not None and store.longitude is not None:
+        return store.latitude, store.longitude, store.address
+    reviewed = _positions().get(f"{store.chain}:{store.physical_store_external_id}")
+    return (reviewed["latitude"], reviewed["longitude"], reviewed["address"]) if reviewed else None
+
+
+def logo_of(store):
+    """Which logo file and colour the shop gets; the browser draws it."""
+    name = store.name.casefold()
+    if store.chain == "coop":
+        return "xtra" if "x:-tra" in name or "xtra" in name else "coop"
+    return store.chain if store.chain in {"ica", "willys", "hemkop", "citygross", "lidl"} else "other"
+
+
+@lru_cache(maxsize=64)
+def _suitable(choices_json, library_token):
+    from types import SimpleNamespace
+
+    from app.services.diet_policy import MEAT_DISHES, is_meat_dish, recipe_respects_diet
+    from app.services.personal_policy import mentions_avoided
+    from app.services.recipe_library import ingredient_count
+
+    choices = MapChoices.model_validate_json(choices_json)
+    avoided, dinner = list(choices.avoided), choices.dinner
+    names, suitable = {}, set()
+    preference = "mixed" if choices.diet == MEAT_DISHES else choices.diet
+
+    def fits(item):
+        # The planner's own rules, asked once per food instead of once per recipe row.
+        key = (item.name, item.canonical_name)
+        if key not in names:
+            names[key] = not any(mentions_avoided(term, name) for term in avoided for name in key if name) and (
+                recipe_respects_diet(SimpleNamespace(ingredients=[item]), preference=preference, avoid_ingredients=avoided))
+        return names[key]
+
+    for number, recipe in enumerate(campaign_recipes.library()):
+        d = recipe.design
+        # "Kött" asks for meat dishes at dinner only, as in the planner.
+        if choices.diet == MEAT_DISHES and "dinner" in d.meal_types and not is_meat_dish(recipe):
+            continue
+        if (avoided or preference != "mixed") and not all(fits(i) for i in recipe.ingredients):
+            continue
+        if "dinner" in d.meal_types:
+            if choices.cuisines and not set(choices.cuisines) & set(d.cuisines):
+                continue
+            if dinner is not None:
+                count = ingredient_count(recipe)
+                active = d.active_minutes or (d.content_source.active_minutes if d.content_source else None)
+                total = d.total_minutes or d.estimated_minutes
+                if (dinner.min_ingredients and count < dinner.min_ingredients
+                        or dinner.max_ingredients and count > dinner.max_ingredients
+                        or dinner.max_active_minutes and (active is None or active > dinner.max_active_minutes)
+                        or dinner.max_total_minutes and total > dinner.max_total_minutes
+                        or dinner.max_waiting_minutes is not None and d.waiting_minutes > dinner.max_waiting_minutes):
+                    continue
+        suitable.add(number)
+    return frozenset(suitable)
+
+
+def suitable_recipes(choices):
+    return _suitable(choices.model_dump_json(), id(campaign_recipes.library()))
+
+
+class Shopping(PrivateModel):
+    """Where the person buys: the chosen shops and how many the plan may use (None: all of them)."""
+
+    store_ids: list[str] = Field(default_factory=list, max_length=200)
+    max_stores: int | None = Field(default=None, ge=1, le=4)
+
+
+@lru_cache(maxsize=512)
+def _unbuyable(links, shop, catalogue, stores, limit):
+    """Dishes with an ingredient that cannot be bought when the tapped shop is one of the shops.
+
+    The same shops must cover the whole dish, so every allowed set of shops is tried.
+    """
+    open_needs = []  # (bit set of shops that sell it, bit set of its dishes)
+    bit = {s: 1 << n for n, s in enumerate(stores)}
+    for need in links.needs:
+        if shop not in need.stores:
+            dishes = 0
+            for number, _ in need.recipes:
+                dishes |= 1 << number
+            open_needs.append((sum(bit.get(s, 0) for s in need.stores), dishes))
+    if limit is None or limit > len(stores):
+        sets = [(1 << len(stores)) - 1]
+    else:
+        # A shop known only by its campaigns always gets company (store_picks.allow_pick_stores).
+        others = max(limit, 1 if catalogue else 2) - 1
+        sets = [sum(c) for c in combinations(bit.values(), min(others, len(stores)))]
+    blocked = None
+    for chosen in sets:
+        missing = 0
+        for sold_in, dishes in open_needs:
+            if not sold_in & chosen:
+                missing |= dishes
+        blocked = missing if blocked is None else blocked & missing
+        if not blocked:
+            break
+    return frozenset(n for n in range((blocked or 0).bit_length()) if blocked >> n & 1)
+
+
+def unbuyable_recipes(prepared, links, shop, shopping):
+    online = {s.store_id for s in prepared.stores if str(s.price_context_type or "").casefold() == "online_fulfillment"}
+    wanted = shopping.store_ids or [s.store_id for s in prepared.stores]
+    stores = {c for s in wanted for c in shop_contexts(prepared, s)} - online - {shop}
+    return _unbuyable(links, shop, products_catalogue(prepared, shop), tuple(sorted(stores)), shopping.max_stores)
+
+
+def _checker(prepared, choices):
+    """Whether the planner would accept the item itself for this person."""
+    profile = choices.profile()
+    if not profile.exclusions and not profile.allergies:
+        return lambda product: True
+    from app.services.personal_policy import PolicyConflict, check_product
+    from app.services.personal_source_facts import cached_retained_facts
+
+    facts = cached_retained_facts(prepared)
+
+    def accepted(product):
+        fact, source = facts.get((product.store_id, product.product_id)), product.source_provenance
+        if fact and not (fact.source and fact.source_product_id == product.product_id
+                         and source and fact.source_snapshot_id == source.source_snapshot_id):
+            fact = None
+        try:
+            check_product(product, profile, fact)
+        except PolicyConflict:
+            return False
+        return True
+
+    return accepted
+
+
+def _best_offer(product, date):
+    active = [o for o in product.offers if o.is_active(date) and o.price]
+    return min(active, key=lambda o: o.price / o.required_packages) if active else None
+
+
+def _food(product):
+    from app.services.personal_policy import is_nonfood
+
+    category = f"{product.category.casefold()} "
+    return not is_nonfood(product.name) and not category.startswith(_NOT_FOOD)
+
+
+def _amount(product):
+    q, unit = product.package_quantity, product.package_unit
+    if not q or unit not in {"g", "ml", "st"}:
+        return None
+    if unit == "st":
+        return f"{q:g} st".replace(".", ",")
+    large, small = ("kg", "g") if unit == "g" else ("l", "ml")
+    return (f"{q / 1000:g} {large}" if q >= 1000 else f"{q:g} {small}").replace(".", ",")
+
+
+def _offer_row(product, offer, key, *, picture):
+    from app.models.product import SaleModel
+
+    weighed = getattr(offer, "price_basis_unit", "package") == "kg" or (
+        product.sale_model in {SaleModel.SOLD_BY_WEIGHT, SaleModel.VARIABLE_WEIGHT_PACKAGE}
+        and (product.sale_unit or "").casefold() == "kg")
+    price = round(offer.price, 2)
+    regular = product.price if product.price and product.price * offer.required_packages > price else None
+    return {
+        "store_id": product.store_id, "product_id": product.product_id, "product_key": key,
+        "name": product.name, "brand": product.brand, "amount": _amount(product), "price": price,
+        "packages": offer.required_packages, "unit": "kg" if weighed else "st",
+        "regular_price": round(regular, 2) if regular else None,
+        "member": str(getattr(offer.eligibility, "value", offer.eligibility) or "") == "member",
+        "max_quantity": offer.max_quantity, "valid_to": offer.valid_to.isoformat() if offer.valid_to else None,
+        "picture": picture,
+    }
+
+
+ANYWHERE = Shopping()
+_cache: OrderedDict = OrderedDict()
+_cache_lock = Lock()
+
+
+def _area(prepared, choices, shopping):
+    """Every shop's campaigns with the number of suitable dishes, for one set of choices."""
+    links, date = campaign_recipes.current(prepared), today()
+    key = (id(prepared), prepared.universe.universe_id, date, links is not None, choices.model_dump_json(),
+           shopping.model_dump_json())
+    with _cache_lock:
+        if key in _cache:
+            _cache.move_to_end(key)
+            return _cache[key]
+    # Before the links are ready the shops and campaigns are shown without touching the library.
+    recipes = campaign_recipes.library() if links else ()
+    suitable = suitable_recipes(choices) if links else frozenset()
+    accepted = _checker(prepared, choices) if links else None
+
+    @cache
+    def dishes(shop, position):
+        """{base_id: best role} for dishes that suit and can be bought, and the dishes that do not suit."""
+        fits, others, missing = {}, set(), unbuyable_recipes(prepared, links, shop, shopping)
+        for number, rank in links.needs[position].recipes:
+            base = recipes[number].design.base_id
+            if number not in suitable:
+                others.add(base)
+            elif number not in missing:
+                fits[base] = min(rank, fits.get(base, rank))
+        return fits, others
+
+    keys = {i: k for k, positions in prepared.product_search_index.groups.items() for i in positions}
+    result = {}
+    for position in campaign_recipes.campaign_positions(prepared, date):
+        product = prepared.universe.products[position]
+        offer = _best_offer(product, date)
+        if offer is None:
+            continue
+        row = _offer_row(product, offer, keys.get(position), picture=campaign_images.enabled())
+        needs = links.products.get((product.store_id, product.product_id), ()) if links else ()
+        fits, others = {}, set()
+        for number in needs:
+            suits, against = dishes(product.store_id, number)
+            for base, rank in suits.items():
+                fits[base] = min(rank, fits.get(base, rank))
+            others |= against
+        # A herb or spice belongs to hundreds of dishes; a main ingredient decides the dish.
+        main = {b for b, rank in fits.items() if rank < 3} or set(fits)
+        ok = not needs or accepted(product)
+        row.update(recipes=len(main) if ok else 0, hidden=len(others - fits.keys()) if ok else len(others | fits.keys()),
+                   rank=min(fits.values(), default=9) if ok else 9, checked=ok, food=_food(product))
+        result.setdefault(product.store_id, []).append(row)
+    with _cache_lock:
+        _cache[key] = result
+        while len(_cache) > 12:
+            _cache.popitem(last=False)
+    return result
+
+
+def _saving(row):
+    if not row["regular_price"]:
+        return 0
+    return 1 - row["price"] / (row["regular_price"] * row["packages"])
+
+
+def offers_in(prepared, store_id, choices, shopping=ANYWHERE):
+    """One shop's campaigns: the ones with recipes first, each item once."""
+    area, best = _area(prepared, choices, shopping), {}
+    for context in shop_contexts(prepared, store_id):
+        for row in area.get(context, ()):
+            identity = (" ".join(row["name"].casefold().split()), (row["brand"] or "").casefold(), row["amount"])
+            other = best.get(identity)
+            if other is None or (row["recipes"], -row["price"] / row["packages"]) > (other["recipes"], -other["price"] / other["packages"]):
+                best[identity] = row
+    rows = sorted(best.values(), key=lambda r: (r["rank"], -_saving(r), r["name"]))
+    return [r for r in rows if r["recipes"]], [r for r in rows if not r["recipes"] and r["food"]]
+
+
+def shops(prepared, contexts, choices, shopping=ANYWHERE):
+    """Markers for the shops of an area; ``contexts`` comes from the ordinary shop lookup."""
+    by_id, rows = {s.store_id: s for s in prepared.stores}, []
+    for context in contexts:
+        store = by_id.get(context["context_id"])
+        if store is None or str(store.price_context_type or "").casefold() == "online_fulfillment":
+            continue
+        with_recipes, others = offers_in(prepared, store.store_id, choices, shopping)
+        place = position_of(store)
+        ends = Counter(r["valid_to"] for r in [*with_recipes, *others] if r["valid_to"]).most_common(1)
+        rows.append({
+            "store_id": store.store_id, "name": store.name, "logo": logo_of(store),
+            "latitude": place[0] if place else None, "longitude": place[1] if place else None,
+            "address": place[2] if place else store.address, "campaigns": len(with_recipes) + len(others),
+            "with_recipes": len(with_recipes), "valid_to": ends[0][0] if ends else None,
+            "offers_only": store.coverage == "offers_only",
+        })
+    return rows
+
+
+def recipes_for(prepared, store_id, product_id, choices, servings, shopping=ANYWHERE):
+    """Smako's dishes for one campaign item, the ones where it matters most first."""
+    from app.services.recipe_popularity import popularity
+    from app.services.recipe_search import _summary, recipe_by_id
+
+    links = campaign_recipes.current(prepared)
+    if links is None:
+        return {"recipes": [], "total": 0, "hidden": 0, "missing": 0, "ingredients": [], "checked": True, "ready": False}
+    position = next((i for i in campaign_recipes.campaign_positions(prepared, today())
+                     if (p := prepared.universe.products[i]).store_id == store_id and p.product_id == product_id), None)
+    if position is None:
+        return None
+    product = prepared.universe.products[position]
+    needs = links.products.get((store_id, product_id), ())
+    library, suitable = campaign_recipes.library(), suitable_recipes(choices)
+    if needs and not _checker(prepared, choices)(product):
+        return {"recipes": [], "hidden": 0, "missing": 0, "ingredients": [], "checked": False, "ready": True}
+    blocked = unbuyable_recipes(prepared, links, store_id, shopping)
+    variants, hidden, missing, names = {}, set(), set(), []
+    for number in needs:
+        need = links.needs[number]
+        names.append(need.ingredient)
+        for index, rank in need.recipes:
+            recipe = library[index]
+            if index not in suitable:
+                hidden.add(recipe.design.base_id)
+                continue
+            if index in blocked:
+                missing.add(recipe.design.base_id)
+                continue
+            amount = sum(i.quantity for i in recipe.ingredients if i.canonical_name == need.ingredient)
+            variants.setdefault(recipe.design.base_id, []).append((rank, recipe, need.ingredient, amount))
+    best = min((v[0] for rows in variants.values() for v in rows), default=3)
+    chosen = []
+    for base, rows in variants.items():
+        rows.sort(key=lambda v: (v[0], len(v[1].ingredients), v[1].design.variant_id))
+        rank, recipe, ingredient, amount = rows[(len(rows) - 1) // 2]
+        if rank == 3 and best < 3:
+            continue
+        chosen.append((rank, -(popularity(base) or 3), -amount, recipe.name, recipe, ingredient))
+    chosen.sort(key=lambda row: row[:4])
+    found = []
+    for _, _, _, _, recipe, ingredient in chosen[:MAX_RECIPES]:
+        from app.services.complete_recipes import identity
+
+        wanted = recipe if servings == recipe.servings else recipe_by_id(identity(recipe), servings) or recipe
+        found.append({**_summary(wanted), "ingredient": ingredient})
+    return {"recipes": found, "total": len(chosen), "hidden": len(hidden - variants.keys() - missing),
+            "missing": len(missing - variants.keys()),
+            "ingredients": list(dict.fromkeys(names)), "checked": True, "ready": True}

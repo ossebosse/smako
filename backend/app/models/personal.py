@@ -288,6 +288,16 @@ class MealSlot(PrivateModel):
     removed_recipes: list[str] = Field(default_factory=list, max_length=20, exclude_if=lambda v: not v)
 
 
+class StorePick(PrivateModel):
+    """A campaign item tapped in one shop on the map (app/services/store_picks.py)."""
+    slot_id: str = Field(min_length=1, max_length=64)
+    store_id: str = Field(min_length=1, max_length=200)
+    store_name: str = Field(min_length=1, max_length=160)
+    product_key: str = Field(pattern=r"^[a-f0-9]{32}$")
+    name: str = Field(min_length=1, max_length=240)
+    ingredient: str | None = Field(default=None, max_length=120)
+
+
 class PersonalPlanning(PrivateModel):
     use_pantry: bool = Field(default=True, exclude_if=lambda v: v)
     profile: TasteProfile = Field(default_factory=TasteProfile)
@@ -319,6 +329,9 @@ class PersonalPlanning(PrivateModel):
     # this general popularity (1–5) are proposed; 1 means every dish. Unset means
     # the admin default (planning_rules). Omitted while unset.
     popularity_floor: int | None = Field(default=None, ge=1, le=5, exclude_if=lambda v: v is None)
+    # Owner decision 2026-12-15: what was tapped in a shop on the map is bought in
+    # that shop. Omitted while empty, so older requests are unchanged.
+    store_picks: list[StorePick] = Field(default_factory=list, max_length=21, exclude_if=lambda v: not v)
 
     @model_validator(mode="after")
     def unique(self):
@@ -380,6 +393,25 @@ class ProfileWrite(PrivateModel):
     save_explicitly: Literal[True]
 
 
+class FoodChoices(PrivateModel):
+    """Mina matval: what the person eats, used by the plan, the map and recipe links."""
+    diet: Literal["mixed", "meat", "pescetarian", "vegetarian", "vegan"] = "mixed"
+    cooking: Literal["quick", "everyday", "more", "free"] = "free"
+    exclusions: list[str] = Field(default_factory=list, max_length=30)
+    allergies: list[str] = Field(default_factory=list, max_length=30)
+
+    @model_validator(mode="after")
+    def clean(self):
+        profile = TasteProfile(exclusions=self.exclusions, allergies=self.allergies)
+        self.exclusions, self.allergies = profile.exclusions, profile.allergies
+        return self
+
+
+class FoodChoicesWrite(PrivateModel):
+    revision: int = Field(ge=0)
+    choices: FoodChoices
+
+
 class PersonalMutation(PrivateModel):
     revision: int = Field(ge=1)
     pantry_revision: int = Field(ge=0)
@@ -420,10 +452,16 @@ class PersonalMutation(PrivateModel):
                                              exclude_if=lambda v: v is None)
     # Several places at once (the week without a like, step 6): place -> recipe ID.
     recipe_ids: dict[str, str] = Field(default_factory=dict, max_length=14, exclude_if=lambda v: not v)
+    # With add_recipe: the campaign item the recipe was chosen for (slot_id is set by
+    # the server) and which kind of meal it becomes.
+    store_pick: StorePick | None = Field(default=None, exclude_if=lambda v: v is None)
+    meal_type: MealType | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @model_validator(mode="after")
     def partial_event_identity(self):
         import math
+        if (self.store_pick is not None or self.meal_type is not None) and self.action != "add_recipe":
+            raise ValueError("En kampanjvara väljs tillsammans med ett nytt recept.")
         if (self.action == "prepare") != (self.preparation is not None) or (self.action == "prepare" and not self.operation_id):
             raise ValueError("Beredning kräver uppmätta insatser/utfall och ett unikt åtgärds-ID.")
         if self.purchase_planning_mode is not None and self.action not in {"extras", "recalculate"}:

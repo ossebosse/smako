@@ -160,9 +160,61 @@
   const areaCode = () => S.location?.area_postal_code || saved.area || saved.postcode || "22350";
   const placeText = () => S.location ? `${S.location.municipality_name || S.location.area_name} · ${S.storeIds.length} ${S.storeIds.length === 1 ? "butik" : "butiker"}` : "Välj postnummer";
 
+  // ---- Mina matval (owner decision 2026-12-15) --------------------------------
+  // What the person eats is saved on the server and used by the map, recipe links and new
+  // plans. The plan has its own copy, so one week can differ without changing it.
+  const FOOD_KEYS = [["diet", "diet"], ["cooking", "cooking"], ["allergies", "allergies"], ["avoid", "exclusions"]];
+  const planFood = () => Object.fromEntries(FOOD_KEYS.map(([mine, theirs]) => [theirs, structuredClone(saved.settings[mine])]));
+  const myFood = () => S.state?.food_choices || planFood();
+  const foodKey = f => JSON.stringify([f.diet, f.cooking, [...f.allergies].sort(), [...f.exclusions].sort()]);
+  const foodDiffers = () => Boolean(S.state?.food_choices) && foodKey(S.state.food_choices) !== foodKey(planFood());
+  function useMyFood() { const f = myFood(); for (const [mine, theirs] of FOOD_KEYS) saved.settings[mine] = structuredClone(f[theirs]); saved.foodSeen = foodKey(f); persist(); emit(); }
+  // Another device or a new sign-in: what the account says goes into the plan's choices once.
+  function adoptFood() { const f = S.state?.food_choices; if (f && saved.foodSeen !== foodKey(f)) { for (const [mine, theirs] of FOOD_KEYS) saved.settings[mine] = structuredClone(f[theirs]); saved.foodSeen = foodKey(f); persist(); } }
+  async function saveFood(choices, usePlan = true) {
+    const write = () => api("/api/personal/food-choices", { revision: S.state.revision, choices }, "PUT");
+    let state; try { state = await write(); } catch (error) { if (error.status !== 409) throw error; S.state = await api("/api/personal/state"); state = await write(); }
+    S.state = state; saved.foodSeen = foodKey(state.food_choices); if (usePlan) useMyFood(); else { persist(); emit(); }
+  }
+  // The map's request: Mina matval, and the kitchens chosen for the plan.
+  function mapChoices() {
+    const f = myFood(); return { diet: f.diet, allergies: f.allergies, exclusions: f.exclusions, cuisines: saved.settings.cuisines, dinner: dinnerChoices({ ...saved.settings, cooking: f.cooking }) };
+  }
+  // The map suggests only recipes that can be bought in the shops the plan may use.
+  const mapShopping = () => { const n = saved.settings.maxStores; return S.storeIds.length ? { store_ids: S.storeIds.slice(), max_stores: n === "all" ? null : Math.min(Number(n) || 2, 4) } : {}; };
+  function foodText() {
+    const f = myFood(), parts = [f.diet === "mixed" ? "äter allt" : DIETS.find(d => d[0] === f.diet)[1].toLowerCase()];
+    if (f.allergies.length) parts.push(`allergi mot ${f.allergies.join(", ")}`); if (f.exclusions.length) parts.push(`inte ${f.exclusions.join(", ")}`);
+    if (f.cooking !== "free") parts.push(COOK.find(c => c[0] === f.cooking)[1].toLowerCase());
+    return parts.join(" · ");
+  }
+  function foodView() {
+    const box = el("div", null, "settings food"), status = el("p", null, "hint", { role: "status" }); let f = structuredClone(myFood());
+    const store = async change => { const before = f; f = { ...f, ...change }; draw(); status.textContent = "Sparar.";
+      try { await saveFood(f); f = structuredClone(myFood()); status.textContent = "Sparat."; } catch (error) { f = before; status.textContent = error.message; } draw(); };
+    const words = (label, key, placeholder, options, note) => {
+      const group = el("fieldset", null, "choice"), row = el("div", null, "chips"), form = el("form", null, "tag-form"), input = el("input", null, null, { placeholder, maxlength: "40", "aria-label": label }); group.append(el("legend", label));
+      const put = word => { if (word && !f[key].includes(word)) void store({ [key]: [...f[key], word] }); };
+      for (const w of f[key]) row.append(button(`${w} ×`, () => void store({ [key]: f[key].filter(x => x !== w) }), "chip on", { "aria-label": `Ta bort ${w}` }));
+      for (const w of options.filter(w => !f[key].includes(w))) row.append(button(`+ ${w}`, () => put(w), "chip small"));
+      form.append(input, el("button", "Lägg till", "btn small", { type: "submit" })); form.addEventListener("submit", event => { event.preventDefault(); put(input.value.trim().toLowerCase()); });
+      group.append(row, form, el("p", note, "hint")); return group; };
+    const draw = () => box.replaceChildren(choice("Vad äter ni?", DIETS, f.diet, v => void store({ diet: v })),
+      words("Allergier", "allergies", "Annan allergi", ALLERGENS, "Allergier kräver innehållsförteckning för allt utom färsk frukt och grönt, så de begränsar recepten mer."),
+      words("Ät inte", "exclusions", "Till exempel koriander", ["fläsk", "svamp", "oliver"], "Det du undviker tas bort ur recepten och ur varor som nämner det."),
+      choice("Tid i köket", COOK, f.cooking, v => void store({ cooking: v })), status);
+    draw(); return box;
+  }
+  function foodNote() {
+    if (!foodDiffers()) return null;
+    const box = el("section", null, "panel food-note"), row = el("div", null, "links"), status = el("p", null, "hint", { role: "status" });
+    row.append(button("Spara som mina matval", async () => { try { await saveFood(planFood(), false); } catch (error) { status.textContent = error.message; } }, "btn small"), button("Använd mina matval", useMyFood, "btn small quiet"));
+    box.append(el("p", "Dina val här skiljer sig från Mina matval."), row, status); return box;
+  }
+
   // ---- Own items -----------------------------------------------------------
   const NONFOOD = /(servett|toalettpapper|hushållspapper|diskmedel|diskborste|bakplåtspapper|avfallspåsar|soppåsar|blöj|tvättmedel|sköljmedel|tandkräm|tandborste|schampo|tvål|folie|plastpåsar|batteri|tändstick|våtservett|bindor|tampong|deodorant|rakblad|disktablett|kattmat|hundmat|kattsand)/i;
-  async function loadState() { S.state = await api("/api/personal/state"); S.items = structuredClone(S.state.shopping_items || []); emit(); return S.state; }
+  async function loadState() { S.state = await api("/api/personal/state"); adoptFood(); S.items = structuredClone(S.state.shopping_items || []); emit(); return S.state; }
   async function saveItems() {
     try { S.state = await api("/api/personal/shopping-list", { revision: S.state.revision, items: S.items }, "PUT"); }
     catch (error) { if (error.status === 409) { const mine = S.items; await loadState(); S.items = mine; S.state = await api("/api/personal/shopping-list", { revision: S.state.revision, items: S.items }, "PUT"); } else throw error; }
@@ -421,6 +473,43 @@
     const extra = ["extras", "recalculate"].includes(action) ? { purchase_planning_mode: "estimated", allow_nutrition_estimates: true } : {};
     const result = await job(`/api/personal/plans/${encodeURIComponent(S.plan.plan_id)}/change`, { revision: S.plan.revision, pantry_revision: S.state.revision, action, ...extra, ...fields }, title);
     keep(result.saved); if (result.state) S.state = result.state;
+  });
+  // ---- Recipes chosen on the store map (map.js) --------------------------------
+  async function pickedRecipe(pick, servings) {
+    const recipe = pick.recipe_id ? (await api(`/api/recipe-library/${encodeURIComponent(pick.recipe_id)}?servings=${servings}`)).recipe : structuredClone(pick.recipe);
+    if (!pick.recipe_id && recipe.servings !== servings) { for (const i of recipe.ingredients) i.quantity = Math.max(0.01, Math.round(i.quantity * servings / recipe.servings * 100) / 100); recipe.servings = servings; }
+    return recipe;
+  }
+  // How many meals the plan would have: the person's own numbers, or more when more are chosen.
+  function plannedMeals(picks) { const n = type => picks.filter(p => p.meal_type === type).length; return Math.min(limit("recipes", 21), mealRows().reduce((sum, m) => sum + Math.min(7, Math.max(m.count, n(m.meal_type))), 0)); }
+  const createFromPicks = (picks, fill) => run("Skapar din matplan", async () => {
+    await saveItems();
+    const rows = mealRows(), slots = []; let left = limit("recipes", 21) - picks.length;
+    if (left < 0) throw new Error(`Du har valt fler recept än de ${limit("recipes", 21)} som ryms i planen. Ta bort något.`);
+    const personal = [];
+    for (const m of rows) {
+      const own = picks.filter(p => p.meal_type === m.meal_type); if (own.length > 7) throw new Error("En matplan rymmer sju måltider av varje slag. Ta bort något recept.");
+      const extra = fill ? Math.min(left, Math.max(0, m.count - own.length)) : 0; left -= extra;
+      const count = own.length + extra; if (!count) continue;
+      for (let i = 0; i < count; i++) { const slot = { id: uuid().replace(/-/g, ""), day: i + 1, meal_type: m.meal_type, recipe: own[i] ? await pickedRecipe(own[i], m.servings) : null }; slots.push(slot); if (own[i]?.pick) personal.push({ ...own[i].pick, slot_id: slot.id }); }
+      // The person has picked the dishes, so the week's counts and limits do not choose for them.
+      Object.assign(m, { count, distribution: {}, max_same_base_meals: null, recipe_choices: m.recipe_choices || (m.meal_type === "dinner" ? dinnerChoices(saved.settings) : null) });
+    }
+    const meals = rows.filter(m => slots.some(s => s.meal_type === m.meal_type)), request = baseRequest(meals);
+    Object.assign(request.personal, { slots, ...(personal.length ? { store_picks: personal } : {}) });
+    keep(await job("/api/plans", request, "Skapar din matplan"));
+    const empty = slots.filter(s => !s.recipe);
+    for (const [i, slot] of empty.entries()) {
+      const title = `Väljer måltid ${picks.length + i + 1} av ${slots.length}`;
+      keep((await job(`/api/personal/plans/${encodeURIComponent(S.plan.plan_id)}/change`, { revision: S.plan.revision, pantry_revision: S.state.revision, action: "replace", slot_id: slot.id }, title)).saved);
+    }
+  });
+  const addPicks = (picks, done) => run("Lägger till recepten och räknar om inköpen", async () => {
+    for (const [i, pick] of [...picks].entries()) {
+      const recipe = await pickedRecipe(pick, planServings(pick.meal_type));
+      const result = await job(`/api/personal/plans/${encodeURIComponent(S.plan.plan_id)}/change`, { revision: S.plan.revision, pantry_revision: S.state.revision, action: "add_recipe", recipe, meal_type: pick.meal_type, ...(pick.pick ? { store_pick: pick.pick } : {}) }, picks.length > 1 ? `Lägger till recept ${i + 1} av ${picks.length}` : "Lägger till receptet och räknar om inköpen");
+      keep(result.saved); if (result.state) S.state = result.state; done(pick.key);
+    }
   });
   const replaceRecipe = slotId => change("Byter recept och räknar om inköpen", "replace", { slot_id: slotId });
   const removeRecipe = slotId => change("Tar bort receptet och räknar om inköpen", "remove", { slot_id: slotId });
@@ -848,7 +937,8 @@
     if (line.optional) hint.notes.push("Valfritt i receptet.");
     return hint;
   }
-  function linkRecipe(slotId = null) {
+  // With onPick (the store map) the recipe is handed over instead of put in the plan.
+  function linkRecipe(slotId = null, { url: given = "", onPick = null } = {}) {
     const dialog = el("dialog", null, "part-dialog link-dialog", { "aria-labelledby": "link-title" }), top = el("div", null, "dialog-head");
     top.append(el("h2", "Recept från en länk", null, { id: "link-title" }), button("Stäng", () => dialog.close(), "btn small quiet"));
     const body = el("div", null, "part-body"), status = el("p", null, "hint", { role: "status" }), form = el("div", null, "link-form"); form.hidden = true;
@@ -894,6 +984,7 @@
     const where = el("select", null, null, { "aria-label": "Var i planen" }), placed = el("div", null, "link-where");
     function fillWhere() {
       where.replaceChildren(); placed.replaceChildren();
+      if (onPick) return true;
       const slots = [...(S.plan?.plan?.personal?.slots || [])].sort((a, b) => a.day - b.day);
       if (!S.plan?.plan?.personal) { placed.append(el("p", "Skapa en matplan först. Sedan kan du lägga in receptet i den.", "hint warn")); return false; }
       if (slots.filter(s => s.meal_type === "dinner").length < 7) where.append(el("option", "Som en ny middag", null, { value: "new" }));
@@ -906,14 +997,14 @@
     nameBox.append(el("span", "Receptnamn", "field-label"), name); servingsBox.append(el("span", "Portioner", "field-label"), servings);
     names.append(nameBox, servingsBox);
     const foot = el("div", null, "link-foot");
-    foot.append(placed, button("Lägg i matplanen", () => void save(), "btn primary cta"));
+    foot.append(placed, button(onPick ? "Välj receptet" : "Lägg i matplanen", () => void save(), "btn primary cta link-save"));
     form.append(info, names, el("p", "Mängderna gäller hela receptet.", "hint"),
       count, rows, button("+ Lägg till ingrediens", () => { row(); rows.lastElementChild.querySelector("input").focus(); }, "btn small quiet link-add"), foot);
     async function fetchDraft() {
       if (!url.value.trim()) { status.textContent = "Klistra in en länk till ett recept först."; return; }
       status.textContent = "Hämtar receptet…";
       try {
-        const postal = areaCode(), d = await api("/api/personal/recipe-from-link", { url: url.value.trim(), ...(/^\d{3}\s?\d{2}$/.test(postal) ? { postal_code: postal } : {}) });
+        const postal = areaCode(), d = await api("/api/personal/recipe-from-link", { url: url.value.trim(), ...(/^\d{3}\s?\d{2}$/.test(postal) ? { postal_code: postal } : {}), choices: myFood() });
         name.value = d.name; if (d.servings) servings.value = d.servings; rows.replaceChildren(); info.replaceChildren();
         const optional = [], elsewhere = [], atHome = [];
         for (const line of d.ingredients) {
@@ -930,6 +1021,11 @@
         const summary = el("p", null, "link-summary");
         summary.append(el("strong", `${filled} av ${d.lines} ingredienser fick en mängd.`), " Fyll i de markerade raderna om du kan. Rader utan mängd, och varor Smako inte hittar i butikerna, står sist i inköpslistan med okänt pris.");
         info.append(summary);
+        const found = d.checks?.contains || [], unsure = d.checks?.unclear || [];
+        foot.querySelector(".link-save").disabled = Boolean(onPick && found.length);
+        if (found.length) info.append(el("p", `Passar inte dina matval: ${found.map(f => f.line).join(", ")}.${onPick ? " Välj ett annat recept." : ""}`, "check-self"));
+        if (unsure.length) info.append(el("p", `Kontrollera själv: ${unsure.join(", ")}. Smako vet inte vad ${unsure.length === 1 ? "varan" : "varorna"} innehåller.`, "check-self"));
+        else if (!found.length && d.checks?.check?.length) info.append(el("p", `Smako hittar inget i ingredienslistan som går emot dina matval. Läs ändå igenom receptet: ${d.checks.check.join(", ")}.`, "hint"));
         if (!d.servings) info.append(el("p", "Receptet anger inte antal portioner. Fyll i det nedan.", "hint warn"));
         if (guest()?.servings && d.servings > guest().servings) info.append(el("p", `Som gäst planerar du högst ${guest().servings} portioner. Smako räknar om mängderna till ${guest().servings} portioner när du lägger receptet i planen.`, "hint"));
         const facts = el("ul", null, "link-facts");
@@ -959,13 +1055,15 @@
         const limit = guest()?.servings;
         if (limit && count > limit) { for (const i of ingredients) i.quantity = Math.max(0.01, Math.round(i.quantity * limit / count * 100) / 100); count = limit; }
         const recipe = { name: name.value.trim(), servings: count, ingredients, instructions: instructions.length ? instructions : [`Gör som på ${source.site}.`], source, ...(unpriced.length ? { unpriced: unpriced.slice(0, 40) } : {}) };
+        if (onPick) { onPick(recipe); dialog.close(); return; }
         const target = where.value; dialog.close();
         if (target === "new") await change("Lägger till receptet och räknar om inköpen", "add_recipe", { recipe });
         else await change("Byter recept och räknar om inköpen", "edit", { slot_id: target, recipe });
       } catch (error) { status.textContent = error.message; }
     }
     dialog.append(top, body); document.body.append(dialog);
-    dialog.addEventListener("close", () => dialog.remove(), { once: true }); dialog.showModal(); url.focus();
+    dialog.addEventListener("close", () => dialog.remove(), { once: true }); dialog.showModal();
+    if (given) { url.value = given; void fetchDraft(); } else url.focus();
   }
   function recipeSearch() {
     const box = el("section", null, "panel recipe-search"), form = el("form", null, "search-row"), results = el("div", null, "search-results"), status = el("p", null, "hint", { role: "status" });
@@ -1165,6 +1263,7 @@
   setInterval(() => { if (S.busy) emit(); }, 1000);
 
   window.SmakoNext = { el, button, money, number, amount, S, saved, persist, on, emit, start, lookup, placeText, postcodeBox, storePicker, itemsEditor, settings, moreChoices, settingsSummary, recipesView, recipeSearch, linkRecipe, storesView, areaCode, usedView, atHomeView, busyView, showBusy, errorView,
+    mapChoices, mapShopping, foodText, foodView, foodNote, planServings, plannedMeals, createFromPicks, addPicks,
     calculateList, createPlan, updateListInPlan, forgetPlan, planHasRecipes, itemsChanged, basket, totalText, guest, set,
     // Used by mine.js (account, pantry, registering what was bought).
     api, change, keep, loadState, refreshState, suggestions, uuid, capital, stepOf, isNonfood: text => NONFOOD.test(text) };

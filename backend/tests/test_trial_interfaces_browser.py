@@ -67,7 +67,7 @@ class Fake:
         s = self.state
         return {"revision": s["revision"], "profile": None, "items": [{**i, "available": i["quantity"], "reserved": 0} for i in s["items"]],
                 "reservations": {}, "events": {}, "ledger": s["ledger"], "shopping_items": s["shopping_items"], "shopping_common": [],
-                "shopping_initialized": True, "account": MEMBER if self.owner == "account" else GUEST, "pantry_checks": []}
+                "shopping_initialized": True, "food_choices": s.get("food_choices"), "account": MEMBER if self.owner == "account" else GUEST, "pantry_checks": []}
 
     def plan(self, request, revision=1):
         home = next((i for i in self.state["items"] if i["name"] == "potatis"), None)
@@ -184,6 +184,28 @@ class Fake:
             s["revision"] += 1
             request = next(c[2] for c in self.calls if c[1] == "plans")
             return 200, {"saved": self.plan(request, body["revision"]), "state": self.public()}
+        if path == "personal/food-choices":
+            if body["revision"] != s["revision"]:
+                return 409, {"detail": "Ändrat på annat håll."}
+            s["food_choices"] = body["choices"]
+            s["revision"] += 1
+            return 200, self.public()
+        if path == "store-map":
+            shop = {"store_id": "s1", "name": "Testbutiken Lund", "logo": "willys", "latitude": 55.70, "longitude": 13.19, "address": "Storgatan 1",
+                    "campaigns": 2, "with_recipes": 1, "valid_to": "2026-12-20", "offers_only": False, "distance_km": 1.2}
+            return 200, {"area_postal_code": "22350", "area_name": "Lund", "latitude": 55.70, "longitude": 13.19, "recipes_ready": True,
+                         "stores": [shop, {**shop, "store_id": "s2", "name": "Butiken utan plats", "latitude": None, "longitude": None, "distance_km": None, "with_recipes": 0}]}
+        if path == "store-map/store":
+            offer = {"store_id": "s1", "product_id": "lax", "product_key": "e" * 32, "name": "Laxfilé", "brand": "Testmärket", "amount": "400 g", "price": 79.9, "packages": 1,
+                     "unit": "st", "regular_price": 109.0, "member": False, "valid_to": "2026-12-20", "picture": False, "recipes": 1, "hidden": 2, "checked": True}
+            return 200, {"store_id": "s1", "name": "Testbutiken Lund", "logo": "willys", "recipes_ready": True, "offers": [offer],
+                         "others": [{**offer, "product_id": "kaffe", "name": "Kaffe", "price": 99.0, "packages": 2, "recipes": 0, "hidden": 0}], "others_total": 1}
+        if path == "store-map/recipes":
+            check = body["choices"]["allergies"]
+            return 200, {"recipes": [{"recipe_id": "lax:1.0.0:a", "base_id": "lax", "name": "Ugnsbakad lax", "servings": 2, "meal_type": "dinner", "active_minutes": 20, "popularity": 5,
+                                      "ingredient": "lax", "ingredients": [{"name": "lax", "quantity": 300, "unit": "g"}]}],
+                         "total": 1, "hidden": 2, "ingredients": ["lax"], "checked": True, "ready": True,
+                         "external": [{"site": "Köket", "name": "Lax med senap", "url": "https://www.koket.se/lax", "check": check}]}
         if path == "account/register":
             if len(body["password"]) < 12:
                 return 422, {"detail": "Lösenordet ska vara mellan 12 och 128 tecken."}
@@ -960,3 +982,89 @@ def test_a_recipe_from_a_link_is_put_in_the_plan_with_unknown_prices(ui):
         page.wait_for_timeout(100)
     added = [body for method, path, body in fake.calls if path.endswith("/change")][-1]
     assert added["action"] == "add_recipe" and added["recipe"]["ingredients"][1]["name"] == "mjölk"
+
+
+def open_map(page):
+    page.evaluate("localStorage.setItem('smako.next.v1', JSON.stringify({postcode: '22350'}))")
+    page.goto(re.sub(r"#.*|$", "#karta", page.url, count=1))
+    page.reload()
+    expect(page.get_by_role("heading", name="Kampanjer nära dig")).to_be_visible()
+
+
+def test_a_campaign_on_the_map_becomes_a_meal_bought_in_that_shop(ui):
+    name, page, fake, shot = ui
+    if name == "b":
+        pytest.skip("The map is part of Alternativ A.")
+    open_map(page)
+    expect(page.get_by_text("2 butiker i Lund.")).to_be_visible()
+    expect(page.get_by_text("Vi vet inte var Butiken utan plats ligger")).to_be_visible()
+    shot("map")
+    page.locator(".map-list").get_by_role("button", name=re.compile("Testbutiken Lund")).click()
+    sheet = page.get_by_role("dialog", name="Testbutiken Lund")
+    offer = sheet.get_by_role("button", name=re.compile("Laxfilé"))
+    expect(offer).to_contain_text("79,90 kr")
+    expect(offer).to_contain_text("ord. 109,00 kr")
+    expect(offer).to_contain_text("1 recept för dig")
+    sheet.get_by_text("Fler kampanjer (1)").click()
+    expect(sheet.get_by_role("button", name=re.compile("Kaffe"))).to_contain_text("2 för 99,00 kr")
+    shot("map-shop")
+    offer.click()
+    item = page.get_by_role("dialog", name="Laxfilé")
+    expect(item.get_by_text("2 recept visas inte eftersom de inte passar dina matval.")).to_be_visible()
+    item.get_by_role("button", name="Lägg till Ugnsbakad lax").click()
+    expect(item.get_by_role("button", name="Ta bort Ugnsbakad lax")).to_have_text("Tillagt")
+    shot("map-offer")
+    item.get_by_role("button", name="Visa matplan").click()
+    expect(page.get_by_text("Laxfilé köps på Testbutiken Lund")).to_be_visible()
+    shot("map-picks")
+    page.get_by_role("button", name="Skapa matplan med 1 recept").click()
+    expect(page.get_by_role("heading", name="Din matplan", exact=True)).to_be_visible()
+    sent = next(body for _, path, body in fake.calls if path == "plans")["personal"]
+    [slot], [pick] = sent["slots"], sent["store_picks"]
+    assert slot["recipe"]["name"] == "Lasagne al forno" and pick["slot_id"] == slot["id"]
+    assert (pick["store_id"], pick["product_key"], pick["ingredient"]) == ("s1", "e" * 32, "lax")
+    expect(page.get_by_text("valt recept från kartan")).to_have_count(0)
+
+
+def test_mina_matval_follow_to_the_map_and_mark_recipes_from_other_sites(ui):
+    name, page, fake, shot = ui
+    if name == "b":
+        pytest.skip("Mina matval is part of Alternativ A.")
+    page.evaluate("localStorage.setItem('smako.next.v1', JSON.stringify({postcode: '22350'}))")
+    page.goto(re.sub(r"#.*|$", "#matval", page.url, count=1))
+    page.reload()
+    page.get_by_role("button", name="+ mjölk").click()
+    expect(page.get_by_text("Sparat.")).to_be_visible()
+    page.get_by_role("radio", name=re.compile("Fisk och vegetariskt")).click()
+    expect(page.get_by_role("radio", name=re.compile("Fisk och vegetariskt"))).to_have_attribute("aria-checked", "true")
+    shot("food")
+    page.goto(re.sub(r"#.*", "#mat", page.url))
+    expect(page.get_by_text("skiljer sig från Mina matval")).to_have_count(0)
+    page.get_by_role("radio", name=re.compile("^Veganskt")).click()
+    expect(page.get_by_text("Dina val här skiljer sig från Mina matval.")).to_be_visible()
+    page.get_by_role("button", name="Använd mina matval").click()
+    expect(page.get_by_text("skiljer sig från Mina matval")).to_have_count(0)
+    page.goto(re.sub(r"#.*", "#karta", page.url))
+    page.locator(".map-list").get_by_role("button", name=re.compile("Testbutiken Lund")).click()
+    page.get_by_role("button", name=re.compile("Laxfilé")).click()
+    item = page.get_by_role("dialog", name="Laxfilé")
+    expect(item.get_by_text("Kontrollera själv: mjölk.")).to_be_visible()
+    choices = [body for _, path, body in fake.calls if path == "store-map/recipes"][-1]["choices"]
+    assert choices["diet"] == "pescetarian" and choices["allergies"] == ["mjölk"]
+
+
+def test_a_recipe_from_another_site_is_read_before_it_is_chosen_on_the_map(ui):
+    name, page, fake, _ = ui
+    if name == "b":
+        pytest.skip("The map is part of Alternativ A.")
+    open_map(page)
+    page.locator(".map-list").get_by_role("button", name=re.compile("Testbutiken Lund")).click()
+    page.get_by_role("button", name=re.compile("Laxfilé")).click()
+    page.get_by_role("button", name="Lägg till Lax med senap").click()
+    expect(page.get_by_role("heading", name=re.compile("^Ingredienser"))).to_be_visible()
+    assert next(body for _, path, body in fake.calls if path == "personal/recipe-from-link")["url"] == "https://www.koket.se/lax"
+    page.get_by_role("button", name="mjölk", exact=True).click()
+    page.get_by_role("button", name="Välj receptet").click()
+    expect(page.get_by_text("1 recept valt")).to_be_visible()
+    page.get_by_role("button", name="Visa matplan").click()
+    expect(page.get_by_text("Köttbullar med potatismos")).to_be_visible()

@@ -20,6 +20,8 @@ from app.api.plan import (
 )
 from app.config import get_settings
 from app.models.personal import (
+    FoodChoices,
+    FoodChoicesWrite,
     PantryWrite,
     PersonalMutation,
     PersonalPlanning,
@@ -79,6 +81,7 @@ def public_state(state, request=None, profile=None):
     return {
         "revision": state["revision"],
         "profile": state["profile"],
+        "food_choices": state.get("food_choices"),
         "items": available_items(state),
         "reservations": state["reservations"],
         "events": state["events"],
@@ -242,6 +245,8 @@ class LinkInput(BaseModel):
     url: str = Field(max_length=2000)
     # The person's area: "1 burk" is counted from the packages sold there.
     postal_code: str | None = Field(default=None, pattern=r"^\d{3}\s?\d{2}$")
+    # Mina matval: the answer says which lines go against them and which are unclear.
+    choices: FoodChoices | None = None
 
 
 _LINK_WINDOW_SECONDS = 600
@@ -291,6 +296,11 @@ def recipe_from_link(payload: LinkInput, request: Request, response: Response):
             prepared = None
         if prepared is not None:
             recipe_link_import.fill_packs(draft, lambda name, smallest: one_package(prepared, name, smallest=smallest))
+    if payload.choices is not None:
+        from app.services.external_recipes import check_draft
+        from app.services.store_map import MapChoices
+
+        draft["checks"] = check_draft(draft, MapChoices(**payload.choices.model_dump(exclude={"cooking"})))
     # Pilot measurement without the link or the person: site and line counts only.
     logging.getLogger(__name__).info(
         "recipe link draft site=%s lines=%d prefilled=%d counts=%s",
@@ -403,6 +413,12 @@ def profile_update(payload: ProfileWrite, request: Request, response: Response):
     return public_state(
         PersonalStore(plans).update_profile(owner, payload.revision, payload.profile), request
     )
+
+
+@router.put("/food-choices")
+def food_choices_update(payload: FoodChoicesWrite, request: Request, response: Response):
+    _settings, plans, owner = context(request, response)
+    return public_state(PersonalStore(plans).update_food_choices(owner, payload.revision, payload.choices), request)
 
 
 @router.put("/variation")
@@ -544,6 +560,7 @@ async def _change_plan_body(plan_id, payload, request, response):
     spec.slots = [s.model_copy(deep=True) for s in saved.plan.personal.slots]
     spec.pantry_revision = state["revision"]
     replace_slot = None
+    from app.services.store_picks import allow_pick_stores, without_slots
     if payload.recipe_ids:
         # Several chosen recipes at once, e.g. the week without a like that the
         # plan already priced. No search: the basket is computed for them.
@@ -561,10 +578,12 @@ async def _change_plan_body(plan_id, payload, request, response):
             if selected is None:
                 raise HTTPException(422, "Receptet uppfyller inte dina val. Välj ett annat alternativ.")
             slot.recipe = selected
+        without_slots(spec, set(payload.recipe_ids))
     elif payload.action in {"edit", "replace", "remove"}:
         slot = next((s for s in spec.slots if s.id == payload.slot_id), None)
         if slot is None:
             raise HTTPException(422, "Måltiden finns inte längre.")
+        without_slots(spec, {slot.id})
         if payload.action == "edit":
             if payload.recipe is None:
                 raise HTTPException(422, "Ett strukturerat recept krävs.")
@@ -612,6 +631,7 @@ async def _change_plan_body(plan_id, payload, request, response):
             raise HTTPException(422, "Revisionen saknar personligt planunderlag.")
         # Restore recipe content only; current confirmed policies/extras remain binding.
         spec.slots = [s.model_copy(deep=True) for s in historic.plan.personal.slots]
+        spec.store_picks = list(historic.request.personal.store_picks) if historic.request.personal else []
     elif payload.action == "product":
         if not payload.product_key or not payload.ingredient:
             raise HTTPException(422, "Välj en identifierad produkt och inköpsrad.")
@@ -629,18 +649,23 @@ async def _change_plan_body(plan_id, payload, request, response):
 
         if payload.recipe is None:
             raise HTTPException(422, "Välj ett recept till den nya måltiden.")
-        meal = next((m for m in spec.meals if m.meal_type == "dinner"), None)
+        kind = payload.meal_type or "dinner"
+        meal = next((m for m in spec.meals if m.meal_type == kind), None)
         if meal is None:
-            meal = MealSettings(count=0, servings=payload.recipe.servings)
+            # A new kind of meal follows the diet of the plan, also when its recipe is replaced later.
+            diet = spec.meals[0].diet if spec.meals else "mixed"
+            meal = MealSettings(meal_type=kind, count=0, servings=payload.recipe.servings, diet="mixed" if diet == "meat" else diet)
             spec.meals.append(meal)
         if meal.count >= 7:
+            many = {"dinner": "middagar", "breakfast": "frukostar", "snack": "mellanmål"}[kind]
             raise HTTPException(
-                422, "Planen har redan sju middagar. Byt ut ett av recepten i stället."
+                422, f"Planen har redan sju {many}. Byt ut ett av recepten i stället."
             )
         meal.count += 1
-        spec.slots.append(
-            MealSlot(id=uuid4().hex, day=meal.count, meal_type="dinner", recipe=payload.recipe)
-        )
+        added = MealSlot(id=uuid4().hex, day=meal.count, meal_type=kind, recipe=payload.recipe)
+        spec.slots.append(added)
+        if payload.store_pick is not None:
+            spec.store_picks = [*spec.store_picks, payload.store_pick.model_copy(update={"slot_id": added.id})]
     if payload.allow_nutrition_estimates is not None:
         spec.allow_nutrition_estimates = payload.allow_nutrition_estimates
     try:
@@ -651,7 +676,7 @@ async def _change_plan_body(plan_id, payload, request, response):
         ) from exc
     # Owner decision 2026-11-25: estimated weight is always allowed (also for older plans).
     updates = {"personal": spec, "membership_price_policy": "all_advertised", "purchase_planning_mode": "estimated"}
-    plan_request = saved.request.model_copy(update=updates)
+    plan_request = allow_pick_stores(saved.request.model_copy(update=updates), prepared)
     from app.services.membership import require_membership_limits
     require_membership_limits(plan_request, request)
     plan = _with_release(

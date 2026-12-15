@@ -1,0 +1,63 @@
+# Kartan: kampanjer nära dig
+
+Ägarens beställning 2026-12-15. En knapp på startsidan öppnar en karta över
+postnumrets område med alla butiker Smako har varor i. En butik visar sina
+kampanjer, en vara visar recept, och ett valt recept läggs i matplanen.
+
+## Ägarbeslut 2026-12-15
+
+- En vara som valts i en viss butik på kartan **köps i den butiken**, även när
+  en annan är billigare. Resten av listan jämförs som vanligt.
+- Recept från andra sidor döljs inte för att Smako inte kan kontrollera alla
+  ingredienser mot en allergi. De märks "Kontrollera själv: …". Recept som
+  Smako vet innehåller det som ska undvikas visas inte.
+- Kedjornas logotyper används tills vidare. `LOGOS = false` i
+  `static/next/map.js` visar namn i stället.
+
+## Så fungerar det
+
+| Del | Fil |
+|---|---|
+| API (`/api/store-map`, `/store`, `/recipes`, `/image`) | `api/store_map.py` |
+| Butiker, kampanjer, urval efter matval och butiker | `services/store_map.py` |
+| Vilka recept varje kampanjvara passar till | `services/campaign_recipes.py` |
+| Köp i butiken man tryckte på | `services/store_picks.py`, `PersonalPlanner._narrow_to_pick` |
+| Bilder | `services/campaign_images.py`, `campaign_image_index.py` |
+| Recept på andra sidor | `services/external_recipes.py`, `data/store_map/external-recipe-links.json` |
+| Gränssnitt | `static/next/map.js`, `a.js`, `core.js` (Mina matval) |
+
+- **Priser och kampanjer** kommer ur samma aktiva prisunderlag som planeraren.
+  Kartan hämtar inga priser. Coop Online Syd visas aldrig.
+- **Recept per vara** räknas fram med planerarens egen matchning
+  (`PersonalPlanner.resolve`), aldrig på namnlikhet. Det görs en gång per
+  prisunderlag i bakgrunden och sparas i `campaign-recipes/` under
+  `SMAKO_PREPARED_SNAPSHOT_ROOT`. Innan det är klart visas butiker och
+  kampanjer, och sidan fyller på med recepten själv.
+- **Bara recept som går att handla** föreslås: samma butiker, inom personens
+  val och högsta antal, ska sälja alla ingredienser. Mängder prövas först när
+  planen skapas.
+- **Planen säger vad som hände** med varje kampanjvara (`checks.store_picks`):
+  köpt, annan vara i butiken, gick inte att köpa där, eller behövdes inte.
+- **Bilder** hämtas en gång från kedjornas egna bildadresser (fast lista, inga
+  omdirigeringar, bara bildfiler) och visas sedan från Smako.
+  `SMAKO_CAMPAIGN_IMAGES=0` stänger av dem.
+- **Kartbilden** är en egen fil över Lund och Malmö, så ingen karttjänst ser
+  vem som tittar. "© OpenStreetMap" måste synas. Se `static/next/map/README.md`.
+- **Mina matval** (kost, allergier, ät inte, tid i köket) sparas på servern per
+  konto eller gäst (`PUT /api/personal/food-choices`). Matplanen har en egen
+  kopia, så en vecka kan avvika.
+
+## Begränsningar
+
+- Butikernas reklamblad (Willys Hemma, X:-tra) saknar bilder.
+- Från andra sidor finns bara namn och länk. Ingredienserna läses när personen
+  väljer receptet. Listan byggs om med `scripts/build_external_recipe_links.py`.
+- Känner Smako bara till "2 för 20" och receptet behöver ett paket, finns inget
+  pris för ett. Då köps en annan vara och planen säger det.
+- Ett nytt område kräver en ny kartfil. Fem ICA-butiker utan läge i källan har
+  granskade lägen i `data/store_map/positions-20261215.json`.
+
+## Tester
+
+`backend/tests/test_store_map.py`, kartproven i
+`backend/tests/test_trial_interfaces_browser.py` och `test_ui_language.py`.

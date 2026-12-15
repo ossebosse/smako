@@ -1,0 +1,258 @@
+"""Which of Smako's recipes can use each campaign item.
+
+The answer comes from the planner's own ingredient matching
+(PersonalPlanner.resolve), never from name likeness, so a recipe suggested for
+an item can also be planned with it. The links are the same for everyone and
+are worked out once per price universe in the background; a person's diet,
+allergies and other choices are applied when they look (store_map.py).
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import threading
+import time
+from dataclasses import dataclass, field
+
+from app.services.universe_retirement import on_retire
+
+logger = logging.getLogger(__name__)
+SKIPPED = frozenset({"salt", "svartpeppar", "vatten"})
+# How much the item matters in the dish; frying fat alone is no reason to cook it.
+ROLES = {"primary": 0, "vegetable": 1, "side": 1, "sauce": 2, "flavour": 3}
+PORTIONS = 2
+_PAUSE = 0.004  # Lets people's requests in between two ingredients.
+
+_lock = threading.Lock()
+_library_lock = threading.Lock()
+_links: dict[int, Links] = {}
+_building: set[int] = set()
+_retry_at: dict[int, float] = {}  # After a failure; every visit to the map would otherwise start over.
+RETRY_SECONDS = 600
+
+
+@dataclass(frozen=True)
+class Need:
+    ingredient: str
+    unit: str
+    # (position in library(), role rank)
+    recipes: tuple[tuple[int, int], ...]
+    # The price contexts that sell something for it, campaign or not.
+    stores: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, eq=False)  # Compared and cached as one object.
+class Links:
+    universe_id: str
+    needs: tuple[Need, ...]
+    # (store_id, product_id) -> needs the item can cover
+    products: dict[tuple[str, str], tuple[int, ...]] = field(repr=False)
+
+
+def library():
+    from app.services.recipe_library import _registered_portions
+
+    # One thread at a time: after a start the first call prepares every portion size.
+    with _library_lock:
+        return _library(_registered_portions(PORTIONS))
+
+
+_library_cache: tuple[object, tuple] | None = None
+
+
+def _library(recipes):
+    global _library_cache
+    if _library_cache is None or _library_cache[0] is not recipes:
+        _library_cache = (recipes, tuple(r for r in recipes if r.design is not None and not r.design.scaled_from))
+    return _library_cache[1]
+
+
+def campaign_positions(prepared, on_date=None):
+    """Items with a campaign that is not over; with a date, only those valid that day."""
+    if on_date is not None:
+        return [i for i, p in enumerate(prepared.universe.products) if any(o.is_active(on_date) for o in p.offers)]
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    today = datetime.now(ZoneInfo("Europe/Stockholm")).date()
+    return [i for i, p in enumerate(prepared.universe.products)
+            if any(o.valid_to is None or o.valid_to >= today for o in p.offers)]
+
+
+def current(prepared):
+    with _lock:
+        found = _links.get(id(prepared))
+    return found if found is not None and found.universe_id == prepared.universe.universe_id else None
+
+
+def build(prepared, settings, *, pause=_PAUSE):
+    from app.models.personal import TasteProfile
+    from app.services.nutrition_prewarm import plain_request
+    from app.services.personal_planner import PersonalPlanner
+    from app.services.personal_policy import PolicyConflict
+
+    planner = PersonalPlanner(plain_request(prepared), settings, prepared, {
+        "id": "store-map", "revision": 0, "profile": None, "items": [], "reservations": {}, "events": {}})
+    campaigns = frozenset(campaign_positions(prepared))
+    demands = {}
+    for number, recipe in enumerate(library()):
+        roles = {}
+        for item in recipe.ingredients:
+            rank = ROLES.get(item.role)
+            if rank is not None:
+                name = item.canonical_name
+                roles[name] = min(rank, roles.get(name, rank))
+        for item in planner.service.normalizer.normalize_and_aggregate([recipe]):
+            name = item.canonical_name
+            if name in SKIPPED or name not in roles:
+                continue
+            key = (name, item.unit, planner.recipe_computations.forms_for(recipe, name))
+            demands.setdefault(key, (recipe, item.required_quantity, []))[2].append((number, roles[name]))
+        if pause and number % 20 == 0:
+            time.sleep(pause)
+    needs, products = [], {}
+    taste = TasteProfile()
+    for (name, unit, _), (recipe, quantity, recipes) in demands.items():
+        try:
+            found = planner.resolve(name, quantity, unit, profile=taste, recipe=recipe)
+        except PolicyConflict:
+            found = ()  # Nobody sells it now, so its dishes cannot be planned.
+        finally:
+            if pause:
+                time.sleep(pause)
+        stores = set()
+        for position, _candidate in found:
+            product = prepared.universe.products[position]
+            stores.add(product.store_id)
+            if position not in campaigns:
+                continue
+            products.setdefault((product.store_id, product.product_id), []).append(len(needs))
+        needs.append(Need(name, unit, tuple(recipes), tuple(sorted(stores))))
+    return Links(prepared.universe.universe_id, tuple(needs), {k: tuple(v) for k, v in products.items()})
+
+
+def _path(prepared):
+    from app.services.price_universe_snapshot import code_fingerprint, snapshot_root
+
+    root = snapshot_root()
+    if root is None:
+        return None
+    from hashlib import sha256
+
+    from app.services.recipe_library import library_version
+
+    version = sha256(f"{prepared.universe.universe_id}:{code_fingerprint()}:{library_version()}".encode()).hexdigest()
+    return root / "campaign-recipes" / f"{version[:40]}.json"
+
+
+def _read(path, prepared):
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    needs = tuple(Need(n, u, tuple((a, b) for a, b in r), tuple(s)) for n, u, r, s in data["needs"])
+    return Links(prepared.universe.universe_id, needs, {(s, p): tuple(n) for s, p, n in data["products"]})
+
+
+def _write(path, links):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    temporary.write_text(json.dumps({
+        "needs": [[n.ingredient, n.unit, n.recipes, n.stores] for n in links.needs],
+        "products": [[s, p, n] for (s, p), n in links.products.items()],
+    }), encoding="utf-8")
+    temporary.replace(path)
+    for old in sorted(path.parent.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)[6:]:
+        old.unlink(missing_ok=True)
+
+
+def load_or_build(prepared, settings):
+    """In a worker thread. Safe to call again; only one build runs per universe."""
+    if (found := current(prepared)) is not None:
+        return found
+    with _lock:
+        if id(prepared) in _building or time.monotonic() < _retry_at.get(id(prepared), 0):
+            return None
+        _building.add(id(prepared))
+    started = time.monotonic()
+    try:
+        path = _path(prepared)
+        links = _read(path, prepared) if path is not None and path.is_file() else None
+        if links is None:
+            links = build(prepared, settings)
+            if path is not None:
+                try:
+                    _write(path, links)
+                except OSError as exc:
+                    logger.warning("campaign_recipes_not_stored error_type=%s", type(exc).__name__)
+        with _lock:
+            _links[id(prepared)] = links
+            while len(_links) > 4:
+                _links.pop(next(iter(_links)))
+        logger.info("campaign_recipes_ready scope=%s needs=%s items=%s seconds=%.1f",
+                    prepared.universe.key.scope_id, len(links.needs), len(links.products), time.monotonic() - started)
+        return links
+    except Exception as exc:  # noqa: BLE001 -- the map still shows shops and campaigns.
+        logger.warning("campaign_recipes_failed error_type=%s", type(exc).__name__)
+        with _lock:
+            _retry_at[id(prepared)] = time.monotonic() + RETRY_SECONDS
+        return None
+    finally:
+        with _lock:
+            _building.discard(id(prepared))
+
+
+def prepare(prepared, settings):
+    """Start the work in the background when somebody opens the map before it is ready."""
+    from app.services.campaign_images import prepare as prepare_images
+
+    products = [prepared.universe.products[i] for i in campaign_positions(prepared)]
+    prepare_images(prepared.universe.universe_id, products)
+    if current(prepared) is None:
+        threading.Thread(target=load_or_build, args=(prepared, settings), name="smako-campaign-recipes",
+                         daemon=True).start()
+
+
+def schedule(application, settings, prepared, manager, *, delay=20.0):
+    """After a start or a new price universe, once the planner's own preparation is done."""
+    import asyncio
+    import contextlib
+
+    if os.getenv("SMAKO_STORE_MAP_PREWARM", "1") == "0":
+        return "disabled"
+    tasks = getattr(application.state, "store_map_tasks", None)
+    if tasks is None:
+        tasks = application.state.store_map_tasks = set()
+
+    async def work():
+        from app.services.nutrition_prewarm import _after_source_preparation
+
+        with contextlib.suppress(Exception):
+            await asyncio.sleep(delay)
+            await _after_source_preparation(application, delay, after_shapes=False)
+            if manager.get_active(prepared.universe.key.scope_id) is prepared:
+                await asyncio.to_thread(prepare, prepared, settings)
+
+    task = asyncio.get_running_loop().create_task(work())
+    tasks.add(task)
+    task.add_done_callback(tasks.discard)
+    return "scheduled"
+
+
+async def close(application):
+    import asyncio
+    import contextlib
+
+    for task in list(getattr(application.state, "store_map_tasks", ())):
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await task
+
+
+@on_retire
+def _drop(prepared):
+    with _lock:
+        _links.pop(id(prepared), None)
+        _retry_at.pop(id(prepared), None)
