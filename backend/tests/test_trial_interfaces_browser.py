@@ -1035,6 +1035,13 @@ def test_mina_matval_follow_to_the_map_and_mark_recipes_from_other_sites(ui):
     page.reload()
     page.get_by_role("button", name="+ mjölk").click()
     expect(page.get_by_text("Sparat.")).to_be_visible()
+    # On a slow connection nothing can be chosen before the saved choices are read.
+    page.route("**/api/personal/state", lambda route: (page.wait_for_timeout(600), route.fallback()))
+    page.reload()
+    page.get_by_role("button", name="Ta bort mjölk").click()
+    page.get_by_role("button", name="+ mjölk").click()
+    expect(page.get_by_text("Sparat.")).to_be_visible()
+    page.unroute("**/api/personal/state")
     page.get_by_role("radio", name=re.compile("Fisk och vegetariskt")).click()
     expect(page.get_by_role("radio", name=re.compile("Fisk och vegetariskt"))).to_have_attribute("aria-checked", "true")
     shot("food")

@@ -203,7 +203,9 @@
       words("Allergier", "allergies", "Annan allergi", ALLERGENS, "Allergier kräver innehållsförteckning för allt utom färsk frukt och grönt, så de begränsar recepten mer."),
       words("Ät inte", "exclusions", "Till exempel koriander", ["fläsk", "svamp", "oliver"], "Det du undviker tas bort ur recepten och ur varor som nämner det."),
       choice("Tid i köket", COOK, f.cooking, v => void store({ cooking: v })), status);
-    draw(); return box;
+    // What is saved must be read first, or a quick tap would replace it.
+    if (S.state) draw(); else { box.append(el("p", "Hämtar dina matval.", "hint", { role: "status" })); const off = on(() => { if (S.state) { off(); f = structuredClone(myFood()); draw(); } }); }
+    return box;
   }
   function foodNote() {
     if (!foodDiffers()) return null;
