@@ -1,3 +1,9 @@
+# 2026-12-16: Ingredienser och pris på recept från andra sidor
+
+Main `4947c87`, releasegren `release/main-20261216e` (`4e92683`). App
+`app-4e9268385192-5d329f86`.
+[Aktiveringsjournal](releases/main-20261216e/ACTIVATED.md).
+
 # 2026-12-16: Sorteringsknapp på kartans recept
 
 Main `e67ef59`, releasegren `release/main-20261216d` (`daeca84`). App
