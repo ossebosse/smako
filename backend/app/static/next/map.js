@@ -83,13 +83,21 @@
     const list = el("div", null, "offer-recipes"); body.append(top, mine, status, list);
     let data;
     const load = async () => { data = await api("/api/store-map/recipes", request({ store_id: offer.store_id, product_id: offer.product_id, servings: N.planServings(), at_home: N.staplesAtHome(), sort: saved.mapSort === "price" ? "price" : "fit" })); };
+    const SORTS = [["fit", "Passar varan bäst"], ["price", "Billigast per portion"]];
+    // The heading with a sort button; the choices show when it is pressed and close again when one is made.
     const sorting = () => {
-      const row = el("div", null, "chips", { role: "radiogroup", "aria-label": "Ordning på recepten" }), now = saved.mapSort === "price" ? "price" : "fit";
-      for (const [value, label] of [["fit", "Passar varan bäst"], ["price", "Billigast per portion"]]) row.append(button(label, async () => {
-        if (value === now) return; saved.mapSort = value; persist();
-        try { await load(); draw(); list.querySelector('[aria-checked="true"]')?.focus(); } catch (error) { saved.mapSort = now; persist(); status.textContent = error.message; }
+      const box = el("div", null, "sort-head"), now = saved.mapSort === "price" ? "price" : "fit";
+      const row = el("div", null, "chips", { id: "map-sort", role: "radiogroup", "aria-label": "Sortera recepten" }); row.hidden = true;
+      const toggle = button(now === "price" ? "Sortera: billigast" : "Sortera", () => {
+        row.hidden = !row.hidden; toggle.setAttribute("aria-expanded", String(!row.hidden));
+        if (!row.hidden) row.querySelector('[aria-checked="true"]').focus();
+      }, "btn small sort", { "aria-expanded": "false", "aria-controls": "map-sort" });
+      for (const [value, label] of SORTS) row.append(button(label, async () => {
+        if (value === now) { toggle.click(); toggle.focus(); return; }
+        saved.mapSort = value; persist();
+        try { await load(); draw(); list.querySelector(".sort")?.focus(); } catch (error) { saved.mapSort = now; persist(); status.textContent = error.message; }
       }, "chip", { role: "radio", "aria-checked": String(value === now) }));
-      return row;
+      box.append(el("h3", "Smakos recept"), toggle, row); return box;
     };
     const about = v => `ca ${number(Math.max(1, Math.round(v)))} kr`;
     const recipePrice = p => {
@@ -112,7 +120,7 @@
       list.replaceChildren(); status.textContent = "";
       if (!data.checked) list.append(el("p", "Innehållet i varan går inte att kontrollera mot dina allergier och val, så vi visar inga recept för den.", "hint warn"));
       if (data.recipes.length) {
-        list.append(el("h3", "Smakos recept")); if (data.total > 1) list.append(sorting());
+        list.append(data.total > 1 ? sorting() : el("h3", "Smakos recept"));
         list.append(el("p", "Priset per portion räknar det som går åt. I butiken köper du hela förpackningar. Det du har valt under \"Har du hemma?\" räknas inte med.", "hint"));
       }
       for (const row of data.recipes) {

@@ -1029,8 +1029,14 @@ def test_a_campaign_on_the_map_becomes_a_meal_bought_in_that_shop(ui):
     expect(first).to_contain_text("Att handla för 2 portioner: ca 95 kr")
     asked = [body for _, path, body in fake.calls if path == "store-map/recipes"][-1]
     assert asked["sort"] == "fit" and "salt" in asked["at_home"]
-    item.get_by_role("radio", name="Billigast per portion").click()
+    cheapest = item.get_by_role("radio", name="Billigast per portion")
+    expect(cheapest).to_have_count(0)
+    item.get_by_role("button", name="Sortera").click()
+    shot("map-sort")
+    cheapest.click()
     expect(first).to_contain_text("Laxsoppa")
+    expect(item.get_by_role("button", name="Sortera: billigast")).to_have_attribute("aria-expanded", "false")
+    expect(cheapest).to_have_count(0)
     expect(first).to_contain_text("ca 88 kr, med 2 förpackningar av kampanjvaran")
     shot("map-prices")
     item.get_by_role("button", name="Lägg till Ugnsbakad lax").click()

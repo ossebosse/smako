@@ -48,7 +48,8 @@ kampanjer, en vara visar recept, och ett valt recept läggs i matplanen.
   receptet behöver, så där kan summan bli lägre. "Har du hemma?" räknas inte
   med, utom vid allergier då planen köper det. Skafferiet räknas inte av.
   Saknas pris på en ingrediens visas inget pris. Recept från andra sidor har
-  inget pris. Recepten kan ordnas efter billigast per portion.
+  inget pris. Recepten kan ordnas efter billigast per portion
+  med knappen Sortera.
 - **Planen säger vad som hände** med varje kampanjvara (`checks.store_picks`):
   köpt, annan vara i butiken, gick inte att köpa där, eller behövdes inte.
 - **Bilder** hämtas en gång från kedjornas egna bildadresser (fast lista, inga
