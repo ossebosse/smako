@@ -1,3 +1,9 @@
+# 2026-12-16: Fler vikter, namn och varor för recept från andra sidor
+
+Main `9a70238`, releasegren `release/main-20261216g` (`40ee629`). App
+`app-40ee629b00ff-18b2fc72`.
+[Aktiveringsjournal](releases/main-20261216g/ACTIVATED.md).
+
 # 2026-12-16: Fler rader läses i recept från andra sidor
 
 Main `7e884c8`, releasegren `release/main-20261216f` (`40d9b42`). App
