@@ -41,7 +41,7 @@ MAX_REDIRECTS = 4
 MAX_LINES = 60
 USER_AGENT = "Smako/1.0 (recipe link added by a user)"
 DATA = Path(__file__).resolve().parents[1] / "data" / "link_import"
-CONVERSIONS_FILE = DATA / "amount-conversions-20261206c.json"
+CONVERSIONS_FILE = DATA / "amount-conversions-20261216.json"
 ALIASES_FILE = DATA / "name-aliases.json"
 
 
@@ -824,6 +824,8 @@ _PIECE_LIKE = {"rödlök": "gul lök"}
 # herb, like "1 kruka": the smallest package in the person's area.
 _FRESH_HERBS = {"persilja", "bladpersilja", "koriander", "dill", "basilika", "mynta", "gräslök", "körvel"}
 HERB_NOTE = "ett styck färsk ört räknas som en kruka eller ett knippe"
+# 2026-12-16: "1 baguette" is one baguette as the shop sells it; they weigh 150-400 g.
+BAGUETTE_NOTE = "en baguette räknas som butikens vanliga storlek"
 
 
 def _converted(known: str, amount: float, unit: str, recipe_unit: str | None, *,
@@ -839,7 +841,8 @@ def _converted(known: str, amount: float, unit: str, recipe_unit: str | None, *,
         grams, note = amount * EGG_STANDARD_EDIBLE_G["m"], "räknat som medelstora ägg"
     else:
         like = _PIECE_LIKE.get(canonical) if unit == "st" and not clove else None
-        food = amount_conversions().get(like or canonical)
+        # A weight can belong to one kind only: a chicken fillet is not a chicken.
+        food = amount_conversions().get(known.casefold()) or amount_conversions().get(like or canonical)
         if not food:
             return None
         per = (food.get("g_per_ml") if unit == "ml"
@@ -848,7 +851,8 @@ def _converted(known: str, amount: float, unit: str, recipe_unit: str | None, *,
             return None
         grams, note = amount * per, (f"ungefärlig vikt, räknat som en {like} ({per:g} g) enligt Matvaretabellen, "
                                      "ändra om du vet vikten" if like else
-                                     "ungefärlig vikt enligt Matvaretabellen, ändra om du vet vikten")
+                                     f"ungefärlig vikt {food.get('source_label', 'enligt Matvaretabellen')}, "
+                                     "ändra om du vet vikten")
     grams = round(grams) if grams >= 10 else round(grams, 1)
     return (grams, note) if grams > 0 else None
 
@@ -1133,6 +1137,14 @@ def _parse_line(original: str, body: str, library_use) -> IngredientLine:
         notes.append(HERB_NOTE)
         return IngredientLine(text=original, name=known, quantity=None, unit=None, status="needs_amount",
                               note="; ".join(notes), recipe_unit=recipe_unit, packs=amount)
+    if known == "baguette" and unit == "st":
+        notes.append(BAGUETTE_NOTE)
+        return IngredientLine(text=original, name=known, quantity=None, unit=None, status="needs_amount",
+                              note="; ".join(notes), recipe_unit=recipe_unit, packs=amount)
+    if known == "chilipulver" and unit == "st":
+        # "1 chilipeppar" is a fresh fruit, not the spice.
+        return IngredientLine(text=original, name=name, quantity=amount, unit=unit, status="unknown",
+                              note="; ".join(name_notes))
     if known is None:
         status = "unknown"
     elif recipe_unit and recipe_unit != unit:

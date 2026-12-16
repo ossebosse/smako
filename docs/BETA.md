@@ -1,3 +1,9 @@
+# 2026-12-16: Fler rader läses i recept från andra sidor
+
+Main `7e884c8`, releasegren `release/main-20261216f` (`40d9b42`). App
+`app-40d9b42db676-636b80d3`. Föreslagna vikter och namn ingår inte.
+[Aktiveringsjournal](releases/main-20261216f/ACTIVATED.md).
+
 # 2026-12-16: Ingredienser och pris på recept från andra sidor
 
 Main `4947c87`, releasegren `release/main-20261216e` (`4e92683`). App

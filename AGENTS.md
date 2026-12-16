@@ -200,6 +200,11 @@
   counts which ingredients lacked a price, never who asked or which recipe.
   Two foods of a person's own recipe ("ost" and "parmesan") are bought apart
   when that is cheaper. See docs/STORE-MAP.md.
+- Owner decision 2026-12-16 (linked recipes): weights from Matvaretabellen, USDA or
+  a package, and spelling variants of a known food, may be added without asking;
+  ask when one food replaces another or a number is an own estimate. Named pasta
+  shapes are pasta; klyftpotatis and mandelpotatis are potatis; a chicken fillet
+  is 150 g. See docs/recipes/LINK-IMPORT.md.
 - PriceUniverse is shared and source-driven, and `USER_SPECIFIC` offers must
   never enter the shared artifact. Owner decision 2026-11-24: items and store
   prices learned from members' receipts (`member_rewards.py`) may be planned.
