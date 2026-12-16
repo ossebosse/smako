@@ -270,43 +270,57 @@ def _throttle_link_reads(owner: str) -> None:
             _link_reads.pop(key, None)
 
 
-@router.post("/recipe-from-link")
-def recipe_from_link(payload: LinkInput, request: Request, response: Response):
-    """A draft of a recipe on a recipe site: ingredients and portions, never the method."""
+def read_draft(url, owner, area, choices=None):
+    """Read one recipe page for ``owner``; ``area()`` gives the prices "1 burk" is counted from, or None."""
     import logging
 
     from app.services import recipe_link_import
 
-    _settings, _plans, owner = context(request, response)
     try:
-        recipe_link_import.checked_url(payload.url)
+        recipe_link_import.checked_url(url)
     except recipe_link_import.LinkImportError as exc:
         raise HTTPException(422, str(exc)) from exc
     _throttle_link_reads(owner)
     try:
-        draft = recipe_link_import.draft_from_link(payload.url)
+        draft = recipe_link_import.draft_from_link(url)
     except recipe_link_import.LinkImportError as exc:
         raise HTTPException(422, str(exc)) from exc
-    if payload.postal_code:
+    prepared = area()
+    if prepared is not None:
         from app.services.generic_items import one_package
 
-        try:
-            prepared = GLOBAL_PREPARED_PRICE_UNIVERSES.get_for_request(payload.postal_code.replace(" ", ""), {})
-        except ValueError:
-            prepared = None
-        if prepared is not None:
-            recipe_link_import.fill_packs(draft, lambda name, smallest: one_package(prepared, name, smallest=smallest))
-    if payload.choices is not None:
+        recipe_link_import.fill_packs(draft, lambda name, smallest: one_package(prepared, name, smallest=smallest))
+    if choices is not None:
         from app.services.external_recipes import check_draft
-        from app.services.store_map import MapChoices
 
-        draft["checks"] = check_draft(draft, MapChoices(**payload.choices.model_dump(exclude={"cooking"})))
+        draft["checks"] = check_draft(draft, choices)
     # Pilot measurement without the link or the person: site and line counts only.
     logging.getLogger(__name__).info(
         "recipe link draft site=%s lines=%d prefilled=%d counts=%s",
         draft["source"]["site"], draft["lines"], draft["prefilled"], json.dumps(draft["counts"], sort_keys=True),
     )
     return draft
+
+
+@router.post("/recipe-from-link")
+def recipe_from_link(payload: LinkInput, request: Request, response: Response):
+    """A draft of a recipe on a recipe site: ingredients and portions, never the method."""
+    _settings, _plans, owner = context(request, response)
+
+    def area():
+        if not payload.postal_code:
+            return None
+        try:
+            return GLOBAL_PREPARED_PRICE_UNIVERSES.get_for_request(payload.postal_code.replace(" ", ""), {})
+        except ValueError:
+            return None
+
+    choices = None
+    if payload.choices is not None:
+        from app.services.store_map import MapChoices
+
+        choices = MapChoices(**payload.choices.model_dump(exclude={"cooking"}))
+    return read_draft(payload.url, owner, area, choices)
 
 
 @router.get("/pantry-use")

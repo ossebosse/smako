@@ -106,7 +106,8 @@ och går aldrig in i det gemensamma receptbiblioteket.
   receptsidan anger (`totalTime`) och att receptet inte jämförs med valen.
 - **Juridik.** Ingredienslistor är i huvudsak fakta. Webbplatsens recepttext
   och dess samling (katalogskydd, upphovsrättslagen 49 §) används inte: en
-  sida hämtas bara när en person själv klistrar in den, och receptet stannar i
+  sida hämtas bara när en person själv klistrar in den eller trycker på den på
+  kartan, och receptet stannar i
   personens plan. Att ta in länkade recept i det gemensamma biblioteket kräver
   ett nytt ägarbeslut och en granskning av webbplatsernas villkor eller ett
   avtal.

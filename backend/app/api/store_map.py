@@ -12,6 +12,7 @@ from app.services import (
     campaign_images,
     campaign_recipes,
     external_recipes,
+    linked_recipe_costs,
     recipe_costs,
     store_map,
 )
@@ -117,6 +118,34 @@ async def offer_recipes(payload: OfferRequest, response: Response):
         raise HTTPException(404, "Kampanjen gäller inte längre. Ladda om butiken.")
     found["external"] = external_recipes.links_for(found["ingredients"], payload.choices, on_date=store_map.today())
     return found
+
+
+class LinkedRequest(OfferRequest):
+    url: str = Field(min_length=12, max_length=2000)
+
+
+@router.post("/linked-recipe")
+async def linked_recipe(payload: LinkedRequest, request: Request, response: Response):
+    """Ingredients, portions, time and price of one recipe on another site, read because the person asked."""
+    from app.api import personal
+
+    _settings, _plans, owner = personal.context(request, response)
+    if not external_recipes.listed(payload.url):
+        raise HTTPException(404, "Receptet finns inte i listan längre. Ladda om varan.")
+    prepared = await _prepared_near(payload.postal_code)
+    product = store_map.campaign_product(prepared, payload.store_id, payload.product_id)
+    if product is None:
+        raise HTTPException(404, "Kampanjen gäller inte längre. Ladda om butiken.")
+
+    def read():
+        draft = personal.read_draft(payload.url, owner, lambda: prepared, payload.choices)
+        # A dish that goes against the person's choices cannot be added, so it gets no price.
+        price = None if draft["checks"]["contains"] else linked_recipe_costs.price(
+            prepared, get_settings(), draft, product, store_map._best_offer(product, store_map.today()),
+            payload.choices, payload.servings, payload.shopping, at_home=payload.at_home)
+        return {"draft": draft, "price": price}
+
+    return await asyncio.to_thread(read)
 
 
 @router.get("/image")

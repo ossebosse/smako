@@ -331,6 +331,12 @@ def shops(prepared, contexts, choices, shopping=ANYWHERE):
     return rows
 
 
+def campaign_product(prepared, store_id, product_id):
+    """The item while its campaign lasts, otherwise None."""
+    return next((p for i in campaign_recipes.campaign_positions(prepared, today())
+                 if (p := prepared.universe.products[i]).store_id == store_id and p.product_id == product_id), None)
+
+
 def recipes_for(prepared, store_id, product_id, choices, servings, shopping=ANYWHERE, *, at_home=(), sort="fit"):
     """Smako's dishes for one campaign item: where it matters most first, or the cheapest per portion."""
     from app.services.recipe_popularity import popularity
@@ -339,11 +345,9 @@ def recipes_for(prepared, store_id, product_id, choices, servings, shopping=ANYW
     links = campaign_recipes.current(prepared)
     if links is None:
         return {"recipes": [], "total": 0, "hidden": 0, "missing": 0, "ingredients": [], "checked": True, "ready": False}
-    position = next((i for i in campaign_recipes.campaign_positions(prepared, today())
-                     if (p := prepared.universe.products[i]).store_id == store_id and p.product_id == product_id), None)
-    if position is None:
+    product = campaign_product(prepared, store_id, product_id)
+    if product is None:
         return None
-    product = prepared.universe.products[position]
     needs = links.products.get((store_id, product_id), ())
     library, suitable = campaign_recipes.library(), suitable_recipes(choices)
     if needs and not _checker(prepared, choices)(product):
