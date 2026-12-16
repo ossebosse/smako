@@ -1,3 +1,9 @@
+# 2026-12-16: Sorteringsknapp på kartans recept
+
+Main `e67ef59`, releasegren `release/main-20261216d` (`daeca84`). App
+`app-daeca84e3edd-3bad5869`.
+[Aktiveringsjournal](releases/main-20261216d/ACTIVATED.md).
+
 # 2026-12-16: Pris per portion på kartans recept
 
 Main `38aa9ad`, releasegren `release/main-20261216c` (`1d47eee`). App
