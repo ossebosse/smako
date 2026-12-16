@@ -3,7 +3,6 @@
 from types import SimpleNamespace
 
 import pytest
-
 from app.services import loose_food_reference as loose
 from app.services.nutrition_reference import reference_data
 
@@ -114,7 +113,7 @@ def test_oyster_sauce_uses_the_usda_reference():
 
 
 @pytest.mark.parametrize("label, ident", [
-    ("Pitabröd 6-pack", 193), ("Nanbröd Garlic", 202), ("Hamburgerbröd 8-pack", 3818), ("Surdegsbröd Lantbröd", 6084),
+    ("Pitabröd 6-pack", 193), ("Nanbröd Garlic", 202), ("Naan Original", 202), ("Hamburgerbröd 8-pack", 3818), ("Surdegsbröd Lantbröd", 6084),
     ("Rostbröd", 3791), ("Grovt Bröd", 3794), ("Tortilla Original 8-pack", 5974), ("Fralla", 202), ("Grovt bröd från bageriet", 3794),
 ])
 def test_plain_bread_without_a_table_uses_a_matching_bread(label, ident):

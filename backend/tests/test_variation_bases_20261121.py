@@ -4,8 +4,9 @@ from collections import Counter
 from pathlib import Path
 
 from app.services import intake_product_links as links
-from app.services.meal_library_content import manifest_entries
-from app.services.recipe_library import current_recipes, ingredient_count
+from app.services.recipe_library import ingredient_count
+
+from backend.tests.recipe_language_history import written_recipes
 
 REVIEW = Path(__file__).resolve().parents[2] / "docs/reviews/variation-bases-20261121/library-transition.json"
 BASES = {row["runtime_id"].split(":")[0] for row in json.loads(REVIEW.read_bytes())["added"]}
@@ -15,7 +16,7 @@ MEAT = {"kyckling", "kycklinglever", "fläskfärs", "blandfärs", "fläskkött",
 
 
 def _pack():
-    return [r for r in current_recipes(len(manifest_entries()["current"])) if r.design.base_id in BASES]
+    return [r for r in written_recipes() if r.design.base_id in BASES]
 
 
 def test_pack_has_three_variants_per_base_across_six_cuisines():

@@ -289,7 +289,8 @@ def markdown(report):
     scope = report["scope"]
     lines = ["# Smako: varor, recept och täckning", "",
              f"Underlag: **{scope['name']}**. Prisklocka: `{scope['clock']}`.",
-             f"Kod: `{report['code_revision']}`. Aktiva varianter: **{report['active_recipe_count']}**; importerade: **{report['imported_recipe_count']}**.", "",
+             (f"Kod: `{report['code_revision']}`. Aktiva varianter: **{report['active_recipe_count']}**; importerade: **{report['imported_recipe_count']}**. "
+             f"Skalade versioner av samma rätter (mäts inte för sig): **{report.get('scaled_versions_not_measured', 0)}**."), "",
              ("Produktpost = en vara i en priskontext; samma vara i flera butiker räknas flera gånger. "
              "Nämnaren är bevarade PriceUniverse-poster, inte alla råposter som hämtats från handlarna. Avvisningar före PriceUniverse är inte mätta."), "",
              "| Mått | Exakt | Med tillåtna uppskattningar |", "| --- | ---: | ---: |"]
@@ -344,6 +345,7 @@ def main(args):
     from app.services.personal_source_facts import FactsCollection
     from app.services.price_universe_runtime import PreparedPriceUniverseArtifact
     from app.services.recipe_library import current_recipes
+    from app.services.scalable_recipes import is_scaled
     from coverage_reference import imported_recipes, request_for
     started = time.perf_counter()
     args.output.mkdir(parents=True, exist_ok=True)
@@ -358,7 +360,10 @@ def main(args):
     shell_egg_quantity_proofs(prepared.universe.products, facts)
     references, imported = imported_recipes()
     originals = {identity(r): key for key, r in zip(references, imported, strict=True)}
-    recipes = [(identity(r), r) for r in current_recipes()]
+    library = current_recipes()
+    # A scaled sibling has its dish's ingredients in other amounts and is only
+    # offered to meals with nutrition limits. The written recipes are measured.
+    recipes = [(identity(r), r) for r in library if not is_scaled(r)]
     stores = sorted({p.store_id for p in prepared.universe.products})
     conditions = {mode: request_for(mode, stores).model_dump(mode="json") for mode in ("exact", "estimated")}
     for condition in conditions.values():
@@ -374,7 +379,8 @@ def main(args):
               "generated_at": datetime.now(UTC).isoformat(),
               "code_revision": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
               "analyzer_sha256": file_sha(__file__), "imported_recipe_count": len(references),
-              "active_recipe_count": len(recipes), "source_loading_seconds": time.perf_counter() - started,
+              "active_recipe_count": len(recipes),
+              "scaled_versions_not_measured": len(library) - len(recipes), "source_loading_seconds": time.perf_counter() - started,
               "measurement": {"basket_checks_requested": args.baskets,
                               "variant_deadline_seconds": args.variant_seconds, "network_disabled": True},
               "environment": {"platform": platform.platform(), "python": platform.python_version(), "cpus": os.cpu_count()},

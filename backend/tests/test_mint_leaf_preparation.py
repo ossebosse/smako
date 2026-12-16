@@ -25,6 +25,7 @@ from app.services.personal_store import PersonalConflict, write_state
 from app.services.price_universe import PriceUniverseBuilder, PriceUniverseKey
 from app.services.recipe_library import current_recipes
 
+from backend.tests.recipe_language_history import WRITTEN_RECIPES, written_recipes
 from backend.tests.test_mint_review import mint  # noqa: F401 -- shared exact-source fixture
 from backend.tests.test_personal_booked_revisions import OWNER, setup_plan
 from backend.tests.test_personal_planning_v2 import prepared, request, state
@@ -73,7 +74,7 @@ def test_old_leaf_recipe_and_edited_method_are_not_authority(planner):
     review = json.loads((ROOT.parents[3] / 'docs/reviews/mint-leaf-preparation-20261028/recipe-review.json').read_bytes())
     manifest = manifest_entries()
     all_issued = {identity(r): r for r in load_entries([*manifest['current'], *manifest['history']])}
-    assert len(review['corrected']) == 40 and len(current_recipes()) == 3298
+    assert len(review['corrected']) == 40 and len(written_recipes()) == WRITTEN_RECIPES
     for row in review['corrected']:
         before, after = (all_issued[row[k]] for k in ('previous_id', 'runtime_id'))
         assert before.design.content_sha256 == row['previous_sha256']

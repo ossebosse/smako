@@ -132,7 +132,7 @@ def _bread(label):
     """A plain bread or flatbread by its label; Owner request 2026-11-26."""
     if _NOT_BREAD.search(label):
         return None
-    for pattern, ident in ((r"pita", 193), (r"naa?n|nanbröd|naanbröd", 202), (r"hamburger|burgerbröd", 3818),
+    for pattern, ident in ((r"pita", 193), (r"\bnaa?n\b|nanbröd|naanbröd", 202), (r"hamburger|burgerbröd", 3818),
                            (r"surdeg|levain", 6084), (r"baguette", 200), (r"ciabatta|focaccia", 198),
                            (r"tunnbröd", 217), (r"tortilla|wrap", 5974), (r"formfranska|rostbröd|toast", 3791),
                            (r"grov|fullkorn|råg", 3794), (r"limpa", 3795)):
@@ -247,7 +247,7 @@ GROSS_FLAVOURINGS = frozenset({"citrongräs"})
 def gross_flavouring_evidence(product, name, fact, form):
     from dataclasses import replace
 
-    if canonicalize_ingredient_name(name) not in GROSS_FLAVOURINGS:
+    if product is None or canonicalize_ingredient_name(name) not in GROSS_FLAVOURINGS:
         return None
     found = evidence(product, name, fact, form)
     if found is None:

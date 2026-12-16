@@ -77,8 +77,8 @@ def plan(mode):
         {'id': 'test-weight', 'revision': 0, 'items': [], 'reservations': {}, 'events': {}}, now=NOW).create()
 
 
-def test_exact_request_gets_actionable_consent_error_no_implicit_estimate():
-    with pytest.raises(PolicyConflict, match='Tillåt uppskattad vikt'):
+def test_exact_request_says_why_and_is_never_estimated_silently():
+    with pytest.raises(PolicyConflict, match='finns bara som viktvara, och den här beräkningen räknar inte med uppskattad vikt'):
         plan('exact')
 
 

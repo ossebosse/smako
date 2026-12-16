@@ -210,7 +210,7 @@ def test_browser_error_classes_retain_choices_and_identify_actual_field():
                 assert page.locator('#submit-button').is_enabled()
                 assert case['request']['max_stores'] == 3
                 assert case['request']['servings'] == 2
-                assert case['request']['purchase_planning_mode'] == 'exact'
+                assert case['request']['purchase_planning_mode'] == 'estimated'
                 assert page.locator('#max-stores').input_value() == '3'
                 assert page.locator('#servings').input_value() == '2'
                 invalid = page.locator('#max-stores').get_attribute('aria-invalid')

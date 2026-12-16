@@ -102,7 +102,8 @@ def test_async_plan_returns_before_work_finishes_and_preserves_failure(monkeypat
                 again = client.get(status_url)
                 assert again.status_code == 503 and again.json() == final.json()
             assert calls[0].servings == 2 and calls[0].max_stores == 3
-            assert calls[0].purchase_planning_mode == 'exact'
+            # Owner decision 2026-11-25: public requests are always planned with estimated weight.
+            assert calls[0].purchase_planning_mode == 'estimated'
     finally:
         release.set()
 

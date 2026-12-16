@@ -45,7 +45,8 @@ def scenario(tmp_path, monkeypatch):
 
 def completed(client,response):
     if response.status_code!=202:return response
-    for _ in range(100):
+    # A real (small) recalculation: allow for a slow machine, up to 30 s.
+    for _ in range(3000):
         result=client.get(response.json()['status_url'])
         if result.status_code!=202:return result
         time.sleep(.01)

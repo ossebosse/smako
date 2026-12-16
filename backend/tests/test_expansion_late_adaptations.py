@@ -10,7 +10,6 @@ from app.services.diet_policy import ingredient_is_excluded
 from app.services.meal_library_content import identity, load_entries, manifest_entries
 from app.services.recipe_library import (
     _scaled,
-    current_recipes,
     matches_meal,
     validate_recipe_design,
 )
@@ -20,6 +19,7 @@ from backend.tests.recipe_language_history import (
     assert_current_language_version,
     before_language_id,
     before_malmo_id,
+    written_recipes,
 )
 
 REPORT = Path('docs/reviews/recipe-unblock-round2-20261101')
@@ -28,7 +28,7 @@ REPORT = Path('docs/reviews/recipe-unblock-round2-20261101')
 @pytest.mark.parametrize('variant', ['standard', 'extended'])
 @pytest.mark.parametrize('servings', [2, 8])
 def test_herb_custard_retains_milk_loss_and_cools_before_raw_fish_mixing(variant, servings):
-    recipe = next(r for r in current_recipes()
+    recipe = next(r for r in written_recipes()
                   if r.design.base_id == 'smako-thai-hor-mok-pla' and r.design.variant_id == variant)
     names = {i.canonical_name: i for i in recipe.ingredients}
     assert not {'thaibasilika', 'makrutlimeblad', 'färsk chili'} & names.keys()
@@ -54,7 +54,7 @@ def test_herb_custard_retains_milk_loss_and_cools_before_raw_fish_mixing(variant
 
 
 def test_oven_pastor_has_ground_ancho_ready_tortillas_and_no_raw_salsa_or_lost_pan_juices():
-    recipes = [r for r in current_recipes() if r.design.base_id == 'smako-mexican-tacos-al-pastor']
+    recipes = [r for r in written_recipes() if r.design.base_id == 'smako-mexican-tacos-al-pastor']
     assert len(recipes) == 3
     for recipe in recipes:
         names = {i.canonical_name: i for i in recipe.ingredients}
@@ -74,7 +74,7 @@ def test_oven_pastor_has_ground_ancho_ready_tortillas_and_no_raw_salsa_or_lost_p
 
 
 def test_pandan_free_desserts_preserve_distinct_layers_topping_and_cold_fruit():
-    recipes = [r for r in current_recipes()
+    recipes = [r for r in written_recipes()
                if r.design.base_id == 'smako-thai-woon-kati'
                or r.design.base_id == 'smako-thai-kluai-buat-chi' and r.design.variant_id == 'extended']
     assert len(recipes) == 3
@@ -99,7 +99,7 @@ def test_pandan_free_desserts_preserve_distinct_layers_topping_and_cold_fruit():
 
 
 def test_pibil_paprika_adaptation_keeps_saucy_braise_and_variant_sides():
-    recipes = [r for r in current_recipes() if r.design.base_id == 'smako-mexican-cochinita-pibil']
+    recipes = [r for r in written_recipes() if r.design.base_id == 'smako-mexican-cochinita-pibil']
     assert len(recipes) == 3
     for recipe in recipes:
         names = {i.canonical_name: i for i in recipe.ingredients}
@@ -122,7 +122,7 @@ def test_pibil_paprika_adaptation_keeps_saucy_braise_and_variant_sides():
 
 
 def test_vada_bread_version_keeps_batter_and_explicit_unknown_frying_loss():
-    recipes=[r for r in current_recipes() if r.design.base_id=='smako-indian-vada-pav']
+    recipes=[r for r in written_recipes() if r.design.base_id=='smako-indian-vada-pav']
     assert {r.design.variant_id for r in recipes} == {'simple', 'standard', 'extended'}
     recipe=next(r for r in recipes if r.design.variant_id=='simple')
     names={i.canonical_name:i for i in recipe.ingredients}
@@ -137,7 +137,7 @@ def test_vada_bread_version_keeps_batter_and_explicit_unknown_frying_loss():
 
 
 def test_vada_standard_keeps_extra_spices_and_one_total_oil_purchase():
-    recipe = next(r for r in current_recipes()
+    recipe = next(r for r in written_recipes()
                   if r.design.base_id == 'smako-indian-vada-pav' and r.design.variant_id == 'standard')
     names = {i.canonical_name: i for i in recipe.ingredients}
     assert 'curryblad' not in names
@@ -154,7 +154,7 @@ def test_vada_standard_keeps_extra_spices_and_one_total_oil_purchase():
 
 
 def test_vada_extended_uses_existing_volume_concentrate_without_mass_conversion():
-    current = next(r for r in current_recipes()
+    current = next(r for r in written_recipes()
                    if r.design.base_id == 'smako-indian-vada-pav' and r.design.variant_id == 'extended')
     # Malmö stopped selling the concentrate on 2026-11-07; the current version
     # uses lemon juice and the concentrate version stays issued unchanged.
@@ -194,7 +194,7 @@ def test_vada_extended_uses_existing_volume_concentrate_without_mass_conversion(
     ('smako-italian-zuppa-valpellinentze', ('800 ml vatten', '200 ml vatten')),
 ])
 def test_final_adaptations_scale_process_water_and_retain_all_three_variant_levels(base, water):
-    recipes = [r for r in current_recipes() if r.design.base_id == base]
+    recipes = [r for r in written_recipes() if r.design.base_id == base]
     assert {r.design.variant_id for r in recipes} == {'simple', 'standard', 'extended'}
     for recipe in recipes:
         doubled = _scaled(recipe, recipe.servings * 2)
@@ -204,7 +204,7 @@ def test_final_adaptations_scale_process_water_and_retain_all_three_variant_leve
 
 
 def test_new_frozen_lamb_and_salmon_versions_plan_thaw_and_keep_cooking_juices():
-    for recipe in current_recipes():
+    for recipe in written_recipes():
         base = recipe.design.base_id
         if base not in {'smako-indian-kosha-mangsho', 'smako-indian-recheado-makrill'}:
             continue
@@ -227,7 +227,7 @@ def test_new_frozen_lamb_and_salmon_versions_plan_thaw_and_keep_cooking_juices()
 
 
 def test_spinach_muthiya_keep_liquid_and_use_roasted_peanuts_and_portion_counts():
-    for recipe in current_recipes():
+    for recipe in written_recipes():
         if recipe.design.base_id != 'smako-indian-undhiyu-vardagsversion':
             continue
         names = {i.canonical_name: i for i in recipe.ingredients}
@@ -240,7 +240,7 @@ def test_spinach_muthiya_keep_liquid_and_use_roasted_peanuts_and_portion_counts(
 
 
 def test_tiella_and_bread_gratin_use_actual_mussel_and_cheese_basis():
-    for recipe in current_recipes():
+    for recipe in written_recipes():
         base = recipe.design.base_id
         if base not in {'smako-italian-tiella-barese', 'smako-italian-zuppa-valpellinentze'}:
             continue
@@ -267,7 +267,7 @@ def test_tiella_and_bread_gratin_use_actual_mussel_and_cheese_basis():
 
 
 def test_cornflakes_chivda_uses_ready_to_eat_flakes_and_preserves_extended_variation():
-    recipes = [r for r in current_recipes() if r.design.base_id == 'smako-indian-chivda']
+    recipes = [r for r in written_recipes() if r.design.base_id == 'smako-indian-chivda']
     assert len(recipes) == 2
     for recipe in recipes:
         names = {i.canonical_name: i for i in recipe.ingredients}
@@ -284,7 +284,7 @@ def test_cornflakes_chivda_uses_ready_to_eat_flakes_and_preserves_extended_varia
 
 
 def test_khua_kling_separates_dried_leaf_infusion_whole_stalk_and_counted_eggs():
-    recipes = [r for r in current_recipes() if r.design.base_id == 'smako-thai-khua-kling']
+    recipes = [r for r in written_recipes() if r.design.base_id == 'smako-thai-khua-kling']
     assert len(recipes) == 3
     for recipe in recipes:
         names = {i.canonical_name:i for i in recipe.ingredients}
@@ -303,7 +303,7 @@ def test_khua_kling_separates_dried_leaf_infusion_whole_stalk_and_counted_eggs()
 
 
 def test_papadzules_coriander_and_corn_tortillas_have_explicit_egg_and_thaw_method():
-    recipes = [r for r in current_recipes() if r.design.base_id == 'smako-mexican-papadzules']
+    recipes = [r for r in written_recipes() if r.design.base_id == 'smako-mexican-papadzules']
     assert len(recipes) == 3
     for recipe in recipes:
         names = {i.canonical_name:i for i in recipe.ingredients}
@@ -323,7 +323,7 @@ def test_papadzules_coriander_and_corn_tortillas_have_explicit_egg_and_thaw_meth
 
 
 def test_arroz_coriander_siblings_retain_seafood_broth_and_heat_frozen_herbs():
-    recipes=[r for r in current_recipes() if r.design.base_id=='smako-mexican-arroz-tumbada'
+    recipes=[r for r in written_recipes() if r.design.base_id=='smako-mexican-arroz-tumbada'
              and r.design.variant_id!='simple']
     assert len(recipes)==2
     for recipe in recipes:
@@ -339,7 +339,7 @@ def test_arroz_coriander_siblings_retain_seafood_broth_and_heat_frozen_herbs():
 
 
 def test_polsa_uses_named_beef_and_gross_liver_with_unknown_trim_and_broths():
-    recipes = [r for r in current_recipes() if r.design.base_id == 'smako-swedish-polsa']
+    recipes = [r for r in written_recipes() if r.design.base_id == 'smako-swedish-polsa']
     assert len(recipes) == 3
     for recipe in recipes:
         names = {i.canonical_name: i for i in recipe.ingredients}
@@ -359,7 +359,7 @@ def test_polsa_uses_named_beef_and_gross_liver_with_unknown_trim_and_broths():
 
 
 def test_pindi_chole_retains_tea_method_and_scales_new_lemon_and_separate_bread_water():
-    recipes = [r for r in current_recipes() if r.design.base_id == 'smako-indian-pindi-chole']
+    recipes = [r for r in written_recipes() if r.design.base_id == 'smako-indian-pindi-chole']
     assert len(recipes) == 3
     for recipe in recipes:
         names = {i.canonical_name: i for i in recipe.ingredients}
@@ -377,7 +377,7 @@ def test_pindi_chole_retains_tea_method_and_scales_new_lemon_and_separate_bread_
 
 
 def test_curry_leaf_free_chicken_keeps_variant_differences_and_cold_thaw_and_oil_losses():
-    recipes = [r for r in current_recipes() if r.design.base_id == 'smako-indian-chicken-65-pannstekt']
+    recipes = [r for r in written_recipes() if r.design.base_id == 'smako-indian-chicken-65-pannstekt']
     assert len(recipes) == 3
     for recipe in recipes:
         names = {i.canonical_name: i for i in recipe.ingredients}
@@ -397,7 +397,7 @@ def test_curry_leaf_free_chicken_keeps_variant_differences_and_cold_thaw_and_oil
 
 
 def test_dried_lime_leaf_wok_strains_leaves_and_preserves_water_and_dose_scaling():
-    recipes = [r for r in current_recipes() if r.design.base_id == 'smako-thai-pad-prik-king-tofu']
+    recipes = [r for r in written_recipes() if r.design.base_id == 'smako-thai-pad-prik-king-tofu']
     assert len(recipes) == 3
     for recipe in recipes:
         names = {i.canonical_name: i for i in recipe.ingredients}
@@ -416,7 +416,7 @@ def test_dried_lime_leaf_wok_strains_leaves_and_preserves_water_and_dose_scaling
 
 
 def test_nogada_peppers_are_weighed_after_coring_before_roasting_and_extra_filling_is_served():
-    recipes = [r for r in current_recipes() if r.design.base_id == 'smako-mexican-chiles-en-nogada']
+    recipes = [r for r in written_recipes() if r.design.base_id == 'smako-mexican-chiles-en-nogada']
     assert len(recipes) == 3
     for recipe in recipes:
         names = {i.canonical_name: i for i in recipe.ingredients}
@@ -432,7 +432,7 @@ def test_nogada_peppers_are_weighed_after_coring_before_roasting_and_extra_filli
 
 
 def test_one_pot_pasta_uses_short_shape_and_keeps_starch_water_and_hot_herbs():
-    recipes = [r for r in current_recipes() if r.design.base_id == 'smako-italian-pasta-patate-provola']
+    recipes = [r for r in written_recipes() if r.design.base_id == 'smako-italian-pasta-patate-provola']
     assert len(recipes) == 3
     for recipe in recipes:
         names = {i.canonical_name: i for i in recipe.ingredients}
@@ -450,7 +450,7 @@ def test_one_pot_pasta_uses_short_shape_and_keeps_starch_water_and_hot_herbs():
 
 
 def test_lemongrass_fishcakes_keep_gross_trim_and_unknown_frying_and_thaw_losses():
-    recipes = [r for r in current_recipes() if r.design.base_id == 'smako-thai-tod-man-pla']
+    recipes = [r for r in written_recipes() if r.design.base_id == 'smako-thai-tod-man-pla']
     assert len(recipes) == 3
     for recipe in recipes:
         names = {i.canonical_name: i for i in recipe.ingredients}
@@ -469,7 +469,7 @@ def test_lemongrass_fishcakes_keep_gross_trim_and_unknown_frying_and_thaw_losses
 
 
 def test_feta_alternative_changes_browning_method_and_cooks_frozen_parsley():
-    recipes = [r for r in current_recipes() if r.design.base_id == 'smako-greek-tsouxti-mani']
+    recipes = [r for r in written_recipes() if r.design.base_id == 'smako-greek-tsouxti-mani']
     assert len(recipes) == 3
     for recipe in recipes:
         names = {i.canonical_name: i.quantity for i in recipe.ingredients}
@@ -488,7 +488,7 @@ def test_feta_alternative_changes_browning_method_and_cooks_frozen_parsley():
 
 
 def test_muscovado_crepes_scale_both_water_doses_and_preserve_distinct_variants():
-    recipes = [r for r in current_recipes() if r.design.base_id == 'smako-indian-patishapta']
+    recipes = [r for r in written_recipes() if r.design.base_id == 'smako-indian-patishapta']
     assert len(recipes) == 2
     for recipe in recipes:
         doubled = _scaled(recipe, 2)
@@ -508,7 +508,7 @@ def test_muscovado_crepes_scale_both_water_doses_and_preserve_distinct_variants(
 
 def test_blocked_steamed_rice_version_is_preserved_but_cannot_enter_a_menu():
     manifest = manifest_entries()
-    assert not any(r.design.base_id == 'smako-thai-khao-tom-mat' for r in current_recipes())
+    assert not any(r.design.base_id == 'smako-thai-khao-tom-mat' for r in written_recipes())
     recipes = [r for r in load_entries(manifest['current'] + manifest['history'])
                if r.design.base_id == 'smako-thai-khao-tom-mat']
     assert len(recipes) == 1 and recipes[0].design.variant_id == 'simple'
@@ -532,7 +532,7 @@ def test_blocked_steamed_rice_version_is_preserved_but_cannot_enter_a_menu():
 
 
 def test_mozzarella_pasta_keeps_drained_basis_and_distinct_baked_filling():
-    recipes = [r for r in current_recipes() if r.design.base_id == 'smako-italian-pasta-ncasciata']
+    recipes = [r for r in written_recipes() if r.design.base_id == 'smako-italian-pasta-ncasciata']
     assert len(recipes) == 3
     for recipe in recipes:
         names = {i.canonical_name: i for i in recipe.ingredients}
@@ -560,7 +560,7 @@ def test_mozzarella_pasta_keeps_drained_basis_and_distinct_baked_filling():
 
 
 def test_cheese_alternatives_preserve_unknown_losses_and_scale_actual_water():
-    for recipe in current_recipes():
+    for recipe in written_recipes():
         base = recipe.design.base_id
         if base not in {'smako-italian-pasta-alla-norma', 'smako-greek-pitarakia-milos'}:
             continue
@@ -583,7 +583,7 @@ def test_cheese_alternatives_preserve_unknown_losses_and_scale_actual_water():
 
 
 def test_pepper_versions_keep_roasted_skin_loss_and_frozen_herbs_out_of_raw_salad():
-    recipes = [r for r in current_recipes() if r.design.base_id == 'smako-mexican-rajas-con-crema']
+    recipes = [r for r in written_recipes() if r.design.base_id == 'smako-mexican-rajas-con-crema']
     assert len(recipes) == 3
     for recipe in recipes:
         inputs = {i.canonical_name: i for i in recipe.ingredients}
@@ -604,7 +604,7 @@ def test_pepper_versions_keep_roasted_skin_loss_and_frozen_herbs_out_of_raw_sala
 def test_lamb_successors_change_only_the_reviewed_cut_and_gross_basis_and_keep_history():
     manifest = manifest_entries()
     issued = {identity(r): r for r in load_entries(manifest['current'] + manifest['history'])}
-    current = {identity(r): r for r in current_recipes()}
+    current = {identity(r): r for r in written_recipes()}
     review = json.loads((REPORT / 'lamb-corrections.json').read_bytes())
     proof = json.loads((REPORT / 'qualification-lamb-corrections.json').read_bytes())
     assert len(review['recipes']) == 9
@@ -636,7 +636,7 @@ def test_lamb_successors_change_only_the_reviewed_cut_and_gross_basis_and_keep_h
 
 
 def test_long_thaw_is_accepted_by_content_contract_but_not_short_user_time_limits():
-    recipe = next(r for r in current_recipes() if r.design.base_id == 'smako-indian-rogan-josh')
+    recipe = next(r for r in written_recipes() if r.design.base_id == 'smako-indian-rogan-josh')
     prefs = RecipePreferences(mode='complete', min_ingredients=3, max_ingredients=20)
     meal = MealSettings(count=1, servings=4, recipe_choices={'min_ingredients': 1, 'max_ingredients': 40})
     assert matches_meal(recipe, meal, prefs)
@@ -650,7 +650,7 @@ def test_long_thaw_is_accepted_by_content_contract_but_not_short_user_time_limit
 
 
 def test_spinach_variants_retain_meaningful_spices_and_casing_loss_is_bound_to_removal():
-    recipes = current_recipes()
+    recipes = written_recipes()
     pies = {r.design.variant_id: r for r in recipes if r.design.base_id == 'smako-italian-torta-pasqualina'}
     simple = {i.canonical_name for i in pies['simple'].ingredients}
     standard = {i.canonical_name for i in pies['standard'].ingredients}
@@ -674,7 +674,7 @@ def test_spinach_variants_retain_meaningful_spices_and_casing_loss_is_bound_to_r
 def test_selected_frozen_products_receive_reviewed_preparation_without_food_dose_changes():
     manifest = manifest_entries()
     issued = {identity(r): r for r in load_entries(manifest['current'] + manifest['history'])}
-    current = {identity(r): r for r in current_recipes()}
+    current = {identity(r): r for r in written_recipes()}
     review = json.loads((REPORT / 'selected-product-corrections.json').read_bytes())
     proof = json.loads((REPORT / 'qualification-selected-product-corrections.json').read_bytes())
     assert len(review['recipes']) == 8 and proof['pack_sha256'] == review['pack_sha256']

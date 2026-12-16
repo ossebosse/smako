@@ -60,7 +60,10 @@ def test_source_bound_whole_products_reject_changed_food_or_quantity(row, monkey
     p = project_reviewed_quantity(p, f, allow_estimates=True, required_unit=row['unit'])
     key = row['requirements'][0].removeprefix('pack:')
     assert compatible(key, p, f)
-    for update in ({'name': p.name+' färdigrätt'}, {'brand': 'Other'}, {'store_id': 'other'},
+    # Owner request 2026-11-26: the liquid Touch of Taste vegetable concentrate counts in every store.
+    other_store = p.model_copy(update={'store_id': 'other'})
+    assert bool(compatible(key, other_store, f)) == (row['name'] == 'grönsaksfond')
+    for update in ({'name': p.name+' färdigrätt'}, {'brand': 'Other'},
                    {'package_quantity': p.package_quantity+1},
                    {'usable_quantity': p.usable_quantity+1},
                    {'usable_unit': 'ml' if row['unit']=='g' else 'g'}):
