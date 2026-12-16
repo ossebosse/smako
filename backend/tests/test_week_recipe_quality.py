@@ -1,5 +1,6 @@
 """Check full issued preparation chains and the actual bread gate."""
 import json
+from functools import lru_cache
 
 import pytest
 from app.models import Product
@@ -7,9 +8,13 @@ from app.models.personal import TasteProfile
 from app.services.complete_recipes import product_form_compatible
 from app.services.meal_library_content import ROOT, identity, load_entries, manifest_entries
 from app.services.personal_policy import PolicyConflict, ProductFacts, check_product
-from app.services.recipe_library import current_recipes
 
-from backend.tests.recipe_language_history import after_language_id, assert_current_language_version
+from backend.tests.recipe_language_history import (
+    WRITTEN_RECIPES,
+    after_language_id,
+    assert_current_language_version,
+    written_recipes,
+)
 
 REPORT=ROOT.parents[3]/'docs/reviews/week-search-and-cache-20261026/recipe-review.json'
 REVIEW=json.loads(REPORT.read_bytes())
@@ -22,9 +27,14 @@ for directory in ('egg-preparation-20261028', 'mint-leaf-preparation-20261028',
     SUCCESSORS = {k: replacements.get(v['runtime_id'], v) for k, v in SUCCESSORS.items()} | replacements
 
 
+@lru_cache(maxsize=1)
+def _written():
+    return written_recipes()
+
+
 def current(rid):
     rid=after_language_id(SUCCESSORS.get(rid,{}).get('runtime_id',rid))
-    return next(r for r in current_recipes() if identity(r)==rid)
+    return next(r for r in _written() if identity(r)==rid)
 
 
 @pytest.mark.parametrize('row',[r for r in REVIEW['corrected'] if ':1.0.3:' in r['runtime_id']])
@@ -81,8 +91,8 @@ def test_all_rye_variants_reject_pita_and_contradictory_formula(row):
 
 def test_superseded_versions_keep_exact_content_and_new_versions_are_current():
     m=manifest_entries();issued={identity(r):r for r in load_entries([*m['current'],*m['history']],ROOT)}
-    active={identity(r) for r in current_recipes()}
-    assert len(active)==3298
+    active={identity(r) for r in written_recipes()}
+    assert len(active)==WRITTEN_RECIPES
     for row in REVIEW['corrected']:
         assert row['previous_id'] in m['revocations'] and row['previous_id'] not in active
         assert issued[row['previous_id']].design.content_sha256==row['before_content_sha256']

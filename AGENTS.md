@@ -180,6 +180,11 @@
   its name; seeds, bran, enzymes and emulsifiers are allowed, milk, egg,
   cheese, fruit, spices and other fats are not. See
   docs/PLANNING-ARCHITECTURE.md.
+- Owner decisions 2026-12-15: lime never replaces lemon or the reverse. Fresh
+  green jalapeño counts as the library's green chili at 92 % edible weight,
+  estimated, except in recipes that weigh the chili frozen. Meat is approved as
+  boneless only when the name or declaration says so. See
+  docs/PLANNING-ARCHITECTURE.md.
 - Owner decisions 2026-12-15 (store map): an item tapped in one shop on the map
   is bought in that shop even when another is cheaper. Recipes from other sites
   are shown despite allergies Smako cannot check, marked "Kontrollera själv";

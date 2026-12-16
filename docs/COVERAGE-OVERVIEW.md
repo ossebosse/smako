@@ -63,6 +63,19 @@ uttryckligen granskade efterföljare. De äldre recepten räknas dessutom i en
 separat totalsumma för hela det aktiva biblioteket; de får inte förändra
 importnämnaren.
 
+Sedan 2026-11-25 har många middagar skalade versioner (mer av huvudråvaran
+eller mindre tillbehör) som skapas när biblioteket läses in och bara erbjuds
+måltider med näringsgränser. De har samma ingredienser som sin rätt och mäts
+inte för sig; antalet står i `scaled_versions_not_measured`. Biblioteket har
+3 533 skrivna varianter (2026-12-15).
+
+Varje ändring av biblioteket behöver ett kvitto, `library-transition.json`, som
+kopplar gammal version till ny med kontrollsummor. Utan det kan rapporten inte
+följa original-ID:n och stannar. Kvittona för 25–26 november saknades och
+skrevs i efterhand 2026-12-15 med
+`scripts/recipe_layer/record_flex_transitions_20261215.py`: 1 992 efterföljare
+där bara skalningsintervall tillkommit, samt 145 och 90 nya middagar.
+
 Per recept redovisas stöd för alla ingredienser och därefter ett eget resultat
 från slutlig checkout: `verified`, `data_blocked`, `checkout_blocked`,
 `search_incomplete` eller `not_checked`. Kontroll av en hel korg innefattar

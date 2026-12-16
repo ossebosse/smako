@@ -864,6 +864,43 @@ förpackningens vikt gånger Matvaretabellens ätbara andel
   kräver som förut ett exakt brödnamn. Recept som vill ha rågbröd eller
   pitabröd behåller sina krav.
 
+## Osaltade jordnötter och City Gross viktvaror (2026-12-13)
+
+- **Jordnötter.** Recept med `pack:peanuts` vill ha rostade osaltade
+  jordnötter. ICA:s och Willys "Jordnötter osaltade" skriver inte "rostade"
+  men deklarerar bara jordnötter och olja ("JORDNÖTTER (96%), solrosolja,
+  shea-/kokosolja"). Jordnötter säljs inte råa i olja, så oljan är
+  rostningsfettet och varan godtas (`_oil_roasted_peanuts`). Salt, stärkelse,
+  kryddor eller en vara utan förteckning godtas inte.
+- **City Gross viktvaror.** City Gross säljer kött, fisk och ost som packas i
+  butiken med en ungefärlig vikt ("CA900G") och kilopris. Produktsidan säger
+  att butiken visar en uppskattad vikt och ett pris efter kilopriset och tar
+  betalt för den verkliga vikten. Importen kastade vikten, så varorna saknade
+  mängd och kunde inte planeras (fläskfärs, kycklingbröst, fläskfilé). Nu blir
+  en sådan rad en förpackning med uppskattad vikt, som Willys
+  `averageWeight` (`ProductNormalizer`). En viktvara utan angiven storlek
+  förblir lös vikt. Ändringen märks först när City Gross samlas in och
+  prisunderlaget byggs om.
+
+## Färsk grön chili och benfri karré (ägarbeslut 2026-12-15)
+
+- **Grön chili.** Bibliotekets gröna chili är jalapeño, granskad som fryst
+  hackad vara. ICA och Coop säljer den bara färsk. "Grön jalapeño" och
+  "Jalapeño Grön" på hyllan för färska varor godtas nu med förpackningens
+  vikt gånger 92 % (Matvaretabellen 06.125, Jalapeño, rå), alltid
+  uppskattat. Ett recept vars text väger upp chilin fryst behåller den
+  frysta varan (`frozen_chili_recipe`).
+- **Fläskkarré.** Karré som enligt namn eller förteckning är benfri och
+  omarinerad är godkänd hos fler kedjor (owner-approved-products-20261130.json).
+  Karré med ben eller saltlake ingår inte.
+- **Nötkött är inte löst.** "Högrev" hos ICA och Coop säger inte att den är
+  benfri, och varken butikens, Scans eller Dabas uppgifter gör det
+  (kontrollerat 2026-12-15). Den godkänns först när det är belagt.
+  Ett ägargodkännande gäller hela ingrediensen nötkött, även recept som
+  kräver en annan styckdetalj, så högrev får inte läggas in där.
+- **Ancho hos Willys** finns bara som hel torkad frukt. Recepten vill ha
+  mald. Det är en lucka i sortimentet.
+
 ## Egna recept och recept från länk (ägarbeslut 2026-12-05)
 
 En person som själv lägger in ett recept, skrivet eller från en länk

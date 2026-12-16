@@ -10,6 +10,8 @@ from app.services import loop_watchdog
 @pytest.mark.asyncio
 async def test_a_stalled_event_loop_writes_every_threads_stack_and_its_length(tmp_path, caplog):
     path = tmp_path / "stacks.txt"
+    # Uvicorn's own logging set-up in an earlier test stops propagation to the root logger.
+    logging.getLogger("uvicorn.error").addHandler(caplog.handler)
     with path.open("w") as file, caplog.at_level(logging.WARNING, logger="uvicorn.error"):
         task = asyncio.create_task(loop_watchdog.watch_event_loop(stall=0.4, interval=0.1, file=file))
         await asyncio.sleep(0.3)
@@ -18,6 +20,7 @@ async def test_a_stalled_event_loop_writes_every_threads_stack_and_its_length(tm
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
+    logging.getLogger("uvicorn.error").removeHandler(caplog.handler)
     stacks = path.read_text()
     assert "Timeout" in stacks and "test_a_stalled_event_loop" in stacks
     assert any("event_loop_stall seconds=" in r.getMessage() for r in caplog.records)

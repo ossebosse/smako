@@ -13,6 +13,8 @@ from app.services.personal_policy import distribution_ok, protein_category
 from app.services.recipe_authoring import library_vocabulary, standardize
 from app.services.recipe_library import current_recipes, matches_meal
 
+from backend.tests.recipe_language_history import written_recipes
+
 
 @pytest.mark.parametrize('base', ['smako-swedish-sillsallad', 'smako-swedish-janssons-frestelse'])
 def test_issued_fish_is_rejected_by_both_preference_paths_without_rewriting_content(base):
@@ -92,7 +94,7 @@ def test_salsiccia_alternative_keeps_pork_exclusion_and_meat_distribution():
 
 
 def test_fish_sauce_dip_keeps_meat_distribution_but_obeys_fish_exclusion():
-    recipes = [r for r in current_recipes() if r.design.base_id == 'smako-thai-nam-prik-ong']
+    recipes = [r for r in written_recipes() if r.design.base_id == 'smako-thai-nam-prik-ong']
     assert len(recipes) == 3
     prefs = RecipePreferences(mode='complete', allow_fish=False, min_ingredients=3, max_ingredients=20)
     meal = MealSettings(count=1, servings=4, recipe_choices={'min_ingredients': 1, 'max_ingredients': 40})

@@ -36,6 +36,8 @@ def shelf(name, grams, category="Frukt & Grönt > Grönsaker", model="fixed_pack
     ("Rödbetor Eko Klass 1", 600, "Frukt & grönt", "rödbeta", 516),
     ("Fänkål ca Klass 1 ICA I love", 300, "Frukt & Grönt > Kål > Fänkål", "fänkål", 279),
     ("Mynta", 25, "Färska örter & Smaksättare", "mynta", 21.25),
+    ("Grön jalapeño Klass 1", 40, "Frukt & Grönt > Färska kryddor > Färsk chilipeppar", "grön chili", 36.8),
+    ("Jalapeño Grön", 50, "Färska örter & Smaksättare", "grön chili", 46),
 ])
 def test_plain_fresh_vegetables_get_their_edible_weight(name, grams, category, food, edible):
     assert fresh_produce_usable(shelf(name, grams, category)) == (food, edible)
@@ -49,6 +51,8 @@ def test_plain_fresh_vegetables_get_their_edible_weight(name, grams, category, f
     ("Rödbeta Röd Mangold Klass 1", 150, "Frukt & grönt"),
     ("Rödbetssallad", 200, "Färdigmat > Krämiga sallader"),
     ("Purjolök Fryst", 250, "Fryst > Grönsaker"),
+    ("Jalapeño skivad het", 225, "Övrig Tex Mex"),
+    ("Jalapeño Röd Klass 1", 40, "Frukt & Grönt > Färska kryddor > Färsk chilipeppar"),
 ])
 def test_dried_cooked_mixed_frozen_and_pots_do_not(name, grams, category):
     assert fresh_produce_usable(shelf(name, grams, category)) is None
@@ -102,3 +106,28 @@ def test_apple_with_the_stores_whole_name_as_its_food(name):
     product = shelf(name, 190, "Frukt & Grönt > Frukt > Äpple", canonical_food=name.casefold() + " 190g ica",
                     product_role=None, product_form=None, food_family=None, semantic_confidence="low")
     assert evaluate_product_semantics("äpple", product).compatible
+
+
+def test_a_recipe_that_weighs_frozen_chili_keeps_the_frozen_product():
+    from app.services.intake_product_links import frozen_chili_recipe
+
+    def recipe(*steps):
+        return SimpleNamespace(instructions=list(steps))
+
+    assert frozen_chili_recipe(recipe("Koka riset.", "Väg upp fryst hackad grön jalapeño och tillsätt direkt."))
+    assert frozen_chili_recipe(recipe("Dela blomkålen och väg upp den frysta hackade gröna jalapeñon."))
+    assert not frozen_chili_recipe(recipe("Hacka löken, tomaterna och chilin.", "Lägg i löken och chilin och fräs 4 minuter."))
+    assert not frozen_chili_recipe(recipe("Tina den frysta fisken. Hacka chilin."))
+
+
+@pytest.mark.parametrize("chain,name,brand,approved", [
+    ("hemkop", "Karré Benfri Bit av Gris Sverige", "Dalsjöfors", True),
+    ("ica", "Fläskkarré Färsk Benfri ca", "Scan", True),
+    ("ica", "Fläskkarré Färsk Skivad med ben ca", "Scan", False),
+    ("hemkop", "Fläskkarré med Ben Skivad Sverige", "Garant", False),
+])
+def test_only_boneless_pork_collar_is_approved(chain, name, brand, approved):
+    from app.services.owner_product_approvals import approval_for
+
+    product = shelf(name, 1100, "Kött", brand=brand, store_id=f"context:{chain}:1", chain=chain)
+    assert (approval_for("fläskkarré", product, "raw_edible") is not None) is approved

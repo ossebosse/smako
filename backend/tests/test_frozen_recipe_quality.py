@@ -70,7 +70,9 @@ def test_green_mango_and_avocado_wedges_cannot_buy_frozen_ripe_cubes():
 
 def test_all_amended_versions_keep_history_and_original_library_and_source_bytes():
     report = json.loads((ROOT.parents[3] / "docs/reviews/recipe-quality-and-planning-20261026/recipe-review.json").read_bytes())
-    current = {identity(r): r for r in current_recipes()}
+    from backend.tests.recipe_language_history import WRITTEN_RECIPES, written_recipes
+
+    current = {identity(r): r for r in written_recipes()}
     manifest = manifest_entries()
     issued = {identity(r): r for r in load_entries([*manifest["current"], *manifest["history"]], ROOT)}
     week = json.loads((ROOT.parents[3] / "docs/reviews/week-search-and-cache-20261026/recipe-review.json").read_bytes())
@@ -99,12 +101,12 @@ def test_all_amended_versions_keep_history_and_original_library_and_source_bytes
     malmo = json.loads((ROOT.parents[3] / "docs/reviews/malmo-unavailable-20261107/recipe-review.json").read_bytes())
     latest = {r["previous_id"]: r["runtime_id"] for r in malmo["corrected"]}
     successors = {k: latest.get(v, v) for k, v in successors.items()} | latest
-    for file in ("recipe-names-20261120", "recipe-names-core-20261121"):
+    for file in ("recipe-names-20261120", "recipe-names-core-20261121", "flex-dinners-20261125"):
         names = json.loads((ROOT.parents[3] / f"docs/reviews/{file}/library-transition.json").read_bytes())
         latest = {r["previous_id"]: r["runtime_id"] for r in names["corrected"]}
         successors = {k: latest.get(v, v) for k, v in successors.items()} | latest
     assert report["affected_variants"] == 337
-    assert len(current) == 3298
+    assert len(current) == WRITTEN_RECIPES
     for row in report["recipes"]:
         assert row["previous_id"] in issued and row["previous_id"] in manifest["revocations"]
         assert row["previous_id"] not in current and successors.get(row["runtime_id"], row["runtime_id"]) in current

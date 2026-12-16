@@ -239,7 +239,12 @@ def test_real_sanitized_samples_map_identity_price_and_category() -> None:
         ("101548710_ST", SaleModel.FIXED_PACKAGE, 500, "g", Confidence.EXACT),
         ("101233933_ST", SaleModel.FIXED_PACKAGE, 1500, "ml", Confidence.EXACT),
         ("101187348_ST", SaleModel.FIXED_PACKAGE, 24, "st", Confidence.EXACT),
-        ("100688141_KG", SaleModel.SOLD_BY_WEIGHT, None, None, Confidence.DERIVED),
+        # "CA 450G" sold by weight: City Gross shows an estimated weight, prices
+        # it from the kilo price and charges the real weight (product pages,
+        # checked 2026-12-13), so it is an estimated variable-weight package.
+        ("100688141_KG", SaleModel.VARIABLE_WEIGHT_PACKAGE, 450, "g", Confidence.ESTIMATED),
+        # A weight row without a published size stays a loose weight item.
+        ("101241333_KG", SaleModel.SOLD_BY_WEIGHT, None, None, Confidence.DERIVED),
     ],
 )
 def test_quantity_semantics_use_only_source_evidence(
@@ -423,11 +428,15 @@ def test_opaque_compact_package_marker_remains_unknown() -> None:
 
 
 def test_comparison_price_never_manufactures_package_quantity() -> None:
-    weight = _parsed_products()["100688141_KG"]
+    # A weight row without a published size: only the kilo price is known.
+    weight = _parsed_products()["101241333_KG"]
     normalized = ProductNormalizer().normalize(weight, parser_version="test")
-    assert normalized.comparison_price == Decimal(195)
     assert normalized.comparison_unit == "kg"
     assert normalized.package_quantity is None
+    # The published "CA 450G" size, not the kilo price, gives the estimate.
+    sized = ProductNormalizer().normalize(_parsed_products()["100688141_KG"], parser_version="test")
+    assert sized.comparison_price == Decimal(195)
+    assert sized.package_quantity == Decimal(450)
 
 
 def test_schema_break_is_quarantined_during_offline_replay() -> None:

@@ -27,7 +27,9 @@ kampanjer, en vara visar recept, och ett valt recept läggs i matplanen.
 | Gränssnitt | `static/next/map.js`, `a.js`, `core.js` (Mina matval) |
 
 - **Priser och kampanjer** kommer ur samma aktiva prisunderlag som planeraren.
-  Kartan hämtar inga priser. Coop Online Syd visas aldrig.
+  Kartan hämtar inga priser. Alla postnummer i området använder områdets
+  priser, i kartan, butiken och varan. Har Smako bara kampanjpriser i en butik
+  (`offers_only`) står det i listan och i butiken. Coop Online Syd visas aldrig.
 - **Recept per vara** räknas fram med planerarens egen matchning
   (`PersonalPlanner.resolve`), aldrig på namnlikhet. Det görs en gång per
   prisunderlag i bakgrunden och sparas i `campaign-recipes/` under
