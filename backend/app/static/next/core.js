@@ -182,6 +182,7 @@
   }
   // The map suggests only recipes that can be bought in the shops the plan may use.
   const mapShopping = () => { const n = saved.settings.maxStores; return S.storeIds.length ? { store_ids: S.storeIds.slice(), max_stores: n === "all" ? null : Math.min(Number(n) || 2, 4) } : {}; };
+  const staplesAtHome = () => (saved.settings.staples || []).filter(v => STAPLE_NAMES.has(v));
   function foodText() {
     const f = myFood(), parts = [f.diet === "mixed" ? "äter allt" : DIETS.find(d => d[0] === f.diet)[1].toLowerCase()];
     if (f.allergies.length) parts.push(`allergi mot ${f.allergies.join(", ")}`); if (f.exclusions.length) parts.push(`inte ${f.exclusions.join(", ")}`);
@@ -310,7 +311,7 @@
     const s = saved.settings;
     return { ...storeFields(), membership_price_policy: "all_advertised", purchase_planning_mode: "estimated", memberships: [], diversity_mode: "balanced", varied_budget_percent: 25, strategy: "optimized",
       recipes: meals.find(m => m.meal_type === "dinner")?.count || 0, servings: meals.find(m => m.meal_type === "dinner")?.servings || 1,
-      personal: { profile: { likes: s.likes, dislikes: [], exclusions: s.avoid, allergies: s.allergies }, meals, extras: S.items, pantry_revision: S.state.revision, use_pantry: s.usePantry, staples_at_home: (s.staples || []).filter(v => STAPLE_NAMES.has(v)),
+      personal: { profile: { likes: s.likes, dislikes: [], exclusions: s.avoid, allergies: s.allergies }, meals, extras: S.items, pantry_revision: S.state.revision, use_pantry: s.usePantry, staples_at_home: staplesAtHome(),
         allow_nutrition_estimates: true, organic_percent: Number(s.organic) || 0, organic_animals: false, surplus_mode: s.surplus,
         popularity_floor: POPULARITY_FLOORS[s.popularity] ?? 3 } };
   }
@@ -1273,7 +1274,7 @@
   setInterval(() => { if (S.busy) emit(); }, 1000);
 
   window.SmakoNext = { el, button, money, number, amount, S, saved, persist, on, emit, start, lookup, placeText, postcodeBox, storePicker, itemsEditor, settings, moreChoices, settingsSummary, recipesView, recipeSearch, linkRecipe, storesView, areaCode, usedView, atHomeView, busyView, showBusy, errorView,
-    mapChoices, mapShopping, foodText, foodView, foodNote, planServings, plannedMeals, createFromPicks, addPicks,
+    mapChoices, mapShopping, staplesAtHome, foodText, foodView, foodNote, planServings, plannedMeals, createFromPicks, addPicks,
     calculateList, createPlan, updateListInPlan, forgetPlan, planHasRecipes, itemsChanged, basket, totalText, guest, set,
     // Used by mine.js (account, pantry, registering what was bought).
     api, change, keep, loadState, refreshState, suggestions, uuid, capital, stepOf, isNonfood: text => NONFOOD.test(text) };

@@ -4,11 +4,19 @@ from __future__ import annotations
 
 import asyncio
 import re
+from typing import Literal
 
 from app.config import get_settings
 from app.models.personal import PrivateModel
-from app.services import campaign_images, campaign_recipes, external_recipes, store_map
+from app.services import (
+    campaign_images,
+    campaign_recipes,
+    external_recipes,
+    recipe_costs,
+    store_map,
+)
 from app.services.price_universe_runtime import GLOBAL_PREPARED_PRICE_UNIVERSES
+from app.services.staples import STAPLES
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import Field
@@ -29,7 +37,9 @@ class StoreRequest(MapRequest):
 
 class OfferRequest(StoreRequest):
     product_id: str = Field(min_length=1, max_length=200)
-    servings: int = Field(default=2, ge=1, le=8)
+    servings: int = Field(default=2, ge=1, le=recipe_costs.LARGEST_SERVINGS)
+    at_home: list[Literal[*STAPLES]] = Field(default_factory=list, max_length=len(STAPLES))
+    sort: Literal["fit", "price"] = "fit"
 
 
 def _prepared(postal_code):
@@ -101,7 +111,8 @@ async def offer_recipes(payload: OfferRequest, response: Response):
     _private(response)
     prepared = await _prepared_near(payload.postal_code)
     found = await asyncio.to_thread(store_map.recipes_for, prepared, payload.store_id, payload.product_id,
-                                    payload.choices, payload.servings, payload.shopping)
+                                    payload.choices, payload.servings, payload.shopping,
+                                    at_home=payload.at_home, sort=payload.sort)
     if found is None:
         raise HTTPException(404, "Kampanjen gäller inte längre. Ladda om butiken.")
     found["external"] = external_recipes.links_for(found["ingredients"], payload.choices, on_date=store_map.today())

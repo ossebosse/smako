@@ -19,7 +19,7 @@ from zoneinfo import ZoneInfo
 
 from app.models.personal import MealRecipeChoices, PrivateModel, TasteProfile
 from app.models.recipe_preferences import Cuisine
-from app.services import campaign_images, campaign_recipes
+from app.services import campaign_images, campaign_recipes, recipe_costs
 from app.services.store_picks import products_catalogue, shop_contexts
 from pydantic import Field
 
@@ -138,7 +138,7 @@ def _unbuyable(links, shop, catalogue, stores, limit):
     open_needs = []  # (bit set of shops that sell it, bit set of its dishes)
     bit = {s: 1 << n for n, s in enumerate(stores)}
     for need in links.needs:
-        if shop not in need.stores:
+        if not need.aside and shop not in need.stores:
             dishes = 0
             for number, _ in need.recipes:
                 dishes |= 1 << number
@@ -331,10 +331,10 @@ def shops(prepared, contexts, choices, shopping=ANYWHERE):
     return rows
 
 
-def recipes_for(prepared, store_id, product_id, choices, servings, shopping=ANYWHERE):
-    """Smako's dishes for one campaign item, the ones where it matters most first."""
+def recipes_for(prepared, store_id, product_id, choices, servings, shopping=ANYWHERE, *, at_home=(), sort="fit"):
+    """Smako's dishes for one campaign item: where it matters most first, or the cheapest per portion."""
     from app.services.recipe_popularity import popularity
-    from app.services.recipe_search import _summary, recipe_by_id
+    from app.services.recipe_search import _summary
 
     links = campaign_recipes.current(prepared)
     if links is None:
@@ -349,6 +349,10 @@ def recipes_for(prepared, store_id, product_id, choices, servings, shopping=ANYW
     if needs and not _checker(prepared, choices)(product):
         return {"recipes": [], "hidden": 0, "missing": 0, "ingredients": [], "checked": False, "ready": True}
     blocked = unbuyable_recipes(prepared, links, store_id, shopping)
+    # With allergies the planner buys the staples too, as it has to read their declarations.
+    costs = recipe_costs.Prices(prepared, links, product, _best_offer(product, today()), shopping,
+                                home=() if choices.profile().allergies else at_home,
+                                accepted=_checker(prepared, choices) if choices.avoided else None)
     variants, hidden, missing, names = {}, set(), set(), []
     for number in needs:
         need = links.needs[number]
@@ -362,22 +366,23 @@ def recipes_for(prepared, store_id, product_id, choices, servings, shopping=ANYW
                 missing.add(recipe.design.base_id)
                 continue
             amount = sum(i.quantity for i in recipe.ingredients if i.canonical_name == need.ingredient)
-            variants.setdefault(recipe.design.base_id, []).append((rank, recipe, need.ingredient, amount))
+            variants.setdefault(recipe.design.base_id, []).append((rank, recipe, need.ingredient, amount, index))
     best = min((v[0] for rows in variants.values() for v in rows), default=3)
     chosen = []
     for base, rows in variants.items():
         rows.sort(key=lambda v: (v[0], len(v[1].ingredients), v[1].design.variant_id))
-        rank, recipe, ingredient, amount = rows[(len(rows) - 1) // 2]
+        rank, recipe, ingredient, amount, index = rows[(len(rows) - 1) // 2]
         if rank == 3 and best < 3:
             continue
-        chosen.append((rank, -(popularity(base) or 3), -amount, recipe.name, recipe, ingredient))
+        chosen.append((rank, -(popularity(base) or 3), -amount, recipe.name, recipe, ingredient, index))
     chosen.sort(key=lambda row: row[:4])
     found = []
-    for _, _, _, _, recipe, ingredient in chosen[:MAX_RECIPES]:
-        from app.services.complete_recipes import identity
-
-        wanted = recipe if servings == recipe.servings else recipe_by_id(identity(recipe), servings) or recipe
-        found.append({**_summary(wanted), "ingredient": ingredient})
+    for *_, recipe, ingredient, index in chosen if sort == "price" else chosen[:MAX_RECIPES]:
+        wanted = recipe_costs.in_portions(recipe, servings)
+        found.append((wanted, ingredient, costs.of(index, wanted, ingredient)))
+    if sort == "price":  # A dish without a price comes last, in the ordinary order.
+        found.sort(key=lambda row: row[2]["portion"] if row[2] else float("inf"))
+    found = [{**_summary(wanted), "ingredient": ingredient, "price": price} for wanted, ingredient, price in found[:MAX_RECIPES]]
     return {"recipes": found, "total": len(chosen), "hidden": len(hidden - variants.keys() - missing),
             "missing": len(missing - variants.keys()),
             "ingredients": list(dict.fromkeys(names)), "checked": True, "ready": True}

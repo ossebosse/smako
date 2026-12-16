@@ -202,9 +202,14 @@ class Fake:
                          "others": [{**offer, "product_id": "kaffe", "name": "Kaffe", "price": 99.0, "packages": 2, "recipes": 0, "hidden": 0}], "others_total": 1}
         if path == "store-map/recipes":
             check = body["choices"]["allergies"]
-            return 200, {"recipes": [{"recipe_id": "lax:1.0.0:a", "base_id": "lax", "name": "Ugnsbakad lax", "servings": 2, "meal_type": "dinner", "active_minutes": 20, "popularity": 5,
-                                      "ingredient": "lax", "ingredients": [{"name": "lax", "quantity": 300, "unit": "g"}]}],
-                         "total": 1, "hidden": 2, "ingredients": ["lax"], "checked": True, "ready": True,
+            cheap = {"recipe_id": "soppa:1.0.0:a", "base_id": "soppa", "name": "Laxsoppa", "servings": 2, "meal_type": "dinner", "active_minutes": 20, "popularity": 4,
+                     "ingredient": "lax", "ingredients": [{"name": "lax", "quantity": 200, "unit": "g"}],
+                     "price": {"portion": 21.2, "total": 88.4, "servings": 2, "packages": 2}}
+            found = [{"recipe_id": "lax:1.0.0:a", "base_id": "lax", "name": "Ugnsbakad lax", "servings": 2, "meal_type": "dinner", "active_minutes": 20, "popularity": 5,
+                                      "ingredient": "lax", "ingredients": [{"name": "lax", "quantity": 300, "unit": "g"}],
+                                      "price": {"portion": 37.6, "total": 95.2, "servings": 2, "packages": None}}, cheap]
+            return 200, {"recipes": found[::-1] if body["sort"] == "price" else found,
+                         "total": 2, "hidden": 2, "ingredients": ["lax"], "checked": True, "ready": True,
                          "external": [{"site": "Köket", "name": "Lax med senap", "url": "https://www.koket.se/lax", "check": check}]}
         if path == "account/register":
             if len(body["password"]) < 12:
@@ -1019,6 +1024,15 @@ def test_a_campaign_on_the_map_becomes_a_meal_bought_in_that_shop(ui):
     offer.click()
     item = page.get_by_role("dialog", name="Laxfilé")
     expect(item.get_by_text("2 recept visas inte eftersom de inte passar dina matval.")).to_be_visible()
+    first = item.locator(".map-recipe").first
+    expect(first).to_contain_text("Ca 38 kr per portion")
+    expect(first).to_contain_text("Att handla för 2 portioner: ca 95 kr")
+    asked = [body for _, path, body in fake.calls if path == "store-map/recipes"][-1]
+    assert asked["sort"] == "fit" and "salt" in asked["at_home"]
+    item.get_by_role("radio", name="Billigast per portion").click()
+    expect(first).to_contain_text("Laxsoppa")
+    expect(first).to_contain_text("ca 88 kr, med 2 förpackningar av kampanjvaran")
+    shot("map-prices")
     item.get_by_role("button", name="Lägg till Ugnsbakad lax").click()
     expect(item.get_by_role("button", name="Ta bort Ugnsbakad lax")).to_have_text("Tillagt")
     shot("map-offer")

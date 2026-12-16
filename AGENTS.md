@@ -191,6 +191,10 @@
   known matches stay hidden. The chains' logos are used until the owner removes
   them. The map suggests only recipes whose ingredients the allowed shops sell.
   See docs/STORE-MAP.md.
+- Owner decision 2026-12-16 (store map): a suggested recipe shows its price per
+  portion (the used share) and what there is to pay for whole packages, from
+  the planner's own checkout (`recipe_costs.py`); never a price when an
+  ingredient has none. See docs/STORE-MAP.md.
 - PriceUniverse is shared and source-driven, and `USER_SPECIFIC` offers must
   never enter the shared artifact. Owner decision 2026-11-24: items and store
   prices learned from members' receipts (`member_rewards.py`) may be planned.
