@@ -13,6 +13,7 @@ from app.services import (
     campaign_recipes,
     external_recipes,
     linked_recipe_costs,
+    missing_prices,
     recipe_costs,
     store_map,
 )
@@ -143,6 +144,8 @@ async def linked_recipe(payload: LinkedRequest, request: Request, response: Resp
         price = None if draft["checks"]["contains"] else linked_recipe_costs.price(
             prepared, get_settings(), draft, product, store_map._best_offer(product, store_map.today()),
             payload.choices, payload.servings, payload.shopping, at_home=payload.at_home)
+        if price is not None:
+            missing_prices.count(get_settings(), draft, price["missing"])
         return {"draft": draft, "price": price}
 
     return await asyncio.to_thread(read)

@@ -683,6 +683,28 @@ class PersonalPlanner:
         shared = [(i, group["candidates"][i]) for i in group["positions"] & identities]
         return bool(self._bought_alone(group["name"], group["quantity"] + quantity, group["unit"], shared))
 
+    def _cheaper_apart(self, group, row, quantity, resolved):
+        """Whether two foods of a person's own recipe cost less bought as two products.
+
+        Owner decision 2026-12-16: "ost" and "parmesan" share only the parmesan, so
+        one purchase for both buys parmesan for the whole amount. Compared in the
+        shop where the joint purchase is cheapest, so no other shop is needed.
+        """
+        def cheapest(name, amount, candidates):
+            need = NormalizedIngredient(canonical_name=name, required_quantity=amount, unit=row["unit"], source_recipes=[])
+            return min(((q.total_price, c.store_id) for c in candidates
+                        for q in self.optimizer._candidate_quotes(need, (c,))), default=None)
+
+        own = dict(resolved)
+        joint = cheapest(group["name"], group["quantity"] + quantity,
+                         [c for i, c in group["candidates"].items() if i in group["positions"] and i in own])
+        if joint is None:
+            return True  # No product can be bought for both.
+        parts = [cheapest(name, amount, [c for c in some if c.store_id == joint[1]]) for name, amount, some in (
+            (group["name"], group["quantity"], [group["candidates"][i] for i in group["positions"]]),
+            (row["name"], quantity, own.values()))]
+        return all(parts) and parts[0][0] + parts[1][0] < joint[0]
+
     def _pick_report(self, slots, picked, rows, basket):
         """What became of each item tapped on the map, for the plan's own explanation."""
         items = {i.ingredient: (i, store) for store in basket.stores for i in store.items}
@@ -2000,6 +2022,7 @@ class PersonalPlanner:
             if _retained is None and (picks := self._store_picks.get(row["source"])):
                 resolved, pick = self._narrow_to_pick(row, quantity, resolved, picks, picked)
             identities = {i for i, _ in resolved}
+            own_recipe = getattr(recipe, "source", None) is not None
             group = next(
                 (
                     g
@@ -2009,12 +2032,16 @@ class PersonalPlanner:
                     and g["food"] == row["food"]
                     and g["positions"] & identities
                     and (not (pick or g.get("picked")) or self._fits_together(g, quantity, identities))
+                    and (_retained is None or retained_needs[g["demand_keys"][0]]["key"] == retained_needs[row["demand_key"]]["key"])
+                    and not (own_recipe and g["own_recipe"] and g["name"] != row["name"] and g["positions"] != identities
+                             and _retained is None and self._cheaper_apart(g, row, quantity, resolved))
                 ),
                 None,
             )
             if group:
                 group["quantity"] += quantity
                 group["positions"] &= identities
+                group["own_recipe"] = group["own_recipe"] and own_recipe
                 group["sources"].append(row["source"])
                 group["demand_keys"].append(row["demand_key"])
                 if pick:
@@ -2031,6 +2058,7 @@ class PersonalPlanner:
                         "demand_keys": [row["demand_key"]],
                         "positions": identities,
                         "candidates": dict(resolved),
+                        "own_recipe": own_recipe,
                         **({"picked": True} if pick else {}),
                     }
                 )

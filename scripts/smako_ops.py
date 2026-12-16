@@ -74,11 +74,15 @@ def main():
     parser.add_argument('--host', default='smako', help='Existing administrative SSH alias')
     parser.add_argument('--workspace', type=Path, default=Path('D:/smako-local-relay/scopes/municipality-1281'))
     parser.add_argument('--pwsh', type=Path, default=Path.home()/'.cache/codex-runtimes/codex-primary-runtime/dependencies/native/powershell/pwsh.exe')
-    parser.add_argument('operation', nargs=argparse.REMAINDER, help='status, incidents, reproduce or guarded repair arguments')
+    parser.add_argument('operation', nargs=argparse.REMAINDER, help='status, incidents, missing-prices, reproduce or guarded repair arguments')
     args = parser.parse_args()
     operation = args.operation or ['status']
     if operation[0] == 'app-incident':
         evidence = app_evidence(args.host, operation[1:])
+        print(json.dumps(evidence, ensure_ascii=False))
+        return int(evidence.get('status') == 'unknown')
+    if operation[0] == 'missing-prices':
+        evidence = app_evidence(args.host, operation[1:], 'missing_prices_status.py')
         print(json.dumps(evidence, ensure_ascii=False))
         return int(evidence.get('status') == 'unknown')
     # SSH is a shell boundary: quote every argument, never interpolate source data.
@@ -133,10 +137,10 @@ def main():
     return int(server.get('status') in ('unknown', 'failed'))
 
 
-def app_evidence(host, arguments):
+def app_evidence(host, arguments, reader='app_incident_status.py'):
     import shlex
     # The local, reviewed reader needs no source-process release or app restart.
-    script = Path(__file__).with_name('app_incident_status.py').read_text(encoding='utf8')
+    script = Path(__file__).with_name(reader).read_text(encoding='utf8')
     command = shlex.join(['sudo', '-n', 'docker', 'exec', '-i', '--user', '10001:10001',
                          'smako-app-1', 'python', '-', *arguments])
     try:

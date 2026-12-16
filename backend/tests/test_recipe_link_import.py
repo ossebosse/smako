@@ -903,10 +903,66 @@ def test_words_a_page_ran_together_are_split_only_around_a_known_food(monkeypatc
     assert parse("1 finhackad scharlottenlök").name == "schalottenlök"
     assert parse("1 knippebladpersilja").status == "needs_amount"
     assert parse("1 stortomat").name == "tomat"
+    # Seen 2026-12-16: words on both sides of the food, and the "i" of "i bitar".
+    monkeypatch.setitem(KNOWN, "rödlök", "g")
+    monkeypatch.setitem(KNOWN, "rädisor", "g")
+    monkeypatch.setitem(KNOWN, "kokt potatis", "g")
+    both = parse("1 litenrödlökfinhackad")
+    assert (both.name, both.note.split("; ")[0]) == ("rödlök", "finhackad")
+    assert parse("6 rädisortunt skivade").name == "rädisor"
+    monkeypatch.setitem(KNOWN, "potatis", "g")
+    boiled = parse("1 kg koktpotatisdelade")
+    assert (boiled.name, boiled.quantity, boiled.unit) == ("kokt potatis", 1000, "g")
+    assert "i bitar" in parse("5 potatisari bitar").note
     assert parse("300 g champinjonereller annan svamp").name == "champinjoner"
     # A real compound stays one word, and an unknown remainder is never split.
     assert parse("200 g färskost").name == "färskost"
     assert parse("500 g urkärnadeaprikoser").name == "urkärnadeaprikoser"
+
+
+def test_what_follows_shows_where_a_run_together_word_ends(monkeypatch):
+    for known in ("senap", "röd chili"):
+        monkeypatch.setitem(KNOWN, known, "g")
+    monkeypatch.setitem(KNOWN, "olivolja", "ml")
+    oil = parse("1/2 dl olivolja classicotill stekning")
+    assert (oil.name, oil.quantity, oil.note) == ("olivolja", 50, "till stekning")
+    assert parse("3 msk senapt ex sötstark").name == "senap"
+    assert parse("1/2 tunt skivad röd chili").name == "röd chili"
+
+
+def test_a_tub_of_creme_fraiche_sold_in_ml_is_counted_in_grams():
+    # Owner decision 2026-12-13: 1 ml of plain crème fraiche counts as 1 g.
+    draft = {"ingredients": [vars(link.parse_line("1 burk crème fraîche"))]}
+    link.fill_packs(draft, lambda name, smallest: {"quantity": 200, "unit": "ml"})
+    assert [(x["quantity"], x["unit"], x["status"]) for x in draft["ingredients"]] == [(200, "g", "converted")]
+
+
+def test_the_weight_of_each_piece_in_the_recipes_own_words_is_the_amount(monkeypatch):
+    for known in ("halloumi", "kycklingfilé", "gurka"):
+        monkeypatch.setitem(KNOWN, known, "g")
+    assert (parse("1 Zeta Halloumi, à 250 g").quantity, parse("1 Zeta Halloumi, à 250 g").unit) == (250, "g")
+    fillets = parse("4 kycklingfiléer (à ca 150 g)")
+    assert (fillets.quantity, fillets.unit, fillets.status) == (600, "g", "matched")
+    assert parse("15 centimeter gurka").name == "gurka"
+
+
+def test_two_foods_of_an_own_recipe_are_bought_apart_when_that_is_cheaper():
+    # Owner decision 2026-12-16: "ost" and "parmesan" share only the parmesan, and buying
+    # it for both was 63 kr dearer than one of each. The same holds for plain and Greek yoghurt.
+    from app.models.personal import MealSettings, MealSlot
+
+    from backend.tests.test_personal_planning_v2 import prepared, product, recipe, request, run
+
+    own = recipe().model_copy(update={
+        "ingredients": [type(recipe().ingredients[0])(name=n, quantity=q, unit="g") for n, q in (("yoghurt", 80), ("grekisk yoghurt", 50))],
+        "source": RecipeSource(url="https://www.arla.se/recept/x/", site="Arla", retrieved_at="2026-12-16")})
+    wanted = request(slots=[MealSlot(id="d", day=1, meal_type="dinner", recipe=own)],
+                     meals=[MealSettings(meal_type="dinner", count=1, servings=1)])
+    plain, greek = "Yoghurt Naturell 3%", "Grekisk Yoghurt Naturell 10%"
+    # 100 g of the Greek one is too little for both; a package of 200 g covers both and is bought once.
+    for size, total, names in ((100, 40, [greek, plain]), (200, 30, [greek])):
+        basket = run(prepared(product(plain, 200, "g", 10), product(greek, size, "g", 30)), wanted).optimized_basket
+        assert (basket.total, sorted(i.product_name for s in basket.stores for i in s.items)) == (total, names)
 
 
 def test_the_row_names_the_food_that_is_bought():

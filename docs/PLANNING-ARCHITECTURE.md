@@ -993,6 +993,12 @@ En person som själv lägger in ett recept, skrivet eller från en länk
   Habanero.
   Ålder på ost (”22 mån”) är en notis. Coops receptsidor går inte att läsa
   (ingredienserna hämtas med skript) och länken ger ett meddelande om det.
+- **Två livsmedel i ett eget recept köps var för sig när det är billigare**
+  (ägarbeslut 2026-12-16, `_cheaper_apart`). "Ost" och "parmesan" har bara
+  parmesan gemensamt, och en gemensam rad köpte därför parmesan till båda.
+  Jämförelsen görs i butiken där det gemensamma köpet är billigast. Räcker en
+  förpackning till båda och kostar mindre köps den en gång som förut. Gäller
+  bara rader med olika namn i egna recept, inte Smakos bibliotek.
 - **Äggula och äggvita i egna recept.** `egg_preparation.component` delar
   hela ägg för äggula eller äggvita i gram också i en persons eget recept
   (skrivet eller från länk), med samma granskade uppskattning som Smakos

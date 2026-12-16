@@ -227,7 +227,8 @@ _PREPARED = {"färsk", "färska", "fryst", "frysta", "hackad", "hackade", "finha
              "smälta", "pressad", "pressade", "nymalen", "nymald", "grovmalen", "finmalen", "grovmald",
              "svensk", "svenskt", "svenska", "riven", "rivna", "rivet", "finriven", "finrivet", "finrivna", "grovriven", "liten", "stor", "stora", "medelstor",
              "medelstora", "strimlad", "strimlade", "finstrimlad", "finstrimlade", "tinad", "tinade", "grovt",
-             "tjockskuren", "tjockskurna", "tunnskuren", "tunnskurna", "strimlat"}
+             "tjockskuren", "tjockskurna", "tunnskuren", "tunnskurna", "strimlat", "tunt", "fint",
+             "nyriven", "nyrivet", "nyrivna"}
 # Words after a food's name that only say how it is cut or sold ("bacon skivor").
 _TRAILING = {"skivor", "skivad", "skivade", "skivat", "strimlad", "strimlade", "tärnad", "tärnade", "naturell", "naturella",
              "färsk", "färska", "fryst", "frysta", "hackad", "hackade"}
@@ -296,6 +297,11 @@ _PACK_WEIGHT = re.compile(
     r"(?:à|á|a|om|ca\.?|cirka)?\s*(?P<q>\d+(?:[.,]\d+)?)\s*(?P<unit>kg|kilo|gram|g|hg|ml|cl|dl|l)\b",
     re.IGNORECASE,
 )
+# "1 halloumi, à 250 g": the weight of each piece, in the recipe's own words.
+_EACH_WEIGHT = re.compile(
+    r"(?<!\w)(?:à|á|a)\s*(?:ca\.?\s*|cirka\s*)?(?P<q>\d+(?:[.,]\d+)?)\s*(?P<unit>kg|kilo|gram|g|hg|ml|cl|dl|l)\b",
+    re.IGNORECASE,
+)
 _SERVING_NOTE = re.compile(
     r"\s+(?:(?:till|för)\s+(?:servering|stekning|garnering|pensling|smörjning|formen|frityr|"
     r"att\s+steka\s+i|steka\s+i)|efter\s+smak)\b.*$",
@@ -327,24 +333,51 @@ _ZEST_UNIT_ML = {"msk": 15, "tsk": 5, "krm": 1, "ml": 1}
 _GLUED_BEFORE = _PREPARED | {
     "torkad", "torkade", "urkärnad", "urkärnade", "skivad", "skivade", "krispig", "krispiga", "små", "mellanstor",
     "mellanstora", "skalad", "skalade", "rostad", "rostade", "rostat", "krossad", "krossade", "knippe", "kvist", "kvistar",
-    "mjölig",
+    "mjölig", "kokt", "kokta", "nykokt", "nykokta", "syrlig", "syrligt", "syrliga",
 }
 # Words that may follow it: a preparation becomes a note; "eller", "gärna" and "till" start the rest of the line.
-_GLUED_AFTER = _PREPARED | {"krossad", "krossade", "skalad", "skalade", "eller", "gärna", "till"}
+_GLUED_AFTER = _PREPARED | {"krossad", "krossade", "skalad", "skalade", "eller", "gärna", "till", "delad", "delade",
+                              "halverad", "halverade", "grillad", "grillade", "grillat", "tunt", "fint"}
+# "potatisari bitar": the "i" belongs to the cut after it.
+_GLUED_CUT = re.compile(r"\s+(?:bitar|skivor|klyftor|tärningar|kuber|strimlor|halvor|kvartar)\b", re.IGNORECASE)
+
+
+# "classicotill stekning", "22 månriven", "senapt ex sötstark": what follows shows where the word ends.
+_GLUED_REST = re.compile(
+    r"(?<=[^\W\d_]{4})till(?=\s+(?:stekning|servering|garnering|marinad|pensling|formen)\b)"
+    r"|(?<=\d\smån)(?=riven|grovriven|finriven)|(?<=[^\W\d_]{4})t\.?\s?ex\.?(?=\s)", re.IGNORECASE)
 
 
 def _unglued(body: str, library_use) -> str:
     """Split a word that a page ran together, only where the food left over is one Smako knows."""
+    body = _GLUED_REST.sub(lambda m: f" {m[0] or ','}", body)
 
     def known(word: str) -> bool:
         return (word.casefold() in _GENERIC or _TAP_WATER.fullmatch(word) is not None
                 or _lookup(word, library_use)[0] is not None)
+
+    def both(word: str, cut: bool) -> str | None:
+        """"litenrödlökfinhackad", "koktapotatisari bitar": words on both sides of the food."""
+        for before in sorted(_GLUED_BEFORE, key=len, reverse=True):
+            if not word.casefold().startswith(before):
+                continue
+            rest = word[len(before):]
+            for after in [*(["i"] if cut else []), *sorted(_GLUED_AFTER, key=len, reverse=True)]:
+                food = rest[:-len(after)]
+                if rest.casefold().endswith(after) and len(food) >= 4 and known(food):
+                    return f"{word[:len(before)]} {food}{' ' if after in ('eller', 'till') else ', '}{after}"
+        return None
 
     def split(match: re.Match) -> str:
         word = match[0]
         folded = word.casefold()
         if known(word) and not _GLUED.match(folded):
             return word
+        cut = bool(_GLUED_CUT.match(body, match.end()))
+        if found := both(word, cut):
+            return found
+        if cut and folded.endswith("i") and len(word) >= 5 and known(word[:-1]):
+            return f"{word[:-1]}, i"
         for before in sorted(_GLUED_BEFORE, key=len, reverse=True):
             if folded.startswith(before) and len(word) - len(before) >= 4 and known(word[len(before):]):
                 return f"{word[:len(before)]} {word[len(before):]}"
@@ -993,6 +1026,7 @@ def _parse_line(original: str, body: str, library_use) -> IngredientLine:
     if high is not None and high > low:
         notes.append(f"{match['q']}–{match['q2']} i receptet, räknat med {match['q2']}")
     raw_unit = (match["unit"] or "").casefold().rstrip(".")
+    raw_unit = "cm" if raw_unit == "centimeter" else raw_unit
     rest = match["rest"]
     unit_key = _UNITS.get(raw_unit)
     if raw_unit and unit_key is None and raw_unit not in _PACKS:
@@ -1080,6 +1114,11 @@ def _parse_line(original: str, body: str, library_use) -> IngredientLine:
         return cubes
     known, recipe_unit, alias_note = _lookup(name, library_use)
     notes.extend([alias_note] if alias_note else [])
+    if unit == "st" and recipe_unit != "st" and (weight := _EACH_WEIGHT.search(rest)):
+        each, base = _base(float(weight["q"].replace(",", ".")), weight["unit"].casefold())
+        if recipe_unit in (None, base) and 0 < each * quantity <= 100000:
+            amount, unit = round(each * quantity, 3), base
+            notes.append("mängden enligt receptets vikt")
     if known is not None and recipe_unit and recipe_unit != unit and raw_unit not in _PACKS:
         # The recipe itself may also state the amount in Smako's unit
         # ("15 dl vetemjöl, 900 g"). Use that; never convert by density here.
@@ -1206,6 +1245,9 @@ def fill_packs(draft: dict, one_package) -> dict:
         smallest = bool(pack_word and (pack_word["unit"] or "").casefold().rstrip(".") in _SMALLEST_PACKAGE
                         ) or SPICE_NOTE in line["note"] or CONDIMENT_NOTE in line["note"] or HERB_NOTE in line["note"]
         found = one_package(line["name"], smallest=smallest)
+        if (found and found["unit"] == "ml" and line["recipe_unit"] == "g"
+                and canonicalize_ingredient_name(line["name"]) == "crème fraiche"):
+            found = {**found, "unit": "g"}  # Owner decision 2026-12-13: 1 ml counts as 1 g.
         if not found or found["unit"] != line["recipe_unit"] or not found["quantity"] > 0:
             continue
         packs = line["packs"]
