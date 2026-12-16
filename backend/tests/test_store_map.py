@@ -267,7 +267,7 @@ def api(tmp_path, monkeypatch):
         return initial
 
     async def location(postal_code):
-        if postal_code != "22350":
+        if postal_code not in {"22350", "22225"}:
             return {"status": "unsupported", "contexts": []}
         return {"status": "eligible", "area_postal_code": "22350", "area_name": "Lund", "latitude": 55.7, "longitude": 13.2,
                 "contexts": [{"context_id": "ica", "distance_km": 2.0}, {"context_id": "coop", "distance_km": 1.0}]}
@@ -275,7 +275,8 @@ def api(tmp_path, monkeypatch):
     monkeypatch.setattr(plan, "_run_admitted_plan", build)
     monkeypatch.setattr(plan, "shopping_location", location)
     monkeypatch.setattr(personal, "PersonalPlanner", planner)
-    monkeypatch.setattr(personal.GLOBAL_PREPARED_PRICE_UNIVERSES, "get_for_request", lambda *a, **kw: universe)
+    monkeypatch.setattr(personal.GLOBAL_PREPARED_PRICE_UNIVERSES, "get_for_request",
+                        lambda postal_code, *a, **kw: universe if postal_code == "22350" else None)
     monkeypatch.setattr(campaign_recipes, "prepare", lambda *a: None)
     store_map._cache.clear()
     with TestClient(application) as client:
@@ -296,6 +297,17 @@ def test_the_map_answers_with_shops_by_distance_and_says_when_recipes_are_not_re
     assert api.post("/api/store-map/store", json={"postal_code": "22350", "store_id": "x"}).status_code == 404
     assert api.post("/api/store-map/recipes", json={"postal_code": "22350", "store_id": "ica", "product_id": "x"}).status_code in (200, 404)
     assert api.get("/api/store-map/image?store=ica&item=unknown").status_code == 404
+
+
+def test_every_postcode_of_the_area_opens_the_shops_and_the_items(api):
+    # 222 25 is in Lund, whose prices are kept under 223 50.
+    assert api.post("/api/store-map", json={"postal_code": "22225"}).status_code == 200
+    offers = api.post("/api/store-map/store", json={"postal_code": "222 25", "store_id": "ica"})
+    assert offers.status_code == 200, offers.text
+    [item] = offers.json()["others"]
+    found = api.post("/api/store-map/recipes", json={"postal_code": "22225", "store_id": "ica", "product_id": item["product_id"]})
+    assert found.status_code == 200, found.text
+    assert api.post("/api/store-map/store", json={"postal_code": "11122", "store_id": "ica"}).status_code == 404
 
 
 def test_a_recipe_from_the_map_is_added_to_the_plan_and_bought_in_the_tapped_shop(api):

@@ -194,7 +194,7 @@ class Fake:
             shop = {"store_id": "s1", "name": "Testbutiken Lund", "logo": "willys", "latitude": 55.70, "longitude": 13.19, "address": "Storgatan 1",
                     "campaigns": 2, "with_recipes": 1, "valid_to": "2026-12-20", "offers_only": False, "distance_km": 1.2}
             return 200, {"area_postal_code": "22350", "area_name": "Lund", "latitude": 55.70, "longitude": 13.19, "recipes_ready": True,
-                         "stores": [shop, {**shop, "store_id": "s2", "name": "Butiken utan plats", "latitude": None, "longitude": None, "distance_km": None, "with_recipes": 0}]}
+                         "stores": [shop, {**shop, "store_id": "s2", "name": "Butiken utan plats", "latitude": None, "longitude": None, "distance_km": None, "with_recipes": 0, "offers_only": True}]}
         if path == "store-map/store":
             offer = {"store_id": "s1", "product_id": "lax", "product_key": "e" * 32, "name": "Laxfilé", "brand": "Testmärket", "amount": "400 g", "price": 79.9, "packages": 1,
                      "unit": "st", "regular_price": 109.0, "member": False, "valid_to": "2026-12-20", "picture": False, "recipes": 1, "hidden": 2, "checked": True}
@@ -999,9 +999,16 @@ def test_a_campaign_on_the_map_becomes_a_meal_bought_in_that_shop(ui):
     open_map(page)
     expect(page.get_by_text("2 butiker i Lund.")).to_be_visible()
     expect(page.get_by_text("Vi vet inte var Butiken utan plats ligger")).to_be_visible()
+    expect(page.get_by_text("Siffran visar hur många av dem som har recept för dig.")).to_be_visible()
     shot("map")
+    page.locator(".map-list").get_by_role("button", name=re.compile("Butiken utan plats.*bara kampanjpriser")).click()
+    few = page.get_by_role("dialog", name="Butiken utan plats")
+    expect(few.get_by_text("Smako har bara kampanjpriserna i den här butiken.")).to_be_visible()
+    shot("map-offers-only")
+    few.get_by_role("button", name="Stäng").click()
     page.locator(".map-list").get_by_role("button", name=re.compile("Testbutiken Lund")).click()
     sheet = page.get_by_role("dialog", name="Testbutiken Lund")
+    expect(sheet.get_by_text("Smako har bara kampanjpriserna")).to_have_count(0)
     offer = sheet.get_by_role("button", name=re.compile("Laxfilé"))
     expect(offer).to_contain_text("79,90 kr")
     expect(offer).to_contain_text("ord. 109,00 kr")

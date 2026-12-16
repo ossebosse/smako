@@ -145,13 +145,14 @@
   async function fillShop(body, shop) {
     const head = el("div", null, "shop-head"), text = el("div");
     text.append(el("p", [shop.address, km(shop.distance_km)].filter(Boolean).join(" · "), "meta"), el("p", shop.campaigns ? `${plural(shop.campaigns, "kampanj", "kampanjer")}${shop.valid_to ? ` · de flesta t.o.m. ${day(shop.valid_to)}` : ""}` : "Inga kampanjer just nu", "meta"));
+    if (shop.with_recipes) text.append(el("p", `${number(shop.with_recipes)} av dem har recept för dig`, "meta"));
     head.append(logo(shop.logo, "logo big"), text); const status = el("p", "Hämtar kampanjerna.", "hint", { role: "status" });
-    body.replaceChildren(head, status);
+    body.replaceChildren(head, ...(shop.offers_only ? [el("p", "Smako har bara kampanjpriserna i den här butiken. Varor utan kampanj köps i andra butiker.", "hint only-offers")] : []), status);
     let data;
     try { data = await api("/api/store-map/store", request({ store_id: shop.store_id })); } catch (error) { status.textContent = error.message; return; }
     status.textContent = data.recipes_ready ? "" : "Smako letar fortfarande recept till kampanjerna. De visas här när de är klara.";
     if (!data.recipes_ready) void whenReady(body, shop, status);
-    if (!data.offers.length && !data.others.length) { status.textContent = "Vi hittar inga kampanjer i butiken just nu."; return; }
+    if (!data.offers.length && !data.others.length) { status.textContent = shop.offers_only ? "Vi hittar inga kampanjer i butiken just nu." : "Smako har butikens vanliga priser och använder dem i matplanen."; return; }
     if (data.offers.length) { const box = el("section", null, "offers"); box.append(el("h3", "Kampanjer med recept"), ...data.offers.map(o => offerRow(o, shop))); body.append(box); }
     if (data.others.length) {
       const more = el("details", null, "offers"); if (!data.offers.length) more.open = true;
@@ -217,11 +218,10 @@
     const lead = el("p", "Hämtar butikerna.", "lead", { role: "status" });
     const place = el("div", null, "links"); place.append(button(saved.postcode ? `Postnummer ${saved.postcode.replace(/(\d{3})(\d{2})/, "$1 $2")}` : "Ange postnummer", openPlace, "btn small"), button("Mina matval", () => { location.hash = "#matval"; }, "btn small quiet"));
     head.append(el("h1", "Kampanjer nära dig"), lead, place);
-    const hint = el("p", null, "map-hint"); hint.append(el("strong", "Tryck på en butik"), el("span", "Siffran visar hur många kampanjer som har recept för dig."));
-    stage.append(box, hint); side.append(head, list); root.append(side, stage);
+    const legend = el("p", "Tryck på en butik för att se kampanjerna. Siffran visar hur många av dem som har recept för dig.", "hint map-legend"); legend.hidden = true;
+    head.append(legend); stage.append(box); side.append(head, list); root.append(side, stage);
     function open(shop) {
       drawn?.pins.forEach((e, id) => e.classList.toggle("on", id === shop.store_id));
-      hint.hidden = true;
       if (wide.matches) { const panel = el("section", null, "map-shop"), inner = el("div"); panel.append(button("‹ Alla butiker", () => { panel.remove(); head.hidden = list.hidden = false; drawn?.pins.forEach(e => e.classList.remove("on")); }, "btn small quiet"), el("h2", shop.name), inner);
         side.querySelector(".map-shop")?.remove(); head.hidden = list.hidden = true; side.append(panel); void fillShop(inner, shop); }
       else { const s = sheet(shop.name, { onClose: () => drawn?.pins.forEach(e => e.classList.remove("on")) }); void fillShop(s.body, shop); }
@@ -229,7 +229,7 @@
     function shopList(data) {
       const without = data.stores.filter(s => s.latitude == null);
       list.replaceChildren(el("h2", "Butikerna")); const rows = el("div", null, "rows");
-      for (const s of data.stores) { const r = button(null, () => open(s), "row"), t = el("span"); t.append(el("span", s.name, "row-title"), el("span", [km(s.distance_km), plural(s.campaigns, "kampanj", "kampanjer")].filter(Boolean).join(" · "), "row-note"));
+      for (const s of data.stores) { const r = button(null, () => open(s), "row"), t = el("span"); t.append(el("span", s.name, "row-title"), el("span", [km(s.distance_km), plural(s.campaigns, "kampanj", "kampanjer"), s.offers_only ? "bara kampanjpriser" : null].filter(Boolean).join(" · "), "row-note"));
         r.append(logo(s.logo), t, s.with_recipes ? el("span", String(s.with_recipes), "count", { "aria-label": `${s.with_recipes} med recept` }) : el("span")); rows.append(r); }
       list.append(rows); if (without.length) list.append(el("p", `Vi vet inte var ${without.map(s => s.name).join(", ")} ligger, så ${without.length === 1 ? "den" : "de"} finns bara i listan.`, "hint"));
     }
@@ -238,7 +238,7 @@
       try { data = await api("/api/store-map", request({})); } catch (error) { if (alive) { lead.textContent = error.message; if (first) stage.hidden = true; } return; }
       if (!alive) return;
       lead.textContent = `${plural(data.stores.length, "butik", "butiker")} i ${data.area_name}.${data.recipes_ready ? "" : " Smako letar recept till kampanjerna, det tar ungefär en minut."}`;
-      shopList(data);
+      legend.hidden = !data.recipes_ready; shopList(data);
       if (!data.recipes_ready) timer = setTimeout(() => void load(false), 8000);
       if (drawn) { for (const s of data.stores) { const e = drawn.pins.get(s.store_id); if (e) { e.querySelector(".pin-badge")?.remove(); if (s.with_recipes) e.append(el("span", String(s.with_recipes), "pin-badge")); } } return; }
       if (!first) return;

@@ -48,6 +48,11 @@ async def _location(postal_code):
     return found
 
 
+async def _prepared_near(postal_code):
+    """The prices of the area the postcode belongs to; 222 25 uses the same area as 223 50."""
+    return _prepared((await _location(postal_code))["area_postal_code"])
+
+
 def _private(response):
     response.headers["Cache-Control"] = "private, no-store"
 
@@ -81,7 +86,7 @@ async def map_of_stores(payload: MapRequest, request: Request, response: Respons
 @router.post("/store")
 async def store_offers(payload: StoreRequest, response: Response):
     _private(response)
-    prepared = _prepared(payload.postal_code)
+    prepared = await _prepared_near(payload.postal_code)
     store = next((s for s in prepared.stores if s.store_id == payload.store_id), None)
     if store is None:
         raise HTTPException(404, "Butiken finns inte i listan längre. Ladda om kartan.")
@@ -94,7 +99,7 @@ async def store_offers(payload: StoreRequest, response: Response):
 @router.post("/recipes")
 async def offer_recipes(payload: OfferRequest, response: Response):
     _private(response)
-    prepared = _prepared(payload.postal_code)
+    prepared = await _prepared_near(payload.postal_code)
     found = await asyncio.to_thread(store_map.recipes_for, prepared, payload.store_id, payload.product_id,
                                     payload.choices, payload.servings, payload.shopping)
     if found is None:
