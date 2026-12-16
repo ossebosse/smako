@@ -164,6 +164,10 @@ class Fake:
                                       "servings": int(query.get("servings", 2)), "meal_type": "dinner", "cuisines": ["italian"], "vegetarian": False, "fish": False,
                                       "popularity": 5, "active_minutes": 40, "total_minutes": 90,
                                       "ingredients": [{"name": "blandfärs", "quantity": 400, "unit": "g"}, {"name": "salt", "quantity": 5, "unit": "g"}]}]}
+        if path == "store-map/linked-recipe":
+            source = {**LINK_DRAFT["source"], "total_minutes": 45}
+            return 200, {"draft": {**LINK_DRAFT, "source": source, "checks": {"contains": [], "unclear": [], "check": []}},
+                         "price": {"portion": 23.6, "total": 140.4, "servings": 2, "packages": None, "missing": ["lingonsylt", "mjölk"], "uses_item": False}}
         if path == "personal/recipe-from-link":
             if "koket.se" not in body["url"]:
                 return 422, {"detail": "Länken går inte till en receptsida som Smako kan läsa."}
@@ -1100,16 +1104,32 @@ def test_mina_matval_follow_to_the_map_and_mark_recipes_from_other_sites(ui):
     assert choices["diet"] == "pescetarian" and choices["allergies"] == ["mjölk"]
 
 
-def test_a_recipe_from_another_site_is_read_before_it_is_chosen_on_the_map(ui):
-    name, page, fake, _ = ui
+@pytest.mark.parametrize("read_first", [True, False])
+def test_a_recipe_from_another_site_is_read_before_it_is_chosen_on_the_map(ui, read_first):
+    name, page, fake, shot = ui
     if name == "b":
         pytest.skip("The map is part of Alternativ A.")
     open_map(page)
     page.locator(".map-list").get_by_role("button", name=re.compile("Testbutiken Lund")).click()
     page.get_by_role("button", name=re.compile("Laxfilé")).click()
+    card = page.locator(".map-recipe", has_text="Lax med senap")
+    if read_first:  # Then the page is not read again when the recipe is added.
+        assert not [1 for _, path, _ in fake.calls if path == "store-map/linked-recipe"]
+        page.get_by_role("button", name="Visa ingredienser och pris för Lax med senap").click()
+        expect(card).to_contain_text("5 ingredienser · 45 min")
+        expect(card).to_contain_text("Minst ca 24 kr per portion")
+        expect(card).to_contain_text("Att handla för 2 portioner: minst ca 140 kr")
+        expect(card).to_contain_text("2 ingredienser saknar pris: lingonsylt, mjölk.")
+        expect(card).to_contain_text("Smako hittar inte kampanjvaran bland ingredienserna")
+        expect(card.get_by_text("500 g blandfärs")).to_be_visible()
+        card.scroll_into_view_if_needed()
+        shot("map-linked")
+        asked = next(body for _, path, body in fake.calls if path == "store-map/linked-recipe")
+        assert asked["url"] == "https://www.koket.se/lax" and asked["servings"] == 2
     page.get_by_role("button", name="Lägg till Lax med senap").click()
-    expect(page.get_by_role("heading", name=re.compile("^Ingredienser"))).to_be_visible()
-    assert next(body for _, path, body in fake.calls if path == "personal/recipe-from-link")["url"] == "https://www.koket.se/lax"
+    expect(page.get_by_role("heading", name=re.compile("^Ingredienser \\("))).to_be_visible()
+    links = [body["url"] for _, path, body in fake.calls if path == "personal/recipe-from-link"]
+    assert links == ([] if read_first else ["https://www.koket.se/lax"])
     page.get_by_role("button", name="mjölk", exact=True).click()
     page.get_by_role("button", name="Välj receptet").click()
     expect(page.get_by_text("1 recept valt")).to_be_visible()

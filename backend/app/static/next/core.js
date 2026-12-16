@@ -949,7 +949,7 @@
     return hint;
   }
   // With onPick (the store map) the recipe is handed over instead of put in the plan.
-  function linkRecipe(slotId = null, { url: given = "", onPick = null } = {}) {
+  function linkRecipe(slotId = null, { url: given = "", draft = null, onPick = null } = {}) {
     const dialog = el("dialog", null, "part-dialog link-dialog", { "aria-labelledby": "link-title" }), top = el("div", null, "dialog-head");
     top.append(el("h2", "Recept från en länk", null, { id: "link-title" }), button("Stäng", () => dialog.close(), "btn small quiet"));
     const body = el("div", null, "part-body"), status = el("p", null, "hint", { role: "status" }), form = el("div", null, "link-form"); form.hidden = true;
@@ -1015,7 +1015,7 @@
       if (!url.value.trim()) { status.textContent = "Klistra in en länk till ett recept först."; return; }
       status.textContent = "Hämtar receptet…";
       try {
-        const postal = areaCode(), d = await api("/api/personal/recipe-from-link", { url: url.value.trim(), ...(/^\d{3}\s?\d{2}$/.test(postal) ? { postal_code: postal } : {}), choices: myFood() });
+        const postal = areaCode(), d = draft && url.value === given ? draft : await api("/api/personal/recipe-from-link", { url: url.value.trim(), ...(/^\d{3}\s?\d{2}$/.test(postal) ? { postal_code: postal } : {}), choices: myFood() });
         name.value = d.name; if (d.servings) servings.value = d.servings; rows.replaceChildren(); info.replaceChildren();
         const optional = [], elsewhere = [], atHome = [];
         for (const line of d.ingredients) {

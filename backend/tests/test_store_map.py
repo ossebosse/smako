@@ -164,6 +164,62 @@ def test_a_read_recipe_is_compared_with_the_persons_choices():
     assert [c["line"] for c in found["contains"]] == ["400 g laxfilé"]
 
 
+# ---- The price of a recipe on another site ----------------------------------
+
+
+def _line(text, name, quantity=None, unit=None, status="matched", **extra):
+    return {"text": text, "name": name, "quantity": quantity, "unit": unit, "status": status, "note": "", **extra}
+
+
+LINKED = {"name": "Pannkakor", "servings": 4, "instructions": ["Tillagningen finns i originalreceptet på Arla."],
+          "source": {"url": "https://www.arla.se/recept/pannkakor/", "site": "Arla", "retrieved_at": "2026-12-16", "total_minutes": 30},
+          "ingredients": [_line("Smeten", "", status="heading"), _line("6 dl mjölk", "mjölk", 600, "ml"),
+                          _line("1 krm salt", "salt", status="pantry"), _line("ev. dill", "dill", status="no_amount", optional=True)],
+          "lines": 3, "prefilled": 1, "counts": {}, "ingredients_sha256": "a" * 64}
+
+
+def test_a_linked_recipe_is_counted_for_the_persons_portions_and_names_what_is_missing():
+    from app.services.linked_recipe_costs import as_recipe, says_too_little
+
+    draft = {**LINKED, "ingredients": [*LINKED["ingredients"], _line("1 burk sylt", "sylt", status="needs_amount"),
+                                       _line("2 dl mjölk eller havredryck", "mjölk", 200, "ml", "converted", choices=[{"name": "mjölk"}, {"name": "havredryck"}])]}
+    recipe, missing = as_recipe(draft, 2)
+    assert (recipe.servings, [(i.name, i.quantity) for i in recipe.ingredients]) == (2, [("mjölk", 300)])
+    assert missing == ["sylt", "mjölk"]
+    assert as_recipe({**LINKED, "servings": None}, 2)[0].ingredients[0].quantity == 600
+    assert says_too_little("Bakad potatis", ["bakpotatis"], 9)  # What the dish is made of.
+    assert says_too_little("Gryta", ["sylt", "dill"], 5) and not says_too_little("Gryta", ["sylt", "dill"], 6)
+
+
+def test_a_recipe_from_another_site_is_read_and_priced_when_the_person_asks(api, monkeypatch):
+    import copy
+
+    from app.api import store_map as map_api
+    from app.services import personal_planner, recipe_link_import
+
+    from backend.tests.test_personal_planning_v2 import NOW, Settings
+
+    monkeypatch.setattr(map_api, "get_settings", lambda: Settings(price_provider="mock", complete_recipes_enabled=True))
+    planner = personal_planner.PersonalPlanner
+    monkeypatch.setattr(personal_planner, "PersonalPlanner", lambda *a, **kw: planner(*a, facts={}, now=NOW, **kw))
+    item = next(p.product_id for p in api.universe.universe.products if p.store_id == "ica")
+    read = []
+    monkeypatch.setattr(recipe_link_import, "draft_from_link", lambda url: read.append(url) or copy.deepcopy(LINKED))
+    monkeypatch.setattr(external_recipes, "listed", lambda url: "arla" in url)
+    body = {"postal_code": "22225", "store_id": "ica", "product_id": item, "servings": 2, "url": LINKED["source"]["url"]}
+    found = api.post("/api/store-map/linked-recipe", json=body)
+    assert found.status_code == 200, found.text
+    assert found.json()["draft"]["source"]["total_minutes"] == 30 and len(read) == 1
+    price = found.json()["price"]
+    assert (price["total"], price["portion"], price["missing"], price["uses_item"]) == (15.0, 2.25, [], True)  # 300 of 1 000 ml, at the
+    # ordinary price: the planner does not accept this fixture's campaign without its evidence.
+    against = api.post("/api/store-map/linked-recipe", json={**body, "choices": {"allergies": ["mjölk"]}}).json()
+    assert against["price"] is None and against["draft"]["checks"]["contains"]
+    assert api.post("/api/store-map/linked-recipe", json={**body, "url": "https://www.koket.se/annat"}).status_code == 404
+    assert api.post("/api/store-map/linked-recipe", json={**body, "product_id": "borta"}).status_code == 404
+    assert len(read) == 2  # Only the recipes of the list are read.
+
+
 # ---- Pictures ---------------------------------------------------------------
 
 

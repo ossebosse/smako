@@ -100,10 +100,15 @@
       box.append(el("h3", "Smakos recept"), toggle, row); return box;
     };
     const about = v => `ca ${number(Math.max(1, Math.round(v)))} kr`;
+    // A recipe from another site can have ingredients without a price: then the sum is the least it costs.
     const recipePrice = p => {
       if (!p) return el("p", "Vi kan inte räkna ut priset just nu.", "meta");
-      const box = el("div", null, "recipe-price");
-      box.append(el("strong", `${N.capital(about(p.portion))} per portion`), el("span", `Att handla för ${plural(p.servings, "portion", "portioner")}: ${about(p.total)}${p.packages ? `, med ${p.packages} förpackningar av kampanjvaran` : ""}`));
+      if (p.total === null) return el("p", p.missing.length ? `Smako kan inte räkna ut priset. ${plural(p.missing.length, "ingrediens", "ingredienser")} saknar pris: ${p.missing.join(", ")}.` : "Vi kan inte räkna ut priset just nu.", "meta");
+      const box = el("div", null, "recipe-price"), least = p.missing?.length ? v => `minst ${about(v)}` : about;
+      if (p.portion !== null) box.append(el("strong", `${N.capital(least(p.portion))} per portion`));
+      box.append(el("span", `Att handla för ${p.servings ? plural(p.servings, "portion", "portioner") : "hela receptet"}: ${least(p.total)}${p.packages ? `, med ${p.packages} förpackningar av kampanjvaran` : ""}`));
+      if (p.missing?.length) box.append(el("span", `${plural(p.missing.length, "ingrediens", "ingredienser")} saknar pris: ${p.missing.join(", ")}.`));
+      if (p.uses_item === false) box.append(el("span", "Smako hittar inte kampanjvaran bland ingredienserna, så den är inte med i priset."));
       return box;
     };
     try { await load(); } catch (error) { status.textContent = error.message; return; }
@@ -132,14 +137,34 @@
         more.append(el("summary", "Visa ingredienserna"), ul); card.append(more); list.append(card);
       }
       if (data.external.length) {
-        list.append(el("h3", "Från andra sidor"), el("p", "Namnet passar varan. Smako läser ingredienserna när du väljer receptet, och hur rätten lagas står på sidan.", "hint"));
+        list.append(el("h3", "Från andra sidor"), el("p", "Namnet passar varan. Smako läser receptet när du trycker på Visa ingredienser och pris. Hur rätten lagas står på sidan.", "hint"));
         for (const row of data.external) {
           const card = el("article", null, "map-recipe"), facts = el("div"), a = el("a", `Läs hos ${row.site}`, null, { target: "_blank", rel: "noopener noreferrer" });
           if (/^https:\/\//.test(row.url)) a.href = row.url;
-          facts.append(el("h4", row.name), a);
-          if (row.check.length) facts.append(el("p", `Kontrollera själv: ${row.check.join(", ")}.`, "check-self"));
-          card.append(facts, addButton(row, async () => N.linkRecipe(null, { url: row.url, onPick: recipe => { addPick({ ...row, name: recipe.name }, offer, shop, recipe); draw(); } })));
-          list.append(card);
+          const read = row.read, d = read?.draft, against = d?.checks?.contains || [], lines = (d?.ingredients || []).filter(i => i.status !== "heading");
+          facts.append(el("h4", row.name));
+          if (d) facts.append(el("p", [plural(lines.length, "ingrediens", "ingredienser"), d.source.total_minutes ? `${d.source.total_minutes} min` : null].filter(Boolean).join(" · "), "meta"));
+          if (against.length) facts.append(el("p", `Passar inte dina matval: ${against.map(f => f.line).join(", ")}.`, "check-self"));
+          else if (d) facts.append(recipePrice(read.price));
+          facts.append(a);
+          if (row.check.length && !against.length) facts.append(el("p", `Kontrollera själv: ${row.check.join(", ")}.${d?.checks?.unclear?.length ? ` Smako vet inte vad de här innehåller: ${d.checks.unclear.join(", ")}.` : ""}`, "check-self"));
+          card.append(facts, addButton(row, async () => N.linkRecipe(null, { url: row.url, draft: row.read?.draft || null, onPick: recipe => { addPick({ ...row, name: recipe.name }, offer, shop, recipe); draw(); } })));
+          if (d) {
+            const more = el("details", null, "recipe-more"), ul = el("ul", null, "ingredients");
+            for (const i of d.ingredients) ul.append(el("li", i.text, i.status === "heading" ? "part" : null));
+            more.open = true; more.append(el("summary", d.servings ? `Ingredienser för ${plural(d.servings, "portion", "portioner")}` : "Ingredienser"), ul); card.append(more);
+          } else {
+            const note = el("p", null, "hint recipe-more", { role: "status" }); note.hidden = true;
+            const show = button("Visa ingredienser och pris", async () => {
+              show.disabled = true; note.hidden = false; note.textContent = `Läser receptet hos ${row.site}.`;
+              try {
+                row.read = await api("/api/store-map/linked-recipe", request({ store_id: offer.store_id, product_id: offer.product_id, servings: N.planServings(), at_home: N.staplesAtHome(), url: row.url }));
+                draw(); [...list.querySelectorAll(".map-recipe")].find(c => c.dataset.url === row.url)?.querySelector("summary")?.focus({ preventScroll: true });
+              } catch (error) { show.disabled = false; note.textContent = error.message; }
+            }, "btn small quiet recipe-more show-linked", { "aria-label": `Visa ingredienser och pris för ${row.name}` });
+            card.append(show, note);
+          }
+          card.dataset.url = row.url; list.append(card);
         }
       }
       if (!data.ready) { list.append(el("p", "Smako letar fortfarande recept till kampanjerna. De visas här när de är klara.", "hint")); return; }

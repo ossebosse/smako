@@ -41,6 +41,16 @@ def _data():
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+@lru_cache(maxsize=1)
+def _addresses():
+    return frozenset(url for _, _, url in _data()["recipes"])
+
+
+def listed(url):
+    """Whether the map shows this recipe; only those are read from the map."""
+    return url in _addresses()
+
+
 def _shows(name, words, starts):
     tokens = name.casefold().replace("-", " ").split()
     return any(t.startswith(starts) for t in tokens) or any(names_food(w, name.casefold()) for w in words)

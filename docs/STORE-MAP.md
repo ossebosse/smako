@@ -47,9 +47,21 @@ kampanjer, en vara visar recept, och ett valt recept läggs i matplanen.
   kampanjen kräver ("2 för"), och det står på raden. Planen köper bara det
   receptet behöver, så där kan summan bli lägre. "Har du hemma?" räknas inte
   med, utom vid allergier då planen köper det. Skafferiet räknas inte av.
-  Saknas pris på en ingrediens visas inget pris. Recept från andra sidor har
-  inget pris. Recepten kan ordnas efter billigast per portion
+  Saknas pris på en ingrediens visas inget pris. Recepten kan ordnas efter billigast per portion
   med knappen Sortera.
+- **Recept från andra sidor** (ägarbeslut 2026-12-16,
+  `services/linked_recipe_costs.py`): knappen **Visa ingredienser och pris** läser
+  just den sidan, då och för den personen (`POST /api/store-map/linked-recipe`).
+  Bara recept i listan läses, gränsen på 20 läsningar per 10 minuter gäller och
+  inget sparas. Kortet visar ingrediensraderna, tiden när sidan anger den,
+  matvalen och priset. Raderna tolkas som i "Recept från en länk" och varorna
+  är planerarens för ett eget recept. Saknar någon ingrediens pris står det
+  "Minst ca" och vilka. Saknar mer än en tredjedel pris, eller det rätten heter
+  efter, visas ingen summa. Innehåller receptet något personen valt bort visas
+  inget pris. "Lägg till" använder samma läsning.
+  Jämfört med 20 riktiga planer 2026-12-16 fick 8 recept en summa. Sju var lika
+  eller högst 2,50 kr ifrån. Den åttonde hade både "ost" och "parmesan", som
+  planen köper som samma dyra ost; där var kartan 63 kr lägre.
 - **Planen säger vad som hände** med varje kampanjvara (`checks.store_picks`):
   köpt, annan vara i butiken, gick inte att köpa där, eller behövdes inte.
 - **Bilder** hämtas en gång från kedjornas egna bildadresser (fast lista, inga
@@ -64,8 +76,8 @@ kampanjer, en vara visar recept, och ett valt recept läggs i matplanen.
 ## Begränsningar
 
 - Butikernas reklamblad (Willys Hemma, X:-tra) saknar bilder.
-- Från andra sidor finns bara namn och länk. Ingredienserna läses när personen
-  väljer receptet. Listan byggs om med `scripts/build_external_recipe_links.py`.
+- Från andra sidor finns bara namn och länk tills personen trycker. De kan
+  därför inte ordnas efter pris. Listan byggs om med `scripts/build_external_recipe_links.py`.
 - Känner Smako bara till "2 för 20" och receptet behöver ett paket, finns inget
   pris för ett. Då köps en annan vara och planen säger det.
 - Ett nytt område kräver en ny kartfil. Fem ICA-butiker utan läge i källan har

@@ -245,11 +245,25 @@ class Prices:
         rows = to_buy(recipe, needs, self.home) if needs else None
         if not rows:
             return None
+        return self._sum(rows, ingredient, recipe.servings)
+
+    def known(self, rows, ingredient, servings):
+        """(price of the rows that have one or None, the needs that have none)."""
+        priced = [(n, amount) for n, amount in rows if any(self._row(n, amount, self.links.needs[n].ingredient == ingredient))]
+        kept = {n for n, _ in priced}
+        return self._sum(priced, ingredient, servings) if priced else None, [n for n, _ in rows if n not in kept]
+
+    def _sum(self, rows, ingredient, servings):
         table = [self._row(n, amount, self.links.needs[n].ingredient == ingredient) for n, amount in rows]
-        found = cheapest([list(column) for column in zip(*table, strict=True)], self.limit, self.extra)
+        columns = [list(column) for column in zip(*table, strict=True)]
+        if ingredient is not None:
+            found = cheapest(columns, self.limit, self.extra)
+        else:  # The item is not in the dish, so any shop can be the first one.
+            options = [cheapest([c, *columns[:n], *columns[n + 1:]], self.limit, self.extra) for n, c in enumerate(columns) if any(c)]
+            found = min((o for o in options if o), default=None)
         if found is None:
             return None
         more = any(self._more.get((n, round(amount, 3), True)) for n, amount in rows
                    if self.links.needs[n].ingredient == ingredient)
-        return {"portion": round(found[1] / recipe.servings, 2), "total": round(found[0], 2),
-                "servings": recipe.servings, "packages": self.at_least if more else None}
+        return {"portion": round(found[1] / servings, 2), "total": round(found[0], 2),
+                "servings": servings, "packages": self.at_least if more else None}
