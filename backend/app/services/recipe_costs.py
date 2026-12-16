@@ -1,0 +1,255 @@
+"""What a suggested recipe costs: per portion, and what there is to pay for it.
+
+Owner request 2026-12-16. Every price comes from the planner's own products for
+the ingredient (PersonalPlanner.resolve) and its own checkout: whole packages,
+loose weight, "2 för" and household limits. They are worked out once per price
+universe together with campaign_recipes.py; looking at an item only adds up.
+
+- The shops are the ones the plan may use, and the same shops cover the dish.
+- The tapped item is bought in its shop, in as many packages as the campaign asks for.
+- Per portion is the used share of exactly the packages that would be bought.
+- An ingredient without a price gives no price at all, never one that is too low.
+"""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from math import ceil
+
+MOST_PACKAGES = 12
+LARGEST_SERVINGS = 8  # As OfferRequest.servings in api/store_map.py.
+MOST_EXTRA_SHOPS = 3  # Tried together when the plan may use every shop; each one has to save money.
+LOOSE = 1000.0  # Loose weight is kept as the price of 1000 g or ml.
+
+
+class Checkout:
+    """Reads the planner's checkout for one product: (amount per purchase, totals for 1, 2, … purchases, packages).
+
+    A purchase is one package, or the whole group (``packages``) when it is only sold as "2 för".
+    """
+
+    def __init__(self, planner):
+        from app.services.purchase_quantity_resolver import PurchaseQuantityResolver
+
+        self._quotes = planner.optimizer._candidate_quotes
+        self._resolver = PurchaseQuantityResolver()
+        self._known = {}
+
+    def _total(self, name, unit, amount, candidate):
+        from app.models.ingredient import NormalizedIngredient
+
+        need = NormalizedIngredient(canonical_name=name, required_quantity=amount, unit=unit, source_recipes=[])
+        quotes = self._quotes(need, (candidate,))
+        return round(float(quotes[0].total_price), 2) if quotes else None
+
+    def terms(self, name, unit, candidate, largest):
+        """None when the product cannot be bought by itself. ``largest`` is the largest amount a recipe needs."""
+        key = (candidate.store_id, candidate.product_id, unit, candidate.usable_quantity, candidate.usable_unit)
+        if key in self._known and len(self._known[key][1]) >= self._count(self._known[key][0], largest, candidate):
+            return self._known[key]
+        found = self._resolver.resolve(candidate, required_quantity=1, required_unit=unit)
+        if not found.resolved or not found.purchased_usable_quantity:
+            return None
+        size = float(found.purchased_usable_quantity)
+        if size == 1 and found.packages_needed == 1 and unit != "st" and not found.waste_quantity:
+            total = self._total(name, unit, LOOSE, candidate)
+            terms = (0.0, (total,), 1) if total else None
+        else:
+            # Half a purchase under the limit, so that rounding never asks for one more.
+            totals = tuple(self._total(name, unit, size * (n - 0.5), candidate)
+                           for n in range(1, self._count(size, largest, candidate) + 1))
+            terms = (size, totals, found.packages_needed or 1) if any(totals) else None
+        if terms is not None:
+            self._known[key] = terms
+        return terms
+
+    @staticmethod
+    def _count(size, largest, candidate):
+        if not size:
+            return 1
+        campaign = max((o.required_packages for o in candidate.offers), default=1)
+        return min(MOST_PACKAGES, max(packages(largest, size), campaign))
+
+
+def packages(amount, size):
+    return max(1, ceil(amount / size - 1e-9))
+
+
+def buy(terms, amount, *, at_least=1):
+    """(to pay, of which used) for ``amount``; None when that many cannot be bought."""
+    size, totals, group = terms
+    if not size:
+        total = totals[0] * amount / LOOSE
+        return total, total
+    count = max(packages(amount, size), ceil(at_least / group))
+    rounds, rest = divmod(count, len(totals))
+    parts = ([totals[-1]] * rounds) + ([totals[rest - 1]] if rest else [])
+    if any(p is None for p in parts):
+        return None
+    total = sum(parts)
+    return total, total * min(1.0, amount / (size * count))
+
+
+def amounts(recipe):
+    """{(name, unit): amount} the recipe needs, as the planner adds them up."""
+    from app.services.ingredient_normalizer import normalize_and_aggregate
+
+    return {(i.canonical_name, i.unit): i.required_quantity for i in normalize_and_aggregate([recipe])}
+
+
+def to_buy(recipe, needs, home):
+    """[(need, amount to buy)]; yolk and white come from the same eggs, as in the plan."""
+    from app.services.ingredient_preparations import input_quantity, method_for
+    from app.services.staples import is_at_home
+
+    wanted, rows, prepared = amounts(recipe), [], {}
+    for number, need in needs:
+        amount = wanted.get((need.ingredient, need.unit))
+        if amount is None:
+            return None
+        if is_at_home(need.ingredient, home):
+            continue
+        method = method_for(recipe, need.ingredient)
+        if method:
+            prepared.setdefault(method, (number, {}))[1][need.ingredient] = amount
+        else:
+            rows.append((number, amount))
+    return rows + [(number, input_quantity(method, parts)) for method, (number, parts) in prepared.items()]
+
+
+def cheapest(columns, limit, extra=0.0):
+    """The best (to pay, used) with at most ``limit`` more shops; None when they cannot cover it.
+
+    ``columns`` has one list per shop, the first being the tapped one: (to pay, used) or None per
+    ingredient. Another shop has to save ``extra`` kronor, as in the plan (owner decision 2026-11-15).
+    """
+    nothing = (float("inf"), 0.0)
+
+    def merged(a, b):
+        return [min(x, y) for x, y in zip(a, b, strict=True)]
+
+    def total(column):
+        return sum(p[0] for p in column)
+
+    here = [p or nothing for p in columns[0]]
+    others = [merged(here, [p or nothing for p in column]) for column in columns[1:]]
+    # A shop that is nowhere cheaper than another one is never the better choice.
+    kept = []
+    for column in sorted(others, key=lambda c: sum(min(p[0], 1e6) for p in c)):
+        if not any(all(k[0] <= c[0] for k, c in zip(have, column, strict=True)) for have in kept):
+            kept.append(column)
+
+    best = (total(here), here)
+
+    def search(start, column, used):
+        nonlocal best
+        for i in range(start, len(kept)):
+            found = merged(column, kept[i])
+            if (cost := total(found) + extra * used) < best[0]:
+                best = (cost, found)
+            if used < most:
+                search(i + 1, found, used + 1)
+
+    most = min(len(kept), MOST_EXTRA_SHOPS if limit is None else limit)
+    if most:
+        search(0, here, 1)
+    if best[0] == float("inf") and limit is None:  # Spread over more shops than that.
+        for column in kept:
+            here = merged(here, column)
+        best = (total(here), here)
+    return None if best[0] == float("inf") else (total(best[1]), sum(p[1] for p in best[1]))
+
+
+@lru_cache(maxsize=LARGEST_SERVINGS)
+def _portions(servings, _library):
+    from app.services.complete_recipes import identity
+    from app.services.recipe_library import _registered_portions
+
+    return {identity(r): r for r in _registered_portions(servings)}
+
+
+def in_portions(recipe, servings):
+    """The same recipe for ``servings`` portions, or as it is when it has no such size."""
+    from app.services import campaign_recipes
+    from app.services.complete_recipes import identity
+
+    if servings == recipe.servings:
+        return recipe
+    return _portions(servings, id(campaign_recipes.library())).get(identity(recipe), recipe)
+
+
+class Prices:
+    """Prices for one person and one tapped item; used for every recipe of the item."""
+
+    def __init__(self, prepared, links, product, offer, shopping, *, home=(), accepted=None):
+        from app.services.personal_planner import extra_store_saving
+        from app.services.store_picks import products_catalogue, shop_contexts
+
+        self.links, self.home = links, frozenset(home)
+        self.products, self.accepted = prepared.universe.products, accepted
+        self.identity = (product.store_id, product.product_id)
+        self.at_least = offer.required_packages if offer is not None else 1
+        online = {s.store_id for s in prepared.stores if str(s.price_context_type or "").casefold() == "online_fulfillment"}
+        wanted = shopping.store_ids or [s.store_id for s in prepared.stores]
+        shops = {shop_contexts(prepared, s) - online for s in (product.store_id, *wanted)} - {frozenset()}
+        # price context -> its column; the tapped one is the first
+        self.shop = {c: n for n, c in enumerate(dict.fromkeys((product.store_id, *sorted(c for s in shops for c in s))))}
+        self.shops = len(self.shop)
+        # The planner's own count: Hemköp's catalogue and campaigns are two contexts, unless every
+        # shop fits; and a shop with campaigns only always gets company (store_picks.allow_pick_stores).
+        most = max(shopping.max_stores or 0, 1 if products_catalogue(prepared, product.store_id) else 2)
+        self.limit = None if shopping.max_stores is None or len(shops) <= most else most - 1
+        self.extra = extra_store_saving()
+        self._rows, self._more, self._suits = {}, {}, {}
+
+    def _suitable(self, position):
+        if self.accepted is None:
+            return True
+        if position not in self._suits:
+            self._suits[position] = self.accepted(self.products[position])
+        return self._suits[position]
+
+    def _row(self, number, amount, tapped):
+        """The cheapest purchase of one ingredient in each shop."""
+        key = (number, round(amount, 3), tapped)
+        if key in self._rows:
+            return self._rows[key]
+        row = [None] * self.shops
+        options = self.links.needs[number].prices
+        if tapped:
+            # Without a price for the item itself there is none for the dish either: another
+            # product would be somebody else's price.
+            own = [t for p, *t in options if (self.products[p].store_id, self.products[p].product_id) == self.identity]
+            bought = [(b, t[0], t[2]) for t in own if (b := buy(t, amount, at_least=self.at_least))]
+            if bought:
+                row[0], size, group = min(bought)
+                # More than the recipe needs, because the campaign asks for it.
+                self._more[key] = bool(size) and packages(amount, size / group) < self.at_least
+            self._rows[key] = row
+            return row
+        for position, *terms in options:
+            shop = self.shop.get(self.products[position].store_id)
+            if shop is None or (found := buy(terms, amount)) is None:
+                continue
+            if (row[shop] is None or found < row[shop]) and self._suitable(position):
+                row[shop] = found
+        self._rows[key] = row
+        return row
+
+    def of(self, number, recipe, ingredient):
+        """The price in kronor of recipe ``number`` of the library, or None.
+
+        ``packages`` is set when the campaign makes the person buy more than the recipe needs.
+        """
+        needs = self.links.by_recipe.get(number)
+        rows = to_buy(recipe, needs, self.home) if needs else None
+        if not rows:
+            return None
+        table = [self._row(n, amount, self.links.needs[n].ingredient == ingredient) for n, amount in rows]
+        found = cheapest([list(column) for column in zip(*table, strict=True)], self.limit, self.extra)
+        if found is None:
+            return None
+        more = any(self._more.get((n, round(amount, 3), True)) for n, amount in rows
+                   if self.links.needs[n].ingredient == ingredient)
+        return {"portion": round(found[1] / recipe.servings, 2), "total": round(found[0], 2),
+                "servings": recipe.servings, "packages": self.at_least if more else None}

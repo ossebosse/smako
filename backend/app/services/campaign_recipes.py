@@ -15,6 +15,7 @@ import os
 import threading
 import time
 from dataclasses import dataclass, field
+from functools import cached_property
 
 from app.services.universe_retirement import on_retire
 
@@ -41,6 +42,11 @@ class Need:
     recipes: tuple[tuple[int, int], ...]
     # The price contexts that sell something for it, campaign or not.
     stores: tuple[str, ...] = ()
+    # Every product that can be bought for it: (position in the universe, amount per
+    # purchase, totals for 1, 2, ... purchases, packages per purchase); see recipe_costs.py.
+    prices: tuple[tuple[int, float, tuple[float | None, ...], int], ...] = field(default=(), repr=False)
+    # Frying fat and the like: part of the price, but no reason to suggest the dish.
+    aside: bool = False
 
 
 @dataclass(frozen=True, eq=False)  # Compared and cached as one object.
@@ -49,6 +55,15 @@ class Links:
     needs: tuple[Need, ...]
     # (store_id, product_id) -> needs the item can cover
     products: dict[tuple[str, str], tuple[int, ...]] = field(repr=False)
+
+    @cached_property
+    def by_recipe(self):
+        """{position in library(): [(number of the need, need)]}"""
+        result = {}
+        for number, need in enumerate(self.needs):
+            for recipe, _ in need.recipes:
+                result.setdefault(recipe, []).append((number, need))
+        return result
 
 
 def library():
@@ -89,14 +104,19 @@ def current(prepared):
 
 def build(prepared, settings, *, pause=_PAUSE):
     from app.models.personal import TasteProfile
+    from app.services.ingredient_preparations import input_quantity, method_for
     from app.services.nutrition_prewarm import plain_request
     from app.services.personal_planner import PersonalPlanner
     from app.services.personal_policy import PolicyConflict
+    from app.services.recipe_costs import LARGEST_SERVINGS, Checkout
 
-    planner = PersonalPlanner(plain_request(prepared), settings, prepared, {
+    # The prices a person's own plan uses (core.js baseRequest), member prices included.
+    request = plain_request(prepared).model_copy(update={"membership_price_policy": "all_advertised"})
+    planner = PersonalPlanner(request, settings, prepared, {
         "id": "store-map", "revision": 0, "profile": None, "items": [], "reservations": {}, "events": {}})
     campaigns = frozenset(campaign_positions(prepared))
-    demands = {}
+    checkout = Checkout(planner)
+    demands, largest = {}, {}
     for number, recipe in enumerate(library()):
         roles = {}
         for item in recipe.ingredients:
@@ -106,15 +126,19 @@ def build(prepared, settings, *, pause=_PAUSE):
                 roles[name] = min(rank, roles.get(name, rank))
         for item in planner.service.normalizer.normalize_and_aggregate([recipe]):
             name = item.canonical_name
-            if name in SKIPPED or name not in roles:
+            if name in SKIPPED:
                 continue
-            key = (name, item.unit, planner.recipe_computations.forms_for(recipe, name))
-            demands.setdefault(key, (recipe, item.required_quantity, []))[2].append((number, roles[name]))
+            key = (name, item.unit, planner.recipe_computations.forms_for(recipe, name), name not in roles)
+            demands.setdefault(key, (recipe, item.required_quantity, []))[2].append((number, roles.get(name, 9)))
+            method = method_for(recipe, name)
+            amount = input_quantity(method, {name: item.required_quantity}) if method else item.required_quantity
+            largest[key] = max(largest.get(key, 0), amount * LARGEST_SERVINGS / PORTIONS)
         if pause and number % 20 == 0:
             time.sleep(pause)
     needs, products = [], {}
     taste = TasteProfile()
-    for (name, unit, _), (recipe, quantity, recipes) in demands.items():
+    for key, (recipe, quantity, recipes) in demands.items():
+        name, unit, _, aside = key
         try:
             found = planner.resolve(name, quantity, unit, profile=taste, recipe=recipe)
         except PolicyConflict:
@@ -122,14 +146,16 @@ def build(prepared, settings, *, pause=_PAUSE):
         finally:
             if pause:
                 time.sleep(pause)
-        stores = set()
-        for position, _candidate in found:
+        stores, prices = set(), []
+        for position, candidate in found:
             product = prepared.universe.products[position]
             stores.add(product.store_id)
-            if position not in campaigns:
+            if terms := checkout.terms(name, unit, candidate, largest[key]):
+                prices.append((position, *terms))
+            if aside or position not in campaigns:
                 continue
             products.setdefault((product.store_id, product.product_id), []).append(len(needs))
-        needs.append(Need(name, unit, tuple(recipes), tuple(sorted(stores))))
+        needs.append(Need(name, unit, tuple(recipes), tuple(sorted(stores)), tuple(prices), aside))
     return Links(prepared.universe.universe_id, tuple(needs), {k: tuple(v) for k, v in products.items()})
 
 
@@ -152,7 +178,8 @@ def _read(path, prepared):
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    needs = tuple(Need(n, u, tuple((a, b) for a, b in r), tuple(s)) for n, u, r, s in data["needs"])
+    needs = tuple(Need(n, u, tuple((a, b) for a, b in r), tuple(s), tuple((i, z, tuple(t), g) for i, z, t, g in p), aside)
+                  for n, u, r, s, p, aside in data["needs"])
     return Links(prepared.universe.universe_id, needs, {(s, p): tuple(n) for s, p, n in data["products"]})
 
 
@@ -160,7 +187,7 @@ def _write(path, links):
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(f"{path.name}.{os.getpid()}.tmp")
     temporary.write_text(json.dumps({
-        "needs": [[n.ingredient, n.unit, n.recipes, n.stores] for n in links.needs],
+        "needs": [[n.ingredient, n.unit, n.recipes, n.stores, n.prices, n.aside] for n in links.needs],
         "products": [[s, p, n] for (s, p), n in links.products.items()],
     }), encoding="utf-8")
     temporary.replace(path)

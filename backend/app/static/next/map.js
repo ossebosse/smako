@@ -82,7 +82,22 @@
     const mine = el("p", null, "my-food"); mine.append(el("span", `Dina matval: ${N.foodText()}`), button("Ändra", () => { closeSheets(); location.hash = "#matval"; }, "link"));
     const list = el("div", null, "offer-recipes"); body.append(top, mine, status, list);
     let data;
-    const load = async () => { data = await api("/api/store-map/recipes", request({ store_id: offer.store_id, product_id: offer.product_id, servings: N.planServings() })); };
+    const load = async () => { data = await api("/api/store-map/recipes", request({ store_id: offer.store_id, product_id: offer.product_id, servings: N.planServings(), at_home: N.staplesAtHome(), sort: saved.mapSort === "price" ? "price" : "fit" })); };
+    const sorting = () => {
+      const row = el("div", null, "chips", { role: "radiogroup", "aria-label": "Ordning på recepten" }), now = saved.mapSort === "price" ? "price" : "fit";
+      for (const [value, label] of [["fit", "Passar varan bäst"], ["price", "Billigast per portion"]]) row.append(button(label, async () => {
+        if (value === now) return; saved.mapSort = value; persist();
+        try { await load(); draw(); list.querySelector('[aria-checked="true"]')?.focus(); } catch (error) { saved.mapSort = now; persist(); status.textContent = error.message; }
+      }, "chip", { role: "radio", "aria-checked": String(value === now) }));
+      return row;
+    };
+    const about = v => `ca ${number(Math.max(1, Math.round(v)))} kr`;
+    const recipePrice = p => {
+      if (!p) return el("p", "Vi kan inte räkna ut priset just nu.", "meta");
+      const box = el("div", null, "recipe-price");
+      box.append(el("strong", `${N.capital(about(p.portion))} per portion`), el("span", `Att handla för ${plural(p.servings, "portion", "portioner")}: ${about(p.total)}${p.packages ? `, med ${p.packages} förpackningar av kampanjvaran` : ""}`));
+      return box;
+    };
     try { await load(); } catch (error) { status.textContent = error.message; return; }
     const addButton = (row, add) => {
       const b = button("", async () => {
@@ -96,10 +111,13 @@
     function draw() {
       list.replaceChildren(); status.textContent = "";
       if (!data.checked) list.append(el("p", "Innehållet i varan går inte att kontrollera mot dina allergier och val, så vi visar inga recept för den.", "hint warn"));
-      if (data.recipes.length) list.append(el("h3", "Smakos recept"));
+      if (data.recipes.length) {
+        list.append(el("h3", "Smakos recept")); if (data.total > 1) list.append(sorting());
+        list.append(el("p", "Priset per portion räknar det som går åt. I butiken köper du hela förpackningar. Det du har valt under \"Har du hemma?\" räknas inte med.", "hint"));
+      }
       for (const row of data.recipes) {
         const card = el("article", null, "map-recipe"), facts = el("div");
-        facts.append(el("h4", row.name), el("p", [{ breakfast: "Frukost", snack: "Mellanmål" }[row.meal_type], plural(row.ingredients.length, "ingrediens", "ingredienser"), row.active_minutes ? `${row.active_minutes} min` : null].filter(Boolean).join(" · "), "meta"));
+        facts.append(el("h4", row.name), el("p", [{ breakfast: "Frukost", snack: "Mellanmål" }[row.meal_type], plural(row.ingredients.length, "ingrediens", "ingredienser"), row.active_minutes ? `${row.active_minutes} min` : null].filter(Boolean).join(" · "), "meta"), recipePrice(row.price));
         card.append(facts, addButton(row, async () => addPick(row, offer, shop)));
         const more = el("details", null, "recipe-more"), ul = el("ul", null, "ingredients");
         for (const i of row.ingredients) ul.append(el("li", `${number(i.quantity)} ${i.unit} ${i.name}`));

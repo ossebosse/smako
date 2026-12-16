@@ -239,6 +239,96 @@ def test_the_same_shops_must_cover_the_whole_dish():
     assert blocked(links, "s1", False, ("s2",), 1) == frozenset()  # Only campaigns there: another shop is added.
 
 
+# ---- What a dish costs ------------------------------------------------------
+
+
+def test_whole_packages_are_paid_and_only_the_used_part_counts_per_portion():
+    from app.services.recipe_costs import buy
+
+    assert buy((500.0, (20.0, 38.0), 1), 250) == (20.0, 10.0)
+    assert buy((500.0, (20.0, 38.0), 1), 750) == (38.0, 28.5)
+    assert buy((500.0, (20.0, 38.0), 1), 1500) == (58.0, 58.0)  # 2 + 1 packages
+    assert buy((500.0, (None, 40.0), 1), 250) is None
+    assert buy((500.0, (None, 40.0), 1), 250, at_least=2) == (40.0, 10.0)
+    # Sold only as "2 för 175 kr", once per household: the pair is one purchase.
+    assert buy((2000.0, (175.0, None), 2), 500, at_least=2) == (175.0, 43.75)
+    assert buy((2000.0, (175.0, None), 2), 2500, at_least=2) is None
+    assert buy((0.0, (30.0,), 1), 200) == (6.0, 6.0)  # Loose weight.
+
+
+def test_another_shop_has_to_save_money_and_every_ingredient_needs_a_price():
+    from app.services.recipe_costs import cheapest
+
+    here, near, far = [(10, 5), None], [(10, 5), (30, 15)], [(10, 5), (25, 20)]
+    assert cheapest([here, near, far], 1) == (35, 25)
+    assert cheapest([[(10, 5), (30, 15)], far], 1, extra=10) == (40, 20)
+    assert cheapest([here, [None, None]], 1) is None
+    assert cheapest([here, near], 0) is None
+    split = [[None] * 3, [(1, 1), None, None], [None, (1, 1), None], [None, None, (1, 1)]]
+    assert cheapest(split, 2) is None and cheapest(split, 3) == cheapest(split, None) == (3, 3)
+
+
+def test_every_ingredient_gets_its_price_from_the_planners_own_checkout(monkeypatch):
+    from app.services.recipe_library import _registered_portions
+
+    from backend.tests.test_personal_planning_v2 import Settings
+
+    dish = next(r for r in _registered_portions(2) if r.design and not r.design.scaled_from
+                and {"mjölk", "vetemjöl"} <= {i.canonical_name for i in r.ingredients} and len(r.ingredients) <= 6)
+    shelf = [product(i.canonical_name, 1000 if i.unit != "st" else 10, i.unit, 20 + n, store="coop", identity=f"p{n}")
+             for n, i in enumerate(dish.ingredients)]
+    p = prepared(*shelf)
+    monkeypatch.setattr(campaign_recipes, "library", lambda: (dish,))
+    links = campaign_recipes.build(p, Settings(price_provider="mock", complete_recipes_enabled=True,
+                                               library_search_policy="smako-current-library-v2"), pause=0)
+    assert {n.ingredient for n in links.needs} == {i.canonical_name for i in dish.ingredients} - campaign_recipes.SKIPPED
+    for need in links.needs:
+        assert all(size > 0 and totals[0] > 0 for _, size, totals, _ in need.prices)
+
+
+def test_the_tapped_item_counts_with_its_campaign_and_staples_at_home_do_not(area, monkeypatch):
+    from app.services import recipe_costs
+    from app.services.recipe_costs import Prices
+
+    Need = campaign_recipes.Need
+    position = {x.product_id: i for i, x in enumerate(area.universe.products)}
+    links = campaign_recipes.Links(area.universe.universe_id, (
+        Need("mjölk", "ml", ((0, 0),), ("ica", "coop"), ((position["m"], 1000.0, (15.0, 20.0), 1), (position["m2"], 1000.0, (14.0,), 1))),
+        Need("rapsolja", "ml", ((0, 9),), ("coop",), ((position["m2"], 500.0, (25.0,), 1),), True)), {})
+    monkeypatch.setattr(recipe_costs, "amounts", lambda recipe: {("mjölk", "ml"): 500, ("rapsolja", "ml"): 50})
+    tapped, dish = area.universe.products[position["m"]], campaign_recipes.library()[0]
+    offer = store_map._best_offer(tapped, store_map.today())
+
+    def price(home, **shopping):
+        return Prices(area, links, tapped, offer, store_map.Shopping(**shopping), home=home).of(0, dish, "mjölk")
+
+    assert price(("rapsolja",)) == {"portion": 2.5, "total": 20.0, "servings": 2, "packages": 2}
+    assert price(()) == {"portion": 3.75, "total": 45.0, "servings": 2, "packages": 2}
+    assert price((), store_ids=["ica"], max_stores=1) is None  # Nobody there sells the oil.
+    # The item cannot be bought in that amount: no price, rather than the price of other milk.
+    mjolk, oil = links.needs
+    links = campaign_recipes.Links(area.universe.universe_id, (
+        Need(*(getattr(mjolk, f) for f in ("ingredient", "unit", "recipes", "stores")),
+             ((position["m"], 1000.0, (None, None), 1), mjolk.prices[1])), oil), {})
+    assert price(("rapsolja",)) is None
+
+
+def test_a_suggested_dish_comes_with_its_price_and_can_be_sorted_by_it(area, monkeypatch):
+    from app.services import recipe_costs
+
+    prices = {0: {"portion": 30.0, "total": 80.0, "servings": 2, "packages": None}, 1: {"portion": 20.0, "total": 90.0, "servings": 2, "packages": None}}
+    monkeypatch.setattr(recipe_costs.Prices, "of", lambda self, number, recipe, ingredient: prices[number])
+    monkeypatch.setattr("app.services.recipe_search._summary", lambda recipe: {"name": recipe.name})
+
+    def names(**kwargs):
+        return [(r["name"], r["price"] and r["price"]["portion"]) for r in
+                store_map.recipes_for(area, "ica", "m", store_map.MapChoices(), 2, **kwargs)["recipes"]]
+
+    assert names(sort="price") == [("Fisksoppa", 20.0), ("Pannkakor", 30.0)]
+    prices[1] = None
+    assert names(sort="price") == [("Pannkakor", 30.0), ("Fisksoppa", None)]
+
+
 # ---- Through the API --------------------------------------------------------
 
 
