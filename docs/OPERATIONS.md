@@ -206,6 +206,12 @@ Otillgängliga delar är **unknown** med observationstid; senaste framgång är
 inte bevis för aktuell drift. Ett importerat Willys-paket kan uttryckligen
 vänta på andra obligatoriska källor före publicering och kvittens.
 
+**Ingredienser utan pris i recept från andra sidor** (ägarbeslut 2026-12-16):
+`scripts\smako_ops.py missing-prices` visar vilka som saknats oftast, varför och
+senast vilken dag. Appen skriver `missing-prices.json` bredvid PlanStore när någon
+trycker på Visa ingredienser och pris. Där finns bara ingrediensens namn och antal,
+aldrig vem som frågade, vilket recept, plats eller matval.
+
 På servern är samma ingång `python -m grocery_data.ops`. Det lokala verktyget
 kör den som UID/GID 10001 genom befintlig SSH/Docker-väg. Windowskontrollen
 är läsande; inga uppgifter registreras eller startas av statuskommandot.

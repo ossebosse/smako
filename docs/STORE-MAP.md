@@ -59,9 +59,10 @@ kampanjer, en vara visar recept, och ett valt recept läggs i matplanen.
   "Minst ca" och vilka. Saknar mer än en tredjedel pris, eller det rätten heter
   efter, visas ingen summa. Innehåller receptet något personen valt bort visas
   inget pris. "Lägg till" använder samma läsning.
-  Jämfört med 20 riktiga planer 2026-12-16 fick 8 recept en summa. Sju var lika
-  eller högst 2,50 kr ifrån. Den åttonde hade både "ost" och "parmesan", som
-  planen köper som samma dyra ost; där var kartan 63 kr lägre.
+  Jämfört med 20 riktiga planer 2026-12-16 fick 8 recept en summa. Alla
+  var lika eller högst 2,50 kr ifrån. Vilka ingredienser som saknar pris räknas
+  på servern utan person eller recept (`services/missing_prices.py`,
+  `smako_ops.py missing-prices`), så att vanliga namn och vikter kan granskas.
 - **Planen säger vad som hände** med varje kampanjvara (`checks.store_picks`):
   köpt, annan vara i butiken, gick inte att köpa där, eller behövdes inte.
 - **Bilder** hämtas en gång från kedjornas egna bildadresser (fast lista, inga

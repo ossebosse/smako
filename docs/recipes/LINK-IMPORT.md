@@ -770,6 +770,14 @@ Sedan ägarbeslutet 2026-12-05 hoppar `clean_recipe` och `_check_final` över
 valkontrollen för recept utan författat `design`; se
 `docs/PLANNING-ARCHITECTURE.md`.
 
+### Hopskrivna ord och vikt per styck, 2026-12-16
+
+Från 40 recept på kartan och 2 296 sparade rader: ord på båda sidor om varan
+("litenrödlökfinhackad"), "potatisari bitar", "classicotill stekning", "senapt ex
+sötstark" och "centimeter". "1 halloumi, à 250 g" och "4 kycklingfiléer (à ca
+150 g)" räknas med receptets egen vikt gånger antalet. Crème fraiche som säljs i
+ml räknas 1 ml som 1 g också för "1 burk". Inga namn eller vikter lades till.
+
 ## Tester
 
 `backend/tests/test_recipe_link_import.py`: radtolkning, JSON-LD, länkar och

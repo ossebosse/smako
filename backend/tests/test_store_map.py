@@ -191,7 +191,7 @@ def test_a_linked_recipe_is_counted_for_the_persons_portions_and_names_what_is_m
     assert says_too_little("Gryta", ["sylt", "dill"], 5) and not says_too_little("Gryta", ["sylt", "dill"], 6)
 
 
-def test_a_recipe_from_another_site_is_read_and_priced_when_the_person_asks(api, monkeypatch):
+def test_a_recipe_from_another_site_is_read_and_priced_when_the_person_asks(api, tmp_path, monkeypatch):
     import copy
 
     from app.api import store_map as map_api
@@ -199,7 +199,9 @@ def test_a_recipe_from_another_site_is_read_and_priced_when_the_person_asks(api,
 
     from backend.tests.test_personal_planning_v2 import NOW, Settings
 
-    monkeypatch.setattr(map_api, "get_settings", lambda: Settings(price_provider="mock", complete_recipes_enabled=True))
+    settings = Settings(price_provider="mock", complete_recipes_enabled=True, plan_store_path=tmp_path / "counted" / "plans.sqlite3")
+    settings.plan_store_path.parent.mkdir()
+    monkeypatch.setattr(map_api, "get_settings", lambda: settings)
     planner = personal_planner.PersonalPlanner
     monkeypatch.setattr(personal_planner, "PersonalPlanner", lambda *a, **kw: planner(*a, facts={}, now=NOW, **kw))
     item = next(p.product_id for p in api.universe.universe.products if p.store_id == "ica")
@@ -218,6 +220,31 @@ def test_a_recipe_from_another_site_is_read_and_priced_when_the_person_asks(api,
     assert api.post("/api/store-map/linked-recipe", json={**body, "url": "https://www.koket.se/annat"}).status_code == 404
     assert api.post("/api/store-map/linked-recipe", json={**body, "product_id": "borta"}).status_code == 404
     assert len(read) == 2  # Only the recipes of the list are read.
+    counted = json.loads((tmp_path / "counted" / "missing-prices.json").read_text(encoding="utf-8"))
+    assert (counted["recipes"], counted["names"]) == (1, {})
+
+
+def test_missing_prices_are_counted_by_ingredient_and_never_by_person_or_recipe(tmp_path):
+    import runpy
+    from datetime import date
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from app.services import missing_prices
+
+    settings = SimpleNamespace(plan_store_path=tmp_path / "plans.sqlite3")
+    draft = {**LINKED, "ingredients": [_line("2 dl ströbröd", "ströbröd", 200, "ml", "unit_differs"), _line("1 baguette", "baguette", 1, "st", "unknown"),
+                                       _line("1 burk sylt", "Sylt", status="needs_amount"), _line("6 dl mjölk", "mjölk", 600, "ml")]}
+    for names in (["ströbröd", "baguette", "Sylt", "mjölk"], ["ströbröd"]):
+        missing_prices.count(settings, draft, names, today=date(2026, 12, 16))
+    text = (tmp_path / "missing-prices.json").read_text(encoding="utf-8")
+    assert "arla" not in text.casefold() and "pannkakor" not in text.casefold()
+    read = runpy.run_path(str(Path(__file__).parents[2] / "scripts/missing_prices_status.py"))["read"]
+    found = read(settings.plan_store_path)
+    assert (found["recipes"], found["names"][0]) == (2, {"name": "ströbröd", "times": 2, "reason": "amount", "last": "2026-12-16"})
+    assert {row["name"]: row["reason"] for row in found["names"][1:]} == {"baguette": "name", "sylt": "package", "mjölk": "shop"}
+    (tmp_path / "missing-prices.json").write_text("{", encoding="utf-8")
+    missing_prices.count(settings, draft, ["ströbröd"])  # A broken file never stops the answer.
 
 
 # ---- Pictures ---------------------------------------------------------------
