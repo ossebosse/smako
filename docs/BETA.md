@@ -1,3 +1,11 @@
+# 2026-12-16: Kartans postnummer, City Gross viktvaror, jalapeño
+
+Main `a447a21`, releasegren `release/main-20261216b` (`10fdb01`). App
+`app-10fdb01575af-dddd6d67`, scheduler **source-ops-72d9c1c9979e**. Alla
+postnummer i ett område öppnar butikernas kampanjer, och butiker med bara
+kampanjpriser säger det. PR 120 är sammanslagen.
+[Aktiveringsjournal](releases/main-20261216/ACTIVATED.md).
+
 # 2026-12-15: Kartan med kampanjer nära dig
 
 Releasegren `release/store-map-20261215` (`ae54a7e`), app
