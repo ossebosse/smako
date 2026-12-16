@@ -1,3 +1,10 @@
+# 2026-12-15: Kartan med kampanjer nära dig
+
+Releasegren `release/store-map-20261215` (`ae54a7e`), app
+`app-ae54a7e1d188-1bf9f51a`. Bygger på `89b06fe` plus enbart kartan; mains City
+Gross- och jalapeñoändringar (`72d9c1c`, `e5eb61e`) är inte aktiverade.
+[Aktiveringsjournal](releases/store-map-20261215/ACTIVATED.md).
+
 # 2026-12-11 kväll: Willys sidstorlek, matlagningsvin, erbjudandebutiker
 
 Main till `2b71c32`, releasegren `release/main-20261211f`. App
