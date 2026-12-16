@@ -1,3 +1,10 @@
+# 2026-12-16: Pris per portion på kartans recept
+
+Main `38aa9ad`, releasegren `release/main-20261216c` (`1d47eee`). App
+`app-1d47eee39c6f-7ce44d3c`. Kartans recept visar ca-pris per portion och vad det
+kostar att handla, och kan ordnas efter billigast per portion.
+[Aktiveringsjournal](releases/main-20261216c/ACTIVATED.md).
+
 # 2026-12-16: Kartans postnummer, City Gross viktvaror, jalapeño
 
 Main `a447a21`, releasegren `release/main-20261216b` (`10fdb01`). App
