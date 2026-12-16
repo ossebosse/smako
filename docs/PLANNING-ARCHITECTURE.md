@@ -923,8 +923,8 @@ En person som själv lägger in ett recept, skrivet eller från en länk
   inte) stoppar som förut, och recept utan länk är oförändrade.
 - **Omräkning till gram för länkade recept.** En mängd i dl, msk, tsk, krm
   eller styck får räknas om till de gram Smakos recept räknar med en granskad
-  vikt per livsmedel (`data/link_import/amount-conversions-20261206c.json`,
-  Matvaretabellens publicerade hushållsmått; `ägg` med Smakos
+  vikt per livsmedel (`data/link_import/amount-conversions-20261216.json`,
+  Matvaretabellens och USDA:s publicerade hushållsmått; `ägg` med Smakos
   standardvikt för medelstora ägg). Raden får status `converted`, personen
   ser den omräknade mängden med en notis och kan ändra den. Gäller bara
   utkast från länk; Smakos egna recept och näringsberäkningen ändras inte.

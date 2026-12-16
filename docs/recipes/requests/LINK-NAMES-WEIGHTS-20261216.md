@@ -1,6 +1,7 @@
 # Förslag: vikter och namn för recept från andra sidor, 2026-12-16
 
-**Väntar på ägarens godkännande. Inget av detta används.** Gäller bara recept från
+**Godkänt av ägaren 2026-12-16 och infört**, med avvikelserna i
+[LINK-IMPORT.md](../LINK-IMPORT.md). Gäller bara recept från
 länkar (kartan och "Recept från en länk"). Vikterna visas som ungefärliga och
 personen kan ändra dem.
 

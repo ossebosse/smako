@@ -69,7 +69,7 @@ RECIPE = {
     ("1 tsk svartpeppar", "svartpeppar", 3, "g", "converted"),
     ("2 dl riven ost", "riven ost", 80, "g", "converted"),
     # No reviewed weight: the person types the amount.
-    ("4 potatisar", "potatis", 4, "st", "unit_differs"),
+    ("4 potatisar", "potatis", 400, "g", "converted"),
     ("1 st drakfrukt", "drakfrukt", 1, "st", "unknown"),
 ])
 def test_amounts_that_are_plain_from_the_text(text, name, quantity, unit, status):
@@ -432,14 +432,15 @@ def test_reviewed_weights_and_names_fit_smakos_library():
 
     catalogue = {name: unit for name, unit in link.reviewed_catalogue().values()}
     for name, food in link.amount_conversions().items():
-        assert canonicalize_ingredient_name(name) == name
+        # A weight for one kind only is kept under that kind's own name (2026-12-16).
+        assert canonicalize_ingredient_name(name) == name or name in {"röda linser", "kycklingfilé"}
         use = usual_recipe_use(name)
         assert (use["used_in_recipes"] and use["unit"] == "g") or catalogue.get(name) == "g", name
-        assert food.get("g_per_ml", 1) > 0 and food.get("piece_g", 1) > 0 and food["food_id"]
+        assert food.get("g_per_ml", 1) > 0 and food.get("piece_g", 1) > 0 and (food.get("food_id") or food["description"])
     for alias, target in link.name_aliases().items():
         # A library name, or a name bound to reviewed products (pecorino, sesamolja).
         assert usual_recipe_use(target["name"])["used_in_recipes"] or target["name"] in catalogue, alias
-        assert not usual_recipe_use(alias)["used_in_recipes"], alias
+        assert link._library_use(alias)[0] is None, alias  # Otherwise the alias is never read.
         assert target["basis"].endswith(".")
 
 
@@ -1535,3 +1536,28 @@ def test_a_product_named_first_for_the_food_is_the_food(query, name, expected):
     from app.services.personal_planner import _named_first
 
     assert _named_first(_goods_words(query), SimpleNamespace(name=name, brand=None)) is expected
+
+
+@pytest.mark.parametrize(("text", "name", "grams"), [
+    # Owner decision 2026-12-16: weights from USDA, a package or the owner.
+    ("1 dl ströbröd", "ströbröd", 46), ("2 avokado", "avokado", 402), ("2 tsk curry", "curry", 4.1),
+    ("2 kycklingfiléer", "kycklingfilé", 300), ("2 bakpotatisar", "bakpotatis", 750), ("1 tsk chilipeppar", "chilipulver", 3),
+    ("4 pitabröd", "pitabröd", 300), ("1 dl torkade röda linser", "röda linser", 85), ("1 dl panko", "panko", 25), ("4 port potatis", "potatis", 680),
+])
+def test_approved_weights_and_foods_20261216(text, name, grams):
+    line = link.parse_line(text)
+    assert (line.name, line.quantity, line.unit, line.status) == (name, grams, "g", "converted")
+
+
+def test_a_weight_belongs_to_its_own_kind():
+    assert link.parse_line("1 kyckling").status == "unit_differs"  # Not the weight of a fillet.
+    assert link.parse_line("2 dl kokta linser").status == "unit_differs"  # Not the weight of dry lentils.
+    assert link.parse_line("1 chilipeppar").status == "unknown"  # The fruit, not the spice.
+
+
+def test_pasta_shapes_shrimps_and_a_baguette():
+    assert link.parse_line("400 g tagliatelle").name == "pasta"
+    assert link.parse_line("500 g räkor med skal").name == "räkor med skal"  # Sold as such; never peeled ones.
+    assert link.parse_line("500 g handskalade räkor").name == "räkor"
+    line = link.parse_line("1 baguette")
+    assert (line.name, line.status, line.packs) == ("baguette", "needs_amount", 1)

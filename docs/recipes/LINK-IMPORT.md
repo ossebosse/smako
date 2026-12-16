@@ -79,13 +79,13 @@ och går aldrig in i det gemensamma receptbiblioteket.
   Smakos recept räknar en vara i gram och länken anger dl, msk, tsk, krm eller
   styck räknas mängden om med en granskad vikt för just det livsmedlet:
   Matvaretabellens publicerade vikt för 1 dl, 1 msk, 1 tsk, en hel bit eller
-  en vitlöksklyfta (`backend/app/data/link_import/amount-conversions-20261206c.json`,
+  en vitlöksklyfta (`backend/app/data/link_import/amount-conversions-20261216.json`,
   skapad av `scripts/import_link_amount_conversions.py` med källa, tid och
   hash). Ägg räknas som medelstora ägg med Smakos standardvikt. Raden får
   status `converted` och notisen ”ungefärlig vikt enligt Matvaretabellen”;
   personen ser mängden och kan ändra den. Anger receptet själv vikten på samma
   rad (”15 dl vetemjöl, 900 g”) går den först. Saknas en granskad vikt (till
-  exempel potatis i styck) lämnas mängden tom som tidigare. Styckvikterna
+  exempel oliver i styck) lämnas mängden tom som tidigare. Styckvikterna
   gäller en hel bit; Smakos ätbara mängd kan därför bli något för stor, aldrig
   för liten. Omräkningen gäller bara utkast från länk, inte Smakos egna recept
   eller näringsberäkningen.
@@ -790,3 +790,22 @@ hemma, valfria rader och rubriker, en förpackning i området, formord och de
 granskade namnen från det större urvalet.
 `backend/tests/test_link_review_tools.py`: en förpackning av en vara,
 granskningsbladet och kön av personers val.
+
+### Fler vikter, namn och varor, 2026-12-16
+
+Ägaren godkände listan i
+[LINK-NAMES-WEIGHTS-20261216.md](requests/LINK-NAMES-WEIGHTS-20261216.md) och gav
+Claude rätt att lägga till fler: vikter från Matvaretabellen, USDA eller en
+förpackning och rena stavningsvarianter utan att fråga. Byts en vara mot en
+annan, eller är en siffra en egen uppskattning, frågas ägaren först.
+
+- 49 nya vikter (`amount-conversions-20261216.json`; de 111 tidigare är oförändrade),
+  39 namn och 10 varor bundna till granskade produkter. Notisen säger varifrån
+  vikten kommer.
+- En vikt kan gälla ett namn och inte hela livsmedlet: 150 g är en kycklingfilé,
+  inte en kyckling, och 85 g per dl är torkade röda linser, inte kokta.
+- Avvikelser från listan, efter butikernas sortiment: en bakpotatis är 375 g
+  (butikernas egen vikt, inte 300 g), räkor med skal är en egen vara (inte
+  skalade räkor), och en baguette i styck är butikens vanliga storlek.
+- "1 chilipeppar" är en färsk frukt och blir aldrig kryddan; "1 tsk chilipeppar" är det.
+- Mätt på 40 recept med samma ögonblicksbild: 32 får en prissumma, förut 27.

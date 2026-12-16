@@ -12,11 +12,18 @@ same food on both sides; it was reviewed by hand against Smako's library names
 (their canonical name, form and unit). Never used for nutrition or for
 Smako's own recipes. Retains food IDs, portions, URL, retrieval time and the
 raw response hash.
+
+Owner decision 2026-12-16: where Matvaretabellen has no weight, USDA's published
+household portions (SR Legacy) and a weight stated on a package are used too, and
+a weight without a source only when the owner has approved the number.
 """
 
 import argparse
+import csv
 import hashlib
+import io
 import json
+import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -152,18 +159,80 @@ FOODS = {
     # Smoked paprika is ground paprika, smoked: the same powder, so the same spoon weight.
     "grekisk yoghurt": "01.335",   # Yoghurt, naturell, 10 % fett, gresk/tyrkisk
     "rökt paprikapulver": "06.164",  # Paprikapulver
+    # Ninth batch (2026-12-16), the owner approved the list.
+    "aubergine": "06.015",         # Aubergine, rå
+    "broccoli": "06.018",          # Brokkoli, norsk, rå
+    "körsbärstomater": "06.752",   # Cherrytomat, importert, rå
+    "cocktailtomater": "06.752",   # Cherrytomat, importert, rå
+    "rädisa": "06.054",            # Reddik, norsk, rå
+    "potatis": "06.003",           # Potet, høstpotet, rå (the large piece, as boiled; one portion)
+    "lingon": "06.515",            # Tyttebær, rå
+    "kantareller": "06.116",       # Kantarell, rå
+    "trattkantareller": "06.199",  # Traktkantarell, rå
+    "grahamsmjöl": "05.006",       # Hvetemel, sammalt, fint/grovt
+    "idealmjöl": "05.010",         # Hvetemel, siktet (idealmjöl is wheat flour)
+    "röda linser": "06.184",       # Linser, røde, tørre (never boiled or canned lentils)
+    "oliver": "06.556",            # Oliven, grønne, pickles (black olives publish the same)
+    "kalamataoliver": "06.611",    # Oliven, sorte, i olje, hermetisk
+    "halkidikioliver": "06.556",   # Oliven, grønne, pickles
+    "kokosflingor": "06.554",      # Kokosmasse, usøtet
+    "ljus sirap": "09.015",        # Sirup
+    "svartvinbärsgelé": "06.792",  # Aprikossyltetøy (jam and jelly weigh the same per dl)
+    "aprikosmarmelad": "06.792",   # Aprikossyltetøy
+    "filmjölk": "01.084",          # Syrnet melk, Kefir
+    "röd currypasta": "10.131",    # Karripasta, curry paste
+    "vitlökspulver": "06.154",     # Hvitløkspulver
+    "kummin": "06.159",            # Karve, kummin, hel
+    "chilipulver": "06.152",       # Chilipulver
+    "pitabröd": "05.188",          # Pitabrød, fint, kjøpt
+}
+USDA_URL = "https://fdc.nal.usda.gov/fdc-datasets/FoodData_Central_sr_legacy_food_csv_2018-04.zip"
+# Smako name -> (SR Legacy food, its household measure, ml or None for one piece).
+CUP, TBSP, TSP = 236.588, 14.787, 4.929
+USDA = {
+    "avokado": ("171705", "avocado, NS as to Florida or California", None),
+    "päron": ("169118", "medium", None),
+    "ströbröd": ("174928", "cup", CUP),
+    "soltorkade tomater": ("169384", "cup", CUP),       # packed in oil, drained
+    "hasselnötter": ("170581", "cup, whole", CUP),
+    "grana padano": ("171247", "cup", CUP),             # grated parmesan: the same kind of hard cheese
+    "pecorino": ("171247", "cup", CUP),
+    "västerbottensost": ("171247", "cup", CUP),
+    "sambal oelek": ("171604", "tbsp", TBSP),           # chili sauce
+    "chilisås": ("171595", "cup", CUP),                 # tomato chili sauce, bottled
+    "ostronsås": ("174529", "tbsp", TBSP),
+    "hoisinsås": ("172886", "tbsp", TBSP),
+    "curry": ("170924", "tsp", TSP),
+    "garam masala": ("170924", "tsp", TSP),             # curry powder: the nearest ground mix
+    "chiliflakes": ("170932", "tsp", TSP),              # red pepper
+    "fänkålsfrön": ("171323", "tsp, whole", TSP),
+    "malen koriander": ("170922", "tsp", TSP),
+    "kryddpeppar": ("171315", "tsp", TSP),
+    "kryddnejlika": ("171321", "tsp", TSP),
+    "dragon": ("170937", "tsp, leaves", TSP),
+}
+# Weights a package or a shop states: Smako name -> (field, grams, basis, what the person reads).
+STATED = {
+    "bakpotatis": ("piece_g", 375.0, "Shop label 2026-10-23: one Bakpotatis Klass 1 is 375 g (City Gross, Hemköp, Willys).",
+                   "enligt butikernas vikt för en bakpotatis"),
+    "tunnbröd": ("piece_g", 47.0, "Package: Garant Tunnbröd, 8 breads, 375 g.", "enligt en förpackning med 8 bröd"),
+    "panko": ("g_per_ml", 0.2536, "Kikkoman Panko label: 1/2 cup (118.3 ml) is 30 g. https://kikkomanusa.com/?p=10739",
+              "enligt en förpackning panko"),
+    "kycklingfilé": ("piece_g", 150.0, "Approved by the owner 2026-12-16; recipes usually state 'à ca 150 g'.",
+                     "på 150 g per filé"),
 }
 # Foods a recipe counts in pieces; other piece portions (a sugar cube) are not used.
 PIECES = {"gul lök", "vitlök", "gurka", "tomat", "morot", "paprika", "salladslök", "fänkål", "purjolök",
           "citron", "lime", "röd chili", "isbergssallad", "sockerärtor", "schalottenlök", "nori",
           "kapris", "apelsin", "banan", "zucchini", "palsternacka", "äggula", "äggvita", "sötpotatis", "mango",
           "äpple", "rotselleri", "torkade aprikoser", "torkade fikon", "kålrot", "sötmandel",
-          "grön chili"}
+          "grön chili", "aubergine", "broccoli", "körsbärstomater", "cocktailtomater", "rädisa", "potatis",
+          "pitabröd"}
 # Where a food publishes only a small and a large piece, the piece Smako counts.
-PIECE_PORTION = {"schalottenlök": "stk_liten", "äpple": "stk_middels"}
+PIECE_PORTION = {"schalottenlök": "stk_liten", "äpple": "stk_middels", "potatis": "stk_stor"}
 # Foods a recipe counts in portions ("4 port ris"): Matvaretabellen's published
 # uncooked portion. Owner decision 2026-12-05.
-PORTIONS = {"ris", "pasta", "couscous"}
+PORTIONS = {"ris", "pasta", "couscous", "potatis"}
 # Published spoon sizes: 1 dl = 100 ml, spiseskje 15 ml, teskje 5 ml.
 VOLUME = (("dl", 100.0), ("spiseskje", 15.0), ("teskje", 5.0))
 
@@ -195,6 +264,28 @@ def entry(name, food):
     return result
 
 
+def usda_entries(raw):
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        files = {name.rsplit("/", 1)[-1]: name for name in archive.namelist()}
+
+        def rows(name):
+            return csv.DictReader(io.TextIOWrapper(archive.open(files[name]), encoding="utf-8"))
+
+        names = {r["fdc_id"]: r["description"] for r in rows("food.csv")}
+        measures = {(r["fdc_id"], r["modifier"]): float(r["gram_weight"]) / float(r["amount"])
+                    for r in rows("food_portion.csv") if float(r["amount"] or 0)}
+    result = {}
+    for name, (food, measure, ml) in USDA.items():
+        grams = measures[food, measure]
+        result[name] = {"food_id": f"fdc:{food}", "description": names[food],
+                        "source_url": f"https://fdc.nal.usda.gov/food-details/{food}/nutrients",
+                        "portions": [{"portionName": measure, "quantity": grams, "unit": "g"}],
+                        "source_label": "enligt USDA",
+                        **({"g_per_ml": round(grams / ml, 4), "volume_basis": f"published weight of 1 {measure} ({ml:g} ml)"}
+                           if ml else {"piece_g": grams})}
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
@@ -204,14 +295,22 @@ def main():
     response = httpx.get(URL, timeout=120, follow_redirects=True)
     response.raise_for_status()
     foods = {f["foodId"]: f for f in response.json()["foods"]}
+    usda = httpx.get(USDA_URL, timeout=300, follow_redirects=True)
+    usda.raise_for_status()
+    stated = {name: {field: grams, "description": basis, "source_label": label}
+              for name, (field, grams, basis, label) in STATED.items()}
     result = {
         "attribution": "Matvaretabellen 2026. Mattilsynet. www.matvaretabellen.no",
         "license_url": "https://www.mattilsynet.no/mat-og-drikke/matvaretabellen/opphavsrett",
         "acquisition": {"url": str(response.url), "status": response.status_code,
                         "sha256": hashlib.sha256(response.content).hexdigest(),
                         "observed_at": datetime.now(UTC).isoformat()},
-        "decision": "Owner decision 2026-12-05: linked recipes only; shown to the person, who can change it.",
-        "foods": {name: entry(name, foods[food_id]) for name, food_id in FOODS.items()},
+        "usda": {"attribution": "U.S. Department of Agriculture, FoodData Central, SR Legacy 2018-04 (public domain, CC0)",
+                 "url": USDA_URL, "sha256": hashlib.sha256(usda.content).hexdigest(),
+                 "observed_at": datetime.now(UTC).isoformat()},
+        "decision": "Owner decisions 2026-12-05 and 2026-12-16: linked recipes only; shown to the person, who can change it.",
+        "foods": {**{name: entry(name, foods[food_id]) for name, food_id in FOODS.items()},
+                  **usda_entries(usda.content), **stated},
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(result, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
