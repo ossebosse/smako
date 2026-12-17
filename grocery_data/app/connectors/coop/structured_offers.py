@@ -11,11 +11,12 @@ from decimal import Decimal
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
+from grocery_data.app.connectors.coop import viingx_offers
 from grocery_data.app.domain import ParseFailure, ProductParseResult, SourceOffer, SourceProduct
 from grocery_data.app.domain.purchase_terms import PurchaseTerms
 
 POLICY = "coop-physical-structured-v1"
-PARSER = "coop-parser-v8"
+PARSER = "coop-parser-v9"
 _ROW_KEYS = ("id", "externalId", "campaignStartDate", "campaignEndDate", "weekNumber",
              "storeLedgerAccountNumber", "channelCodes", "roleDescriptions", "eagId", "isPil",
              "ageRestriction", "simplifiedAgeRestriction", "weeklyTip", "environmentalCode")
@@ -29,6 +30,12 @@ _CONTENT_KEYS = ("title", "brand", "description", "amountInformation", "comparat
                  "onlineProductName", "parentTitle", "parentAmountInformation", "dealOfferRulesText")
 
 
+def _source_matches(evidence, store, ledger):
+    if viingx_offers.is_evidence(evidence):
+        return viingx_offers.source_matches(evidence, store)
+    return evidence.get("source_url") == f"https://external.api.coop.se/dke/offers/sorting-groups/{ledger}"
+
+
 def confirmed_empty_response(captures, store):
     """Only an exact, successful public all-offers response can prove zero."""
     if len(captures or []) != 1:
@@ -40,9 +47,11 @@ def confirmed_empty_response(captures, store):
     if (not ledger or evidence.get("http_status") != 200 or evidence.get("error")
             or evidence.get("store_external_id") != store.external_id
             or evidence.get("ledger_account_number") != ledger
-            or evidence.get("source_url") != f"https://external.api.coop.se/dke/offers/sorting-groups/{ledger}"):
+            or not _source_matches(evidence, store, ledger)):
         return False
     data = evidence.get("data")
+    if viingx_offers.is_evidence(evidence):
+        return viingx_offers.is_empty(data)
     # Three identified Malmö pages return HTTP 200 + {} when no public offers
     # exist (2026-10-29). Preserve the actual response rather than inventing a
     # group/count. The browser and parser also require a matching empty DOM.
@@ -101,8 +110,19 @@ def sanitized_response(payload):
 async def capture_public_response(response, store, captures):
     url = urlsplit(response.url)
     ledger = str(store.source_fields.get("ledger_account_number") or "")
-    if (url.scheme != "https" or url.hostname != "external.api.coop.se"
-            or url.path != f"/dke/offers/sorting-groups/{ledger}" or not ledger):
+    store_info = viingx_offers.is_store_response(response.url, ledger)
+    new_service = viingx_offers.is_offers_response(response.url)
+    if not ledger or not (store_info or new_service or (
+            url.scheme == "https" and url.hostname == "external.api.coop.se"
+            and url.path == f"/dke/offers/sorting-groups/{ledger}")):
+        return
+    if store_info:
+        # Names the site number that the campaign address uses; see bind_captures.
+        try:
+            if response.status == 200:
+                captures.append({"site_evidence": viingx_offers.site_evidence(await response.json(), response.url)})
+        except (ValueError, KeyError, TypeError):
+            pass  # Without it the offers stay unproven and are not used.
         return
     evidence = {"source_url": f"https://{url.hostname}{url.path}",
                 "store_external_id": store.external_id, "ledger_account_number": ledger,
@@ -110,13 +130,24 @@ async def capture_public_response(response, store, captures):
     try:
         if response.status != 200:
             raise ValueError("public structured response not HTTP 200")
-        evidence["data"] = sanitized_response(await response.json())
+        clean = viingx_offers.sanitized_response if new_service else sanitized_response
+        evidence["data"] = clean(await response.json())
     except (ValueError, KeyError, TypeError) as exc:
         evidence["error"] = "public_structured_schema_unrecognized"
         # Persist only our schema diagnostics, never arbitrary response text.
         if isinstance(exc, ValueError) and "schema review" in str(exc):
             evidence["schema_review_reason"] = str(exc)
     captures.append(evidence)
+
+
+def bind_captures(captures):
+    """Offer responses only, each with the store response that proves its site number."""
+    sites = [c["site_evidence"] for c in captures if "source_url" not in c]
+    unique = [s for n, s in enumerate(sites) if s not in sites[:n]]
+    offers = [c for c in captures if "source_url" in c]
+    if len(unique) != 1:
+        return offers
+    return [{**c, "site_evidence": unique[0]} if viingx_offers.is_evidence(c) else c for c in offers]
 
 
 def _date(value):
@@ -139,7 +170,7 @@ def parse_structured(envelope, *, store, document, reference):
                                      error_message=reason, parser_version=PARSER))
     if (not ledger or evidence.get("ledger_account_number") != ledger
             or evidence.get("store_external_id") != store.external_id
-            or evidence.get("source_url") != f"https://external.api.coop.se/dke/offers/sorting-groups/{ledger}"
+            or not _source_matches(evidence, store, ledger)
             or document.store_external_id != store.external_id
             or document.url != "https://www.coop.se" + store.source_fields.get("store_page_path", "")
             or envelope.get("store_external_id") != store.external_id
@@ -153,7 +184,8 @@ def parse_structured(envelope, *, store, document, reference):
         fail("Coop shared structured response rejected: " + str(evidence["error"])
              + ("; " + str(evidence["schema_review_reason"]) if evidence.get("schema_review_reason") else ""))
         return ProductParseResult(failures=failures)
-    if isinstance(evidence.get("data"), dict) and not evidence["data"]:
+    new_service = viingx_offers.is_evidence(evidence)
+    if evidence.get("data") == {} or new_service and viingx_offers.is_empty(evidence.get("data")):
         if (confirmed_empty_response([evidence], store)
                 and type(envelope.get("captured_total")) is int
                 and envelope["captured_total"] == 0 and envelope.get("cards") == []
@@ -162,7 +194,9 @@ def parse_structured(envelope, *, store, document, reference):
         fail("Coop empty public response conflicts with DOM evidence")
         return ProductParseResult(failures=failures)
     try:
-        groups = evidence["data"]["sortingGroups"]
+        data = (viingx_offers.as_sorting_groups(evidence, envelope["cards"], ledger=ledger)
+                if new_service else evidence["data"])
+        groups = data["sortingGroups"]
         all_groups = [g for g in groups if g["id"] == "alla"]
         if len(all_groups) != 1:
             raise ValueError("missing unique all-offers group")
@@ -364,6 +398,7 @@ def parse_structured(envelope, *, store, document, reference):
                 average_weight_kg=approx_g/1000 if variable else None,
                 source_fields={"coop_physical_policy": POLICY, "verified_store_scope": True,
                     "regular_price_current_verified": False, "source_variant_id": row["externalId"],
+                    **({"source_variant_namespace": viingx_offers.ITEM_NAMESPACE} if new_service else {}),
                     **({'purchase_terms':purchase_terms, 'purchase_terms_reference':purchase_terms['source_reference']} if purchase_terms else {}),
                     "variant_count": 1, "group_variant_count": count,
                     "source_group_id": parent["id"], "source_url": evidence["source_url"],

@@ -1,3 +1,33 @@
+# 2026-12-17: Coops kampanjer läses igen (kod klar, inte aktiverad)
+
+Ägaren såg att Coop-butiker saknas på kartan och att Stora Coop Lund inte har
+några kampanjer. Branch `coop-campaign-service`. Orsaker:
+
+- Coops butikssida fick ett nytt fält (`viingxCampaignId`, sett 3 december) och
+  bytte sedan tjänst (9 december) från `dke/offers/sorting-groups/{ledger}` till
+  `viingx/offers/api/stores/{siteId}/offers`. Senaste lyckade hämtning var
+  7 november. Alla Coop i Lund och Malmö stod utan kampanjer; mindre Coop visas
+  bara när de har kampanjer, så de försvann från kartan.
+- Kort utan tjänstens svar tolkades som "butiken har inga kampanjer" och
+  tömde de mindre butikernas senaste godkända källa. Nu räknas det som ett
+  misslyckat försök och källan behålls.
+- Korten på sidan ligger sedan 17 december inte i `article`-element.
+- Coop Online Syd (Stora Coops ordinarie priser) är parkerad sedan 10 december:
+  köpgränsfälten `maxNumberOfUse*` kom tillbaka och bara deras frånvaro var
+  granskad. Parser v5 läser dem redan, så båda riktningarna godtas nu.
+
+Ny modul `connectors/coop/viingx_offers.py`, parser `coop-parser-v9`. Butikens
+nummer i adressen bevisas av butikssvaret på samma sida. Medlemspris kräver att
+rollen `MF` och kortets text säger samma sak (169 av 169 kort i tre butiker).
+Vara-ID är Coops materialnummer, inte streckkod (`coop:material-number`), så
+kampanjvarorna kopplas inte längre till nätbutikens innehållsdeklarationer.
+De används därför inte i planer med allergival när en deklaration krävs.
+
+Vid aktivering: bara schedulerbilden ändras. Online Syds parkering släpps av en
+granskad omläsning av kandidaten `c326d2323dc74e69b27244c434b258fa`.
+
+---
+
 # 2026-11-24: Varor och butikspriser från kvitton
 
 Aktiverat i beta (app `app-1032ff8a39be-31d9e0ed`), se

@@ -191,7 +191,11 @@ async def run_offer_job(*, environment=None, now=None):
                 parsed = read(attempt / "structured/sources" / (identity + "-extracted.json"))
                 windows = [{k: o.get(k) for k in ("valid_from", "valid_to")} for p in parsed.get("products", []) for o in p["offers"]]
                 outcomes[identity] = {**row, "windows": windows, "source_version": row.get("source_hash")}
-                if (row["status"] == "rejected" or row["status"] == "partial_candidate" and not parsed.get("products")) and parsed and not parsed.get("failures") and not row["qualification"]["shared_blockers"]:
+                # Cards without the service behind them say nothing about the campaigns.
+                # Coop changed address on 2026-12-09 and every shop was read as empty.
+                unread = any("structured_campaign_variant_evidence_missing" in d["blockers"]
+                             for d in row.get("qualification", {}).get("decisions", []))
+                if not unread and (row["status"] == "rejected" or row["status"] == "partial_candidate" and not parsed.get("products")) and parsed and not parsed.get("failures") and not row["qualification"]["shared_blockers"]:
                     # Successful authoritative response, no qualified current rows:
                     # old offers were withdrawn/replaced, not a transport failure.
                     outcomes[identity]["status"] = "confirmed_no_qualified_rows"

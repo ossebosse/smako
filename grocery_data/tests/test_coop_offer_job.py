@@ -176,3 +176,31 @@ def test_transport_requires_store_bound_authoritative_zero():
         assert not confirmed_empty_response([changed],store)
         with pytest.raises(RuntimeError):
             CoopBrowserOffersTransport._sanitized_payload([],declared_total=None,store=store,structured_responses=[changed])
+
+
+async def test_cards_without_the_campaign_service_keep_the_last_good_source(env, monkeypatch):
+    """2026-12-09: Coop changed address, and every small shop was recorded as having no campaigns."""
+    from grocery_data.scripts import collect_coop_physical_offers as collector
+    unread = False
+
+    async def collect(inv, selected, output):
+        (output / "sources").mkdir(parents=True)
+        closed_source(output / "own.sqlite", "3839")
+        job.write(output / "sources/3839-extracted.json", {
+            "products": [{"offers": [{"valid_from": "2026-09-21", "valid_to": "2026-09-27"}]}], "failures": []})
+        blockers = ["store_scope_unverified", "structured_campaign_variant_evidence_missing"] if unread else []
+        return {"stores": [{"store_id": "3839", "status": "rejected" if unread else "partial_candidate",
+            "observed_at": NOW.isoformat(), "source_hash": "source-evidence",
+            "qualification": {"shared_blockers": [], "decisions": [{"source_id": None, "blockers": blockers}]}}]}
+
+    monkeypatch.setattr(collector, "collect", collect)
+    await job.run_offer_job(environment=env, now=NOW)
+    path = job.location(*job.configuration(env))
+    first = job.read(path)
+    assert first["approved"]["3839"]
+    unread = True
+    await job.run_offer_job(environment=env, now=NOW + timedelta(hours=36))
+    after = job.read(path)
+    row = next(r for r in after["selection"]["stores"] if r["store_id"] == "3839")
+    assert after["approved"] == first["approved"]
+    assert row["status"] == "rejected" and row["failed_attempts"] == 1

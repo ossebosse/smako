@@ -51,7 +51,11 @@ class CoopBrowserOffersTransport:
                 page = await browser.new_page()
                 # Observe the SAME public response used by this page. Never copy
                 # credentials, request headers, runtime state or online prices.
-                from .structured_offers import capture_public_response, confirmed_empty_response
+                from .structured_offers import (
+                    bind_captures,
+                    capture_public_response,
+                    confirmed_empty_response,
+                )
                 captures: list[dict] = []
                 tasks: list = []
                 page.on("response", lambda response: tasks.append(asyncio.create_task(
@@ -69,13 +73,13 @@ class CoopBrowserOffersTransport:
                 visible = await page.locator("body").inner_text()
                 if _CHALLENGE.search(visible):
                     raise CoopAccessChallenge("Coop public page displayed an access challenge")
-                selector = (
-                    "article a[href^='/handla/varor/'][aria-label], article button[aria-label]"
-                )
+                # Cards were <article> elements until 2026-12-17; the labelled button
+                # inside each card is the same, so the card element is not named here.
+                selector = "main a[href^='/handla/varor/'][aria-label], main button[aria-label]"
                 try:
                     await page.wait_for_function(
                         """selector => [...document.querySelectorAll(selector)].some(element =>
-                            /pris|kronor|öre/i.test(element.getAttribute('aria-label') || '')
+                            /pris|kronor|(^|[^a-zåäö])öre/i.test(element.getAttribute('aria-label') || '')
                         )""",
                         arg=selector,
                         timeout=self.navigation_timeout_ms,
@@ -87,7 +91,7 @@ class CoopBrowserOffersTransport:
                             "Coop public page displayed an access challenge"
                         ) from exc
                     await asyncio.gather(*tasks)
-                    if not confirmed_empty_response(captures, store):
+                    if not confirmed_empty_response(bind_captures(captures), store):
                         raise RuntimeError("Coop public offer page rendered no product cards") from exc
                 visible = await page.locator("body").inner_text()
                 if _CHALLENGE.search(visible):
@@ -108,7 +112,7 @@ class CoopBrowserOffersTransport:
                     cards,
                     declared_total=declared_total,
                     store=store,
-                    structured_responses=captures,
+                    structured_responses=bind_captures(captures),
                 )
                 return RawFetch(
                     chain=Chain.COOP,
@@ -205,11 +209,11 @@ class CoopBrowserOffersTransport:
         for _ in range(12):
             cards: list[dict[str, Any]] = await page.locator(selector).evaluate_all(
                 """elements => elements.filter(element =>
-                    /pris|kronor|öre/i.test(element.getAttribute('aria-label') || '')
+                    /pris|kronor|(^|[^a-zåäö])öre/i.test(element.getAttribute('aria-label') || '')
                 ).map(element => ({
                     href: element.getAttribute('href'),
                     ariaLabel: element.getAttribute('aria-label'),
-                    visibleText: element.closest('article').innerText
+                    visibleText: (element.closest('article') || element.parentElement).innerText
                 }))"""
             )
             if declared_total is not None and len(cards) > declared_total:

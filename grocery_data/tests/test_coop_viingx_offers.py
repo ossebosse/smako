@@ -1,0 +1,165 @@
+"""Coop's new campaign service (2026-12-09), from real public responses of 2026-12-17."""
+import copy
+import gzip
+import json
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+from grocery_data.app.connectors.coop import CoopParser, viingx_offers
+from grocery_data.app.connectors.coop.browser import CoopBrowserOffersTransport
+from grocery_data.app.connectors.coop.structured_offers import (
+    bind_captures,
+    capture_public_response,
+    confirmed_empty_response,
+)
+from grocery_data.app.domain import RawBatch, RawFetch, SourceStore
+from grocery_data.app.services.offer_rows import qualify_rows
+
+FIXTURE = json.loads(gzip.decompress(
+    (Path(__file__).parent / "fixtures/coop-viingx-20261217.json.gz").read_bytes()))
+STORES = ("2696", "3813", "3656")  # Stora Coop Lund, Mårtenstorget, Vildgåsen
+
+
+class Response:
+    def __init__(self, url, data, status=200):
+        self.url, self.data, self.status = url + "?api-version=v1", data, status
+
+    async def json(self):
+        return self.data
+
+
+async def captured(source, *, offers=None, store_info=None):
+    store, captures = SourceStore.model_validate(source["store"]), []
+    info = source["store_response"]
+    answer = source["offers_response"]
+    # The offers may arrive before the store response.
+    await capture_public_response(Response(answer["url"], answer["data"] if offers is None else offers), store, captures)
+    await capture_public_response(Response(info["url"], store_info or info["data"]), store, captures)
+    return store, bind_captures(captures)
+
+
+async def read(account, *, cards=None, **changes):
+    source = FIXTURE[account]
+    store, captures = await captured(source, **changes)
+    payload = CoopBrowserOffersTransport._sanitized_payload(
+        [{"ariaLabel": c["aria_label"], "href": c["href"]} for c in (source["cards"] if cards is None else cards)],
+        declared_total=None, store=store, structured_responses=captures)
+    document = RawFetch(chain="coop", store_external_id=account, kind="rendered_offers_page", method="GET",
+                        url=source["page_url"], fetched_at=source["observed_at"], http_status=200,
+                        content_type="application/json", payload=payload, connector_version="test")
+    parsed = CoopParser().parse_catalog(RawBatch(chain="coop", documents=(document,)), ["raw:viingx"], store)
+    approved, evidence = qualify_rows(parsed, store=store, observed_at=document.fetched_at)
+    return parsed, approved, evidence
+
+
+def offer_of(data, heading):
+    return next(o for o in data["categories"][0]["offers"] if o["offerHeading"] == heading)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("account", STORES)
+async def test_real_response_gives_campaigns_for_large_and_small_shops(account):
+    parsed, approved, evidence = await read(account)
+    data = FIXTURE[account]["offers_response"]["data"]
+    assert not parsed.failures and not evidence["shared_blockers"]
+    assert len(parsed.products) == sum(len(o["articles"]) for o in data["categories"][0]["offers"])
+    assert approved.products
+    for product in approved.products:
+        offer = product.offers[0]
+        assert product.gtin is None and product.regular_price is None  # A material number is not a barcode.
+        assert product.source_fields["source_variant_namespace"] == "coop:material-number"
+        assert offer.price and offer.valid_from <= date(2026, 12, 17) <= offer.valid_to
+
+
+@pytest.mark.asyncio
+async def test_prices_limits_weights_and_members_are_the_printed_ones():
+    _, approved, _ = await read("2696")
+    by_name = {p.name: p for p in approved.products}
+    chicken, salmon, mince = by_name["Kycklingbröstfilé"], by_name["Laxfilé"], by_name["Blandfärs"]
+    assert (chicken.offers[0].price, chicken.offers[0].quantity, chicken.offers[0].max_quantity) == (79, 2, 2)
+    assert chicken.offers[0].member_only and chicken.package_quantity == 450
+    assert salmon.offers[0].price == 129 and salmon.sale_unit == "kg" and salmon.average_weight_kg == 1
+    assert str(mince.offers[0].price) == "69.9" and not mince.offers[0].member_only
+
+
+@pytest.mark.asyncio
+async def test_loose_weight_is_sold_by_the_kilo_without_an_invented_package():
+    _, approved, _ = await read("2696")
+    onion = next(p for p in approved.products if p.name == "Gul Lök")
+    assert onion.source_fields["purchase_terms"]["purchase_form"] == "loose_weight" and onion.sale_unit == "kg"
+
+
+@pytest.mark.asyncio
+async def test_percent_ladder_and_deposit_offers_never_become_a_price():
+    parsed, approved, _ = await read("3813")
+    approved_ids = {p.external_product_id for p in approved.products}
+    percent = [p for p in parsed.products if p.offers[0].type.value == "percent_discount"]
+    assert percent and all(p.offers[0].price is None and p.external_product_id not in approved_ids for p in percent)
+    parsed, approved, _ = await read("2696")
+    approved_ids = {p.external_product_id for p in approved.products}
+    held = [p for p in parsed.products if {"tiered_price_steps_requires_review", "deposit_amount_unverified"}
+            & set(p.source_fields["purchase_blockers"])]
+    assert held and not approved_ids & {p.external_product_id for p in held}
+
+
+@pytest.mark.asyncio
+async def test_member_price_needs_the_role_and_the_printed_card_to_agree():
+    data = copy.deepcopy(FIXTURE["2696"]["offers_response"]["data"])
+    for category in data["categories"]:
+        for offer in category["offers"]:
+            if offer["offerHeading"] == "Färsk laxfilé":
+                offer["dealRole"] = ["FS"]
+    _, approved, evidence = await read("2696", offers=data)
+    assert not evidence["shared_blockers"] and approved.products
+    assert "Laxfilé" not in {p.name for p in approved.products}
+
+
+@pytest.mark.asyncio
+async def test_unreviewed_kind_of_offer_holds_back_only_itself():
+    data = copy.deepcopy(FIXTURE["2696"]["offers_response"]["data"])
+    for category in data["categories"]:
+        for offer in category["offers"]:
+            if offer["offerHeading"] == "Blandfärs":
+                offer["termStyle"] = offer["priceTerm"]["termStyle"] = "futureStyle"
+    _, approved, evidence = await read("2696", offers=data)
+    assert not evidence["shared_blockers"] and approved.products
+    assert "Blandfärs" not in {p.name for p in approved.products}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", [{"siteId": 1263}, {"id": 3813}, {"ledgerAccountNumber": "106430"}])
+async def test_another_shops_site_number_stops_the_source(change):
+    parsed, approved, evidence = await read(
+        "2696", store_info={**FIXTURE["2696"]["store_response"]["data"], **change})
+    assert not parsed.products and not approved.products and evidence["shared_blockers"]
+
+
+@pytest.mark.asyncio
+async def test_offers_from_another_site_or_a_missing_card_stop_the_source():
+    data = copy.deepcopy(FIXTURE["2696"]["offers_response"]["data"])
+    data["categories"][0]["offers"][3]["siteId"] = "1263"
+    for changes in ({"offers": data}, {"cards": FIXTURE["2696"]["cards"][:-1]}):
+        _, approved, evidence = await read("2696", **changes)
+        assert not approved.products and evidence["shared_blockers"]
+
+
+@pytest.mark.asyncio
+async def test_unknown_field_is_named_and_its_value_never_saved():
+    data = copy.deepcopy(FIXTURE["2696"]["offers_response"]["data"])
+    offer_of(data, "Blandfärs")["activationRequired"] = "private text"
+    _, captures = await captured(FIXTURE["2696"], offers=data)
+    assert "data" not in captures[0] and "offer.activationRequired" in captures[0]["schema_review_reason"]
+    assert "private text" not in str(captures)
+
+
+@pytest.mark.asyncio
+async def test_a_shop_without_campaigns_is_confirmed_only_by_its_own_empty_answer():
+    store, captures = await captured(FIXTURE["3656"], offers={"categories": []})
+    assert confirmed_empty_response(captures, store)
+    parsed, _, evidence = await read("3656", offers={"categories": []}, cards=[])
+    assert not parsed.products and not parsed.failures and not evidence["shared_blockers"]
+    wrong = [{**captures[0], "source_url": viingx_offers.offers_url(1681)}]
+    assert not confirmed_empty_response(wrong, store)
+    assert not confirmed_empty_response([{k: v for k, v in captures[0].items() if k != "site_evidence"}], store)
