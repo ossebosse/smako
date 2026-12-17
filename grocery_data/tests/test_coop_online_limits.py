@@ -27,12 +27,14 @@ def test_only_exact_cap_removals_are_reviewed_by_the_withholding_parser():
 
 
 def test_caps_that_coop_sends_again_are_reviewed_by_the_parser_that_reads_them():
-    v5 = CoopOnlineCatalogParser.parser_version
-    assert _review_schema_diff(Chain.COOP, v5, SchemaDiff(added=PATHS)) is None  # 2026-12-10
+    v6 = CoopOnlineCatalogParser.parser_version
+    added = SchemaDiff(added=PATHS)
+    assert _review_schema_diff(Chain.COOP, v6, added) is None  # 2026-12-10
+    assert _review_schema_diff(Chain.COOP, "coop-online-catalog-parser-v5", added) == added
     other = SchemaDiff(added=(*PATHS, PREFIX + "activationRequired"))
-    assert _review_schema_diff(Chain.COOP, v5, other) is not None
+    assert _review_schema_diff(Chain.COOP, v6, other) is not None
     changed = SchemaDiff(type_changed=(SchemaTypeChange(path=PATHS[0], old_types=("number",), new_types=("string",)),))
-    assert _review_schema_diff(Chain.COOP, v5, changed) == changed
+    assert _review_schema_diff(Chain.COOP, v6, changed) == changed
 
 
 @pytest.mark.parametrize("limit", [None, {}, {"unit": "Kilogram", "value": 5},
