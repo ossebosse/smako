@@ -18,10 +18,14 @@ _OFFER_KEYS = frozenset({
     "offerId", "articles", "brand", "categoryFilter", "contentAndTypeEnriched", "dealComparisionPriceEnriched",
     "dealRole", "description", "descriptionMedium", "discountType", "isPil", "leadingCategory", "mediaCode",
     "offerHeading", "offerLimitationText", "productArea", "productGroup", "productType", "recyclingInfo",
-    "siteId", "priceTerm", "termStyle", "validityEnd", "validityStart", "weeks", "ageRestriction", "otherLogos"})
+    "siteId", "priceTerm", "termStyle", "validityEnd", "validityStart", "weeks", "ageRestriction", "otherLogos",
+    "offerRulesText"})
 _ARTICLE_KEYS = frozenset({"brand", "materialId", "onlineName", "unitOfMeasurement", "valueOfMeasurement"})
 _TERM_KEYS = frozenset({"termStyle", "discountType", "unitOfMeasure", "quantityOfMeasure", "offerPrice",
                         "percentageOff", "steps"})
+# "3 för 2, billigaste på köpet": kept as evidence, never priced (2026-12-17).
+_BUY_X_PAY_Y = "buyXPayY"
+_BUY_X_PAY_Y_KEYS = frozenset({"buyQuantityOfMeasure", "payQuantityOfMeasure", "claim"})
 _STEP_KEYS = frozenset({"discountType", "quantityOfMeasure", "unitOfMeasure", "offerPrice", "comparisonPrice"})
 _STYLES = {"discountPrice": "Discount Price", "regularPrice": "Regular Price",
            "percentageOff": "Percentage Off", "ladderDeal": "Ladder Deal"}
@@ -65,7 +69,10 @@ def sanitized_response(payload):
     def offer(value):
         row = _known(value, _OFFER_KEYS, "offer", ("imageURL",))
         row["articles"] = [_known(a, _ARTICLE_KEYS, "article", ("imageURL",)) for a in value["articles"]]
-        term = row["priceTerm"] = _known(value["priceTerm"], _TERM_KEYS, "priceTerm")
+        term = row["priceTerm"] = _known(
+            value["priceTerm"], _TERM_KEYS | _BUY_X_PAY_Y_KEYS
+            if isinstance(value["priceTerm"], dict) and value["priceTerm"].get("termStyle") == _BUY_X_PAY_Y
+            else _TERM_KEYS, "priceTerm")
         if "steps" in term:
             term["steps"] = [_known(s, _STEP_KEYS, "priceTerm.steps") for s in term["steps"]]
         for field in ("dealRole", "mediaCode"):
@@ -119,7 +126,7 @@ def _price(term, member):
              "isPercentageDiscount": style == "Percentage Off"}
     if style is None:
         # A kind of offer nobody has reviewed: kept as evidence, never priced.
-        price.update(termStyle="Buy X, Pay Y", claim=str(term.get("termStyle")))
+        price.update(termStyle="Buy X, Pay Y", claim=str(term.get("claim") or term.get("termStyle")))
     elif "steps" in term or style == "Ladder Deal":
         price["steps"] = [{"discountValue": s.get("offerPrice"), "quantity": s.get("quantityOfMeasure"),
                            "unit": s.get("unitOfMeasure"), "comparisonPrice": s.get("comparisonPrice"),
@@ -148,6 +155,8 @@ def _row(offer, card, ledger):
         "description": text, "amountInformation": amount,
         "comparativePriceText": offer.get("dealComparisionPriceEnriched"),
         "dealOfferLimitText": offer.get("offerLimitationText"),
+        # Any rule text holds back its own row, as before the new service.
+        "dealOfferRulesText": offer.get("offerRulesText"),
         "recyclingInformationText": offer.get("recyclingInfo"),
         # This service states a limit only in offerLimitationText, which is checked word for word.
         "limitations": ["0"]}

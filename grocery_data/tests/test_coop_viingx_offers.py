@@ -129,6 +129,38 @@ async def test_unreviewed_kind_of_offer_holds_back_only_itself():
 
 
 @pytest.mark.asyncio
+async def test_three_for_two_is_kept_without_a_price_and_stops_nothing_else():
+    """Stora Coop Stadion and Jägersro, 2026-12-17: one clothing offer emptied both shops."""
+    data = copy.deepcopy(FIXTURE["2696"]["offers_response"]["data"])
+    for category in data["categories"]:
+        for offer in category["offers"]:
+            if offer["offerHeading"] == "Blandfärs":
+                offer.update(offerRulesText="", termStyle="buyXPayY", discountType="SET_DISCOUNT", priceTerm={
+                    "termStyle": "buyXPayY", "discountType": "SET_DISCOUNT", "unitOfMeasure": "st",
+                    "buyQuantityOfMeasure": 3, "payQuantityOfMeasure": 2, "claim": "Billigaste på köpet"})
+    cards = [c for c in FIXTURE["2696"]["cards"] if "Blandfärs" not in c["aria_label"]]
+    assert len(cards) == len(FIXTURE["2696"]["cards"]) - 1  # The page prints no price card for it.
+    parsed, approved, evidence = await read("2696", offers=data, cards=cards)
+    assert not evidence["shared_blockers"] and "Laxfilé" in {p.name for p in approved.products}
+    held = [p for p in parsed.products if p.name == "Blandfärs"]
+    assert held and all("buy_x_pay_y_variant_prices_unverified" in p.source_fields["purchase_blockers"]
+                        and p.offers[0].price is None for p in held)
+    assert "Blandfärs" not in {p.name for p in approved.products}
+
+
+@pytest.mark.asyncio
+async def test_a_written_rule_holds_back_only_its_own_offer():
+    data = copy.deepcopy(FIXTURE["2696"]["offers_response"]["data"])
+    for category in data["categories"]:
+        for offer in category["offers"]:
+            if offer["offerHeading"] == "Blandfärs":
+                offer["offerRulesText"] = "Gäller vid köp för minst 300 kr."
+    _, approved, evidence = await read("2696", offers=data)
+    assert not evidence["shared_blockers"] and "Laxfilé" in {p.name for p in approved.products}
+    assert "Blandfärs" not in {p.name for p in approved.products}
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("change", [{"siteId": 1263}, {"id": 3813}, {"ledgerAccountNumber": "106430"}])
 async def test_another_shops_site_number_stops_the_source(change):
     parsed, approved, evidence = await read(
