@@ -1,4 +1,8 @@
-# 2026-12-17: Coops kampanjer läses igen (kod klar, inte aktiverad)
+# 2026-12-17: Coops kampanjer läses igen (aktiverat)
+
+Se [journalen](releases/scheduler-coop-20261217/ACTIVATED.md). Kvar: serverns minne tar slut
+nästan dagligen vid prisbygget, och ICA-kampanjernas ordinarie priser (`ac571f5`)
+väntar på ägarens besked om aktivering.
 
 Ägaren såg att Coop-butiker saknas på kartan och att Stora Coop Lund inte har
 några kampanjer. Branch `coop-campaign-service`. Orsaker:
@@ -23,8 +27,8 @@ Vara-ID är Coops materialnummer, inte streckkod (`coop:material-number`), så
 kampanjvarorna kopplas inte längre till nätbutikens innehållsdeklarationer.
 De används därför inte i planer med allergival när en deklaration krävs.
 
-Vid aktivering: bara schedulerbilden ändras. Online Syds parkering släpps av en
-granskad omläsning av kandidaten `c326d2323dc74e69b27244c434b258fa`.
+Bara schedulerbilden ändrades. Online Syds parkering släpptes av en granskad
+omläsning av kandidaten `c326d2323dc74e69b27244c434b258fa`.
 
 ---
 

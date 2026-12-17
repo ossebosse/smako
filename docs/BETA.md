@@ -1,3 +1,10 @@
+# 2026-12-17: Coops kampanjer läses igen
+
+Main `49ba8c9`. Scheduler **source-ops-49ba8c99102d**, appen orörd. Coop i Lund
+och Malmö visas på kartan igen. Ordinarie priser från ICA:s kampanjer finns på
+main men är inte aktiverade.
+[Aktiveringsjournal](releases/scheduler-coop-20261217/ACTIVATED.md).
+
 # 2026-12-16: Fler vikter, namn och varor för recept från andra sidor
 
 Main `9a70238`, releasegren `release/main-20261216g` (`40ee629`). App
