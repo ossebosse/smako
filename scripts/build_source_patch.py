@@ -77,6 +77,12 @@ PRIMAT_REFRESH_FILES = frozenset({
     'backend/scripts/smoke_lund_primat_contexts.py',
     'backend/app/services/collected_semantics.py',
 })
+BUILD_MEMORY_FILES = frozenset({
+    'backend/app/services/ordered_searches.py',
+    'backend/app/services/economic_ingredient_selector.py',
+    'backend/app/services/price_universe_runtime.py',
+    'backend/app/services/production_price_universe_build.py',
+})
 COOP_APP_BASE_REFS = {
     'grocery_data/app/connectors/coop/online_catalog_parser.py': '50d1a87bf513640fbb1e07256c6c037f304e8252',
     'grocery_data/app/connectors/coop/schema_review.py': 'b235e51ec39ea2367e157e5ddf2da750de1afcdc',
@@ -102,7 +108,8 @@ def coop_app_backport(path, base, after):
 
 
 def selected_paths(changed, *, axfood_reader_only=False, include_source_dashboard=False,
-                   coop_syd_base=False, coop_syd_facts=False, primat_refresh=False):
+                   coop_syd_base=False, coop_syd_facts=False, primat_refresh=False,
+                   build_memory=False):
     if coop_syd_facts:
         return [x for x in changed if x == 'backend/app/services/personal_source_facts.py']
     if axfood_reader_only:
@@ -115,6 +122,7 @@ def selected_paths(changed, *, axfood_reader_only=False, include_source_dashboar
                      'grocery_data/scripts/collect_coop_municipality.py')
             or (include_source_dashboard and x in SOURCE_DASHBOARD_FILES)
             or (primat_refresh and x in PRIMAT_REFRESH_FILES)
+            or (build_memory and x in BUILD_MEMORY_FILES)
             or (coop_syd_base and x in {'backend/app/providers/coop_syd_base.py',
                                        'backend/app/services/price_universe_runtime.py',
                                        'backend/app/services/production_price_universe_build.py'})]
@@ -141,6 +149,8 @@ def main():
                    help='Package only the exact retained-facts reader for the serving app')
     p.add_argument('--primat-refresh', action='store_true',
                    help='Include the nightly Primat refresh provider, query list and collector')
+    p.add_argument('--build-memory', action='store_true',
+                   help='Include the price build files that keep fewer search results in memory')
     args = p.parse_args()
     for name in ('base_commit', 'parent_commit', 'commit'):
         setattr(args, name, git('rev-parse', '--verify', getattr(args, name)+'^{commit}').decode().strip())
@@ -152,7 +162,7 @@ def main():
     selected = selected_paths(changed, axfood_reader_only=args.axfood_reader_only,
                               include_source_dashboard=args.include_source_dashboard,
                               coop_syd_base=args.coop_syd_base, coop_syd_facts=args.coop_syd_facts,
-                              primat_refresh=args.primat_refresh)
+                              primat_refresh=args.primat_refresh, build_memory=args.build_memory)
     if not selected:
         raise ValueError('empty source patch')
     runtime = json.loads(args.base_files.read_bytes()) if args.base_files else None

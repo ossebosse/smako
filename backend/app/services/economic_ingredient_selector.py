@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import json
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict
 from time import perf_counter
@@ -29,6 +28,7 @@ from app.services.ingredient_taxonomy import (
     IngredientCategory,
     IngredientTaxonomyEntry,
 )
+from app.services.ordered_searches import ordered_searches
 from app.services.performance_trace import (
     increment_performance_counter,
     performance_span,
@@ -401,16 +401,16 @@ class EconomicIngredientSelector:
         # Several taxonomy entries may intentionally share a provider query.
         # Search it once and validate the result independently for each entry.
         query_order = tuple(dict.fromkeys(entry.search_query for entry in self.taxonomy))
-        semaphore = asyncio.Semaphore(self.concurrency)
-
-        async def search(query: str) -> tuple[str, list[Product]]:
-            async with semaphore:
-                return query, await provider.search_products(query, store_ids)
-
-        with performance_span("source_reconciliation"):
-            search_results = dict(await asyncio.gather(*(search(query) for query in query_order)))
-        products_considered = sum(len(products) for products in search_results.values())
-        increment_performance_counter("products_loaded", products_considered)
+        # A result is dropped as soon as its last entry has used it: keeping
+        # all of them took about 5 GB for Malmö (see ordered_searches).
+        entries_left = Counter(entry.search_query for entry in self.taxonomy)
+        search_results: dict[str, list[Product]] = {}
+        searches = ordered_searches(
+            query_order,
+            lambda query: provider.search_products(query, store_ids),
+            concurrency=self.concurrency,
+        )
+        products_considered = 0
 
         signals_by_category: dict[
             IngredientCategory,
@@ -425,7 +425,19 @@ class EconomicIngredientSelector:
         matched_candidates_by_name: dict[str, list[ProductCandidate]] = {}
 
         for entry in self.taxonomy:
-            products = search_results[entry.search_query]
+            if entry.search_query not in search_results:
+                # First uses come in query order, so this is the next result.
+                with performance_span("source_reconciliation"):
+                    query, found = await anext(searches)
+                products_considered += len(found)
+                search_results[query] = found
+                del found
+            entries_left[entry.search_query] -= 1
+            products = (
+                search_results[entry.search_query]
+                if entries_left[entry.search_query]
+                else search_results.pop(entry.search_query)
+            )
             ingredient = NormalizedIngredient(
                 canonical_name=entry.canonical,
                 display_name=entry.display_name,
@@ -434,6 +446,7 @@ class EconomicIngredientSelector:
             )
             with performance_span("canonical_matching"):
                 matched = self.matcher.match(ingredient, products, store_ids=store_ids)
+            del products
             matched_candidates_by_name[entry.canonical] = list(matched)
             all_semantic_candidates = self.validate_semantic_candidates(
                 entry,
@@ -470,6 +483,9 @@ class EconomicIngredientSelector:
             signals_by_category[entry.category].append(
                 (signal, candidates, all_semantic_candidates)
             )
+
+        await searches.aclose()  # it still refers to the last result
+        increment_performance_counter("products_loaded", products_considered)
 
         ingredients: list[EconomicIngredientSignal] = []
         candidates_by_name: dict[str, list[ProductCandidate]] = {}

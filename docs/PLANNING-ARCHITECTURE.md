@@ -702,6 +702,29 @@ Nu har tråden vanlig prioritet. Uppvärmningen frågar kön var fjärdedels
 sekund (`others_in_flight`) och stannar så fort något annat släpps in eller
 väntar. En stoppad runda räknas inte och prövas igen när planeraren är ledig.
 
+### Prisbygget håller mindre i minnet (2026-12-17)
+
+Serverns minne tog slut nästan varje dag 8–17 december, oftast när Malmös
+priser byggdes. Orsaken var tre ställen där samma varor låg i minnet många
+gånger:
+
+- **Urvalet** gjorde alla 42 ingrediens-sökningar först och matchade sedan.
+  Varje sökning kopierar hela den sparade ICA-katalogen (40 676 varor). Nu
+  används och släpps ett sökresultat i taget (`ordered_searches`).
+- **Kontrollen av den skrivna filen** lästes in medan det byggda underlaget
+  låg kvar. Nu släpps det först. Filen läses fortfarande i sin helhet och
+  jämförs med byggets id och antal varor innan den får sitt riktiga namn.
+- **Publiceringen** höll två inlästa kopior samtidigt. Den kontrollerar
+  fortfarande både kandidaten och den sparade filen, men en i taget.
+
+Uppmätt lokalt med underlaget från 3 december: urvalet med 15 000 varor gick
+från 2 719 till 629 MB i topp med identiskt resultat, publiceringen från
+2 188 till 1 273 MB. Hela Malmöbygget är inte mätt än.
+
+Uppdateringsprocessen har `oom_score_adj` 500. Om minnet ändå tar slut
+stoppar kärnan planprocesser (800) först, sedan uppdateringen och sist
+appen. En stoppad uppdatering lämnar förra prislistan aktiv.
+
 ### Prisuppdateringen går först (2026-12-05)
 
 Morgonens prisuppdatering körde 05:47–07:02 UTC 2026-12-05. Uppdateringsprocessen

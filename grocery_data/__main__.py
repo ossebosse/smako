@@ -1899,7 +1899,13 @@ async def _build_production_price_universe(
             willys_flyer_job.record_build(city=city, result=result)
         except (OSError, ValueError, KeyError) as exc:
             result["willys_flyer_build_receipt_error"] = type(exc).__name__
-        return result
+    # The build's sources refer to each other, so they stay in memory until a
+    # collection; publication then reads the new list beside them (2026-12-17:
+    # the server stopped a finished Malmö build there).
+    from app.services.planner_memory import release_idle_memory
+
+    release_idle_memory()
+    return result
 
 
 def _activate_external_context_links(

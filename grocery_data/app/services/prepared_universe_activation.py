@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gc
 import hashlib
 import json
 import re
@@ -314,6 +315,8 @@ class PreparedUniverseArtifactStore:
                 max_bytes=self.max_artifact_bytes,
             )
             metadata = validator(payload, normalized_city)
+            # Each parsed copy of Malmö takes over 1 GB; never hold two.
+            del payload
             if metadata.scope_id != scope:
                 raise ValueError("prepared universe candidate has the wrong scope")
             expected = {value.strip() for value in expected_snapshot_ids if value.strip()}
@@ -335,6 +338,7 @@ class PreparedUniverseArtifactStore:
                     raise ValueError("prepared universe candidate has an invalid observation")
 
             digest = hashlib.sha256(candidate_bytes).hexdigest()
+            artifact_size = len(candidate_bytes)
             artifact_relative = PurePosixPath("artifacts") / f"{digest}.json"
             artifact_path = self.root / Path(*artifact_relative.parts)
             if artifact_path.exists():
@@ -351,6 +355,8 @@ class PreparedUniverseArtifactStore:
                     reserve_bytes=_ARTIFACT_FREE_SPACE_RESERVE_BYTES,
                 )
                 _atomic_write(artifact_path, candidate_bytes)
+            del candidate_bytes
+            gc.collect()  # the validated copy refers to itself
 
             # Validate the exact stored bytes, not merely the caller's source path.
             stored_bytes, stored_payload = _read_candidate(
@@ -359,9 +365,11 @@ class PreparedUniverseArtifactStore:
             )
             if hashlib.sha256(stored_bytes).hexdigest() != digest:
                 raise ValueError("stored prepared universe artifact hash mismatch")
+            del stored_bytes
             stored_metadata = validator(stored_payload, normalized_city)
             if stored_metadata != metadata:
                 raise ValueError("stored prepared universe artifact changed during activation")
+            del stored_payload
 
             manifest = ActivePreparedUniverseManifest(
                 city=metadata.city,
@@ -376,7 +384,7 @@ class PreparedUniverseArtifactStore:
                 oldest_base_observed_at=metadata.oldest_base_observed_at,
                 artifact_file=artifact_relative.as_posix(),
                 artifact_sha256=digest,
-                artifact_bytes=len(candidate_bytes),
+                artifact_bytes=artifact_size,
             )
             manifest_bytes = json.dumps(
                 manifest.model_dump(mode="json"),

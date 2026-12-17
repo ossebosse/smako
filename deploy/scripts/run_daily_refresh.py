@@ -252,6 +252,19 @@ def _restore_restart_lkg(
     }
 
 
+def _stop_before_the_app() -> None:
+    """In the refresh process: the kernel stops it, not the app, if memory ends.
+
+    A stopped refresh leaves yesterday's prices active and is tried again; a
+    stopped app answers nobody (2026-12-17). Plan processes use 800 and go first.
+    """
+    try:
+        with open("/proc/self/oom_score_adj", "w") as adjustment:
+            adjustment.write("500")
+    except OSError:
+        pass
+
+
 def _run_locked(
     operations_lock: RefreshRunLock,
     *,
@@ -328,6 +341,7 @@ def _run_locked(
             check=False,
             timeout=timeout_seconds,
             env=child_environment,
+            preexec_fn=_stop_before_the_app if sys.platform == "linux" else None,
         )
         status["refresh_exit_code"] = completed.returncode
         exit_code = completed.returncode

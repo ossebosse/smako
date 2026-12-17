@@ -43,6 +43,7 @@ from app.services.economic_ingredient_selector import (
 )
 from app.services.ingredient_normalizer import _search_text, canonicalize_ingredient_name
 from app.services.ingredient_taxonomy import INGREDIENT_TAXONOMY
+from app.services.ordered_searches import ordered_searches
 from app.services.performance_trace import (
     increment_performance_counter,
     performance_span,
@@ -1111,8 +1112,14 @@ class PreparedPriceUniverseManager:
         return price_universe_snapshot.snapshot_path(root, source), source
 
     @staticmethod
-    def write_artifact(prepared: PreparedPriceUniverse, path: Path) -> None:
-        """Atomically persist a credential-free local restart cache."""
+    def write_artifact(
+        prepared: PreparedPriceUniverse, path: Path, *, validate: bool = True
+    ) -> None:
+        """Atomically persist a credential-free local restart cache.
+
+        ``validate=False`` is for a caller that itself reads the written file
+        back in full before publishing it, once ``prepared`` is out of memory.
+        """
 
         destination = path.resolve()
         atomic_write_bytes(
@@ -1121,7 +1128,7 @@ class PreparedPriceUniverseManager:
             # No caller local retains them during scratch-file validation.
             TypeAdapter(PreparedPriceUniverseArtifact).dump_json(prepared.to_artifact()),
             reserve_bytes=64 * 1024 * 1024,
-            validator=PreparedPriceUniverseArtifact.from_file,
+            validator=PreparedPriceUniverseArtifact.from_file if validate else None,
         )
 
     @staticmethod
@@ -1143,36 +1150,29 @@ class PreparedPriceUniverseManager:
         if matcher is None:
             return {}, 0
         store_ids = [store.store_id for store in stores]
-        concurrency = max(1, int(getattr(selector, "concurrency", 1)))
-        semaphore = asyncio.Semaphore(concurrency)
-
-        async def search(
-            requirement: NormalizedIngredient,
-        ) -> tuple[NormalizedIngredient, list[Product]]:
-            async with semaphore:
-                products = await provider.search_products(
-                    requirement.canonical_name,
-                    store_ids,
-                )
-            return requirement, products
-
-        with performance_span("precompute_canonical_search"):
-            search_rows = await asyncio.gather(
-                *(search(requirement) for requirement in PRECOMPUTED_CANONICAL_REQUIREMENTS)
-            )
+        searches = ordered_searches(
+            PRECOMPUTED_CANONICAL_REQUIREMENTS,
+            lambda requirement: provider.search_products(requirement.canonical_name, store_ids),
+            concurrency=max(1, int(getattr(selector, "concurrency", 1))),
+        )
         matched: dict[str, list[ProductCandidate]] = {}
         products_considered = 0
-        with performance_span("precompute_canonical_matching"):
-            for requirement, products in search_rows:
-                products_considered += len(products)
+        # One result at a time: all of them together filled the server's memory.
+        for _ in PRECOMPUTED_CANONICAL_REQUIREMENTS:
+            with performance_span("precompute_canonical_search"):
+                requirement, products = await anext(searches)
+            products_considered += len(products)
+            with performance_span("precompute_canonical_matching"):
                 matched[requirement.canonical_name] = matcher.match(
                     requirement,
                     products,
                     store_ids=store_ids,
                 )
+            del products
+        await searches.aclose()  # it still refers to the last result
         increment_performance_counter(
             "precomputed_canonical_queries",
-            len(search_rows),
+            len(PRECOMPUTED_CANONICAL_REQUIREMENTS),
         )
         increment_performance_counter(
             "precomputed_canonical_products",

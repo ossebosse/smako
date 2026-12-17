@@ -37,6 +37,7 @@ from app.providers.exact_identity_bridge import load_exact_identity_bridge
 from app.providers.own import OwnGroceryPriceProvider
 from app.services.meal_plan_optimizer import MealPlanService
 from app.services.performance_trace import activate_performance_trace
+from app.services.planner_memory import release_idle_memory
 from app.services.price_universe_runtime import (
     PreparedPriceUniverseArtifact,
     PreparedPriceUniverseManager,
@@ -832,6 +833,9 @@ async def build_city_price_universe(
     performance = None
     try:
         service = MealPlanService(_build_settings())
+        # The searches read local files in this process, so several at once
+        # gain no time and each holds a copied catalogue in memory.
+        service.economic_selector.concurrency = 1
         manager = PreparedPriceUniverseManager()
         from app.services.price_universe_runtime import SOURCE_STRATEGY_VERSION
 
@@ -872,16 +876,39 @@ async def build_city_price_universe(
             raise RuntimeError("external cache changed during PriceUniverse build")
 
         serialization_started = perf_counter()
-        PreparedPriceUniverseManager.write_artifact(prepared, staging)
+        PreparedPriceUniverseManager.write_artifact(prepared, staging, validate=False)
         serialization_ms = (perf_counter() - serialization_started) * 1000
 
+        # The file is read back in full below. What was built leaves memory
+        # first (2026-12-17): both at once took the beta server's last memory.
+        status = prepared.status(now=now)
+        built = {
+            "price_universe_id": prepared.universe.universe_id,
+            "built_at": prepared.universe.built_at,
+            "snapshot_ids": list(prepared.universe.key.snapshot_ids),
+            "stores": len(prepared.stores),
+            "raw_products": prepared.universe.stats.raw_products,
+            "eligible_products": prepared.universe.stats.eligible_products,
+            "canonical_mappings": prepared.universe.stats.canonical_mappings,
+            "post_pruning_products": prepared.universe.stats.post_pruning_products,
+            "exact_menu_candidates": sum(
+                len(rows) for rows in prepared.economic_pool.candidates_by_name.values()
+            ),
+            "oldest_price_age_hours": status.oldest_price_age_hours,
+        }
+        product_count = len(prepared.universe.products)
+        del prepared, manager, service
+        release_idle_memory()
+
         validation_started = perf_counter()
-        artifact = PreparedPriceUniverseArtifact.model_validate_json(staging.read_bytes())
+        artifact = PreparedPriceUniverseArtifact.from_file(staging)
         restored = artifact.restore()
-        if restored.universe.universe_id != prepared.universe.universe_id:
+        if restored.universe.universe_id != built["price_universe_id"]:
             raise RuntimeError("serialized PriceUniverse identity changed during validation")
-        if len(restored.universe.products) != len(prepared.universe.products):
+        if len(restored.universe.products) != product_count:
             raise RuntimeError("serialized PriceUniverse product count changed during validation")
+        schema_version = artifact.schema_version
+        del artifact, restored
         validation_ms = (perf_counter() - validation_started) * 1000
 
         if database_before != _file_state(database):
@@ -891,7 +918,6 @@ async def build_city_price_universe(
         output.parent.mkdir(parents=True, exist_ok=True)
         staging.replace(output)
 
-        status = prepared.status(now=now)
         diagnostics = [
             row.model_dump(mode="json")
             for row in (
@@ -906,22 +932,11 @@ async def build_city_price_universe(
             "mode": "federated" if external_cache is not None else "own_only",
             "city": normalized_city,
             "postal_code": normalized_postal,
-            "price_universe_id": prepared.universe.universe_id,
-            "built_at": prepared.universe.built_at,
-            "snapshot_ids": list(prepared.universe.key.snapshot_ids),
-            "stores": len(prepared.stores),
-            "raw_products": prepared.universe.stats.raw_products,
-            "eligible_products": prepared.universe.stats.eligible_products,
-            "canonical_mappings": prepared.universe.stats.canonical_mappings,
-            "post_pruning_products": prepared.universe.stats.post_pruning_products,
-            "exact_menu_candidates": sum(
-                len(rows) for rows in prepared.economic_pool.candidates_by_name.values()
-            ),
-            "oldest_price_age_hours": status.oldest_price_age_hours,
+            **built,
             "artifact": {
                 "file": output.name,
                 "bytes": output.stat().st_size,
-                "schema_version": artifact.schema_version,
+                "schema_version": schema_version,
                 "validated": True,
             },
             "timing_ms": {
