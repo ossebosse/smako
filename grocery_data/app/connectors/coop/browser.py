@@ -24,6 +24,29 @@ _CHALLENGE = re.compile(
 # "N erbjudanden" heading is a completeness boundary for this transport.
 _TOTAL = re.compile(r"\b(?P<count>\d[\d\s]*)\s+erbjudanden\b", re.IGNORECASE)
 
+# The current public micro-app uses div cards and accessible dialog buttons;
+# older pages used article cards. Scope the new buttons to that public app.
+OFFER_CARD_SELECTOR = (
+    "article a[href^='/handla/varor/'][aria-label], article button[aria-label], "
+    "#reactMicroApp button[aria-label][aria-haspopup='dialog']"
+)
+OFFER_CARD_SCRIPT = """elements => elements.filter(element =>
+    /pris|kronor|öre/i.test(element.getAttribute('aria-label') || '')
+).map(element => {
+    let card = element.closest('article');
+    if (!card) {
+        card = element.parentElement;
+        while (card && card.id !== 'reactMicroApp' && !card.querySelector('h3')) {
+            card = card.parentElement;
+        }
+        if (!card || card.id === 'reactMicroApp' || card.querySelectorAll('h3').length !== 1) {
+            throw new Error('Coop offer button has no unambiguous product card');
+        }
+    }
+    return {href: element.getAttribute('href'),
+            ariaLabel: element.getAttribute('aria-label'), visibleText: card.innerText};
+})"""
+
 
 class CoopBrowserOffersTransport:
     """Ordinary Chromium transport for the public physical-store offer page.
@@ -32,7 +55,7 @@ class CoopBrowserOffersTransport:
     headers and network credentials are never inspected or persisted.
     """
 
-    transport_version = "coop-browser-offers-v3"
+    transport_version = "coop-browser-offers-v4"
 
     def __init__(self, *, navigation_timeout_ms: int = 30_000) -> None:
         self.navigation_timeout_ms = navigation_timeout_ms
@@ -69,9 +92,7 @@ class CoopBrowserOffersTransport:
                 visible = await page.locator("body").inner_text()
                 if _CHALLENGE.search(visible):
                     raise CoopAccessChallenge("Coop public page displayed an access challenge")
-                selector = (
-                    "article a[href^='/handla/varor/'][aria-label], article button[aria-label]"
-                )
+                selector = OFFER_CARD_SELECTOR
                 try:
                     await page.wait_for_function(
                         """selector => [...document.querySelectorAll(selector)].some(element =>
@@ -204,13 +225,7 @@ class CoopBrowserOffersTransport:
         stable_observations = 0
         for _ in range(12):
             cards: list[dict[str, Any]] = await page.locator(selector).evaluate_all(
-                """elements => elements.filter(element =>
-                    /pris|kronor|öre/i.test(element.getAttribute('aria-label') || '')
-                ).map(element => ({
-                    href: element.getAttribute('href'),
-                    ariaLabel: element.getAttribute('aria-label'),
-                    visibleText: element.closest('article').innerText
-                }))"""
+                OFFER_CARD_SCRIPT
             )
             if declared_total is not None and len(cards) > declared_total:
                 raise RuntimeError("Coop public offer page exceeded its declared offer total")
