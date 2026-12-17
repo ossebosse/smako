@@ -19,6 +19,7 @@ from deploy.scripts.storage_maintenance import (
 from grocery_data.app.services.snapshot_retention import TOMBSTONE, strings
 
 ATTEMPT = re.compile(r"^(\d{8}T\d{6}-[0-9a-f]{8}(?:[0-9a-f]{4})?)(?:\.sqlite(?:-wal|-shm|-journal)?|-raw)?$")
+DATABASE = re.compile(r"\.sqlite(?:-wal|-shm|-journal)?$")
 IDENTITY = re.compile(r"\d{8}T\d{6}-[0-9a-f]{8}(?:[0-9a-f]{4})?")
 
 
@@ -59,6 +60,13 @@ def prune_scope(root, *, protected_tokens, required_raw, now, apply=False):
                     break
         if not owns_required_raw:
             candidates.extend(inspected)
+        else:
+            # Only the raw bodies are still needed. The attempt's own database
+            # copy is not: every later attempt copied its rows, and the current
+            # ones are protected by name above. Each copy holds the whole
+            # history, so keeping them filled the disk (120 GB, 2026-12-17).
+            candidates.extend((path, info) for path, info in inspected
+                              if DATABASE.search(path.name) and path.is_file())
     result = {"removed": [], "reclaimable_bytes": 0}
     for path, (tree, size, _) in candidates:
         remove_owned(path.parent, path, tree, apply=apply)

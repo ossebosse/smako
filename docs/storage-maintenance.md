@@ -56,7 +56,7 @@ separat; att filerna finns i Git ändrar inte en redan körande scheduler.
 | Ordinarie refreshrapporter | 14 dagar/högst 128; de två senaste bevaras. Operatörskataloger omfattas inte. |
 | Containerloggar | Befintlig Compose-policy: högst fem loggfiler à 10 MB per container. Verifierad för app, scheduler och proxy på target 2026-10-20. |
 | Inaktiva källpayloads | 14 dagar; aktuella/LKG, två senaste per källscope, publicerad härkomst, incidenter och fältvalideringsreferenser undantas. Högst 32 snapshots behandlas per körning. |
-| Kommunala försök | 14 dagar; aktuell referensgraf, de två senaste försöken och äldre råfiler som fortfarande används av kopierade databaser bevaras. |
+| Kommunala försök | 14 dagar; aktuell referensgraf, de två senaste försöken och äldre råfiler som fortfarande används av kopierade databaser bevaras. Sedan 2026-12-17 tas försökets egen databaskopia bort efter 14 dagar även när råfilerna bredvid behövs; varje ICA-kopia rymmer hela historiken och kopiorna hade vuxit till 120 GB. |
 
 Importidentiteter, ursprungliga observationstider och metadata behålls när stora
 inaktiva produktposter/råkroppar tas bort. Metadata får en uttrycklig

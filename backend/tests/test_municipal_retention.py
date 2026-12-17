@@ -64,3 +64,35 @@ def test_recent_unknown_and_partial_reference_groups_survive(tmp_path, monkeypat
     monkeypatch.setattr(municipal_retention, "current_files", lambda: {"state": state})
     result = municipal_retention.maintain(now=NOW, apply=True)
     assert len(result["removed"]) == 1 and paths[0].exists() and unknown.exists()
+
+
+def test_an_old_attempt_with_needed_raw_files_keeps_them_but_not_its_database(tmp_path):
+    paths = [attempt(tmp_path, i, flat=True) for i in range(1, 6)]
+    databases = [path.with_suffix(".sqlite") for path in paths]
+    for database in databases:
+        database.write_bytes(b"a copy of the whole history")
+        old(database)
+    raw = paths[0].with_name(paths[0].name + "-raw")
+    needed = raw / "ica/store/snapshot/body.json"
+    needed.parent.mkdir(parents=True)
+    needed.write_text("referred to by the current database")
+    old(raw)
+    result = prune_scope(tmp_path, protected_tokens={paths[2].name},
+                         required_raw={("ica", "store", "snapshot", "body.json")},
+                         now=NOW, apply=True)
+    assert set(result["removed"]) == {databases[0].name, paths[1].name, databases[1].name}
+    assert needed.exists() and paths[0].exists()
+    # The current database and the two latest attempts are never touched.
+    assert all(database.exists() for database in databases[2:])
+
+
+def test_a_recent_attempt_keeps_its_database_even_when_only_raw_files_are_needed(tmp_path):
+    paths = [attempt(tmp_path, i, flat=True) for i in range(1, 5)]
+    database = paths[0].with_suffix(".sqlite")
+    database.write_bytes(b"recent")
+    needed = paths[0].with_name(paths[0].name + "-raw") / "ica/body.json"
+    needed.parent.mkdir(parents=True)
+    needed.write_text("recent")
+    result = prune_scope(tmp_path, protected_tokens=set(), required_raw={("ica", "body.json")},
+                         now=NOW, apply=True)
+    assert database.exists() and database.name not in result["removed"]
