@@ -43,7 +43,6 @@ from app.services.economic_ingredient_selector import (
 )
 from app.services.ingredient_normalizer import _search_text, canonicalize_ingredient_name
 from app.services.ingredient_taxonomy import INGREDIENT_TAXONOMY
-from app.services.ordered_searches import ordered_searches
 from app.services.performance_trace import (
     increment_performance_counter,
     performance_span,
@@ -1150,6 +1149,8 @@ class PreparedPriceUniverseManager:
         if matcher is None:
             return {}, 0
         store_ids = [store.store_id for store in stores]
+        from app.services.ordered_searches import ordered_searches
+
         searches = ordered_searches(
             PRECOMPUTED_CANONICAL_REQUIREMENTS,
             lambda requirement: provider.search_products(requirement.canonical_name, store_ids),
