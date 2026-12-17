@@ -59,6 +59,24 @@ def is_campaign_only(product) -> bool:
     return product.price is None
 
 
+# An ordinary price a shop showed beside a campaign (owner decision 2026-12-17).
+REMEMBERED_PRICE_ROLE = "campaign_ordinary_price"
+
+
+def is_remembered_price(product) -> bool:
+    """A single dated ordinary price, not a sign that the shop's range is known."""
+    provenance = product.source_provenance
+    return provenance is not None and provenance.source_role == REMEMBERED_PRICE_ROLE
+
+
+def remembered_price_label(product) -> str | None:
+    """What the person reads beside such a price; None for every other price."""
+    if not is_remembered_price(product):
+        return None
+    day = product.source_provenance.source_observed_at.astimezone(STOCKHOLM)
+    return f"Ordinarie pris, sett {day.day}/{day.month}"
+
+
 def has_active_campaign(product, on_date: date) -> bool:
     provenance = product.source_provenance
     if provenance is None:

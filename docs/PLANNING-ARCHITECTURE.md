@@ -901,6 +901,26 @@ förpackningens vikt gånger Matvaretabellens ätbara andel
 - **Ancho hos Willys** finns bara som hel torkad frukt. Recepten vill ha
   mald. Det är en lucka i sortimentet.
 
+## Ordinarie pris från ICA-butikers kampanjer (ägarbeslut 2026-12-17)
+
+De flesta ICA-butiker finns i Smako bara genom sina kampanjer. Kampanjen visar
+ofta butikens eget ordinarie pris (`stores.regularPrice`). Det sparas nu som
+ordinarie pris för samma butik och finns kvar när kampanjen är slut.
+
+- Bara en exakt streckkod i fast förpackning, utan pant, variantval eller
+  köpvillkor, från en godkänd hämtning. Aldrig till en annan butik.
+- Det senaste priset gäller och ersätts av ett nyare. Det används i högst 60
+  dagar, frukt och grönt i 14. Handlingslistan säger ”Ordinarie pris, sett 13/12”.
+- Butiken räknas fortfarande som kampanjbutik: den har inte fullt sortiment.
+  En butik vars hela sortiment hämtas får inget härifrån.
+- Kontroll 2026-12-17 mot de två ICA-butiker vars hyllpriser hämtas: priser
+  från avslutade kampanjer stämde exakt för 82 %, inom 2 % för 90 %. Nästan
+  alla stora avvikelser var färsk frukt och grönt, därav den kortare gränsen.
+- Lidls överstrukna priser är inte kontrollerade och används inte.
+
+Kod: `backend/app/providers/ica_ordinary_prices.py`, `is_remembered_price`.
+Appen och schemaläggaren måste bytas tillsammans, appen först.
+
 ## Egna recept och recept från länk (ägarbeslut 2026-12-05)
 
 En person som själv lägger in ett recept, skrivet eller från en länk

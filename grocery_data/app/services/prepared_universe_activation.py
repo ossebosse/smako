@@ -475,9 +475,9 @@ def validate_backend_prepared_universe_artifact(
     expected_scope = _scope_id(city)
     if universe.key.scope_id != expected_scope:
         raise ValueError("prepared universe artifact city does not match requested city")
-    from grocery_data.app.domain.campaign_validity import is_campaign_only
+    from grocery_data.app.domain.campaign_validity import is_campaign_only, is_remembered_price
     base_observations = [p.source_provenance.source_observed_at for p in artifact.universe.products
-        if p.source_provenance is not None and not is_campaign_only(p)]
+        if p.source_provenance is not None and not is_campaign_only(p) and not is_remembered_price(p)]
     return PreparedUniverseArtifactMetadata(
         city=universe.key.city,
         scope_id=universe.key.scope_id,

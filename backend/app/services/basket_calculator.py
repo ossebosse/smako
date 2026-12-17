@@ -29,6 +29,7 @@ from app.services.ingredient_normalizer import normalize_quantity
 from app.services.purchase_quantity_resolver import PurchaseQuantityResolver
 from app.services.pure_memo import pure_memo
 
+from grocery_data.app.domain.campaign_validity import remembered_price_label
 from grocery_data.app.domain.counted_offer_checkout import uses_counted_offer_checkout
 from grocery_data.app.domain.promotion_pricing import (
     CheckoutPromotion,
@@ -1117,7 +1118,7 @@ class BasketCalculator:
             eligibility=selected_eligibility,
             price_mechanism=selected_mechanism,
             membership_program=selected_membership,
-            offer_description=offer_description,
+            offer_description=offer_description or remembered_price_label(candidate),
             applied_offer=applied_offer,
             checkout_offers=tuple(checkout_candidate.offers) if has_counted_weight_contract(checkout_candidate, checkout_candidate.offers) else (),
             resolution_warning=resolution_warning,

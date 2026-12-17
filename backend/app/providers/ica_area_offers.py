@@ -48,6 +48,8 @@ class IcaAreaOfferProvider(GroceryPriceProvider):
         self.municipal_stores = municipal_stores
         self.stores: dict[str, Store] = {}
         self.products: dict[str, list[Product]] = {}
+        # Every shop whose identity is proven, also without a current campaign.
+        self.places: dict[str, Store] = {}
         self.diagnostics: dict[str, dict] = {}
         try:
             self.evidence = qualification_evidence(database, chain=self.offer_chain)
@@ -110,6 +112,8 @@ class IcaAreaOfferProvider(GroceryPriceProvider):
                                            ((store.address or "").casefold(), store.postal_code)))]
                     if len(same_place) == 1:
                         context_id = same_place[0].store_id
+                    self.places[account] = (same_place[0] if len(same_place) == 1
+                                            else store.model_copy(update={"store_id": context_id}))
                     for product in rows:
                         evidence = self.evidence.get(product.product_id, {})
                         fields = json.loads(evidence.get("source_fields") or "{}")

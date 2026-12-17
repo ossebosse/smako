@@ -23,6 +23,8 @@ from app.services import campaign_images, campaign_recipes, recipe_costs
 from app.services.store_picks import products_catalogue, shop_contexts
 from pydantic import Field
 
+from grocery_data.app.domain.campaign_validity import is_remembered_price
+
 MAX_RECIPES = 12
 MAX_OTHER_OFFERS = 80
 _NOT_FOOD = ("djur", "barn", "hem ", "hem,", "hem&", "hushåll", "städ", "skönhet", "hälsa", "apotek", "kiosk", "blommor",
@@ -314,6 +316,7 @@ def offers_in(prepared, store_id, choices, shopping=ANYWHERE):
 def shops(prepared, contexts, choices, shopping=ANYWHERE):
     """Markers for the shops of an area; ``contexts`` comes from the ordinary shop lookup."""
     by_id, rows = {s.store_id: s for s in prepared.stores}, []
+    ordinary = Counter(p.store_id for p in prepared.universe.products if is_remembered_price(p))
     for context in contexts:
         store = by_id.get(context["context_id"])
         if store is None or str(store.price_context_type or "").casefold() == "online_fulfillment":
@@ -326,7 +329,7 @@ def shops(prepared, contexts, choices, shopping=ANYWHERE):
             "latitude": place[0] if place else None, "longitude": place[1] if place else None,
             "address": place[2] if place else store.address, "campaigns": len(with_recipes) + len(others),
             "with_recipes": len(with_recipes), "valid_to": ends[0][0] if ends else None,
-            "offers_only": store.coverage == "offers_only",
+            "offers_only": store.coverage == "offers_only", "ordinary_prices": ordinary[store.store_id],
         })
     return rows
 

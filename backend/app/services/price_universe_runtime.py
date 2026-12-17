@@ -65,6 +65,7 @@ from grocery_data.app.domain.campaign_validity import (
     STOCKHOLM,
     has_active_campaign,
     is_campaign_only,
+    is_remembered_price,
 )
 from grocery_data.app.services.durable_files import atomic_write_bytes
 
@@ -482,10 +483,13 @@ class PreparedPriceUniverse:
 
         store_ids = {store.store_id for store in self.stores}
         observed_by_context: dict[str, list[datetime]] = defaultdict(list)
-        campaigns = tuple(p for p in self.universe.products if is_campaign_only(p))
+        # A remembered ordinary price (is_remembered_price) does not make the
+        # shop's range known, so its shop still counts as a campaign shop.
+        campaigns = tuple(p for p in self.universe.products if is_campaign_only(p) or is_remembered_price(p))
         object.__setattr__(self, '_campaign_products', campaigns)
         object.__setattr__(self, '_base_context_ids', frozenset(
-            p.store_id for p in self.universe.products if not is_campaign_only(p)))
+            p.store_id for p in self.universe.products if not (is_campaign_only(p) or is_remembered_price(p))))
+        better_dated = self._base_context_ids | {p.store_id for p in campaigns if is_campaign_only(p)}
         contexts_with_unknown_observation: set[str] = set()
         for product in self.universe.products:
             if product.store_id not in store_ids:
@@ -493,6 +497,8 @@ class PreparedPriceUniverse:
             if is_campaign_only(product) and product.store_id in self._base_context_ids:
                 # An old but date-valid optional campaign cannot age its base.
                 continue
+            if is_remembered_price(product) and product.store_id in better_dated:
+                continue  # Shown with its own date; the shop's other prices are newer.
             provenance = product.source_provenance
             if provenance is None:
                 contexts_with_unknown_observation.add(product.store_id)
@@ -561,7 +567,7 @@ class PreparedPriceUniverse:
             for product in self._campaign_products:
                 if (product.store_id not in self._base_context_ids
                         and product.store_id not in contexts
-                        and has_active_campaign(product, on_date)):
+                        and (is_remembered_price(product) or has_active_campaign(product, on_date))):
                     contexts.add(product.store_id)
             result = frozenset(contexts)
             self._campaign_days[on_date] = result

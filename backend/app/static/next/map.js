@@ -198,7 +198,7 @@
     text.append(el("p", [shop.address, km(shop.distance_km)].filter(Boolean).join(" · "), "meta"), el("p", shop.campaigns ? `${plural(shop.campaigns, "kampanj", "kampanjer")}${shop.valid_to ? ` · de flesta t.o.m. ${day(shop.valid_to)}` : ""}` : "Inga kampanjer just nu", "meta"));
     if (shop.with_recipes) text.append(el("p", `${number(shop.with_recipes)} av dem har recept för dig`, "meta"));
     head.append(logo(shop.logo, "logo big"), text); const status = el("p", "Hämtar kampanjerna.", "hint", { role: "status" });
-    body.replaceChildren(head, ...(shop.offers_only ? [el("p", "Smako har bara kampanjpriserna i den här butiken. Varor utan kampanj köps i andra butiker.", "hint only-offers")] : []), status);
+    body.replaceChildren(head, ...(shop.offers_only ? [el("p", shop.ordinary_prices ? `Smako har butikens kampanjer och ordinarie pris på ${plural(shop.ordinary_prices, "vara", "varor")} som har varit på kampanj. Övriga varor köps i andra butiker.` : "Smako har bara kampanjpriserna i den här butiken. Varor utan kampanj köps i andra butiker.", "hint only-offers")] : []), status);
     let data;
     try { data = await api("/api/store-map/store", request({ store_id: shop.store_id })); } catch (error) { status.textContent = error.message; return; }
     status.textContent = data.recipes_ready ? "" : "Smako letar fortfarande recept till kampanjerna. De visas här när de är klara.";
@@ -280,7 +280,7 @@
     function shopList(data) {
       const without = data.stores.filter(s => s.latitude == null);
       list.replaceChildren(el("h2", "Butikerna")); const rows = el("div", null, "rows");
-      for (const s of data.stores) { const r = button(null, () => open(s), "row"), t = el("span"); t.append(el("span", s.name, "row-title"), el("span", [km(s.distance_km), plural(s.campaigns, "kampanj", "kampanjer"), s.offers_only ? "bara kampanjpriser" : null].filter(Boolean).join(" · "), "row-note"));
+      for (const s of data.stores) { const r = button(null, () => open(s), "row"), t = el("span"); t.append(el("span", s.name, "row-title"), el("span", [km(s.distance_km), plural(s.campaigns, "kampanj", "kampanjer"), s.offers_only ? (s.ordinary_prices ? "kampanjer och några ordinarie priser" : "bara kampanjpriser") : null].filter(Boolean).join(" · "), "row-note"));
         r.append(logo(s.logo), t, s.with_recipes ? el("span", String(s.with_recipes), "count", { "aria-label": `${s.with_recipes} med recept` }) : el("span")); rows.append(r); }
       list.append(rows); if (without.length) list.append(el("p", `Vi vet inte var ${without.map(s => s.name).join(", ")} ligger, så ${without.length === 1 ? "den" : "de"} finns bara i listan.`, "hint"));
     }

@@ -205,6 +205,13 @@
   ask when one food replaces another or a number is an own estimate. Named pasta
   shapes are pasta; klyftpotatis and mandelpotatis are potatis; a chicken fillet
   is 150 g. See docs/recipes/LINK-IMPORT.md.
+- Owner decision 2026-12-17: an ICA shop known only through its campaigns keeps
+  the ordinary price its campaigns showed (`stores.regularPrice`), also after
+  the campaign ends: one exact barcode, fixed package, that shop only, shown
+  with the day it was seen, newest first, at most 60 days (fresh fruit and
+  vegetables 14). The shop still counts as a campaign shop
+  (`ica_ordinary_prices.py`, `is_remembered_price`). Lidl's old prices are not
+  verified and are not used. See docs/PLANNING-ARCHITECTURE.md.
 - PriceUniverse is shared and source-driven, and `USER_SPECIFIC` offers must
   never enter the shared artifact. Owner decision 2026-11-24: items and store
   prices learned from members' receipts (`member_rewards.py`) may be planned.
