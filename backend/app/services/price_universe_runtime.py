@@ -1111,14 +1111,8 @@ class PreparedPriceUniverseManager:
         return price_universe_snapshot.snapshot_path(root, source), source
 
     @staticmethod
-    def write_artifact(
-        prepared: PreparedPriceUniverse, path: Path, *, validate: bool = True
-    ) -> None:
-        """Atomically persist a credential-free local restart cache.
-
-        ``validate=False`` is for a caller that itself reads the written file
-        back in full before publishing it, once ``prepared`` is out of memory.
-        """
+    def write_artifact(prepared: PreparedPriceUniverse, path: Path) -> None:
+        """Atomically persist a credential-free local restart cache."""
 
         destination = path.resolve()
         atomic_write_bytes(
@@ -1127,7 +1121,21 @@ class PreparedPriceUniverseManager:
             # No caller local retains them during scratch-file validation.
             TypeAdapter(PreparedPriceUniverseArtifact).dump_json(prepared.to_artifact()),
             reserve_bytes=64 * 1024 * 1024,
-            validator=PreparedPriceUniverseArtifact.from_file if validate else None,
+            validator=PreparedPriceUniverseArtifact.from_file,
+        )
+
+    @staticmethod
+    def write_unread_artifact(prepared: PreparedPriceUniverse, path: Path) -> None:
+        """Like ``write_artifact``, for a caller that reads the file back itself.
+
+        The price build does so once ``prepared`` is out of memory, before the
+        file gets its real name; both at once filled the server's memory.
+        """
+
+        atomic_write_bytes(
+            path.resolve(),
+            TypeAdapter(PreparedPriceUniverseArtifact).dump_json(prepared.to_artifact()),
+            reserve_bytes=64 * 1024 * 1024,
         )
 
     @staticmethod

@@ -876,7 +876,7 @@ async def build_city_price_universe(
             raise RuntimeError("external cache changed during PriceUniverse build")
 
         serialization_started = perf_counter()
-        PreparedPriceUniverseManager.write_artifact(prepared, staging, validate=False)
+        PreparedPriceUniverseManager.write_unread_artifact(prepared, staging)
         serialization_ms = (perf_counter() - serialization_started) * 1000
 
         # The file is read back in full below. What was built leaves memory
