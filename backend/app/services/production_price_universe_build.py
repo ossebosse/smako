@@ -717,10 +717,6 @@ async def build_city_price_universe(
         if offer_setup_error:
             provider.evidence = {}
             provider.diagnostics["setup"] = {"status": "error", "error": offer_setup_error}
-        else:
-            from app.providers.ica_ordinary_prices import IcaOrdinaryPriceProvider
-
-            provider = IcaOrdinaryPriceProvider(provider, database=offer_database, now=now)
     coop_resources = []
     if hemkop_offer_database and hemkop_municipal_stores:
         from app.providers.hemkop_municipality_offers import HemkopMunicipalityOfferProvider
