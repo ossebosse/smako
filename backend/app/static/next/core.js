@@ -1157,14 +1157,20 @@
   }
   // Owner request 2026-11-20: show which goods are on offer. The plan carries the applied
   // offer (mechanism, member or public, last day); the ordinary price is shown only when known.
-  const onOffer = row => Boolean(row.price_mechanism && row.price_mechanism !== "regular");
+  // An offer without an end that saves nothing ("Alltid bra pris!") is the ordinary price.
+  const onOffer = row => Boolean(row.price_mechanism && row.price_mechanism !== "regular" && (row.applied_offer?.valid_to || row.regular_total_price > row.total_price));
+  // The shops' own offer texts can be codes ("MixMatchPricePromotion"), the whole product
+  // text or dates; only the terms a shopper needs are shown ("2 för 27 kr", "Max 2 st/hushåll").
+  const OFFER_TERMS = /\d+\s*för\s*\d|\bmax\.?\s*\d|\d+\s*%|\bköp\s+\d|\bta\s+\d|\bper\s+hushåll/i;
+  const offerTerms = text => String(text || "").split(/[;\n]|\.\s+(?=[A-ZÅÄÖ])/).map(part => part.trim().replace(/\.$/, ""))
+    .filter(part => part && part.length <= 40 && OFFER_TERMS.test(part) && !/\d{4}-\d{2}-\d{2}|\d\.\d+\s*kr/.test(part)).join(", ") || null;
   const offerSaving = row => onOffer(row) && row.regular_total_price > row.total_price ? row.regular_total_price - row.total_price : 0;
   function offerNote(row) {
     if (!onOffer(row)) return row.membership_required ? "medlemspris" : null;
     const end = row.applied_offer?.valid_to, day = end ? new Date(`${end}T12:00:00`) : null;
     const until = day && !Number.isNaN(day.getTime()) ? `t.o.m. ${day.getDate()}/${day.getMonth() + 1}` : null;
     const saving = offerSaving(row);
-    return [row.membership_required ? "Medlemspris" : "Kampanj", row.offer_description, until, saving ? `ord. ${money(row.regular_total_price)}` : null].filter(Boolean).join(", ");
+    return [row.membership_required ? "Medlemspris" : "Kampanj", offerTerms(row.offer_description), until, saving ? `ord. ${money(row.regular_total_price)}` : null].filter(Boolean).join(", ");
   }
   const totalText = () => { const b = basket(); return b ? `${b.estimated ? "ca " : ""}${money(b.total)}` : ""; };
   function storesView({ open = true } = {}) {

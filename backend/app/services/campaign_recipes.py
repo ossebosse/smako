@@ -84,16 +84,29 @@ def _library(recipes):
     return _library_cache[1]
 
 
+def is_campaign(product, offer):
+    """An offer is a campaign unless it has no end and costs what the shelf price does.
+
+    Hemköp marks about a hundred everyday prices per shop "Alltid bra pris!" and
+    ICA lists some household goods the same way: no end date and no saving, so
+    they are ordinary prices, not campaigns (QA 2026-12-18).
+    """
+    if offer.valid_to is not None or not offer.price or not product.price:
+        return True
+    return offer.price < product.price * (offer.required_packages or 1) - 0.005
+
+
 def campaign_positions(prepared, on_date=None):
     """Items with a campaign that is not over; with a date, only those valid that day."""
     if on_date is not None:
-        return [i for i, p in enumerate(prepared.universe.products) if any(o.is_active(on_date) for o in p.offers)]
+        return [i for i, p in enumerate(prepared.universe.products)
+                if any(o.is_active(on_date) and is_campaign(p, o) for o in p.offers)]
     from datetime import datetime
     from zoneinfo import ZoneInfo
 
     today = datetime.now(ZoneInfo("Europe/Stockholm")).date()
     return [i for i, p in enumerate(prepared.universe.products)
-            if any(o.valid_to is None or o.valid_to >= today for o in p.offers)]
+            if any((o.valid_to is None or o.valid_to >= today) and is_campaign(p, o) for o in p.offers)]
 
 
 def current(prepared):

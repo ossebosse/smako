@@ -1,6 +1,8 @@
 # Kartan: kampanjer nära dig
 
-Ägarens beställning 2026-12-15. En knapp på startsidan öppnar en karta över
+Ägarens beställning 2026-12-15. En knapp på startsidan och knappen
+"Kampanjkarta" högst upp på varje sida (ägarens beställning 2026-12-18, i
+stället för platsknappen) öppnar en karta över
 postnumrets område med alla butiker Smako har varor i. En butik visar sina
 kampanjer, en vara visar recept, och ett valt recept läggs i matplanen.
 
@@ -13,6 +15,21 @@ kampanjer, en vara visar recept, och ett valt recept läggs i matplanen.
   Smako vet innehåller det som ska undvikas visas inte.
 - Kedjornas logotyper används tills vidare. `LOGOS = false` i
   `static/next/map.js` visar namn i stället.
+
+## Rättat efter QA 2026-12-18
+
+- Plats och butiker väljs i raden "Var du handlar" på Hem, Inköpslista och
+  Matplan, och med platsknappen på kartan.
+- Ett erbjudande utan slutdatum som kostar hyllpriset (Hemköps "Alltid bra
+  pris!", ICA:s hushållsvaror) är ett vanligt pris, ingen kampanj
+  (`campaign_recipes.is_campaign`). Det räknas inte på kartan och märks inte
+  som kampanj i listan.
+- Butikernas egna kampanjtexter visas bara med villkoren ("2 för 27 kr",
+  "Max 2 st/hushåll"), aldrig koder, produkttext eller datum (`offerTerms`).
+- Finns en matplan kan valen från kartan läggas till i den eller bli en ny
+  plan. Är planen gjord för en annan plats blir de alltid en ny plan.
+- "Fyll på till N måltider" läser skafferiets nya version efter att planen
+  sparats.
 
 ## Så fungerar det
 

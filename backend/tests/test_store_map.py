@@ -117,6 +117,20 @@ def test_an_ended_campaign_is_not_shown():
     assert campaign_recipes.campaign_positions(p) == []
 
 
+def test_an_everyday_price_without_an_end_is_not_a_campaign():
+    """QA 2026-12-18: Hemköp's "Alltid bra pris!" has no end and costs the shelf price."""
+    always = OfferMetadata(kind="campaign", description="Alltid bra pris!", price=24.55, required_packages=1)
+    p = prepared(product("Rödbeta Skivad", 500, "g", 24.55, store="hemkop", offers=[always]),
+                 product("Mjölk", 1000, "ml", 15, identity="m", store="hemkop", offers=[deal(10)]),
+                 product("Havregryn", 1000, "g", 20, identity="h", store="hemkop",
+                         offers=[OfferMetadata(kind="campaign", description="Kampanj", price=15, required_packages=1)]))
+    names = {p.universe.products[i].name for i in campaign_recipes.campaign_positions(p, store_map.today())}
+    assert names == {"Mjölk", "Havregryn"}
+    assert {p.universe.products[i].name for i in campaign_recipes.campaign_positions(p)} == names
+    beet = next(item for item in p.universe.products if item.name == "Rödbeta Skivad")
+    assert store_map._best_offer(beet, store_map.today()) is None
+
+
 def test_reviewed_positions_are_in_skane():
     stores = json.loads((DATA / "positions-20261215.json").read_text(encoding="utf-8"))["stores"]
     assert len(stores) == 5

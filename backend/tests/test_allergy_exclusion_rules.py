@@ -60,3 +60,22 @@ def test_allergy_accepts_only_fresh_produce_without_a_declaration():
     assert error.value.code == "DATA_BLOCKED"
     with pytest.raises(PolicyConflict, match="valt bort"):
         check_product(item("Stjälkselleri", "Frukt & grönt"), TasteProfile(allergies=["selleri"]), None)
+
+
+def test_plain_nuts_on_the_snacks_shelf_are_checked_by_name_and_flavoured_nuts_are_not():
+    """QA 2026-12-18: plain cashews on a snacks shelf blocked a plan with Ät inte koriander."""
+    avoid = TasteProfile(exclusions=["koriander"])
+    snacks = "Glass, Godis & Snacks > Naturgodis, Nötter & Bars > Naturella nötter > Cashewnötter"
+    for plain in (item("Naturella cashewnötter", snacks), item("Cashewnötter Rostade & Saltade", "Godis, snacks & glass"),
+                  item("Cashewnötter Stora Rostade med Havssalt 400g", "Godis, snacks & glass")):
+        assert not is_composite(plain), plain.name
+        check_product(plain, avoid, None)
+    for flavoured in (item("Cashewnötter Sourcream & Onion", "Godis, snacks & glass"), item("Cashewnötter med Choklad", "Godis, snacks & glass"),
+                      item("Nötmix Cashew & jordnötter Honung & salt", "Godis, snacks & glass")):
+        assert is_composite(flavoured), flavoured.name
+        with pytest.raises(PolicyConflict, match="innehållsförteckningen för") as error:
+            check_product(flavoured, avoid, None)
+        assert error.value.code == "DATA_BLOCKED" and "spårbar" not in str(error.value)
+    # An allergy still needs the declaration, plain nuts too.
+    with pytest.raises(PolicyConflict, match="kontrollera allergin"):
+        check_product(item("Naturella cashewnötter", snacks), TasteProfile(allergies=["gluten"]), None)

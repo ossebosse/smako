@@ -12,7 +12,12 @@ from collections import Counter
 from dataclasses import dataclass, field
 
 from app.models.personal import TasteProfile
-from app.services.diet_policy import implied_by_exclusion, names_food, ingredient_is_excluded, recipe_respects_diet
+from app.services.diet_policy import (
+    implied_by_exclusion,
+    ingredient_is_excluded,
+    names_food,
+    recipe_respects_diet,
+)
 from app.services.ingredient_normalizer import canonicalize_ingredient_name
 from app.services.product_search import search_text
 from app.services.recipe_profile import primary_ingredient
@@ -190,7 +195,7 @@ _NOT_COMPOUNDS = {"ost": frozenset({"ostron"})}
 
 def mentions_avoided(term, text):
     """Like mentions, but an avoided term also covers foods made of it (blodpudding for fläsk)."""
-    first, *foods = implied_by_exclusion(term)
+    _first, *foods = implied_by_exclusion(term)
     return mentions(term, text) or any(names_food(food, search_text(text)) or names_food(food, str(text)) for food in foods)
 
 
@@ -230,7 +235,30 @@ _COMPOSITE_CATEGORIES = ("fardigmat", "godis", "snacks", "brod", "glass", "palag
                          "smaksattare", "delikatess", "barn", "kiosk")
 
 
+# Plain nuts and seeds are sold on the snacks shelf, which alone does not make
+# them composite (QA 2026-12-18: "Naturella cashewnötter" blocked an Ät inte plan).
+# Only a name that is the nut and these plain words qualifies; a flavour does not.
+_PLAIN_NUTS = frozenset({
+    "cashew", "cashews", "cashewnot", "cashewnotter", "cashewkarnor", "mandel", "mandlar", "sotmandel",
+    "jordnotter", "hasselnotter", "hasselnot", "valnotter", "valnot", "valnotskarnor", "pekannotter",
+    "paranotter", "pistagenotter", "pistaschnotter", "macadamianotter", "pinjenotter", "pinjekarnor",
+    "solrosfron", "pumpafron", "sesamfron", "linfron", "chiafron", "hampafron",
+})
+_PLAIN_NUT_WORDS = frozenset({
+    "rostade", "rostad", "torrostade", "saltade", "saltad", "salta", "osaltade", "osaltad", "naturell",
+    "naturella", "eko", "ekologisk", "ekologiska", "stora", "hela", "skalade", "blancherade", "halvor",
+    "med", "utan", "havssalt", "salt", "och", "ica", "basic", "gott", "liv", "garant", "coop", "eldorado",
+})
+
+
+def plain_nuts(product):
+    words = [w for w in search_text(product.name).split() if not any(c.isdigit() for c in w) and w not in ("g", "kg")]
+    return any(w in _PLAIN_NUTS for w in words) and all(w in _PLAIN_NUTS or w in _PLAIN_NUT_WORDS for w in words)
+
+
 def is_composite(product):
+    if plain_nuts(product):
+        return False
     words = search_text(f"{product.name} {getattr(product, 'canonical_name', '') or ''}").split()
     if any(w in _COMPOSITE_WORDS or w.endswith("bas") and len(w) > 4 or any(stem in w for stem in _COMPOSITE_STEMS) for w in words):
         return True
@@ -308,13 +336,9 @@ def check_product(product, profile, facts=None, *, organic_animals=False):
         if not complete and (single_ingredient_by_rule(product) or (not profile.allergies and not is_composite(product))):
             hard = []
         elif not complete:
-            missing = (
-                "fullständig spårbar ingrediens-/allergeninformation"
-                if profile.allergies
-                else "tillräckligt spårbart ingrediensunderlag"
-            )
+            checked = "allergin" if profile.allergies else "det du inte äter"
             raise PolicyConflict(
-                f"{product.name}: {missing} saknas.",
+                f"Vi har inte innehållsförteckningen för {product.name}, så vi kan inte kontrollera {checked}.",
                 stage="policy_taste",
                 code="DATA_BLOCKED",
             )

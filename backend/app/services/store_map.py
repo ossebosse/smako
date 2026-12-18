@@ -195,7 +195,7 @@ def _checker(prepared, choices):
 
 
 def _best_offer(product, date):
-    active = [o for o in product.offers if o.is_active(date) and o.price]
+    active = [o for o in product.offers if o.is_active(date) and o.price and campaign_recipes.is_campaign(product, o)]
     return min(active, key=lambda o: o.price / o.required_packages) if active else None
 
 

@@ -77,9 +77,12 @@ class Fake:
                  "total_price": 3.5, "unit": "g", "purchased_unit": "g", "required_quantity": 150, "purchased_usable_quantity": 180, "purchased_quantity": 180,
                  "quantity_confidence": "estimated", "sale_model": "sold_by_weight", "food_family": "allium"}]
         if getattr(self, "offers", False):
-            rows[0].update(price_mechanism="sale_price", eligibility="member", membership_required=True, offer_description="2 för 100 kr",
+            rows[0].update(price_mechanism="sale_price", eligibility="member", membership_required=True,
+                           offer_description=getattr(self, "offer_text", "2 för 100 kr"),
                            regular_total_price=69.9, applied_offer={"valid_to": "2026-11-22"})
             rows[1].update(price_mechanism="regular")
+            if getattr(self, "everyday", False):  # Hemköp's "Alltid bra pris!": no end, no saving.
+                rows[1].update(price_mechanism="sale_price", offer_description="Alltid bra pris!", applied_offer={"valid_to": None})
         likes = (request or {}).get("personal", {}).get("profile", {}).get("likes", [])
         total = 81.4 if "lök" in likes else 63.4  # The week with two onion dinners costs 18 kr more.
         recipe = {"name": "Pannbiff med lök och potatis", "servings": 2, "instructions": ["Stek biffarna.", "Koka potatisen."],
@@ -554,6 +557,22 @@ def test_the_shopping_list_marks_goods_on_offer(ui):
     expect(page.locator(".line-offer")).to_have_text("Medlemspris, 2 för 100 kr, t.o.m. 22/11, ord. 69,90 kr")
     expect(page.locator(".line.is-offer .line-name")).to_have_text("Nötfärs 12%")
     shot("kampanj")
+
+
+@pytest.mark.parametrize(("text", "shown"), [
+    ("Färsk nötfärs; Kyld. Svensk. Latin: Bos taurus; Max 2 st/hushåll.", "Medlemspris, Max 2 st/hushåll, t.o.m. 22/11, ord. 69,90 kr"),
+    ("MixMatchPricePromotion", "Medlemspris, t.o.m. 22/11, ord. 69,90 kr"),
+    ("MATRIKET Nötfärs 1 kg 99.0 kr (2026-12-14–2026-12-20)", "Medlemspris, t.o.m. 22/11, ord. 69,90 kr"),
+])
+def test_the_shops_own_offer_codes_and_product_texts_are_not_shown(ui, text, shown):
+    """QA 2026-12-18: codes, product texts and dates from the shops reached the list."""
+    name, page, fake, _shot = ui
+    fake.offers, fake.offer_text, fake.everyday = True, text, True
+    add_potatoes(name, page)
+    plan_meat_dinners(name, page)
+    expect(page.locator(".line-offer")).to_have_text(shown)
+    # The everyday price without an end is not marked as a campaign.
+    expect(page.get_by_text("1 vara på kampanj, du sparar minst 10,00 kr.")).to_be_visible()
 
 def test_toothbrush_is_saved_as_not_food_the_way_the_server_sees_it(ui):
     name, page, fake, _shot = ui
@@ -1075,7 +1094,7 @@ def pick_salmon(page, first=True):
 
 
 def test_the_map_is_at_the_top_and_the_place_is_changed_on_the_screens(ui):
-    name, page, fake, shot = ui
+    name, page, _fake, _shot = ui
     if name == "b":
         pytest.skip("The map is part of Alternativ A.")
     top = page.locator("header.top").get_by_role("link", name="Kampanjkarta")
@@ -1090,7 +1109,7 @@ def test_the_map_is_at_the_top_and_the_place_is_changed_on_the_screens(ui):
 
 
 def test_filling_the_week_after_campaign_picks_uses_the_new_pantry_revision(ui):
-    name, page, fake, shot = ui
+    name, page, fake, _shot = ui
     if name == "b":
         pytest.skip("The map is part of Alternativ A.")
     fake.strict_pantry = True
@@ -1103,7 +1122,7 @@ def test_filling_the_week_after_campaign_picks_uses_the_new_pantry_revision(ui):
 
 
 def test_campaign_picks_can_start_a_new_plan_when_one_exists(ui):
-    name, page, fake, shot = ui
+    name, page, fake, _shot = ui
     if name == "b":
         pytest.skip("The map is part of Alternativ A.")
     pick_salmon(page)
