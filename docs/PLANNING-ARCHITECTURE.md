@@ -719,7 +719,8 @@ gånger:
 
 Uppmätt lokalt med underlaget från 3 december: urvalet med 15 000 varor gick
 från 2 719 till 629 MB i topp med identiskt resultat, publiceringen från
-2 188 till 1 273 MB. Hela Malmöbygget är inte mätt än.
+2 188 till 1 273 MB. Hela Malmöbygget på servern (17 december, 4 GB tak)
+toppade på 2,9 GB mot tidigare ca 6,9 GB, med samma varor och kontrollkorg.
 
 Uppdateringsprocessen har `oom_score_adj` 500. Om minnet ändå tar slut
 stoppar kärnan planprocesser (800) först, sedan uppdateringen och sist

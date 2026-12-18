@@ -1,3 +1,11 @@
+# 2026-12-17: Prisbygget håller mindre i minnet (aktiverat)
+
+Se [journalen](releases/scheduler-memory-20261217/ACTIVATED.md). Malmö
+publicerades igen 18 dec 00:36 UTC utan att minnet tog slut. Kvar: ICA-kampanjernas
+ordinarie priser (`ac571f5`) väntar på ägarens besked om aktivering. Appen
+använder fortfarande ca 6 GB; det är inte undersökt. Lidls källa saknas
+sedan 17 dec (kod 2 i varje körning).
+
 # 2026-12-17: Coops kampanjer läses igen (aktiverat)
 
 Se [journalen](releases/scheduler-coop-20261217/ACTIVATED.md). Kvar: serverns minne tar slut

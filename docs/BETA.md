@@ -1,3 +1,9 @@
+# 2026-12-17: Prisbygget håller mindre i minnet
+
+Main `b64ab2f`. Scheduler **source-ops-b64ab2fabc8e**, appen orörd. Malmö
+byggs igen; provbygget toppade på 2,9 GB mot tidigare ca 6,9 GB.
+[Aktiveringsjournal](releases/scheduler-memory-20261217/ACTIVATED.md).
+
 # 2026-12-17: Coops kampanjer läses igen
 
 Main `49ba8c9`. Scheduler **source-ops-49ba8c99102d**, appen orörd. Coop i Lund
