@@ -267,7 +267,7 @@
     const wide = matchMedia("(min-width:900px)");
     const root = el("div", null, "map-screen"), head = el("div", null, "map-head"), side = el("aside", null, "map-side"), stage = el("div", null, "map-stage"), box = el("div", null, "map-box"), list = el("section", null, "map-list");
     const lead = el("p", "Hämtar butikerna.", "lead", { role: "status" });
-    const place = el("div", null, "links"); place.append(button(saved.postcode ? `Postnummer ${saved.postcode.replace(/(\d{3})(\d{2})/, "$1 $2")}` : "Ange postnummer", openPlace, "btn small"), button("Mina matval", () => { location.hash = "#matval"; }, "btn small quiet"));
+    const place = el("div", null, "links"); place.append(button(saved.postcode ? N.placeText() : "Ange postnummer", openPlace, "btn small", { "aria-label": saved.postcode ? `Var du handlar: ${N.placeText()}. Ändra` : "Ange postnummer" }), button("Mina matval", () => { location.hash = "#matval"; }, "btn small quiet"));
     head.append(el("h1", "Kampanjer nära dig"), lead, place);
     const legend = el("p", "Tryck på en butik för att se kampanjerna. Siffran visar hur många av dem som har recept för dig.", "hint map-legend"); legend.hidden = true;
     head.append(legend); stage.append(box); side.append(head, list); root.append(side, stage);
@@ -308,8 +308,13 @@
     box.append(el("h2", `${plural(rows.length, "valt recept", "valda recept")} från kartan`));
     for (const p of rows) { const r = el("div", null, "pick"), t = el("div"); t.append(el("strong", p.name), el("p", p.pick ? `${p.item} köps på ${p.store}` : p.item, "meta")); r.append(t, button("Ta bort", () => removePick(p.key), "btn small quiet", { "aria-label": `Ta bort ${p.name}` })); box.append(r); }
     box.append(el("p", "Kampanjvarorna köps i butiken du valde på kartan. Resten av listan jämför Smako som vanligt.", "hint"));
-    if (has) box.append(button("Lägg till i matplanen", async () => { if (await N.addPicks(picks(), removePick)) onDone(); }, "btn primary cta"));
+    // A plan made for another place cannot take these: the picks are bought here.
+    const here = has && (S.plan.request?.postal_code || "") === (S.location?.area_postal_code || saved.postcode || "");
+    if (here) box.append(button("Lägg till i matplanen", async () => { if (await N.addPicks(picks(), removePick)) onDone(); }, "btn primary cta"),
+      button(rows.length === 1 ? "Skapa en ny matplan med receptet" : `Skapa en ny matplan med de ${rows.length} recepten`, async () => { if (await N.createFromPicks(rows, false)) { saved.mapPicks = []; savePicks(); onDone(); } }, "btn"),
+      el("p", "En ny matplan ersätter den du har nu.", "hint"));
     else if (S.location) {
+      if (has) box.append(el("p", "Din matplan är gjord för en annan plats. Recepten från kartan blir en ny matplan som ersätter den.", "hint"));
       const want = N.plannedMeals(rows);
       box.append(button(`Skapa matplan med ${plural(rows.length, "recept", "recept")}`, async () => { if (await N.createFromPicks(rows, false)) { saved.mapPicks = []; savePicks(); onDone(); } }, "btn primary cta"));
       if (want > rows.length) box.append(button(`Fyll på till ${want} måltider`, async () => { if (await N.createFromPicks(rows, true)) { saved.mapPicks = []; savePicks(); onDone(); } }, "btn"), el("p", "Smako väljer resten efter dina val nedan. Det tar längre tid, eftersom måltiderna väljs en i taget.", "hint"));

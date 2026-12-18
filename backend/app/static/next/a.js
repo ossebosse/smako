@@ -13,13 +13,13 @@
 
   // Icons are symbols in a.html; this places one.
   const icon = (id, cls = "icon") => { const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"), use = document.createElementNS("http://www.w3.org/2000/svg", "use"); svg.setAttribute("class", cls); svg.setAttribute("aria-hidden", "true"); use.setAttribute("href", `#i-${id}`); svg.append(use); return svg; };
-  // Until a place is chosen, the screens that need one ask for it first. Afterwards it is changed from the top.
-  function placePanel() {
-    return live(el("div"), () => S.location ? null : (() => { const p = el("section", null, "panel"); p.append(el("h2", "Var handlar du?"), N.postcodeBox()); return p; })());
-  }
   // The bar above the menu: what you have chosen on the left, the next step on the right.
   function sticky(...nodes) { const bar = el("div", null, "sticky"), inner = el("div"); inner.append(...nodes); bar.append(inner); return bar; }
   const placeFirst = () => button("Välj var du handlar", openPlace, "btn primary cta");
+  // Until a place is chosen, the screens that need one ask for it first. Afterwards
+  // it is changed in this row; the top of the page leads to the map.
+  const placeRow = () => live(el("div"), () => { if (!S.location) { const p = el("section", null, "panel"); p.append(el("h2", "Var handlar du?"), N.postcodeBox()); return p; } const row = button(null, openPlace, "row", { "aria-label": `Var du handlar: ${N.placeText()}` });
+    row.append(el("span", "Var du handlar", "row-title"), el("span", N.placeText(), "row-value"), icon("chev", "icon sm")); const box = el("section", null, "rows"); box.append(row); return box; });
   // Plan meals in three steps: choose, the recipes, the shopping list.
   function steps(at) {
     const bar = el("div", null, "flow", { role: "img", "aria-label": `Steg ${at} av 3` });
@@ -59,7 +59,7 @@
         p.append(el("p", "Senast", "eyebrow"), el("h2", recipes ? `${recipes} recept och inköpslista` : "Din inköpslista"), el("p", `${N.totalText()} i ${b.store_count} ${b.store_count === 1 ? "butik" : "butiker"}`, "meta"));
         const row = el("div", null, "links"); if (recipes) row.append(link("Visa recepten", "#mat")); row.append(link("Öppna handlingslistan", "#handla")); p.append(row); return p; });
       const navRow = (title, value, hash) => { const a = el("a", null, "row", { href: hash }); a.append(el("span", title, "row-title"), el("span", value, "row-value"), icon("chev", "icon sm")); return a; };
-      const mine = live(el("section", null, "rows"), () => [navRow("Mina matval", N.foodText(), "#matval"), navRow("Skafferi", N.pantrySummary(), "#skafferi"), navRow(N.signedIn() ? "Mitt konto" : "Logga in eller skapa konto", "", "#konto")]);
+      const mine = live(el("section", null, "rows"), () => [(() => { const row = button(null, openPlace, "row", { "aria-label": `Var du handlar: ${N.placeText()}` }); row.append(el("span", "Var du handlar", "row-title"), el("span", N.placeText(), "row-value"), icon("chev", "icon sm")); return row; })(), navRow("Mina matval", N.foodText(), "#matval"), navRow("Skafferi", N.pantrySummary(), "#skafferi"), navRow(N.signedIn() ? "Mitt konto" : "Logga in eller skapa konto", "", "#konto")]);
       return [head, ways, current, mine];
     },
     lista() {
@@ -72,7 +72,7 @@
         if (withRecipes) nodes.push(button("Räkna bara mina varor, utan recepten", async () => { if (await N.calculateList()) go("#handla"); }, "btn quiet small", { disabled: !n }));
         return nodes;
       });
-      return [head, placePanel(), N.itemsEditor(), N.recipeSearch(), sticky(cta)];
+      return [head, placeRow(), N.itemsEditor(), N.recipeSearch(), sticky(cta)];
     },
     mat() {
       if (N.planHasRecipes() && !screens.mat.editing) {
@@ -86,7 +86,7 @@
       const own = live(el("section", null, "panel"), () => [el("h2", "Egna varor"), el("p", S.items.length ? `${S.items.length} egna varor räknas ihop med recepten.` : "Behöver du något mer än maten? Lägg till det i inköpslistan, så räknas allt ihop.", "meta"), link(S.items.length ? "Ändra egna varor" : "Lägg till egna varor", "#lista")]);
       // With recipes from the map chosen, their own buttons above make the plan.
       const cta = live(el("div"), () => S.location && N.storeMap.picks().length ? button("Till recepten från kartan", () => document.querySelector(".picks")?.scrollIntoView({ behavior: "smooth", block: "center" }), "btn cta") : S.location ? button("Skapa matplan", async () => { if (await N.createPlan()) { screens.mat.editing = false; go("#mat"); render(); } }, "btn primary cta") : placeFirst());
-      const nodes = [steps(1), head, placePanel(), mapPicks(), meals, basic, live(el("div"), () => N.foodNote()), more, own, N.recipeSearch(), sticky(cta)];
+      const nodes = [steps(1), head, placeRow(), mapPicks(), meals, basic, live(el("div"), () => N.foodNote()), more, own, N.recipeSearch(), sticky(cta)];
       if (N.planHasRecipes()) nodes.splice(1, 0, button("‹ Tillbaka till recepten", () => { screens.mat.editing = false; render(); }, "btn quiet small"));
       return nodes;
     },
@@ -123,11 +123,11 @@
     const name = (location.hash || "#hem").slice(1), screen = screens[name] ? name : "hem";
     document.body.classList.toggle("on-map", screen === "karta");
     main.replaceChildren(live(el("div"), () => N.errorView()), ...screens[screen]().flat().filter(Boolean));
-    for (const tab of document.querySelectorAll(".tabs a")) { if (tab.dataset.tab === screen) tab.setAttribute("aria-current", "page"); else tab.removeAttribute("aria-current"); }
+    for (const tab of [...document.querySelectorAll(".tabs a")]) { if (tab.dataset.tab === screen) tab.setAttribute("aria-current", "page"); else tab.removeAttribute("aria-current"); }
+    if (screen === "karta") placeButton.setAttribute("aria-current", "page"); else placeButton.removeAttribute("aria-current");
     window.scrollTo(0, 0);
   }
   function chrome() {
-    placeButton.textContent = N.placeText();
     accountLink.textContent = N.accountLabel();
     N.showBusy(busy);
     const tab = document.querySelector('.tabs a[data-tab="lista"]'); tab.querySelector(".badge")?.remove();
@@ -139,7 +139,6 @@
     dialog.replaceChildren(head, N.postcodeBox(), el("h4", "Butiker att jämföra"), body);
     dialog.addEventListener("close", off, { once: true }); dialog.showModal();
   }
-  placeButton.addEventListener("click", openPlace);
   window.addEventListener("hashchange", render);
   N.on(chrome);
   N.start().then(() => { render(); chrome(); });

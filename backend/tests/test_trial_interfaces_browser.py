@@ -150,6 +150,8 @@ class Fake:
             if self.job is not None:
                 self.job_request = body
                 return 202, {"status": "pending", "status_url": "/api/plan-jobs/j1", "stage": "queued", "progress": None, "engine": None}
+            if getattr(self, "strict_pantry", False):
+                s["revision"] += 1  # As the server: saving a plan moves the pantry's revision on.
             return 200, self.plan(body)
         if path.startswith("plan-job-requests/"):
             if getattr(self, "accepted", False):
@@ -177,6 +179,8 @@ class Fake:
                       "ingredients": [{"name": "blandfärs", "quantity": 400, "unit": "g"}, {"name": "salt", "quantity": 5, "unit": "g"}]}
             return 200, {"recipe": recipe, "shopping_rows": [{"query": "blandfärs", "quantity": 400, "unit": "g"}]}
         if path == "personal/plans/plan-1/change":
+            if getattr(self, "strict_pantry", False) and body["pantry_revision"] != s["revision"]:
+                return 409, {"detail": "Skafferiet ändrades. Läs om innan ändring."}
             if body["action"] == "purchase":
                 if "s1|p-lok|gul lök" not in body.get("measured_purchase_quantities", {}):
                     return 409, {"detail": "Ange verklig användbar inköpsmängd som täcker behovet; annars räkna om planen."}
@@ -683,7 +687,7 @@ def test_store_list_stays_put_can_be_searched_and_hides_the_covered_online_shop(
                          "base_price_context_id": "online"},
                         {"context_id": "online", "display_name": "Coop Online Syd", "distance_km": None}])
     if name == "a":
-        page.get_by_role("button", name="Välj postnummer").click()
+        page.get_by_role("button", name=re.compile("^Var du handlar")).click()
     else:
         page.get_by_role("button", name=re.compile("Planera mat och handla")).click()
     scope = page.get_by_role("dialog") if name == "a" else page
@@ -1056,6 +1060,61 @@ def test_a_campaign_on_the_map_becomes_a_meal_bought_in_that_shop(ui):
     assert slot["recipe"]["name"] == "Lasagne al forno" and pick["slot_id"] == slot["id"]
     assert (pick["store_id"], pick["product_key"], pick["ingredient"]) == ("s1", "e" * 32, "lax")
     expect(page.get_by_text("valt recept från kartan")).to_have_count(0)
+
+
+def pick_salmon(page, first=True):
+    if first:
+        open_map(page)
+    else:  # Keeps the plan saved in the browser.
+        page.locator("header.top").get_by_role("link", name="Kampanjkarta").click()
+    page.locator(".map-list").get_by_role("button", name=re.compile("Testbutiken Lund")).click()
+    page.get_by_role("dialog", name="Testbutiken Lund").get_by_role("button", name=re.compile("Laxfilé")).click()
+    item = page.get_by_role("dialog", name="Laxfilé")
+    item.get_by_role("button", name="Lägg till Ugnsbakad lax").click()
+    item.get_by_role("button", name="Visa matplan").click()
+
+
+def test_the_map_is_at_the_top_and_the_place_is_changed_on_the_screens(ui):
+    name, page, fake, shot = ui
+    if name == "b":
+        pytest.skip("The map is part of Alternativ A.")
+    top = page.locator("header.top").get_by_role("link", name="Kampanjkarta")
+    top.click()
+    expect(page.get_by_role("heading", name="Kampanjer nära dig")).to_be_visible()
+    expect(top).to_have_attribute("aria-current", "page")
+    page.goto(re.sub(r"#.*|$", "#lista", page.url, count=1))
+    expect(top).not_to_have_attribute("aria-current", "page")
+    page.get_by_role("link", name="Hem").click()
+    page.get_by_role("button", name=re.compile("^Var du handlar")).click()
+    expect(page.get_by_role("dialog").get_by_label("Ditt postnummer")).to_be_visible()
+
+
+def test_filling_the_week_after_campaign_picks_uses_the_new_pantry_revision(ui):
+    name, page, fake, shot = ui
+    if name == "b":
+        pytest.skip("The map is part of Alternativ A.")
+    fake.strict_pantry = True
+    pick_salmon(page)
+    page.get_by_role("button", name=re.compile("^Fyll på till")).click()
+    expect(page.get_by_role("heading", name="Din matplan", exact=True)).to_be_visible()
+    changes = [body for _, path, body in fake.calls if path == "personal/plans/plan-1/change"]
+    assert changes and all(body["action"] == "replace" for body in changes)
+    expect(page.get_by_text("Skafferiet ändrades")).to_have_count(0)
+
+
+def test_campaign_picks_can_start_a_new_plan_when_one_exists(ui):
+    name, page, fake, shot = ui
+    if name == "b":
+        pytest.skip("The map is part of Alternativ A.")
+    pick_salmon(page)
+    page.get_by_role("button", name="Skapa matplan med 1 recept").click()
+    expect(page.get_by_role("heading", name="Din matplan", exact=True)).to_be_visible()
+    pick_salmon(page, first=False)
+    expect(page.get_by_role("button", name="Lägg till i matplanen")).to_be_visible()
+    expect(page.get_by_text("En ny matplan ersätter den du har nu.")).to_be_visible()
+    page.get_by_role("button", name="Skapa en ny matplan med receptet").click()
+    expect(page.get_by_text("valt recept från kartan")).to_have_count(0)
+    assert len([1 for _, path, _ in fake.calls if path == "plans"]) == 2
 
 
 def test_mina_matval_follow_to_the_map_and_mark_recipes_from_other_sites(ui):

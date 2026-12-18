@@ -62,6 +62,9 @@ RECIPE = {
     ("250 g smör, rumsvarmt", "smör", 250, "g", "matched"),
     ("1 burk krossade tomater à 400 g", "krossade tomater", 400, "g", "matched"),
     ("2 burkar krossade tomater (à 400 g)", "krossade tomater", 800, "g", "matched"),
+    # A weight after sheets or slices is all of them together (Arla's tarte, QA 2026-12-18).
+    ("10 ark filodeg, ca 270 g", "filodeg", 270, "g", "matched"),
+    ("4 skivor bacon à 20 g", "bacon", 80, "g", "matched"),
     # Owner decision 2026-12-05: reviewed piece and volume weights.
     ("2 gula lökar", "gul lök", 320, "g", "converted"),
     ("3 ägg", "ägg", 153, "g", "converted"),

@@ -510,9 +510,12 @@
     Object.assign(request.personal, { slots, ...(personal.length ? { store_picks: personal } : {}) });
     keep(await job("/api/plans", request, "Skapar din matplan"));
     const empty = slots.filter(s => !s.recipe);
+    // Saving the plan moves the pantry's revision on: read it before filling the empty meals.
+    if (empty.length) await refreshState();
     for (const [i, slot] of empty.entries()) {
       const title = `Väljer måltid ${picks.length + i + 1} av ${slots.length}`;
-      keep((await job(`/api/personal/plans/${encodeURIComponent(S.plan.plan_id)}/change`, { revision: S.plan.revision, pantry_revision: S.state.revision, action: "replace", slot_id: slot.id }, title)).saved);
+      const result = await job(`/api/personal/plans/${encodeURIComponent(S.plan.plan_id)}/change`, { revision: S.plan.revision, pantry_revision: S.state.revision, action: "replace", slot_id: slot.id }, title);
+      keep(result.saved); if (result.state) S.state = result.state;
     }
   });
   const addPicks = (picks, done) => run("Lägger till recepten och räknar om inköpen", async () => {

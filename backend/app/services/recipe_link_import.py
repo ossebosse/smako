@@ -1068,7 +1068,11 @@ def _parse_line(original: str, body: str, library_use) -> IngredientLine:
         weight = _PACK_WEIGHT.search(rest)
         if weight:
             each, base = _base(float(weight["q"].replace(",", ".")), weight["unit"].casefold())
-            amount, unit = round(each * quantity, 3), base
+            # "2 burkar, 400 g" weighs each can; "10 ark filodeg, ca 270 g" weighs all
+            # the sheets together. Slices, sheets and cloves are pieces, not packages:
+            # their weight is the total unless the recipe writes "à".
+            total = raw_unit not in _PACKAGES and quantity > 1 and not _EACH_WEIGHT.search(rest)
+            amount, unit = (round(each, 3) if total else round(each * quantity, 3)), base
         else:
             if reason := _not_bought(name):
                 notes.append(reason)
