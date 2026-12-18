@@ -126,10 +126,17 @@ def test_prepares_the_same_universe_and_facts_without_changing_them(monkeypatch)
 def test_partial_persistence_is_reported_without_rejecting_the_universe(caplog):
     import logging
     prepared = _universe("retained-valid-prices")
-    with caplog.at_level(logging.INFO, logger="uvicorn.error"):
-        report = schedule_source_facts_prewarm(_settings(), [prepared], loader=lambda p: {},
-            library_warmer=lambda: None, start=False,
-            preparer=lambda *args, **kwargs: {"ready": False, "persistence_failures": 1})
+    # Another test can stop uvicorn's logger from reaching the root logger;
+    # listen on the logger itself so the check does not depend on test order.
+    server_log = logging.getLogger("uvicorn.error")
+    server_log.addHandler(caplog.handler)
+    try:
+        with caplog.at_level(logging.INFO, logger="uvicorn.error"):
+            report = schedule_source_facts_prewarm(_settings(), [prepared], loader=lambda p: {},
+                library_warmer=lambda: None, start=False,
+                preparer=lambda *args, **kwargs: {"ready": False, "persistence_failures": 1})
+    finally:
+        server_log.removeHandler(caplog.handler)
 
     assert report["status"] == "partial"
     assert report["universes"][0]["error_type"] == "RuntimeError"

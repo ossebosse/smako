@@ -85,7 +85,7 @@ def test_animal_unknown_is_allowed_only_if_product_itself_verified_organic():
     with pytest.raises(PolicyConflict):
         run(p, req, facts={("coop", "mjölk"): replace(f, organic=None)})
     req.personal.profile = TasteProfile(allergies=["jordnötter"])
-    with pytest.raises(PolicyConflict, match="allergeninformation"):
+    with pytest.raises(PolicyConflict, match="innehållsförteckningen"):
         run(p, req, facts={("coop", "mjölk"): f})
 
 
