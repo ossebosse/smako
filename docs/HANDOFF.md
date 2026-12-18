@@ -1,8 +1,14 @@
+# 2026-12-18: ICA:s kampanjer ger ordinarie priser (aktiverat)
+
+Se [journalen](releases/ica-ordinary-20261218/ACTIVATED.md). App och
+hämtprogram är bytta. Kvar: kontrollera efter bygget måndag 21 dec 03:17 att de
+nya prislistorna innehåller minnade ordinarie priser och att appen laddat dem.
+
 # 2026-12-17: Prisbygget håller mindre i minnet (aktiverat)
 
 Se [journalen](releases/scheduler-memory-20261217/ACTIVATED.md). Malmö
-publicerades igen 18 dec 00:36 UTC utan att minnet tog slut. Kvar: ICA-kampanjernas
-ordinarie priser (`ac571f5`) väntar på ägarens besked om aktivering. Appen
+publicerades igen 18 dec 00:36 UTC utan att minnet tog slut. ICA-kampanjernas
+ordinarie priser aktiverades 18 dec (se nedan). Appen
 använder fortfarande ca 6 GB; det är inte undersökt. Kod 2 ("degraded") i
 uppdateringarna betyder att en del ordinarie priser är äldre än 36 timmar, inte
 att Lidl saknas; Lidls egen hämtning fungerar.

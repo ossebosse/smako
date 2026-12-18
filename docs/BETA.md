@@ -1,3 +1,10 @@
+# 2026-12-18: ICA:s kampanjer ger ordinarie priser
+
+Main `54248cb`. App **app-54248cb34a65-3978eae2** och scheduler
+**source-ops-ac571f531bfc**. När en ICA-kampanj visar ordinarie pris minns
+butiken det priset efter kampanjen. Syns i prislistorna från bygget 21 dec.
+[Aktiveringsjournal](releases/ica-ordinary-20261218/ACTIVATED.md).
+
 # 2026-12-17: Prisbygget håller mindre i minnet
 
 Main `b64ab2f`. Scheduler **source-ops-b64ab2fabc8e**, appen orörd. Malmö
