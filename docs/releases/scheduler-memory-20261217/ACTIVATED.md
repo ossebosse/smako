@@ -40,8 +40,11 @@ Ett första prov utan ICA:s sparade katalog (fel i provskriptet) räknas inte.
   Coop Forum Jägersro har 11 632 varor var med ordinarie priser.
 - Inga minnesstopp i kärnans logg sedan bytet (kontrollerat 18 dec 01:33 UTC).
   Lund byggdes 01:04 och körningen 01:32 avslutades med kod 0.
-- Lund och Malmö får kod 2 ("degraded") eftersom Lidls källa saknas. Det
-  gällde varje körning sedan 17 dec 08:27, före bytet också.
+- Lund och Malmö får kod 2 ("degraded") eftersom en del ordinarie priser är
+  äldre än 36 timmar ("aging"). Så har det varit i varje rapport sedan
+  december; priserna behålls enligt prisreglerna. Raden "primary unavailable"
+  för Lidl gäller den externa källan, som aldrig har haft Lidl. Lidls egen
+  hämtning lyckades och publicerades 18 dec för Lund och Malmö.
 - Appen skrev en stackdump från sin bevakning av långsamma anrop när den frös
   minnet efter att ha läst in Malmö (10,5 s). Det är appens befintliga
   beteende, och appen är inte ändrad.

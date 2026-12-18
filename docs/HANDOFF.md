@@ -3,8 +3,9 @@
 Se [journalen](releases/scheduler-memory-20261217/ACTIVATED.md). Malmö
 publicerades igen 18 dec 00:36 UTC utan att minnet tog slut. Kvar: ICA-kampanjernas
 ordinarie priser (`ac571f5`) väntar på ägarens besked om aktivering. Appen
-använder fortfarande ca 6 GB; det är inte undersökt. Lidls källa saknas
-sedan 17 dec (kod 2 i varje körning).
+använder fortfarande ca 6 GB; det är inte undersökt. Kod 2 ("degraded") i
+uppdateringarna betyder att en del ordinarie priser är äldre än 36 timmar, inte
+att Lidl saknas; Lidls egen hämtning fungerar.
 
 # 2026-12-17: Coops kampanjer läses igen (aktiverat)
 
