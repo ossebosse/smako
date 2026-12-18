@@ -8,7 +8,7 @@ nya prislistorna innehåller minnade ordinarie priser och att appen laddat dem.
 
 Se [journalen](releases/scheduler-memory-20261217/ACTIVATED.md). Malmö
 publicerades igen 18 dec 00:36 UTC utan att minnet tog slut. ICA-kampanjernas
-ordinarie priser aktiverades 18 dec (se nedan). Appen
+ordinarie priser aktiverades 18 dec (se ovan). Appen
 använder fortfarande ca 6 GB; det är inte undersökt. Kod 2 ("degraded") i
 uppdateringarna betyder att en del ordinarie priser är äldre än 36 timmar, inte
 att Lidl saknas; Lidls egen hämtning fungerar.
