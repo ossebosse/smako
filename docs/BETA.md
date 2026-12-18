@@ -1,3 +1,8 @@
+# 2026-12-18 kväll: Rättelser efter kartans QA, Kampanjkarta i toppen
+
+Main `ac9a7e5`, app `app-ac9a7e5c966e-00bebab6`, aktiverad 22:46 UTC.
+[Aktiveringsjournal](releases/main-20261218b/ACTIVATED.md).
+
 # 2026-12-18: ICA:s kampanjer ger ordinarie priser
 
 Main `54248cb`. App **app-54248cb34a65-3978eae2** och scheduler
