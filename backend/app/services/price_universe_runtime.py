@@ -20,12 +20,9 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-import logging
-import pickle
 from collections import OrderedDict, defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import MISSING, dataclass, field
-from dataclasses import fields as dataclass_fields
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from threading import RLock
@@ -105,9 +102,6 @@ PRECOMPUTED_CANONICAL_REQUIREMENTS: tuple[NormalizedIngredient, ...] = (
     ),
     NormalizedIngredient(canonical_name="red_lentils", required_quantity=500, unit="g"),
 )
-
-
-logger = logging.getLogger(__name__)
 
 
 def normalized_memberships(
@@ -470,8 +464,6 @@ class PreparedPriceUniverse:
     _base_context_ids: frozenset[str] = field(init=False, repr=False)
     _campaign_days: OrderedDict[date, frozenset[str]] = field(default_factory=OrderedDict, init=False, repr=False, compare=False)
     _campaign_days_lock: Any = field(default_factory=RLock, init=False, repr=False, compare=False)
-    _online_stand_ins: Any = field(default=None, init=False, repr=False, compare=False)
-    _store_companions: Any = field(default=None, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         """Freeze per-context freshness once; health checks stay O(contexts)."""
@@ -520,27 +512,6 @@ class PreparedPriceUniverse:
                 for store_id in sorted(store_ids)
             ),
         )
-
-    # A binary snapshot (price_universe_snapshot) holds the validated data and
-    # the finished indexes; caches and locks start empty on load, as after a
-    # JSON load, and register themselves with the planner processes again.
-    _SNAPSHOT_FIELDS = ("universe", "stores", "economic_pool", "source_name", "source_diagnostics",
-                        "oldest_observed_at", "product_search_index", "_context_oldest_observed_at",
-                        "_campaign_products", "_base_context_ids")
-
-    def __getstate__(self) -> dict[str, Any]:
-        return {name: getattr(self, name) for name in self._SNAPSHOT_FIELDS}
-
-    def __setstate__(self, state: dict[str, Any]) -> None:
-        for name in self._SNAPSHOT_FIELDS:
-            object.__setattr__(self, name, state[name])
-        for item in dataclass_fields(self):
-            if item.name in self._SNAPSHOT_FIELDS:
-                continue
-            if item.default_factory is not MISSING:
-                object.__setattr__(self, item.name, item.default_factory())
-            elif item.default is not MISSING:
-                object.__setattr__(self, item.name, item.default)
 
     def _active_campaign_contexts(self, on_date: date) -> frozenset[str]:
         """Pure existential campaign evidence for this immutable price artifact.
@@ -654,71 +625,9 @@ class PreparedPriceUniverse:
             stale_age_hours=stale_age_hours,
         )
         identity = self._freshness_cache_identity(usable, stale)
-        # Prices and items learned from receipts (receipt_prices.py) change plans at once.
-        from app.services.receipt_prices import version as receipt_version
-
-        learned = receipt_version()
-        if learned:
-            identity += f":receipts-{learned}"
         # Catalog products also carry promotions. A new retail day must never
         # reuse yesterday's discounted menu merely because contexts are equal.
         return identity + ":" + (now or datetime.now(UTC)).astimezone(STOCKHOLM).date().isoformat()
-
-    def online_stand_ins(self) -> dict[str, frozenset[str]]:
-        """Online shops whose whole range a physical store carries.
-
-        Owner decision 2026-11-17: Stora Coop has the same range as Coop
-        Online Syd in Skåne and is priced from it (``owner_assigned_base_price``).
-        Wherever such a store exists the online shop is never shown or chosen;
-        a selection of it means its stand-ins.
-        """
-        cached = self._online_stand_ins
-        if cached is not None:
-            return cached
-        online: dict[str, set[str]] = {}
-        for store in self.stores:
-            if str(store.price_context_type or "").casefold() == "online_fulfillment":
-                for key in {store.source_store_id,
-                            getattr(store.source_provenance, "provider_store_id", None)} - {None}:
-                    online.setdefault(key, set()).add(store.store_id)
-        stand_ins: dict[str, set[str]] = {}
-        for store in self.stores:
-            provenance = store.source_provenance
-            if provenance is None or provenance.source_role != "owner_assigned_base_price":
-                continue
-            matches = online.get(provenance.provider_store_id, set())
-            if len(matches) == 1:
-                stand_ins.setdefault(next(iter(matches)), set()).add(store.store_id)
-        result = {key: frozenset(value) for key, value in stand_ins.items()}
-        object.__setattr__(self, "_online_stand_ins", result)
-        return result
-
-    def store_companions(self) -> dict[str, frozenset[str]]:
-        """Price contexts of one shop shown as one store.
-
-        Hemköp publishes its catalogue (online store prices) and the shop's own
-        campaigns as two contexts with the same address. The one with most
-        products represents the shop; choosing it includes the others.
-        """
-        if self._store_companions is not None:
-            return self._store_companions
-        counts: dict[str, int] = {}
-        for product in self.universe.products:
-            counts[product.store_id] = counts.get(product.store_id, 0) + 1
-        groups: dict[tuple[str, str], list[Store]] = {}
-        for store in self.stores:
-            address = " ".join(str(store.address or "").casefold().split())
-            if address and str(store.price_context_type or "").casefold() != "online_fulfillment":
-                groups.setdefault((store.chain, address), []).append(store)
-        result = {}
-        for members in groups.values():
-            # Same chain, name and address, priced as different kinds of context.
-            if (len(members) > 1 and len({m.name.casefold() for m in members}) == 1
-                    and len({str(m.price_context_type or "").casefold() for m in members}) == len(members)):
-                lead = max(members, key=lambda m: (counts.get(m.store_id, 0), m.store_id))
-                result[lead.store_id] = frozenset(m.store_id for m in members) - {lead.store_id}
-        object.__setattr__(self, "_store_companions", result)
-        return result
 
     def request_view(
         self,
@@ -735,20 +644,12 @@ class PreparedPriceUniverse:
             stale_age_hours=stale_age_hours,
         )
         allowed = frozenset(usable)
-        # An online shop with a usable physical stand-in is replaced by it.
-        stand_ins = {online: ids & allowed for online, ids in self.online_stand_ins().items() if ids & allowed}
         if allowed_context_ids:
-            selected = set(allowed_context_ids)
-            for online in selected & stand_ins.keys():
-                selected |= stand_ins[online]
-            for lead, others in self.store_companions().items():
-                if lead in selected or selected & others:
-                    selected |= {lead} | (others & allowed)
+            selected = frozenset(allowed_context_ids)
             if selected - allowed:
                 raise ValueError("Valda inköpsställen saknas eller har för gamla priser i vald kommun.")
-            allowed = frozenset(selected)
-        allowed -= stand_ins.keys()
-        usable = tuple(identity for identity in usable if identity in allowed)
+            allowed = selected
+            usable = tuple(identity for identity in usable if identity in allowed)
         filtered_maps = {
             "candidates_by_name": self._filter_candidates(
                 self.economic_pool.candidates_by_name,
@@ -977,7 +878,6 @@ class PreparedPriceUniverseManager:
         self._lock = RLock()
         self._active: dict[str, PreparedPriceUniverse] = {}
         self._build_locks: dict[str, asyncio.Lock] = {}
-        self.loaded_snapshots: set[Path] = set()
 
     def get_active(self, scope_id: str) -> PreparedPriceUniverse | None:
         with self._lock:
@@ -1017,11 +917,7 @@ class PreparedPriceUniverseManager:
         with self._lock:
             previous = self._active.get(scope)
             self._active[scope] = prepared
-        if previous is not None and previous is not prepared:
-            # Process caches drop the replaced universe now (universe_retirement).
-            from app.services.universe_retirement import retire
-            retire(previous)
-        return previous
+            return previous
 
     def load_and_activate(self, payload: str | bytes) -> PreparedPriceUniverse:
         """Validate a closed local artifact fully before an atomic swap."""
@@ -1043,31 +939,11 @@ class PreparedPriceUniverseManager:
         release_idle_memory()
         with performance_span("price_universe_atomic_activation"):
             self.activate(prepared)
-        # Freeze the new universe out of later collections now, not only after
-        # the first job (planner_admission): the first plan after a start or a
-        # swap otherwise scans it again and again. The unfreeze inside lets a
-        # replaced universe be collected.
-        from app.services.planner_memory import reclaim_and_freeze
-        reclaim_and_freeze()
         increment_performance_counter("price_universe_serialized_loads")
         return prepared
 
     def load_file_and_activate(self, path: Path) -> PreparedPriceUniverse:
         resolved = path.resolve(strict=True)
-        snapshot = self._snapshot_for(resolved)
-        if snapshot is not None:
-            from app.services import price_universe_snapshot
-
-            with performance_span("load_price_universe_snapshot"):
-                prepared = price_universe_snapshot.read(snapshot[0], source_sha256=snapshot[1])
-            if prepared is not None:
-                self.loaded_snapshots.add(snapshot[0])
-                with performance_span("price_universe_atomic_activation"):
-                    self.activate(prepared)
-                from app.services.planner_memory import reclaim_and_freeze
-                reclaim_and_freeze()
-                increment_performance_counter("price_universe_snapshot_loads")
-                return prepared
 
         def read_artifact():
             with performance_span("price_universe_parse_and_validate"):
@@ -1076,33 +952,7 @@ class PreparedPriceUniverseManager:
         # The parser frame and its complete JSON bytes end before indexes
         # are restored; only validated domain values cross that boundary.
         with performance_span("load_serialized_price_universe"):
-            prepared = self._restore_and_activate(read_artifact())
-        if snapshot is not None:
-            from app.services import price_universe_snapshot
-
-            try:
-                with performance_span("write_price_universe_snapshot"):
-                    price_universe_snapshot.write(prepared, snapshot[0], source_sha256=snapshot[1])
-                self.loaded_snapshots.add(snapshot[0])
-            except (OSError, pickle.PicklingError, TypeError, AttributeError) as exc:
-                # Only the next start's speed depends on it.
-                logger.warning("prepared_snapshot_not_written error_type=%s", type(exc).__name__)
-        return prepared
-
-    @staticmethod
-    def _snapshot_for(artifact: Path) -> tuple[Path, str] | None:
-        """Where this artifact's snapshot belongs (None: snapshots off)."""
-        from app.services import price_universe_snapshot
-
-        root = price_universe_snapshot.snapshot_root()
-        if root is None:
-            return None
-        stem = artifact.stem
-        if len(stem) == 64 and all(c in "0123456789abcdef" for c in stem):
-            source = stem  # content-addressed: the name is the verified SHA-256
-        else:
-            source = hashlib.sha256(artifact.read_bytes()).hexdigest()
-        return price_universe_snapshot.snapshot_path(root, source), source
+            return self._restore_and_activate(read_artifact())
 
     @staticmethod
     def write_artifact(prepared: PreparedPriceUniverse, path: Path) -> None:
@@ -1116,6 +966,20 @@ class PreparedPriceUniverseManager:
             TypeAdapter(PreparedPriceUniverseArtifact).dump_json(prepared.to_artifact()),
             reserve_bytes=64 * 1024 * 1024,
             validator=PreparedPriceUniverseArtifact.from_file,
+        )
+
+    @staticmethod
+    def write_unread_artifact(prepared: PreparedPriceUniverse, path: Path) -> None:
+        """Like ``write_artifact``, for a caller that reads the file back itself.
+
+        The price build does so once ``prepared`` is out of memory, before the
+        file gets its real name; both at once filled the server's memory.
+        """
+
+        atomic_write_bytes(
+            path.resolve(),
+            TypeAdapter(PreparedPriceUniverseArtifact).dump_json(prepared.to_artifact()),
+            reserve_bytes=64 * 1024 * 1024,
         )
 
     @staticmethod
@@ -1137,36 +1001,31 @@ class PreparedPriceUniverseManager:
         if matcher is None:
             return {}, 0
         store_ids = [store.store_id for store in stores]
-        concurrency = max(1, int(getattr(selector, "concurrency", 1)))
-        semaphore = asyncio.Semaphore(concurrency)
+        from app.services.ordered_searches import ordered_searches
 
-        async def search(
-            requirement: NormalizedIngredient,
-        ) -> tuple[NormalizedIngredient, list[Product]]:
-            async with semaphore:
-                products = await provider.search_products(
-                    requirement.canonical_name,
-                    store_ids,
-                )
-            return requirement, products
-
-        with performance_span("precompute_canonical_search"):
-            search_rows = await asyncio.gather(
-                *(search(requirement) for requirement in PRECOMPUTED_CANONICAL_REQUIREMENTS)
-            )
+        searches = ordered_searches(
+            PRECOMPUTED_CANONICAL_REQUIREMENTS,
+            lambda requirement: provider.search_products(requirement.canonical_name, store_ids),
+            concurrency=max(1, int(getattr(selector, "concurrency", 1))),
+        )
         matched: dict[str, list[ProductCandidate]] = {}
         products_considered = 0
-        with performance_span("precompute_canonical_matching"):
-            for requirement, products in search_rows:
-                products_considered += len(products)
+        # One result at a time: all of them together filled the server's memory.
+        for _ in PRECOMPUTED_CANONICAL_REQUIREMENTS:
+            with performance_span("precompute_canonical_search"):
+                requirement, products = await anext(searches)
+            products_considered += len(products)
+            with performance_span("precompute_canonical_matching"):
                 matched[requirement.canonical_name] = matcher.match(
                     requirement,
                     products,
                     store_ids=store_ids,
                 )
+            del products
+        await searches.aclose()  # it still refers to the last result
         increment_performance_counter(
             "precomputed_canonical_queries",
-            len(search_rows),
+            len(PRECOMPUTED_CANONICAL_REQUIREMENTS),
         )
         increment_performance_counter(
             "precomputed_canonical_products",
