@@ -66,3 +66,13 @@ def test_primat_refresh_release_includes_only_its_explicit_backend_files():
              'backend/app/services/meal_plan_optimizer.py']
     assert module.selected_paths(paths) == paths[:1]
     assert module.selected_paths(paths, primat_refresh=True) == paths[:11]
+
+
+def test_ica_ordinary_release_includes_the_build_files_but_not_the_app_view():
+    paths = ['grocery_data/app/domain/campaign_validity.py',
+             'backend/app/providers/ica_area_offers.py', 'backend/app/providers/ica_ordinary_prices.py',
+             'backend/app/services/price_universe_runtime.py',
+             'backend/app/services/production_price_universe_build.py',
+             'backend/app/services/basket_calculator.py', 'backend/app/services/store_map.py']
+    assert module.selected_paths(paths) == paths[:1]
+    assert module.selected_paths(paths, ica_ordinary=True) == paths[:5]
