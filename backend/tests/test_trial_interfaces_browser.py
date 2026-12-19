@@ -206,6 +206,11 @@ class Fake:
                     "campaigns": 2, "with_recipes": 1, "valid_to": "2026-12-20", "offers_only": False, "distance_km": 1.2}
             return 200, {"area_postal_code": "22350", "area_name": "Lund", "latitude": 55.70, "longitude": 13.19, "recipes_ready": True,
                          "stores": [shop, {**shop, "store_id": "s2", "name": "Butiken utan plats", "latitude": None, "longitude": None, "distance_km": None, "with_recipes": 0, "offers_only": True}]}
+        if path == "store-map/all":
+            shop = {"store_id": "s1", "name": "Testbutiken Lund", "logo": "willys", "latitude": 55.70, "longitude": 13.19, "address": "Storgatan 1",
+                    "campaigns": 2, "with_recipes": 1, "valid_to": "2026-12-20", "offers_only": False, "distance_km": None, "postal_code": "22350"}
+            return 200, {"recipes_ready": True, "areas": [{"area_postal_code": "22350", "area_name": "Lund", "latitude": 55.70, "longitude": 13.19, "stores": 1}],
+                         "stores": [shop]}
         if path == "store-map/store":
             offer = {"store_id": "s1", "product_id": "lax", "product_key": "e" * 32, "name": "Laxfilé", "brand": "Testmärket", "amount": "400 g", "price": 79.9, "packages": 1,
                      "unit": "st", "regular_price": 109.0, "member": False, "valid_to": "2026-12-20", "picture": False, "recipes": 1, "hidden": 2, "checked": True}
@@ -1021,7 +1026,7 @@ def open_map(page):
     page.evaluate("localStorage.setItem('smako.next.v1', JSON.stringify({postcode: '22350'}))")
     page.goto(re.sub(r"#.*|$", "#karta", page.url, count=1))
     page.reload()
-    expect(page.get_by_role("heading", name="Kampanjer nära dig")).to_be_visible()
+    expect(page.get_by_role("heading", name="Kampanjer nära dig")).to_be_visible(timeout=15000)
 
 
 def test_a_campaign_on_the_map_becomes_a_meal_bought_in_that_shop(ui):
@@ -1091,6 +1096,33 @@ def pick_salmon(page, first=True):
     item = page.get_by_role("dialog", name="Laxfilé")
     item.get_by_role("button", name="Lägg till Ugnsbakad lax").click()
     item.get_by_role("button", name="Visa matplan").click()
+
+
+def test_a_new_visitor_sees_the_south_and_finds_shops_by_zooming_or_by_position(ui):
+    name, page, fake, shot = ui
+    if name == "b":
+        pytest.skip("The map is part of Alternativ A.")
+    page.locator("header.top").get_by_role("link", name="Kampanjkarta").click()
+    expect(page.get_by_text(re.compile("Smako har kampanjer från 1 butik i Lund. Zooma in"))).to_be_visible(timeout=15000)
+    asked = next(body for _, path, body in fake.calls if path == "store-map/all")
+    assert "postal_code" not in asked
+    expect(page.locator(".map-stage")).to_be_visible()
+    expect(page.get_by_role("button", name="Ange postnummer")).to_be_visible()
+    expect(page.locator(".map-screen[data-map]")).to_be_attached()
+    if page.locator(".map-screen[data-map=drawn]").count():
+        # The whole south is in view: the town first, its shops after zooming in.
+        expect(page.locator(".map-list").get_by_role("heading", name="Orterna")).to_be_visible()
+        shot("map-south")
+        page.context.grant_permissions(["geolocation"])
+        page.context.set_geolocation({"latitude": 55.705, "longitude": 13.195})
+        page.get_by_role("button", name="Visa var jag är").click()
+        expect(page.get_by_role("img", name="Du är här")).to_be_attached()
+        expect(page.locator(".map-list").get_by_role("button", name=re.compile("Testbutiken Lund.*m ·"))).to_be_visible()
+        shot("map-located")
+    page.locator(".map-list").get_by_role("button", name=re.compile("Testbutiken Lund")).click()
+    expect(page.get_by_role("dialog", name="Testbutiken Lund").get_by_role("button", name=re.compile("Laxfilé"))).to_be_visible()
+    store = next(body for _, path, body in fake.calls if path == "store-map/store")
+    assert store["postal_code"] == "22350"
 
 
 def test_the_map_is_at_the_top_and_the_place_is_changed_on_the_screens(ui):

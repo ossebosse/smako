@@ -69,10 +69,47 @@ def _private(response):
     response.headers["Cache-Control"] = "private, no-store"
 
 
+class OverviewRequest(PrivateModel):
+    choices: store_map.MapChoices = Field(default_factory=store_map.MapChoices)
+    shopping: store_map.Shopping = Field(default_factory=store_map.Shopping)
+
+
 @router.post("")
 async def map_of_stores(payload: MapRequest, request: Request, response: Response):
     _private(response)
-    place = await _location(payload.postal_code)
+    return await _shops_near(await _location(payload.postal_code), payload, request)
+
+
+@router.post("/all")
+async def all_stores(payload: OverviewRequest, request: Request, response: Response):
+    """Every shop Smako has prices for, for a map opened without a postcode (owner request 2026-12-19).
+
+    Each shop carries its area's postcode, which the shop's own requests use.
+    The person's position, when they share it, stays in the browser.
+    """
+    _private(response)
+    from app.api.plan import available_municipalities
+
+    areas, stores, ready = [], [], True
+    for area in (await available_municipalities())["municipalities"]:
+        if not area["available"] or not area["postal_code"]:
+            continue
+        try:
+            found = await _shops_near(await _location(area["postal_code"]), payload, request)
+        except HTTPException:
+            continue  # An area without prices just now is left out; the others are shown.
+        areas.append({key: found[key] for key in ("area_postal_code", "area_name", "latitude", "longitude")}
+                     | {"stores": len(found["stores"])})
+        # A shop near the border can be in two areas: it is shown once. The distance was from the
+        # area's middle, not from the person, so it is left out.
+        seen = {row["store_id"] for row in stores}
+        stores += [row | {"postal_code": found["area_postal_code"], "distance_km": None}
+                   for row in found["stores"] if row["store_id"] not in seen]
+        ready = ready and found["recipes_ready"]
+    return {"areas": areas, "stores": stores, "recipes_ready": ready}
+
+
+async def _shops_near(place, payload, request):
     prepared = _prepared(place["area_postal_code"])
     if not getattr(request.app.state, "store_map_tasks", None):  # Otherwise it is already on its way.
         await asyncio.to_thread(campaign_recipes.prepare, prepared, get_settings())

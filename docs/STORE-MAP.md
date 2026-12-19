@@ -16,6 +16,22 @@ kampanjer, en vara visar recept, och ett valt recept läggs i matplanen.
 - Kedjornas logotyper används tills vidare. `LOGOS = false` i
   `static/next/map.js` visar namn i stället.
 
+## Utan postnummer: södra Sverige (ägarens beställning 2026-12-19)
+
+- Den som öppnar kartan utan postnummer ser södra Sverige. Lund och Malmö har
+  en gemensam markör tills kartan är nära nog att skilja dem, och butikerna
+  syns från zoom 10. Listan visar orterna och sedan butikerna i bild.
+- Butikerna kommer från `POST /api/store-map/all`: alla områden med priser,
+  varje butik en gång med sitt områdes postnummer, som butikens egna frågor
+  använder. Inget avstånd skickas, eftersom personen inte har angett någon plats.
+- Knappen "Visa var jag är" frågar webbläsaren om platsen. Platsen stannar i
+  webbläsaren och skickas aldrig till Smako. Kartan visar de närmaste
+  butikerna och listan avstånden. Är närmaste butik längre bort än 25 km säger
+  sidan att Smako inte finns där än. Knappen finns också med postnummer.
+- Kartbilden för södra Sverige är en egen fil, zoom 0–8
+  (`static/next/map/sodra-sverige-20261214.pmtiles`). Under zoom 9 ritas den,
+  därefter Lund–Malmö-filen.
+
 ## Rättat efter QA 2026-12-18
 
 - Plats och butiker väljs i raden "Var du handlar" på Hem, Inköpslista och
@@ -85,7 +101,7 @@ kampanjer, en vara visar recept, och ett valt recept läggs i matplanen.
 - **Bilder** hämtas en gång från kedjornas egna bildadresser (fast lista, inga
   omdirigeringar, bara bildfiler) och visas sedan från Smako.
   `SMAKO_CAMPAIGN_IMAGES=0` stänger av dem.
-- **Kartbilden** är en egen fil över Lund och Malmö, så ingen karttjänst ser
+- **Kartbilden** är två egna filer, södra Sverige och Lund–Malmö i detalj, så ingen karttjänst ser
   vem som tittar. "© OpenStreetMap" måste synas. Se `static/next/map/README.md`.
 - **Mina matval** (kost, allergier, ät inte, tid i köket) sparas på servern per
   konto eller gäst (`PUT /api/personal/food-choices`). Matplanen har en egen

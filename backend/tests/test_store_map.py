@@ -486,6 +486,23 @@ def test_the_map_answers_with_shops_by_distance_and_says_when_recipes_are_not_re
     assert api.get("/api/store-map/image?store=ica&item=unknown").status_code == 404
 
 
+def test_the_map_without_a_postcode_has_every_shop_with_its_areas_postcode(api, monkeypatch):
+    from app.api import plan
+
+    async def areas():
+        return {"municipalities": [{"municipality_code": "1281", "name": "Lund", "postal_code": "22350", "available": True, "status": "fresh"},
+                                   {"municipality_code": "1280", "name": "Malmö", "postal_code": "21120", "available": False, "status": "pending"}]}
+
+    monkeypatch.setattr(plan, "available_municipalities", areas)
+    found = api.post("/api/store-map/all", json={})
+    assert found.status_code == 200, found.text
+    assert found.headers["cache-control"] == "private, no-store"
+    data = found.json()
+    assert [(a["area_name"], a["stores"]) for a in data["areas"]] == [("Lund", 2)]
+    assert {s["store_id"] for s in data["stores"]} == {"coop", "ica"}
+    assert all(s["postal_code"] == "22350" and s["distance_km"] is None for s in data["stores"])
+
+
 def test_every_postcode_of_the_area_opens_the_shops_and_the_items(api):
     # 222 25 is in Lund, whose prices are kept under 223 50.
     assert api.post("/api/store-map", json={"postal_code": "22225"}).status_code == 200

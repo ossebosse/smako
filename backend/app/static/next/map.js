@@ -71,7 +71,8 @@
     return { dialog, body, head };
   }
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
-  const request = extra => ({ postal_code: saved.postcode, choices: N.mapChoices(), shopping: N.mapShopping(), ...extra });
+  // A shop from the overview of the south carries its own area's postcode.
+  const request = (extra, shop) => ({ postal_code: shop?.postal_code || saved.postcode, choices: N.mapChoices(), shopping: N.mapShopping(), ...extra });
 
   // ---- One campaign item ---------------------------------------------------
   async function openOffer(offer, shop) {
@@ -82,7 +83,7 @@
     const mine = el("p", null, "my-food"); mine.append(el("span", `Dina matval: ${N.foodText()}`), button("Ändra", () => { closeSheets(); location.hash = "#matval"; }, "link"));
     const list = el("div", null, "offer-recipes"); body.append(top, mine, status, list);
     let data;
-    const load = async () => { data = await api("/api/store-map/recipes", request({ store_id: offer.store_id, product_id: offer.product_id, servings: N.planServings(), at_home: N.staplesAtHome(), sort: saved.mapSort === "price" ? "price" : "fit" })); };
+    const load = async () => { data = await api("/api/store-map/recipes", request({ store_id: offer.store_id, product_id: offer.product_id, servings: N.planServings(), at_home: N.staplesAtHome(), sort: saved.mapSort === "price" ? "price" : "fit" }, shop)); };
     const SORTS = [["fit", "Passar varan bäst"], ["price", "Billigast per portion"]];
     // The heading with a sort button; the choices show when it is pressed and close again when one is made.
     const sorting = () => {
@@ -158,7 +159,7 @@
             const show = button("Visa ingredienser och pris", async () => {
               show.disabled = true; note.hidden = false; note.textContent = `Läser receptet hos ${row.site}.`;
               try {
-                row.read = await api("/api/store-map/linked-recipe", request({ store_id: offer.store_id, product_id: offer.product_id, servings: N.planServings(), at_home: N.staplesAtHome(), url: row.url }));
+                row.read = await api("/api/store-map/linked-recipe", request({ store_id: offer.store_id, product_id: offer.product_id, servings: N.planServings(), at_home: N.staplesAtHome(), url: row.url }, shop));
                 draw(); [...list.querySelectorAll(".map-recipe")].find(c => c.dataset.url === row.url)?.querySelector("summary")?.focus({ preventScroll: true });
               } catch (error) { show.disabled = false; note.textContent = error.message; }
             }, "btn small quiet recipe-more show-linked", { "aria-label": `Visa ingredienser och pris för ${row.name}` });
@@ -190,7 +191,7 @@
   async function whenReady(body, shop, status) {
     for (;;) {
       await wait(8000); if (!status.isConnected) return; // Closed, or another shop is open.
-      try { if ((await api("/api/store-map/store", request({ store_id: shop.store_id }))).recipes_ready) return void (status.isConnected && fillShop(body, shop)); } catch { /* The next round asks again. */ }
+      try { if ((await api("/api/store-map/store", request({ store_id: shop.store_id }, shop))).recipes_ready) return void (status.isConnected && fillShop(body, shop)); } catch { /* The next round asks again. */ }
     }
   }
   async function fillShop(body, shop) {
@@ -200,7 +201,7 @@
     head.append(logo(shop.logo, "logo big"), text); const status = el("p", "Hämtar kampanjerna.", "hint", { role: "status" });
     body.replaceChildren(head, ...(shop.offers_only ? [el("p", shop.ordinary_prices ? `Smako har butikens kampanjer och ordinarie pris på ${plural(shop.ordinary_prices, "vara", "varor")} som har varit på kampanj. Övriga varor köps i andra butiker.` : "Smako har bara kampanjpriserna i den här butiken. Varor utan kampanj köps i andra butiker.", "hint only-offers")] : []), status);
     let data;
-    try { data = await api("/api/store-map/store", request({ store_id: shop.store_id })); } catch (error) { status.textContent = error.message; return; }
+    try { data = await api("/api/store-map/store", request({ store_id: shop.store_id }, shop)); } catch (error) { status.textContent = error.message; return; }
     status.textContent = data.recipes_ready ? "" : "Smako letar fortfarande recept till kampanjerna. De visas här när de är klara.";
     if (!data.recipes_ready) void whenReady(body, shop, status);
     if (!data.offers.length && !data.others.length) { status.textContent = shop.offers_only ? "Vi hittar inga kampanjer i butiken just nu." : "Smako har butikens vanliga priser och använder dem i matplanen."; return; }
@@ -226,49 +227,101 @@
       return gl;
     })().catch(error => { library = null; throw error; });
   }
+  // Two map files: southern Sweden roughly (towns, big roads, water) and Lund–Malmö in detail.
+  const SOUTH = { file: "sodra-sverige-20261214.pmtiles", to: 9 }, DETAIL = "lund-malmo-20261214.pmtiles";
+  const START = [[11.0, 55.1], [17.0, 57.9]]; // A new visitor sees southern Sweden (owner request 2026-12-19).
+  const SHOPS_FROM = 10; // Below this zoom the overview shows one marker per town instead of every shop.
   function style() {
-    const line = (id, kinds, color, widths, extra = {}) => ({ id, type: "line", source: "area", "source-layer": "roads", filter: ["in", ["get", "kind"], ["literal", kinds]], layout: { "line-cap": "round", "line-join": "round" },
+    const line = (id, kinds, color, widths, extra = {}) => ({ id, type: "line", "source-layer": "roads", filter: ["in", ["get", "kind"], ["literal", kinds]], layout: { "line-cap": "round", "line-join": "round" },
       paint: { "line-color": color, "line-width": ["interpolate", ["exponential", 1.5], ["zoom"], ...widths] }, ...extra });
-    const places = (id, kinds, size, minzoom, color) => ({ id, type: "symbol", source: "area", "source-layer": "places", minzoom, filter: ["in", ["get", "kind"], ["literal", kinds]],
+    const places = (id, kinds, size, minzoom, color) => ({ id, type: "symbol", "source-layer": "places", minzoom, filter: ["in", ["get", "kind"], ["literal", kinds]],
       layout: { "text-field": ["get", "name"], "text-font": ["medium"], "text-size": size, "text-max-width": 8 }, paint: { "text-color": color, "text-halo-color": "#ffffff", "text-halo-width": 1.5 } });
+    const layers = [
+      { id: "earth", type: "fill", "source-layer": "earth", paint: { "fill-color": "#f5f4ef" } },
+      { id: "green", type: "fill", "source-layer": "landuse", paint: { "fill-color": "#dcead6" } },
+      { id: "water", type: "fill", "source-layer": "water", filter: ["==", ["geometry-type"], "Polygon"], paint: { "fill-color": "#bcdbe8" } },
+      line("paths", ["path"], "#e3e1d8", [13, 0.5, 18, 4], { minzoom: 13 }), line("small", ["minor_road"], "#ffffff", [11, 0.6, 14, 2.5, 18, 16]), line("rail", ["rail"], "#c9cbc6", [10, 0.5, 16, 2]),
+      line("major", ["major_road"], "#ffffff", [8, 0.8, 14, 5, 18, 24]), line("motor", ["highway"], "#f3d9a4", [4, 0.6, 7, 1, 14, 6, 18, 26]),
+      { id: "names", type: "symbol", "source-layer": "roads", minzoom: 14, filter: ["in", ["get", "kind"], ["literal", ["major_road", "minor_road"]]], layout: { "symbol-placement": "line", "text-field": ["get", "name"], "text-font": ["regular"], "text-size": 11 }, paint: { "text-color": "#6b736e", "text-halo-color": "#ffffff", "text-halo-width": 1.2 } },
+      places("parts", ["neighbourhood", "macrohood"], 12, 12, "#68736d"), places("towns", ["locality"], ["interpolate", ["linear"], ["zoom"], 5, 11, 8, 12, 13, 17], 0, "#25332d"),
+    ];
+    // The same look from each file, each within its own zooms.
+    const from = (source, low, high) => layers.map(l => ({ ...l, id: `${source}-${l.id}`, source, minzoom: Math.max(l.minzoom || 0, low), maxzoom: high }));
+    const url = file => `pmtiles://${new URL(`${BASE}${file}`, location.origin).href}`;
     return { version: 8, glyphs: new URL(`${BASE}fonts/`, location.origin).href + "{fontstack}/{range}.pbf",
-      sources: { area: { type: "vector", url: `pmtiles://${new URL(`${BASE}lund-malmo-20261214.pmtiles`, location.origin).href}`, attribution: "© OpenStreetMap" } },
-      layers: [
-        { id: "back", type: "background", paint: { "background-color": "#eef1ec" } },
-        { id: "earth", type: "fill", source: "area", "source-layer": "earth", paint: { "fill-color": "#f5f4ef" } },
-        { id: "green", type: "fill", source: "area", "source-layer": "landuse", paint: { "fill-color": "#dcead6" } },
-        { id: "water", type: "fill", source: "area", "source-layer": "water", filter: ["==", ["geometry-type"], "Polygon"], paint: { "fill-color": "#bcdbe8" } },
-        line("paths", ["path"], "#e3e1d8", [13, 0.5, 18, 4], { minzoom: 13 }), line("small", ["minor_road"], "#ffffff", [11, 0.6, 14, 2.5, 18, 16]), line("rail", ["rail"], "#c9cbc6", [10, 0.5, 16, 2]),
-        line("major", ["major_road"], "#ffffff", [8, 0.8, 14, 5, 18, 24]), line("motor", ["highway"], "#f3d9a4", [7, 1, 14, 6, 18, 26]),
-        { id: "names", type: "symbol", source: "area", "source-layer": "roads", minzoom: 14, filter: ["in", ["get", "kind"], ["literal", ["major_road", "minor_road"]]], layout: { "symbol-placement": "line", "text-field": ["get", "name"], "text-font": ["regular"], "text-size": 11 }, paint: { "text-color": "#6b736e", "text-halo-color": "#ffffff", "text-halo-width": 1.2 } },
-        places("parts", ["neighbourhood", "macrohood"], 12, 12, "#68736d"), places("towns", ["locality"], ["interpolate", ["linear"], ["zoom"], 8, 12, 13, 17], 0, "#25332d"),
-      ] };
+      sources: { south: { type: "vector", url: url(SOUTH.file), attribution: "© OpenStreetMap" }, area: { type: "vector", url: url(DETAIL), attribution: "© OpenStreetMap" } },
+      layers: [{ id: "back", type: "background", paint: { "background-color": "#eef1ec" } }, ...from("south", 0, SOUTH.to), ...from("area", SOUTH.to, 24)] };
   }
   function pin(shop, open) {
     const b = button(null, () => open(shop), "pin", { "aria-label": `${shop.name}, ${shop.with_recipes ? plural(shop.with_recipes, "kampanj med recept", "kampanjer med recept") : plural(shop.campaigns, "kampanj", "kampanjer")}` });
     b.append(logo(shop.logo, "pin-logo")); if (shop.with_recipes) b.append(el("span", String(shop.with_recipes), "pin-badge")); return b;
   }
-  async function drawMap(box, data, open, stillHere) {
+  // Kilometres between two [longitude, latitude] points.
+  function distance([a, b], [c, d]) {
+    const r = Math.PI / 180, x = Math.sin((d - b) * r / 2) ** 2 + Math.cos(b * r) * Math.cos(d * r) * Math.sin((c - a) * r / 2) ** 2;
+    return 12742 * Math.asin(Math.sqrt(x));
+  }
+  const spot = s => [s.longitude, s.latitude];
+  // The shops worth seeing around a point: the six nearest and all within 4 km.
+  function around(gl, at, stores) {
+    const bounds = new gl.LngLatBounds(at, at);
+    stores.map(s => [distance(at, spot(s)), s]).sort((a, b) => a[0] - b[0]).filter(([d], i) => i < 6 || d <= 4).forEach(([, s]) => bounds.extend(spot(s)));
+    return bounds;
+  }
+  async function drawMap(box, { stores, areas, home }, { open, stillHere, located, openArea }) {
     const gl = await loadLibrary(); if (!stillHere()) return null;
-    const near = data.stores.filter(s => s.latitude != null), bounds = new gl.LngLatBounds([data.longitude, data.latitude], [data.longitude, data.latitude]);
-    for (const s of near.filter((s, i) => i < 6 || s.distance_km <= 4)) bounds.extend([s.longitude, s.latitude]);
-    const map = new gl.Map({ container: box, style: style(), bounds, fitBoundsOptions: { padding: 56, maxZoom: 14 }, minZoom: 8, maxZoom: 17, attributionControl: false, dragRotate: false, pitchWithRotate: false,
+    // On a phone the map starts below the text and runs under the tab bar: keep the south in the part that shows.
+    const rect = box.getBoundingClientRect(), hidden = matchMedia("(min-width:900px)").matches ? 0 : Math.max(0, Math.min(rect.height / 2, rect.bottom - innerHeight + 72));
+    const whole = { padding: { top: 16, left: 16, right: 16, bottom: 16 + hidden } };
+    const near = stores.filter(s => s.latitude != null);
+    const map = new gl.Map({ container: box, style: style(), bounds: home ? around(gl, home, near) : START, fitBoundsOptions: home ? { padding: 56, maxZoom: 14 } : whole,
+      minZoom: 4, maxZoom: 17, maxBounds: [[4, 53], [26, 64]], attributionControl: false, dragRotate: false, pitchWithRotate: false,
       locale: { "NavigationControl.ZoomIn": "Zooma in", "NavigationControl.ZoomOut": "Zooma ut", "Map.Title": "Karta över butikerna" } });
     map.touchZoomRotate.disableRotation(); map.on("error", () => {}); // A tile that fails leaves a blank square; the shops stay.
     map.addControl(new gl.NavigationControl({ showCompass: false }), "top-right"); map.addControl(new gl.AttributionControl({ compact: false }), "bottom-left");
-    new gl.Marker({ element: el("span", null, "here", { role: "img", "aria-label": "Ditt postnummer" }) }).setLngLat([data.longitude, data.latitude]).addTo(map);
+    // "Visa var jag är": the browser asks the person; the position never leaves the browser.
+    let me = null;
+    const find = button(null, () => {
+      if (!navigator.geolocation) return void located(null, "Din webbläsare kan inte visa var du är. Ange postnummer eller zooma in på kartan.");
+      find.setAttribute("aria-busy", "true");
+      navigator.geolocation.getCurrentPosition(position => {
+        find.removeAttribute("aria-busy"); if (!stillHere()) return;
+        const at = [position.coords.longitude, position.coords.latitude];
+        (me ||= new gl.Marker({ element: el("span", null, "here", { role: "img", "aria-label": "Du är här" }) }).setLngLat(at).addTo(map)).setLngLat(at);
+        const nearest = Math.min(Infinity, ...near.map(s => distance(at, spot(s))));
+        if (nearest > 25) { map.fitBounds(START, whole); return void located(at, "Smako har inga butiker nära dig än. Just nu finns Smako i Lund och Malmö."); }
+        map.fitBounds(around(gl, at, near), { padding: 56, maxZoom: 14 }); located(at, null);
+      }, () => { find.removeAttribute("aria-busy"); located(null, "Smako fick inte veta var du är. Tillåt platsen i webbläsaren, ange postnummer eller zooma in på kartan."); },
+      { enableHighAccuracy: false, timeout: 15000, maximumAge: 300000 });
+    }, "locate", { "aria-label": "Visa var jag är", title: "Visa var jag är" });
+    find.append(el("span", null, "locate-icon", { "aria-hidden": "true" }));
+    map.addControl({ onAdd() { const box = el("div", null, "maplibregl-ctrl maplibregl-ctrl-group"); box.append(find); return box; }, onRemove() {} }, "top-right");
+    if (home) new gl.Marker({ element: el("span", null, "here postcode", { role: "img", "aria-label": "Ditt postnummer" }) }).setLngLat(home).addTo(map);
     // Shops nearest last, so the nearest lies on top where pins meet.
     const pins = new Map();
-    for (const s of [...near].reverse()) { const e = pin(s, open); pins.set(s.store_id, e); new gl.Marker({ element: e, anchor: "bottom" }).setLngLat([s.longitude, s.latitude]).addTo(map); }
-    return { map, pins };
+    for (const s of [...near].reverse()) { const e = pin(s, open); pins.set(s.store_id, e); new gl.Marker({ element: e, anchor: "bottom" }).setLngLat(spot(s)).addTo(map); }
+    // Without a postcode the whole south is in view: one marker per town until the person zooms in.
+    // Towns close together (Lund and Malmö) share one marker until the map is close enough to tell them apart.
+    const groups = [];
+    for (const a of areas || []) { const g = groups.find(g => g.some(b => distance([a.longitude, a.latitude], [b.longitude, b.latitude]) < 60)); if (g) g.push(a); else groups.push([a]); }
+    const towns = [], marker = (list, from, to) => {
+      const name = list.map(a => a.area_name).join(" och "), count = plural(list.reduce((n, a) => n + a.stores, 0), "butik", "butiker");
+      const e = button(`${name} · ${count}`, () => openArea(list), "pin town", { "aria-label": `${name}, ${count}. Zooma in` });
+      new gl.Marker({ element: e }).setLngLat([list.reduce((n, a) => n + a.longitude, 0) / list.length, list.reduce((n, a) => n + a.latitude, 0) / list.length]).addTo(map);
+      towns.push({ e, from, to });
+    };
+    for (const g of groups) { if (g.length === 1) marker(g, 0, SHOPS_FROM); else { marker(g, 0, 8); g.forEach(a => marker([a], 8, SHOPS_FROM)); } }
+    const zoomed = () => { const z = map.getZoom(), shops = !towns.length || z >= SHOPS_FROM; pins.forEach(e => { e.hidden = !shops; }); towns.forEach(t => { t.e.hidden = z < t.from || z >= t.to; }); };
+    map.on("zoom", zoomed); zoomed();
+    return { map, pins, gl, shopsShown: () => !towns.length || map.getZoom() >= SHOPS_FROM };
   }
   function screen({ openPlace }) {
-    let alive = true, drawn = null, timer = null;
-    const wide = matchMedia("(min-width:900px)");
+    let alive = true, drawn = null, timer = null, data = null, me = null;
+    const overview = !saved.postcode, wide = matchMedia("(min-width:900px)");
     const root = el("div", null, "map-screen"), head = el("div", null, "map-head"), side = el("aside", null, "map-side"), stage = el("div", null, "map-stage"), box = el("div", null, "map-box"), list = el("section", null, "map-list");
-    const lead = el("p", "Hämtar butikerna.", "lead", { role: "status" });
+    const lead = el("p", "Hämtar butikerna.", "lead", { role: "status" }), notice = el("p", null, "hint", { role: "status" });
     const place = el("div", null, "links"); place.append(button(saved.postcode ? N.placeText() : "Ange postnummer", openPlace, "btn small", { "aria-label": saved.postcode ? `Var du handlar: ${N.placeText()}. Ändra` : "Ange postnummer" }), button("Mina matval", () => { location.hash = "#matval"; }, "btn small quiet"));
-    head.append(el("h1", "Kampanjer nära dig"), lead, place);
+    head.append(el("h1", "Kampanjer nära dig"), lead, notice, place);
     const legend = el("p", "Tryck på en butik för att se kampanjerna. Siffran visar hur många av dem som har recept för dig.", "hint map-legend"); legend.hidden = true;
     head.append(legend); stage.append(box); side.append(head, list); root.append(side, stage);
     function open(shop) {
@@ -277,26 +330,70 @@
         side.querySelector(".map-shop")?.remove(); head.hidden = list.hidden = true; side.append(panel); void fillShop(inner, shop); }
       else { const s = sheet(shop.name, { onClose: () => drawn?.pins.forEach(e => e.classList.remove("on")) }); void fillShop(s.body, shop); }
     }
-    function shopList(data) {
-      const without = data.stores.filter(s => s.latitude == null);
-      list.replaceChildren(el("h2", "Butikerna")); const rows = el("div", null, "rows");
-      for (const s of data.stores) { const r = button(null, () => open(s), "row"), t = el("span"); t.append(el("span", s.name, "row-title"), el("span", [km(s.distance_km), plural(s.campaigns, "kampanj", "kampanjer"), s.offers_only ? (s.ordinary_prices ? "kampanjer och några ordinarie priser" : "bara kampanjpriser") : null].filter(Boolean).join(" · "), "row-note"));
-        r.append(logo(s.logo), t, s.with_recipes ? el("span", String(s.with_recipes), "count", { "aria-label": `${s.with_recipes} med recept` }) : el("span")); rows.append(r); }
-      list.append(rows); if (without.length) list.append(el("p", `Vi vet inte var ${without.map(s => s.name).join(", ")} ligger, så ${without.length === 1 ? "den" : "de"} finns bara i listan.`, "hint"));
+    function openArea(areas) {
+      const codes = new Set(areas.map(a => a.area_postal_code)), shops = data.stores.filter(s => codes.has(s.postal_code) && s.latitude != null);
+      if (!drawn || !shops.length) return;
+      const bounds = new drawn.gl.LngLatBounds(spot(shops[0]), spot(shops[0])); shops.forEach(s => bounds.extend(spot(s)));
+      drawn.map.fitBounds(bounds, { padding: 48, maxZoom: 13 });
     }
+    function shopRow(s) {
+      const r = button(null, () => open(s), "row"), t = el("span"), far = me && s.latitude != null ? distance(me, spot(s)) : s.distance_km;
+      t.append(el("span", s.name, "row-title"), el("span", [km(far), plural(s.campaigns, "kampanj", "kampanjer"), s.offers_only ? (s.ordinary_prices ? "kampanjer och några ordinarie priser" : "bara kampanjpriser") : null].filter(Boolean).join(" · "), "row-note"));
+      r.append(logo(s.logo), t, s.with_recipes ? el("span", String(s.with_recipes), "count", { "aria-label": `${s.with_recipes} med recept` }) : el("span")); return r;
+    }
+    let shownKey = null;
+    function shopList() {
+      if (!data) return;
+      const rows = el("div", null, "rows"), without = data.stores.filter(s => s.latitude == null);
+      const towns = overview && drawn && !drawn.shopsShown();
+      // Moving the map redraws the list only when other shops come into view.
+      const key = JSON.stringify([towns, towns ? null : visible().map(s => [s.store_id, s.with_recipes, s.campaigns]), me]);
+      if (key === shownKey) return; shownKey = key;
+      if (towns) {
+        // The whole south: the towns, each zooms the map in.
+        list.replaceChildren(el("h2", "Orterna"));
+        for (const a of data.areas) { const r = button(null, () => openArea([a]), "row"), t = el("span"); t.append(el("span", a.area_name, "row-title"), el("span", plural(a.stores, "butik", "butiker"), "row-note")); r.append(t, el("span")); rows.append(r); }
+        return void list.append(rows);
+      }
+      const shown = visible();
+      list.replaceChildren(el("h2", "Butikerna"));
+      if (!shown.length) list.append(el("p", "Inga butiker här. Zooma ut eller flytta kartan.", "hint"));
+      shown.forEach(s => rows.append(shopRow(s))); list.append(rows);
+      if (!overview && without.length) list.append(el("p", `Vi vet inte var ${without.map(s => s.name).join(", ")} ligger, så ${without.length === 1 ? "den" : "de"} finns bara i listan.`, "hint"));
+    }
+    function visible() {
+      if (overview && drawn) {
+        // The shops in view, nearest the person (or the middle of the map) first.
+        const view = drawn.map.getBounds(), from = me || drawn.map.getCenter().toArray();
+        return data.stores.filter(s => s.latitude != null && view.contains(spot(s))).sort((a, b) => distance(from, spot(a)) - distance(from, spot(b)));
+      }
+      return me ? [...data.stores].sort((a, b) => (a.latitude == null) - (b.latitude == null) || (a.latitude != null && distance(me, spot(a)) - distance(me, spot(b)))) : data.stores;
+    }
+    const located = (at, message) => { if (at) me = at; notice.textContent = message || ""; shopList(); };
+    const towns = areas => areas.map(a => a.area_name).join(" och ");
     async function load(first = true) {
-      let data;
-      try { data = await api("/api/store-map", request({})); } catch (error) { if (alive) { lead.textContent = error.message; if (first) stage.hidden = true; } return; }
+      let found;
+      try { found = await api(overview ? "/api/store-map/all" : "/api/store-map", overview ? { choices: N.mapChoices(), shopping: N.mapShopping() } : request({})); }
+      catch (error) { if (alive) { lead.textContent = error.message; if (first && !overview) stage.hidden = true; } return; }
       if (!alive) return;
-      lead.textContent = `${plural(data.stores.length, "butik", "butiker")} i ${data.area_name}.${data.recipes_ready ? "" : " Smako letar recept till kampanjerna, det tar ungefär en minut."}`;
-      legend.hidden = !data.recipes_ready; shopList(data);
+      data = found;
+      const waiting = data.recipes_ready ? "" : " Smako letar recept till kampanjerna, det tar ungefär en minut.";
+      lead.textContent = overview
+        ? (data.areas.length ? `Smako har kampanjer från ${plural(data.stores.length, "butik", "butiker")} i ${towns(data.areas)}. Zooma in där du vill handla, ange ditt postnummer eller tryck på knappen som visar var du är.${waiting}` : "Kampanjerna går inte att visa just nu. Försök igen om en stund.")
+        : `${plural(data.stores.length, "butik", "butiker")} i ${data.area_name}.${waiting}`;
+      legend.hidden = !data.recipes_ready;
       if (!data.recipes_ready) timer = setTimeout(() => void load(false), 8000);
-      if (drawn) { for (const s of data.stores) { const e = drawn.pins.get(s.store_id); if (e) { e.querySelector(".pin-badge")?.remove(); if (s.with_recipes) e.append(el("span", String(s.with_recipes), "pin-badge")); } } return; }
+      if (drawn) { for (const s of data.stores) { const e = drawn.pins.get(s.store_id); if (e) { e.querySelector(".pin-badge")?.remove(); if (s.with_recipes) e.append(el("span", String(s.with_recipes), "pin-badge")); } } shopList(); return; }
+      shopList();
       if (!first) return;
-      try { drawn = await drawMap(box, data, open, () => alive); if (!alive) drawn?.map.remove(); }
-      catch (_) { if (alive) { stage.hidden = true; list.prepend(el("p", "Kartan går inte att visa i din webbläsare. Välj butik i listan i stället.", "hint")); } }
+      try {
+        drawn = await drawMap(box, { stores: data.stores, areas: overview ? data.areas : null, home: overview ? null : [data.longitude, data.latitude] }, { open, openArea, located, stillHere: () => alive });
+        if (!alive) { drawn?.map.remove(); return; }
+        if (drawn && overview) { drawn.map.on("moveend", shopList); shopList(); }
+        root.dataset.map = drawn ? "drawn" : "none";
+      } catch (_) { if (alive) { root.dataset.map = "none"; stage.hidden = true; list.prepend(el("p", "Kartan går inte att visa i din webbläsare. Välj butik i listan i stället.", "hint")); } }
     }
-    if (saved.postcode) void load(); else { lead.textContent = "Ange ditt postnummer, så visar vi butikerna nära dig."; stage.hidden = true; }
+    void load();
     snack();
     return { node: root, dispose() { alive = false; clearTimeout(timer); drawn?.map.remove(); drawn = null; } };
   }
