@@ -408,7 +408,6 @@ def test_garlic_cloves_use_the_clove_weight(monkeypatch):
 
 @pytest.mark.parametrize(("text", "name", "unit"), [
     ("1 tsk torkad timjan", "timjan", "g"),
-    ("3 dl vispgrädde", "grädde", "ml"),
     ("2 msk japansk soja", "sojasås", "ml"),
     ("1 dl Lantmjölk", "mjölk", "ml"),
 ])
@@ -1564,3 +1563,34 @@ def test_pasta_shapes_shrimps_and_a_baguette():
     assert link.parse_line("500 g handskalade räkor").name == "räkor"
     line = link.parse_line("1 baguette")
     assert (line.name, line.status, line.packs) == ("baguette", "needs_amount", 1)
+
+
+def test_an_own_recipe_that_says_vispgradde_buys_whipping_cream():
+    # Owner decision 2026-12-19: Arla's recipe wrote vispgrädde and the list
+    # bought "Matlagningsgrädde 10%". A row that says vispgrädde keeps its name,
+    # is grädde for every other purpose, and buys whipping cream only, even when
+    # no whipping cream is sold. Plain grädde may still be cooking cream.
+    from types import SimpleNamespace
+
+    from app.services.ingredient_normalizer import canonicalize_ingredient_name
+
+    from backend.tests.test_personal_planning_v2 import product
+
+    line = link.parse_line("3 dl vispgrädde")
+    assert (line.name, line.quantity, line.unit) == ("vispgrädde", 300, "ml")
+    assert canonicalize_ingredient_name("vispgrädde") == "grädde"
+
+    def found(row, *names):
+        stopped = []
+        made = [product(n, 500, "ml", 30).model_copy(update={"canonical_name": "grädde", "category": "Mejeri > Grädde"})
+                for n in names]
+        planner, own = _own_butter_planner(*made, row=row, quantity=100)
+        candidates = [(i, SimpleNamespace(product_role=None)) for i in range(len(made))]
+        kept = planner._library_whole_identity(own, "grädde", None, candidates,
+                                               lambda i, *a: stopped.append(a[-1]))
+        return sorted(planner.prepared.universe.products[i].name for i, _c in kept), set(stopped)
+
+    assert found("vispgrädde", "Matlagningsgrädde 10%", "Vispgrädde 36%", "Grädde Laktosfri 36%") == (
+        ["Grädde Laktosfri 36%", "Vispgrädde 36%"], {"own recipe: the recipe asks for whipping cream"})
+    assert found("vispgrädde", "Matlagningsgrädde 10%", "Mellangrädde 27%")[0] == []
+    assert found("grädde", "Matlagningsgrädde 10%", "Vispgrädde 36%")[0] == ["Matlagningsgrädde 10%", "Vispgrädde 36%"]

@@ -212,6 +212,11 @@
   vegetables 14). The shop still counts as a campaign shop
   (`ica_ordinary_prices.py`, `is_remembered_price`). Lidl's old prices are not
   verified and are not used. See docs/PLANNING-ARCHITECTURE.md.
+- Owner decision 2026-12-19: a row of a person's own recipe that says
+  vispgrädde keeps that name, is grädde for every other purpose and buys only
+  whipping cream (named vispgrädde, or grädde of 30 % fat or more), even when
+  none is sold; plain grädde may still be cooking cream. See
+  docs/recipes/LINK-IMPORT.md.
 - PriceUniverse is shared and source-driven, and `USER_SPECIFIC` offers must
   never enter the shared artifact. Owner decision 2026-11-24: items and store
   prices learned from members' receipts (`member_rewards.py`) may be planned.

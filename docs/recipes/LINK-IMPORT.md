@@ -94,7 +94,7 @@ och går aldrig in i det gemensamma receptbiblioteket.
   ”grovskuren”. Finns det inte där används granskade namn
   (`backend/app/data/link_import/name-aliases.json`, ägarbeslut 2026-12-05):
   samma livsmedel i samma form, till exempel ”torkad timjan” → timjan
-  (Smakos timjan är torkad), ”vispgrädde” → grädde, ”japansk soja” →
+  (Smakos timjan är torkad), ”japansk soja” →
   sojasås, och ”olja” → rapsolja som förslag. Torkad basilika kopplas inte,
   eftersom Smakos basilika är färsk. Det är ett förslag som personen ser och
   kan ändra; produkterna väljs sedan som för alla egna recept. Okända namn
@@ -809,3 +809,19 @@ annan, eller är en siffra en egen uppskattning, frågas ägaren först.
   skalade räkor), och en baguette i styck är butikens vanliga storlek.
 - "1 chilipeppar" är en färsk frukt och blir aldrig kryddan; "1 tsk chilipeppar" är det.
 - Mätt på 40 recept med samma ögonblicksbild: 32 får en prissumma, förut 27.
+
+### Vispgrädde är vispgrädde (ägarbeslut 2026-12-19)
+
+QA av kartan visade att Arlas recept skrev vispgrädde medan inköpslistan köpte
+matlagningsgrädde 10 %. Ägaren: ”Kräv vispgrädde där det uttryckligen skrivs
+vispgrädde”.
+
+- En rad som skriver vispgrädde behåller namnet vispgrädde. För näring, skafferi
+  och övriga regler är den grädde (`ingredient_normalizer`).
+- Raden köper bara vispgrädde: en vara som heter vispgrädde, eller grädde med
+  minst 30 % fett (”Grädde 40%”). Matlagnings-, mellan- och växtbaserad grädde,
+  spray och vispad grädde räknas inte, även när inget annat säljs; då får
+  personen välja vara själv (`PersonalPlanner._library_whole_identity`).
+- En vara som personen själv valt för raden gäller som förut. En rad som bara
+  skriver grädde eller matlagningsgrädde får fortfarande matlagningsgrädde.
+- Smakos egna recept berörs inte: deras grädde är redan vispgrädde.

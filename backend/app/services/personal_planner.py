@@ -281,6 +281,11 @@ _BUTTER_BLEND = re.compile(r"raps|olja|flytande|bregott|lätt|mellan|matfett|mar
 # for the food. Owner request 2026-12-10: once the ready meal and the cold cut
 # were gone, "kyckling" was bought as baby food ("Sötpotatis Kyckling Linser").
 _RAW_ANIMAL = re.compile(r"kyckling\w*|\w*färs|lax|torsk\w*|sej\w*|högrev|fläskfilé|fläskkarré|kalkon\w*")
+# Whipping cream by its name: "Vispgrädde 36%", "Laktosfri Vispgrädde", or a
+# plain "Grädde 40%" (30 % fat or more); never cooking cream or a substitute.
+_WHIPPING_CREAM = re.compile(
+    r"^(?!.*(?:matlagning|växt|vegan|havre|soja|kokos|imitation|spray|vispad|ersättning|imat|oatly))"
+    r"(?:.*\bvispgrädde\b|(?:.*\s)?grädde\b.*?\b[3-9]\d(?:[,.]\d+)?\s*%)")
 # Snack shelves: "Brynt Smör Ramslök" is crisps (Snacks > Chips).
 _SNACK_SHELF = re.compile(r"\bsnacks\b|\bchips\b|kex & tilltugg|\bgodis\b")
 # Flavoured oils: "Olivolja Vit Tryffel" is not olive oil for cooking.
@@ -1428,6 +1433,9 @@ class PersonalPlanner:
         # the library's hard cheese, judged by the library's own list for "ost";
         # Mozzarella is not an aged cheese.
         aged = not generic and canonical == "ost" and re.search(r"lagrad|hårdost", row.name.casefold())
+        # Owner decision 2026-12-19: a row that says vispgrädde buys whipping
+        # cream, never cooking cream, even when nothing else is sold.
+        whipping = canonical == "grädde" and "vispgrädde" in row.name.casefold()
         verdict = {}
         # Owner report: an own recipe's "ingefära" was offered "Tofu Marinerad
         # Sojasås & ingefära", and a survey found coffee for "riven ost", hand
@@ -1438,6 +1446,10 @@ class PersonalPlanner:
             if i in verdict:
                 continue
             product = self.prepared.universe.products[i]
+            if whipping and not _WHIPPING_CREAM.search(product.name.casefold()):
+                verdict[i] = "own recipe: the recipe asks for whipping cream"
+                goods[i] = False
+                continue
             if ("korv" in product.name.casefold() and "korv" not in row.name.casefold()
                     and "korv" not in canonical):
                 # "Kryddkorv Högrev" is not högrev, "Ost&bacon Grillkorv" not bacon.

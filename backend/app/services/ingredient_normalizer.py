@@ -148,7 +148,9 @@ CANONICAL_ALIASES: dict[str, tuple[str, ...]] = {
         "wokmix",
     ),
     "mjölk": ("mjölk", "mjolk", "standardmjölk", "standardmjolk"),
-    "grädde": ("grädde", "gradde", "matlagningsgrädde", "matlagningsgradde"),
+    # Owner decision 2026-12-19: a written vispgrädde is grädde whose own
+    # recipe row requires whipping cream (PersonalPlanner._library_whole_identity).
+    "grädde": ("grädde", "gradde", "matlagningsgrädde", "matlagningsgradde", "vispgrädde", "vispgradde"),
     "crème fraiche": (
         "crème fraiche",
         "creme fraiche",
