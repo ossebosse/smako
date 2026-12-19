@@ -1,3 +1,9 @@
+# 2026-12-19 kväll: Alternativ C, kartan och matplanen ihop; vispgrädde
+
+Main `cb7e07c`, app `app-cb7e07cbd763-90d4ae9c`, aktiverad 21:47 UTC.
+Alternativ C väljs i /admin; A är förvalt.
+[Aktiveringsjournal](releases/main-20261219b/ACTIVATED.md).
+
 # 2026-12-19: Kartan visar södra Sverige utan postnummer
 
 Main `8e321af`, app `app-8e321af5053e-2785f0b3`, aktiverad 15:08 UTC.
