@@ -1,3 +1,8 @@
+# 2026-12-19: Kartan visar södra Sverige utan postnummer
+
+Main `8e321af`, app `app-8e321af5053e-2785f0b3`, aktiverad 15:08 UTC.
+[Aktiveringsjournal](releases/main-20261219/ACTIVATED.md).
+
 # 2026-12-18 kväll: Rättelser efter kartans QA, Kampanjkarta i toppen
 
 Main `ac9a7e5`, app `app-ac9a7e5c966e-00bebab6`, aktiverad 22:46 UTC.
