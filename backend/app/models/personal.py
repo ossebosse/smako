@@ -456,12 +456,20 @@ class PersonalMutation(PrivateModel):
     # the server) and which kind of meal it becomes.
     store_pick: StorePick | None = Field(default=None, exclude_if=lambda v: v is None)
     meal_type: MealType | None = Field(default=None, exclude_if=lambda v: v is None)
+    # With recalculate: buy the same recipes in at most this many shops, or "all" chosen
+    # shops (Alternativ C asks "Allt i en butik?" and can undo it).
+    max_stores: int | Literal["all"] | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @model_validator(mode="after")
     def partial_event_identity(self):
         import math
-        if (self.store_pick is not None or self.meal_type is not None) and self.action != "add_recipe":
+        if self.meal_type is not None and self.action != "add_recipe":
             raise ValueError("En kampanjvara väljs tillsammans med ett nytt recept.")
+        # A campaign item comes with a new recipe, or with the recipe that takes a meal's place.
+        if self.store_pick is not None and self.action not in {"add_recipe", "edit"}:
+            raise ValueError("En kampanjvara väljs tillsammans med ett nytt recept.")
+        if self.max_stores is not None and (self.action != "recalculate" or (self.max_stores != "all" and not 1 <= self.max_stores <= 4)):
+            raise ValueError("Antalet butiker ändras vid omräkning, högst fyra butiker eller alla valda.")
         if (self.action == "prepare") != (self.preparation is not None) or (self.action == "prepare" and not self.operation_id):
             raise ValueError("Beredning kräver uppmätta insatser/utfall och ett unikt åtgärds-ID.")
         if self.purchase_planning_mode is not None and self.action not in {"extras", "recalculate"}:

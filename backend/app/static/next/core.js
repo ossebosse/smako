@@ -877,7 +877,8 @@
     else if (r.mine === 1) row.append(el("span", "Föreslås oftare för dig.", "hint"));
     const box = el("div"); box.append(row, status); return box;
   }
-  function recipeCard(slot, { actions = true } = {}) {
+  // extra(slot): more on the card from another interface (Alternativ C: its campaign items).
+  function recipeCard(slot, { actions = true, extra = null } = {}) {
     const card = el("article", null, "recipe"), recipe = slot.recipe;
     card.append(el("p", `Dag ${slot.day} · ${MEALS[slot.meal_type] || "Måltid"}`, "eyebrow"), el("h3", recipe?.name || "Tom måltid"));
     if (!recipe) { if (actions) card.append(button("Föreslå ett recept", () => replaceRecipe(slot.id), "btn"), button("Recept från en länk", () => linkRecipe(slot.id), "btn quiet")); return card; }
@@ -893,6 +894,7 @@
       card.append(el("p", `Okänt pris: ${recipe.unpriced.map(u => u.text || u.name).join(", ")}. Smako hittar ingen vara eller mängd för ${one ? "den" : "dem"}. ${one ? "Den" : "De"} står sist i inköpslistan, och totalen räknas utan ${one ? "den" : "dem"}.`, "hint warn")); }
     const rated = ratingRow(recipe); if (rated) card.append(rated);
     if (actions) { const like = likeLine(slot); if (like) card.append(like); }
+    const added = extra?.(slot); if (added) card.append(added);
     const more = el("details", null, "recipe-more"); more.append(el("summary", "Visa receptet"));
     const ingredients = el("ul", null, "ingredients"); for (const i of recipe.ingredients) ingredients.append(el("li", `${number(i.quantity)} ${i.unit} ${i.name}`));
     const steps = el("ol", null, "steps"); for (const step of recipe.instructions || []) steps.append(el("li", FORMS.reduce((text, [from, to]) => text.replace(from, to), plainStep(step, recipe))));
@@ -1285,6 +1287,8 @@
   window.SmakoNext = { el, button, money, number, amount, S, saved, persist, on, emit, start, lookup, placeText, postcodeBox, storePicker, itemsEditor, settings, moreChoices, settingsSummary, recipesView, recipeSearch, linkRecipe, storesView, areaCode, usedView, atHomeView, busyView, showBusy, errorView,
     mapChoices, mapShopping, staplesAtHome, foodText, foodView, foodNote, planServings, plannedMeals, createFromPicks, addPicks,
     calculateList, createPlan, updateListInPlan, forgetPlan, planHasRecipes, itemsChanged, basket, totalText, guest, set,
+    // Used by c.js (the map and the plan together).
+    chooseStores, onOffer, offerNote,
     // Used by mine.js (account, pantry, registering what was bought).
     api, change, keep, loadState, refreshState, suggestions, uuid, capital, stepOf, isNonfood: text => NONFOOD.test(text) };
 })();

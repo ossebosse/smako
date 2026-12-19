@@ -530,6 +530,49 @@ def test_a_recipe_from_the_map_is_added_to_the_plan_and_bought_in_the_tapped_sho
     assert "ica" in {s["store_id"] for s in plan["optimized_basket"]["stores"]}
 
 
+def test_a_recipe_from_the_map_can_take_a_meals_place_and_the_plan_can_use_one_shop(api):
+    """Alternativ C (2026-12-19): "Byt mot ett recept i veckan" and "Allt i en butik?"."""
+    saved = api.post("/api/plans", json=milk_dinner().model_dump(mode="json")).json()
+    pantry = api.get("/api/personal/state").json()
+    [slot] = saved["plan"]["personal"]["slots"]
+    dish = recipe(name="Mjölkdryck", ingredients=[RecipeIngredient(name="mjölk", quantity=300, unit="ml")])
+    result = api.post(f"/api/personal/plans/{saved['plan_id']}/change", json={
+        "action": "edit", "slot_id": slot["id"], "revision": saved["revision"], "pantry_revision": pantry["revision"],
+        "recipe": dish.model_dump(mode="json"),
+        "store_pick": {"slot_id": "new", "store_id": "ica", "store_name": "ICA Testet", "product_key": key_for(api.universe, "mjölk 3 %"),
+                       "name": "mjölk 3 %", "ingredient": "mjölk"}})
+    assert result.status_code == 200, result.text
+    edited = result.json()["saved"]
+    assert [s["recipe"]["name"] for s in edited["plan"]["personal"]["slots"]] == ["Mjölkdryck"]
+    assert [(r["slot_id"], r["status"], r["store_id"]) for r in edited["plan"]["personal"]["checks"]["store_picks"]] == [(slot["id"], "bought", "ica")]
+    state = result.json()["state"]
+    one = api.post(f"/api/personal/plans/{saved['plan_id']}/change", json={
+        "action": "recalculate", "max_stores": 1, "revision": edited["revision"], "pantry_revision": state["revision"]})
+    assert one.status_code == 200, one.text
+    again = one.json()["saved"]
+    assert again["request"]["max_stores"] == 1 and again["request"].get("store_cap", "count") == "count"
+    assert again["plan"]["optimized_basket"]["store_count"] == 1
+    assert [s["recipe"]["name"] for s in again["plan"]["personal"]["slots"]] == ["Mjölkdryck"]
+    # "All chosen shops" needs chosen shops; this plan has none.
+    every = api.post(f"/api/personal/plans/{saved['plan_id']}/change", json={
+        "action": "recalculate", "max_stores": "all", "revision": again["revision"], "pantry_revision": one.json()["state"]["revision"]})
+    assert every.status_code == 422 and "Välj vilka butiker" in every.text
+    back = api.post(f"/api/personal/plans/{saved['plan_id']}/change", json={
+        "action": "recalculate", "max_stores": 2, "revision": again["revision"], "pantry_revision": one.json()["state"]["revision"]})
+    assert back.status_code == 200, back.text
+    assert back.json()["saved"]["request"]["max_stores"] == 2
+
+
+@pytest.mark.parametrize("body", [{"action": "replace", "max_stores": 1}, {"action": "recalculate", "max_stores": 5},
+                                  {"action": "replace", "store_pick": {"slot_id": "new", "store_id": "ica", "store_name": "ICA", "product_key": "a" * 32, "name": "mjölk"}}])
+def test_a_shop_count_or_campaign_item_comes_only_with_its_own_change(body):
+    from app.models.personal import PersonalMutation
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        PersonalMutation.model_validate({"revision": 1, "pantry_revision": 0, **body})
+
+
 def test_mina_matval_are_saved_through_the_api(api):
     state = api.get("/api/personal/state").json()
     assert state["food_choices"] is None

@@ -7,7 +7,7 @@
   let stored = null;
   try { stored = localStorage.getItem("smako.ui"); } catch (_) { /* no storage: the default */ }
   const choice = stored || "a", url = new URL(location.href);
-  if (!["a", "b"].includes(choice) || url.searchParams.has("ui") || url.search) return;
+  if (!["a", "b", "c"].includes(choice) || url.searchParams.has("ui") || url.search) return;
   // Sign-in with an outside provider returns to /personal#account; the chosen interface has its own account screen.
   if (url.hash === "#account") location.replace(`/ui/${choice}#konto`);
   else if (!url.hash) location.replace(`/ui/${choice}`);

@@ -602,6 +602,9 @@ async def _change_plan_body(plan_id, payload, request, response):
             if payload.recipe is None:
                 raise HTTPException(422, "Ett strukturerat recept krävs.")
             slot.recipe = payload.recipe
+            if payload.store_pick is not None:
+                # A recipe from the map takes this meal's place, with its campaign item.
+                spec.store_picks = [*spec.store_picks, payload.store_pick.model_copy(update={"slot_id": slot.id})]
         elif payload.action == "remove":
             if slot.recipe is not None:
                 from app.services.personal_planner import removed_recipe_key
@@ -690,6 +693,12 @@ async def _change_plan_body(plan_id, payload, request, response):
         ) from exc
     # Owner decision 2026-11-25: estimated weight is always allowed (also for older plans).
     updates = {"personal": spec, "membership_price_policy": "all_advertised", "purchase_planning_mode": "estimated"}
+    if payload.max_stores == "all":
+        if not saved.request.allowed_store_ids:
+            raise HTTPException(422, "Välj vilka butiker du handlar i först.")
+        updates |= {"max_stores": len(saved.request.allowed_store_ids), "store_cap": "all_selected"}
+    elif payload.max_stores is not None:
+        updates |= {"max_stores": payload.max_stores, "store_cap": "count"}
     plan_request = allow_pick_stores(saved.request.model_copy(update=updates), prepared)
     from app.services.membership import require_membership_limits
     require_membership_limits(plan_request, request)

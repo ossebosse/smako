@@ -32,6 +32,35 @@ kampanjer, en vara visar recept, och ett valt recept läggs i matplanen.
   (`static/next/map/sodra-sverige-20261214.pmtiles`). Under zoom 9 ritas den,
   därefter Lund–Malmö-filen.
 
+## Alternativ C: kartan och matplanen ihop (ägarens beställning 2026-12-19)
+
+En egen sida, `/ui/c`, som väljs i /admin. Alternativ A är fortfarande
+standard och är oförändrat. C är A med detta:
+
+- **Din vecka på kartan.** Finns en matplan för platsen visar kartan veckans
+  recept, totalen och antal butiker ovanför kartan. Veckans butiker har en grön
+  siffra i den ordning de står i handlingslistan.
+- **Recept rakt in i veckan.** Ett recept till en kampanjvara läggs i veckan
+  med "Lägg i veckan" (`add_recipe`), eller ersätter en måltid med "Byt mot ett
+  recept i veckan" (`edit`, nu med `store_pick`). Kampanjvaran köps i butiken
+  man tryckte på. Sedan visas vad totalen blev, med "Ångra"
+  (`restore_revision` till versionen före). Utan matplan för platsen samlas
+  recepten som i A.
+- **Matplanen.** Varje recept visar sina kampanjvaror med butik och "Visa på
+  kartan", som öppnar kartan med den butiken. En liten karta visar veckans
+  butiker numrerade.
+- **Handla.** En liten karta visar butikerna i ordning; ett tryck öppnar
+  butikens del av listan. "Allt i en butik?" räknar om samma recept och varor
+  med en butik (`recalculate` med `max_stores: 1`), visar skillnaden och kan
+  ångras (`recalculate` med det tidigare antalet, eller `"all"` för alla valda
+  butiker).
+- **Var handlar du?** Knappen i toppen öppnar postnummer, en karta där butiker
+  väljs genom att trycka på dem, "Visa var jag är", listan och hur många
+  butiker planen får använda.
+
+Inte med, eftersom underlaget saknas: öppettider, en riktig gångväg mellan
+butikerna och tipset om en billigare butik.
+
 ## Rättat efter QA 2026-12-18
 
 - Plats och butiker väljs i raden "Var du handlar" på Hem, Inköpslista och
@@ -57,7 +86,7 @@ kampanjer, en vara visar recept, och ett valt recept läggs i matplanen.
 | Köp i butiken man tryckte på | `services/store_picks.py`, `PersonalPlanner._narrow_to_pick` |
 | Bilder | `services/campaign_images.py`, `campaign_image_index.py` |
 | Recept på andra sidor | `services/external_recipes.py`, `data/store_map/external-recipe-links.json` |
-| Gränssnitt | `static/next/map.js`, `a.js`, `core.js` (Mina matval) |
+| Gränssnitt | `static/next/map.js`, `a.js`, `c.js` (Alternativ C), `core.js` (Mina matval) |
 
 - **Priser och kampanjer** kommer ur samma aktiva prisunderlag som planeraren.
   Kartan hämtar inga priser. Alla postnummer i området använder områdets

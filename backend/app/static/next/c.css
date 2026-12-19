@@ -1,0 +1,46 @@
+/* Alternativ C: Alternativ A's look (a.css) plus the parts that join the map and the plan. */
+.ui-c #place{max-width:52vw}
+
+/* The week's shops: a number on the pin, in the brand colour */
+.ui-c .pin.in-week{border-color:var(--brand)}
+.ui-c .pin.in-week::after{border-top-color:var(--brand)}
+.ui-c .pin-number{position:absolute;top:-10px;left:-9px;min-width:20px;height:20px;padding:0 5px;border-radius:999px;display:grid;place-items:center;background:var(--brand);color:#fff;font:700 .75rem/1 var(--font)}
+/* Choosing shops on the map: a chosen shop is green with a check, the others pale */
+.ui-c .pin[aria-pressed]{opacity:.55}
+.ui-c .pin.chosen{opacity:1;border-color:var(--brand)}
+.ui-c .pin.chosen::after{border-top-color:var(--brand)}
+.ui-c .pin.chosen::before{content:"";position:absolute;top:-9px;right:-9px;width:20px;height:20px;border-radius:50%;background:var(--brand) var(--tick) center/14px no-repeat}
+.ui-c{--tick:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5' fill='none' stroke='white' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")}
+
+/* Small maps in the plan, in Handla and in "Var handlar du?" */
+.ui-c .mini-map{position:relative;height:13rem;border-radius:var(--r-lg);overflow:hidden;background:#eef1ec}
+.ui-c .mini-map.picker{height:16rem}
+.ui-c .mini-map[hidden]{display:none}
+.ui-c .week-shops{display:grid;gap:var(--s2);margin:0;padding:0;list-style:none}
+.ui-c .week-shops li{display:flex;justify-content:space-between;gap:var(--s3);align-items:baseline}
+.ui-c .week-shop{display:flex;gap:var(--s2);align-items:center;font-weight:600;min-width:0}
+.ui-c .num{display:grid;place-items:center;flex:none;width:22px;height:22px;border-radius:50%;background:var(--brand);color:#fff;font:700 .75rem/1 var(--font)}
+
+/* "Din vecka" on the map */
+.ui-c .week-panel{order:0}
+.ui-c .week-meals{margin:0;padding:0;list-style:none;display:grid;gap:2px}
+.ui-c .map-head{order:-1}
+
+/* Campaign items on a recipe in the plan */
+.ui-c .offer-badges{display:grid;gap:var(--s1,4px)}
+.ui-c .offer-badge{display:flex;flex-wrap:wrap;gap:4px var(--s2);align-items:center;margin:0;font:var(--t-small);font-size:.9rem}
+.ui-c .offer-badge .tag{padding:2px 8px;border-radius:var(--r-full);background:var(--deal-soft,#fff1e6);color:var(--deal,#b54708);font-weight:700;font-size:.8rem}
+.ui-c .offer-badge .link{border:0;background:none;padding:0;color:var(--brand);font:inherit;font-weight:600;text-decoration:underline;cursor:pointer}
+
+/* A recipe in the campaign sheet: into the week, or in place of one */
+.ui-c .add-week{display:grid;gap:var(--s2);justify-items:end}
+.ui-c .swap-list{display:grid;gap:4px;justify-items:end}
+.ui-c .swap-list[hidden]{display:none}
+.ui-c .swap-one{text-align:right}
+
+/* The message after a change, with Ångra */
+.ui-c .snack.undo span:first-child{padding:var(--s2) 0}
+.ui-c .snack-acts{display:flex;flex:none}
+
+/* How many shops, in "Var handlar du?": its own heading is shown here */
+.ui-c .store-cap legend{position:static;width:auto;height:auto;overflow:visible;clip-path:none;margin-bottom:var(--s2);font:var(--t-label)}
