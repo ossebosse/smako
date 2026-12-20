@@ -27,6 +27,19 @@ snapshot `851d317e88ce422b90d80d26ca1ebb2b` atomically. The production source st
 therefore uses OWN as Coop's basket primary and keeps Primat/licensed data only as an
 explicit, provenance-preserving fallback.
 
+## Short outages (2026-12-20)
+
+A full Coop online catalogue takes 1.5–2 hours per context. A short outage on
+Coop's side (server error 5xx, a dropped connection or timeout, or an HTTP 200
+page that is not JSON and shows no challenge marker) no longer fails the whole
+run at once: the same request is retried after 30, 60, 120 and 240 seconds
+(`COOP_ONLINE_OUTAGE_RETRY_DELAYS`, at most six pauses of 0–900 s; empty turns
+it off). If the outage lasts longer, the run fails closed as before. A 429,
+401/403/405 or a page with a challenge marker is never retried and stops the
+run immediately; nothing about the request identity or pace changes. Observed
+in the Stockholm pilot: two runs stopped at 10:52–10:58 on a 200 non-JSON page
+and on store discovery, and the same requests succeeded a few minutes later.
+
 ## Final discovery classification
 
 **Result A — COOP OWN = `FULL_ONLINE_CATALOG`; basket source = OWN.**

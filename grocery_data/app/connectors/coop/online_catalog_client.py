@@ -162,6 +162,62 @@ class CoopOnlineRateLimitStop(CoopOnlineHttpError):
         self.retry_after_raw = retry_after_raw
 
 
+class CoopOnlineBootstrapUnavailable(CoopOnlineSourcePolicyError):
+    """The public bootstrap page failed with a server error (5xx), not a refusal."""
+
+
+# A short outage on Coop's side (server errors, dropped connections or a
+# 200 page that is not JSON and shows no challenge marker) is waited out with
+# these pauses before the run fails. Rate limits and access challenges still
+# stop the run at once; nothing about the request identity changes.
+DEFAULT_OUTAGE_RETRY_DELAYS: tuple[float, ...] = (30.0, 60.0, 120.0, 240.0)
+_MAX_OUTAGE_RETRIES = 6
+_MAX_OUTAGE_DELAY_SECONDS = 900.0
+
+
+def _configured_outage_delays(value: Iterable[float] | str | None) -> tuple[float, ...]:
+    if value is None:
+        raw = os.getenv("COOP_ONLINE_OUTAGE_RETRY_DELAYS")
+        if raw is None:
+            return DEFAULT_OUTAGE_RETRY_DELAYS
+        value = raw
+    if isinstance(value, str):
+        parts = [part.strip() for part in value.split(",") if part.strip()]
+        try:
+            delays = tuple(float(part) for part in parts)
+        except ValueError as exc:
+            raise CoopOnlineSourcePolicyError(
+                "COOP_ONLINE_OUTAGE_RETRY_DELAYS must be comma-separated seconds"
+            ) from exc
+    else:
+        delays = tuple(float(delay) for delay in value)
+    if len(delays) > _MAX_OUTAGE_RETRIES or any(
+        not 0 <= delay <= _MAX_OUTAGE_DELAY_SECONDS for delay in delays
+    ):
+        raise CoopOnlineSourcePolicyError(
+            f"Coop outage retries allow at most {_MAX_OUTAGE_RETRIES} pauses of "
+            f"0-{_MAX_OUTAGE_DELAY_SECONDS:.0f} seconds"
+        )
+    return delays
+
+
+def _is_transient_outage(exc: BaseException) -> bool:
+    """Only Coop-side outages are retried; refusals never are."""
+
+    if isinstance(exc, (CoopOnlineAccessChallenge, CoopOnlineRateLimitStop)):
+        return False
+    if isinstance(exc, CoopOnlineBootstrapUnavailable):
+        return True
+    if isinstance(exc, httpx.TransportError):
+        return True
+    if isinstance(exc, CoopOnlineHttpError):
+        status = exc.raw.http_status
+        if status is not None and status >= 500:
+            return True
+        return exc.raw.kind == "non_json_response" and status == 200
+    return False
+
+
 class CoopOnlineAccessChallengeFetchError(ConnectorFetchError):
     """Persistable fail-closed access result for an online collection."""
 
@@ -496,6 +552,7 @@ class CoopOnlineCatalogClient:
         allow_full_crawl: bool | None = None,
         max_concurrency: int | None = None,
         allowed_context_ids: Iterable[str] | str | None = None,
+        outage_retry_delays: Iterable[float] | str | None = None,
         client: httpx.AsyncClient | None = None,
     ) -> None:
         if category_page_size <= 0 or search_page_size <= 0:
@@ -562,6 +619,9 @@ class CoopOnlineCatalogClient:
             raise ValueError("Coop retry attempts must be between 1 and 3")
         if self._retry.base_delay_seconds < 0 or self._retry.max_delay_seconds < 0:
             raise ValueError("Coop retry delays must be non-negative")
+        self._outage_delays = _configured_outage_delays(outage_retry_delays)
+        self._sleep = asyncio.sleep
+        self.outage_wait_count = 0
         self._request_count = 0
         self._http_error_count = 0
         self._rate_limit_count = 0
@@ -633,7 +693,11 @@ class CoopOnlineCatalogClient:
         self._client.cookies.clear()
         if response.status_code == 429:
             raise CoopOnlineSourcePolicyError("Coop public bootstrap was rate limited")
-        if response.is_error or _looks_like_access_challenge(response):
+        if _looks_like_access_challenge(response):
+            raise CoopOnlineSourcePolicyError("Coop public bootstrap was unavailable")
+        if response.status_code >= 500:
+            raise CoopOnlineBootstrapUnavailable("Coop public bootstrap was unavailable")
+        if response.is_error:
             raise CoopOnlineSourcePolicyError("Coop public bootstrap was unavailable")
         try:
             config = public_api_config_from_html(response.text)
@@ -664,7 +728,20 @@ class CoopOnlineCatalogClient:
             for key, value in {**params, **logical_values}.items()
         }
 
-    async def _api_request(
+    async def _api_request(self, *args: Any, **kwargs: Any) -> RawFetch:
+        """One API call that waits out a short Coop-side outage, then fails closed."""
+
+        for attempt in range(len(self._outage_delays) + 1):
+            try:
+                return await self._api_request_once(*args, **kwargs)
+            except Exception as exc:
+                if attempt >= len(self._outage_delays) or not _is_transient_outage(exc):
+                    raise
+            self.outage_wait_count += 1
+            await self._sleep(self._outage_delays[attempt])
+        raise RuntimeError("Coop outage retry exhausted without a result")  # pragma: no cover
+
+    async def _api_request_once(
         self,
         surface: Literal["personalization", "ecommerce"],
         method: Literal["GET", "POST"],

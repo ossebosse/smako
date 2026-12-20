@@ -59,6 +59,12 @@ def _client(handler, *, full: bool = False, category_page_size: int = 48):
     )
     # Keep policy values production-realistic while removing waits in mocked tests.
     client._limiter = AsyncRateLimiter(10_000)
+    client.outage_waits = []
+
+    async def _record_wait(seconds: float) -> None:
+        client.outage_waits.append(seconds)
+
+    client._sleep = _record_wait
     return client, http_client
 
 
@@ -137,8 +143,10 @@ async def test_timeout_aborts_collection_without_promotable_documents() -> None:
     partial = raised.value.partial_batch
     assert partial.documents == ()
     assert partial.catalog_completion is None
-    assert partial.transport.request_count == 1
-    assert partial.transport.http_error_count == 1
+    # A timeout that persists is waited out with every outage pause, then fails closed.
+    assert client.outage_waits == [30.0, 60.0, 120.0, 240.0]
+    assert partial.transport.request_count == 5
+    assert partial.transport.http_error_count == 5
 
 
 @pytest.mark.asyncio
@@ -632,3 +640,132 @@ def test_fulfillment_payload_raw_fixture_has_no_tracking_or_session_data() -> No
     serialized = json.dumps(batch.model_dump(mode="json")).casefold()
     for forbidden in ("authorization", "cookie", "subscription", "trackingid", '"sid"'):
         assert forbidden not in serialized
+
+
+_PICKUP_OK = {"stores": [{"name": "257611", "displayName": "Stora Coop Lund", "storeId": "730400"}]}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "failure",
+    [
+        httpx.Response(503, text="service unavailable"),
+        httpx.Response(200, text="<html>Vi uppdaterar sajten</html>"),
+        "connection",
+    ],
+)
+async def test_short_coop_outage_is_waited_out(failure) -> None:
+    calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        if len(calls) <= 2:
+            if failure == "connection":
+                raise httpx.ConnectError("simulated outage", request=request)
+            return failure
+        return httpx.Response(200, json=_PICKUP_OK)
+
+    client, http_client = _client(handler)
+    try:
+        listing = await client.fetch_point_of_services("Lund")
+    finally:
+        await http_client.aclose()
+
+    assert listing.documents[0].json_payload()["stores"][0]["storeId"] == "730400"
+    assert client.outage_waits == [30.0, 60.0]
+    assert client.outage_wait_count == 2
+    assert listing.transport.request_count == 3
+
+
+@pytest.mark.asyncio
+async def test_long_coop_outage_still_fails_closed_after_every_pause() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(502, text="bad gateway")
+
+    client, http_client = _client(handler)
+    try:
+        with pytest.raises(ConnectorFetchError) as raised:
+            await client.fetch_point_of_services("Lund")
+    finally:
+        await http_client.aclose()
+
+    assert client.outage_waits == [30.0, 60.0, 120.0, 240.0]
+    assert raised.value.partial_batch.transport.request_count == 5
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status", "body", "expected_error"),
+    [
+        (429, "rate limited", CoopOnlineRateLimitFetchError),
+        (403, "forbidden", CoopOnlineAccessChallengeFetchError),
+        (200, "<html>Please verify you are human</html>", CoopOnlineAccessChallengeFetchError),
+        (404, "not found", ConnectorFetchError),
+    ],
+)
+async def test_refusals_are_never_retried(status, body, expected_error) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(status, text=body)
+
+    client, http_client = _client(handler)
+    try:
+        with pytest.raises(expected_error) as raised:
+            await client.fetch_point_of_services("Lund")
+    finally:
+        await http_client.aclose()
+
+    assert client.outage_waits == []
+    assert raised.value.partial_batch.transport.request_count == 1
+
+
+@pytest.mark.asyncio
+async def test_bootstrap_server_error_is_waited_out_but_refusal_is_not() -> None:
+    page = (
+        '<script>{"personalizationApiSubscriptionKey": "personalization-test-value", '
+        '"hybrisApiSubscriptionKey": "ecommerce-test-value"}</script>'
+    )
+    statuses = [503]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "www.coop.se":
+            return httpx.Response(statuses.pop(0) if statuses else 200, text=page)
+        return httpx.Response(200, json=_PICKUP_OK)
+
+    client, http_client = _client(handler)
+    client._public_api_config = None
+    try:
+        await client.fetch_point_of_services("Lund")
+    finally:
+        await http_client.aclose()
+    assert client.outage_waits == [30.0]
+
+    def refusing(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(403, text="forbidden")
+
+    client, http_client = _client(refusing)
+    client._public_api_config = None
+    try:
+        with pytest.raises(ConnectorFetchError):
+            await client.fetch_point_of_services("Lund")
+    finally:
+        await http_client.aclose()
+    assert client.outage_waits == []
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [("", ()), ("5, 10", (5.0, 10.0)), (None, (30.0, 60.0, 120.0, 240.0))],
+)
+def test_outage_delays_are_configurable(monkeypatch, value, expected) -> None:
+    if value is None:
+        monkeypatch.delenv("COOP_ONLINE_OUTAGE_RETRY_DELAYS", raising=False)
+    else:
+        monkeypatch.setenv("COOP_ONLINE_OUTAGE_RETRY_DELAYS", value)
+    assert CoopOnlineCatalogClient(public_api_config=_config())._outage_delays == expected
+
+
+@pytest.mark.parametrize("value", ["abc", "-1", "901", "1,1,1,1,1,1,1"])
+def test_outage_delays_are_bounded(monkeypatch, value) -> None:
+    monkeypatch.setenv("COOP_ONLINE_OUTAGE_RETRY_DELAYS", value)
+    with pytest.raises(CoopOnlineSourcePolicyError):
+        CoopOnlineCatalogClient(public_api_config=_config())
