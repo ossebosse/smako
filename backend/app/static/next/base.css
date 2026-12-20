@@ -123,6 +123,7 @@ input[type=checkbox]{width:1.35rem;height:1.35rem;accent-color:var(--accent);fle
 .busy-fill{display:block;height:100%;width:0;border-radius:inherit;background:var(--accent);transition:width .6s ease}
 .busy-percent{font-weight:700;font-size:1.15rem;font-variant-numeric:tabular-nums}
 .busy-clocks{font-variant-numeric:tabular-nums}
+.busy-cancel{margin-top:.6rem}.busy-cancel[hidden]{display:none}
 /* The bag (same drawing as /personal): drawn once, groceries drop in, a check when ready. */
 .busy .pp-draw{stroke-dasharray:1;stroke-dashoffset:1;animation:pp-draw .9s ease-out forwards}
 .busy .pp-handle{animation-delay:.35s}

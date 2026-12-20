@@ -74,7 +74,8 @@
   // request id, so a start the server did accept is found again (/api/plan-job-requests).
   const START_WAIT_MS = 20000, POLL_WAIT_MS = 15000;
   async function within(ms, url, options) {
-    const controller = new AbortController(), timer = setTimeout(() => controller.abort(), ms);
+    const controller = new AbortController(), timer = setTimeout(() => controller.abort(), ms), outer = options?.signal;
+    if (outer) { if (outer.aborted) controller.abort(); else outer.addEventListener("abort", () => controller.abort(), { once: true }); }
     try { return await fetch(url, { ...options, signal: controller.signal }); } finally { clearTimeout(timer); }
   }
   const requestId = () => (globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2, 12)}`).replace(/[^A-Za-z0-9._-]/g, "");
@@ -92,45 +93,91 @@
       throw new Error("Smako svarar inte just nu. Försök igen om en stund.");
     }
   }
+  // Owner request 2026-12-20: a calculation can be stopped. "Avbryt" asks the server to stop the
+  // job (DELETE on its status address); a job that is already done is kept and shown.
+  const cancelled = () => Object.assign(new Error("Du avbröt beräkningen."), { cancelled: true });
+  async function cancelJob(b) {
+    if (!b || b.done || b.cancelling) return;
+    b.cancelling = true; b.text = "Avbryter beräkningen."; emit();
+    b.wake?.abort();
+    if (!b.statusUrl) return; // Not started yet: the start is stopped as soon as it answers.
+    try {
+      const response = await within(POLL_WAIT_MS, b.statusUrl, { method: "DELETE", cache: "no-store", credentials: "same-origin", headers: { Accept: "application/json" } });
+      if (response.status === 409) { b.cancelling = false; b.text = "Beräkningen är redan klar."; emit(); return; }
+    } catch (_) { /* The page stops following the job either way. */ }
+    b.stopped = true; b.wake?.abort();
+  }
   async function job(url, body, title) {
-    S.busy = { title, text: "Skickar till Smako.", started: Date.now(), stage: "starting", percent: 0 }; emit();
+    const b = S.busy = { title, text: "Skickar till Smako.", started: Date.now(), stage: "starting", percent: 0 }; emit();
     let response = await startJob(url, body);
     let data = await read(response), failures = 0;
+    if (response.status === 202) b.statusUrl = data.status_url;
+    if (b.cancelling && b.statusUrl) await (b.cancelling = false, cancelJob(b));
     while (response.status === 202) {
+      if (b.stopped) { S.busy = null; throw cancelled(); }
       const p = data.progress;
-      S.busy.text = (STAGES[data.stage] || "Smako räknar.") + (p && p.total > 0 && p.unit === "recipes" ? ` ${p.completed} av ${p.total} recept prövade.` : "");
+      if (!b.cancelling) b.text = (STAGES[data.stage] || "Smako räknar.") + (p && p.total > 0 && p.unit === "recipes" ? ` ${p.completed} av ${p.total} recept prövade.` : "");
       track(data);
       emit();
       const asked = Date.now();
-      try { response = await within(POLL_WAIT_MS, data.status_url + "?wait=2", { cache: "no-store", credentials: "same-origin", headers: { Accept: "application/json" } }); data ={ status_url: data.status_url, ...(await read(response)) }; failures = 0; }
-      catch (error) { if (++failures > 8) throw new Error("Anslutningen bröts. Ladda om sidan för att se om beräkningen blev klar."); await delay(2000); }
+      b.wake = new AbortController();
+      const stop = b.wake.signal;
+      try {
+        response = await within(POLL_WAIT_MS, data.status_url + "?wait=2", { cache: "no-store", credentials: "same-origin", headers: { Accept: "application/json" }, signal: stop });
+        data = { status_url: data.status_url, ...(await read(response)) }; failures = 0;
+      }
+      catch (error) {
+        if (b.stopped || stop.aborted) continue;
+        if (++failures > 8) throw new Error("Anslutningen bröts. Ladda om sidan för att se om beräkningen blev klar."); await delay(2000);
+      }
+      if (b.stopped) continue;
+      // A stopped job is gone on the server.
+      if (b.cancelling && response.status === 404) { b.stopped = true; continue; }
       // A server without the wait answers at once: keep asking every other second.
       if (response.status === 202 && Date.now() - asked < 1500) await delay(2000 - (Date.now() - asked));
     }
-    if (response.ok) { S.busy.percent = 100; S.busy.done = true; emit(); await delay(matchMedia("(prefers-reduced-motion: reduce)").matches ? 150 : 900); }
+    if (b.stopped) { S.busy = null; throw cancelled(); }
+    if (response.ok) { b.percent = 100; b.done = true; emit(); await delay(matchMedia("(prefers-reduced-motion: reduce)").matches ? 150 : 900); }
     S.busy = null;
     if (!response.ok) { const error = new Error(message(data, response.status)); error.status = response.status; error.data = data; throw error; }
     return data;
   }
   // Progress from 0 to 100 %, from the stage the server reports and the work it has counted.
-  // A stage without counted work moves with the time the planner has left, and stops short of
-  // the next stage, so the bar never claims more than has happened.
-  const SPANS = { queued: [0, 0], product_facts: [2, 12], library_preparation: [12, 25], candidate_qualification: [25, 50], week_search: [50, 92], final_audit: [92, 97], saving: [97, 99] };
+  // Owner feedback 2026-12-20: the bar jumped to about 45 %, stood still while the week was put
+  // together and then jumped to about 90 %. Each stage now has the share of the bar that matches
+  // the time it usually takes; within a stage the bar follows the counted work, or else moves on
+  // with the time spent in it and slows down, so it never reaches the next stage before the
+  // server does. What is shown glides towards that value instead of jumping.
+  const SPANS = { queued: [0, 3], product_facts: [3, 10], library_preparation: [10, 20], candidate_qualification: [20, 40], week_search: [40, 90], final_audit: [90, 97], saving: [97, 99] };
+  const STAGE_SECONDS = { queued: 4, product_facts: 3, library_preparation: 5, candidate_qualification: 5, week_search: 12, final_audit: 3, saving: 1 };
   function engineSeconds(b) { return b.engine ? b.engine.elapsed_seconds + (Date.now() - b.engineAt) / 1000 : null; }
   function track(data) {
     const b = S.busy; if (!b) return;
     if (data.engine) { b.engine = data.engine; b.engineAt = Date.now(); }
-    if (data.stage && data.stage !== b.stage) { b.stage = data.stage; b.stageEngine = engineSeconds(b) ?? 0; }
+    if (data.stage && data.stage !== b.stage) { b.stage = data.stage; b.stageAt = Date.now(); b.stageEngine = engineSeconds(b) ?? 0; }
+    if (data.progress?.completed !== b.progress?.completed || data.stage !== b.progressStage) { b.countAt = Date.now(); b.progressStage = data.stage; }
     b.progress = data.progress;
   }
-  function percent(b) {
-    const [lo, hi] = SPANS[b.stage] || [0, 0], p = b.progress; let value = lo;
-    if (p && p.total > 0) value = lo + (hi - lo) * Math.min(1, p.completed / p.total);
-    else if (hi > lo && b.engine?.limit_seconds) {
-      const since = (engineSeconds(b) ?? 0) - (b.stageEngine ?? 0), left = Math.max(1, b.engine.limit_seconds - (b.stageEngine ?? 0));
-      value = lo + (hi - lo) * Math.min(0.9, since / left);
+  function target(b) {
+    const [lo, hi] = SPANS[b.stage] || [0, 0], p = b.progress;
+    if (hi <= lo) return lo;
+    if (p && p.total > 0) {
+      // Counted work: the units done, and part of the one under way, never a whole unit ahead.
+      const part = Math.min(0.9, 1 - Math.exp(-(Date.now() - (b.countAt || Date.now())) / 2000));
+      return lo + (hi - lo) * Math.min(1, (p.completed + (p.completed < p.total ? part : 0)) / p.total);
     }
-    b.percent = Math.max(b.percent || 0, Math.min(99, Math.floor(value)));
+    // The week search is the long part: its pace follows the time the planner has left.
+    let seconds = STAGE_SECONDS[b.stage] || 5;
+    if (b.stage === "week_search" && b.engine?.limit_seconds) seconds = Math.max(seconds, (b.engine.limit_seconds - (b.stageEngine ?? 0)) / 3);
+    const since = (Date.now() - (b.stageAt || b.started)) / 1000, timed = Math.min(0.92, 1 - Math.exp(-since / seconds));
+    return lo + (hi - lo) * timed;
+  }
+  function percent(b) {
+    const now = Date.now(), aim = Math.min(99, target(b)), shown = b.shown ?? 0, dt = Math.max(0, (now - (b.shownAt || now)) / 1000);
+    // Close most of the gap within about two seconds, at least one point a second.
+    b.shown = aim <= shown ? shown : Math.min(aim, shown + Math.max(dt, (aim - shown) * (1 - Math.exp(-dt / 0.8))));
+    b.shownAt = now;
+    b.percent = Math.max(b.percent || 0, Math.floor(b.shown));
     return b.percent;
   }
 
@@ -1261,6 +1308,7 @@
       bar.append(el("span", null, "busy-fill"));
       busyBox.append(art, el("h2", null, "busy-title"), el("p", null, "busy-text", { role: "status", "aria-live": "polite" }), bar,
         el("p", null, "busy-percent"), el("p", null, "busy-clocks hint"));
+      const b = S.busy; busyBox.append(button("Avbryt", () => cancelJob(b), "btn busy-cancel"));
     }
     const b = S.busy, value = b.done ? 100 : percent(b), waited = (Date.now() - b.started) / 1000;
     busyBox.hidden = false; busyBox.dataset.state = b.done ? "done" : "running";
@@ -1270,6 +1318,7 @@
     busyBox.querySelector(".busy-fill").style.width = `${value}%`;
     busyBox.querySelector(".busy-percent").textContent = `${value} %`;
     busyBox.querySelector(".busy-clocks").textContent = `${clock(waited)} sedan du tryckte`;
+    const stop = busyBox.querySelector(".busy-cancel"); stop.hidden = Boolean(b.done); stop.disabled = Boolean(b.cancelling);
     return busyBox;
   }
   // Puts the busy view in its place without moving it, so the drawing keeps going.

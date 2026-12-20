@@ -161,6 +161,11 @@ class Fake:
                 return 202, {"status": "pending", "status_url": "/api/plan-jobs/j1", "stage": "week_search", "progress": None, "engine": None}
             return 404, {"detail": "Vi hittar inte beräkningen."}
         if path == "plan-jobs/j1":
+            if method == "DELETE":
+                self.job_cancelled = True
+                return 202, {"status": "cancelling", "status_url": "/api/plan-jobs/j1"}
+            if getattr(self, "job_cancelled", False):
+                return 404, {"detail": "Beräkningen tog för lång tid och har avbrutits. Skapa menyn igen."}
             if self.job:
                 return 202, {"status": "pending", "status_url": "/api/plan-jobs/j1", **self.job[0]}
             return 201, self.plan(self.job_request)
@@ -457,10 +462,20 @@ def test_progress_runs_0_to_100_with_time_since_the_press_and_the_recipe_share_i
     page.get_by_role("button", name="Skapa matplan").click()
     busy = page.locator(".busy")
     expect(busy.get_by_text(re.compile(r"^0:0\d sedan du tryckte$"))).to_be_visible()
-    expect(busy.get_by_role("progressbar")).to_have_attribute("aria-valuenow", "0")
-    # In the queue the planner's own clock has not started.
+    bar = busy.get_by_role("progressbar")
+    expect(bar).to_have_attribute("aria-valuenow", re.compile(r"^[0-3]$"))
+    # In the queue the planner's own clock has not started. Half the recipes are checked: the
+    # bar glides to the middle of that stage's share (20-40 %) and never past its end.
     fake.job[0] = {"stage": "candidate_qualification", "progress": {"completed": 5, "total": 10, "unit": "recipes"}, "engine": {"elapsed_seconds": 4, "limit_seconds": 58}}
-    expect(busy.get_by_text("37 %")).to_be_visible(timeout=5000)
+    expect(busy.get_by_text(re.compile(r"^3[01] %$"))).to_be_visible(timeout=12000)
+    seen = []
+    for _ in range(6):
+        seen.append(int(bar.get_attribute("aria-valuenow")))
+        page.wait_for_timeout(500)
+    assert seen == sorted(seen) and 30 <= seen[0] and seen[-1] < 32, seen
+    # The week search moves on with the time it takes, even without counted work.
+    fake.job[0] = {"stage": "week_search", "progress": None, "engine": {"elapsed_seconds": 8, "limit_seconds": 58}}
+    expect(bar).to_have_attribute("aria-valuenow", re.compile(r"^4[1-9]$"), timeout=8000)
     expect(busy.get_by_text("Smako räknar", exact=False)).to_have_count(0)
     expect(busy.locator(".busy-art svg")).to_be_visible()
     shot("progress")
@@ -908,6 +923,20 @@ def wait_for_hanging_start(page, fake):
             return
         page.wait_for_timeout(50)
     raise AssertionError("the plan was never started")
+
+
+def test_a_calculation_can_be_stopped_and_the_server_is_told(ui):
+    """Owner request 2026-12-20: "Man ska kunna avbryta"."""
+    name, page, fake, _shot = ui
+    fake.job = [{"stage": "week_search", "progress": None, "engine": {"elapsed_seconds": 3, "limit_seconds": 58}}]
+    start_plan(name, page)
+    busy = page.locator(".busy")
+    expect(busy.get_by_text("Sätter ihop måltiderna", exact=False)).to_be_visible()
+    with page.expect_request(lambda r: r.method == "DELETE" and r.url.endswith("/api/plan-jobs/j1")):
+        busy.get_by_role("button", name="Avbryt").click()
+    expect(busy).to_be_hidden(timeout=8000)
+    expect(page.get_by_text("Du avbröt beräkningen.")).to_be_visible()
+    expect(page.get_by_text("tog för lång tid", exact=False)).to_have_count(0)
 
 
 def test_a_start_the_server_never_answers_gives_up_and_says_so(ui):
