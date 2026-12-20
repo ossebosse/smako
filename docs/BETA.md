@@ -1,3 +1,8 @@
+# 2026-12-20: Laddningssidan kan avbrytas, procenten följer stegen
+
+Main `c195a22`, app `app-c195a22d5bd9-e060e1fd`, aktiverad 09:17 UTC.
+[Aktiveringsjournal](releases/main-20261220/ACTIVATED.md).
+
 # 2026-12-19 kväll: Alternativ C, kartan och matplanen ihop; vispgrädde
 
 Main `cb7e07c`, app `app-cb7e07cbd763-90d4ae9c`, aktiverad 21:47 UTC.
