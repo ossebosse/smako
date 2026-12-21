@@ -53,6 +53,10 @@ class HemkopConnector:
         # Store-local collapse floors; full pagination and price gates remain.
         "4199": 6_300,
         "4212": 5_800,
+        # Stockholm Skarpnäck (city "Sköndal"): exact 2026-12-20/21 traversals
+        # observed 7,818 and 7,831 unique products; all 20 categories and 95-96
+        # pages reconcile. Floor keeps ~10 % margin below the observed size.
+        "4162": 7_000,
     }
     # Live category proof verified that the public backend honours 100 rows.
     # Keep bounded discovery at 30, but avoid tripling a REVIEW-approved full

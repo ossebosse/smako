@@ -25,7 +25,9 @@ from grocery_data.app.connectors.http import (
     AsyncRateLimiter,
     RetryPolicy,
     bounded_request,
+    configured_outage_delays,
     retry_after_seconds,
+    wait_out_outage,
 )
 from grocery_data.app.domain import (
     CatalogCompletion,
@@ -166,39 +168,12 @@ class CoopOnlineBootstrapUnavailable(CoopOnlineSourcePolicyError):
     """The public bootstrap page failed with a server error (5xx), not a refusal."""
 
 
-# A short outage on Coop's side (server errors, dropped connections or a
-# 200 page that is not JSON and shows no challenge marker) is waited out with
-# these pauses before the run fails. Rate limits and access challenges still
-# stop the run at once; nothing about the request identity changes.
-DEFAULT_OUTAGE_RETRY_DELAYS: tuple[float, ...] = (30.0, 60.0, 120.0, 240.0)
-_MAX_OUTAGE_RETRIES = 6
-_MAX_OUTAGE_DELAY_SECONDS = 900.0
-
-
 def _configured_outage_delays(value: Iterable[float] | str | None) -> tuple[float, ...]:
-    if value is None:
-        raw = os.getenv("COOP_ONLINE_OUTAGE_RETRY_DELAYS")
-        if raw is None:
-            return DEFAULT_OUTAGE_RETRY_DELAYS
-        value = raw
-    if isinstance(value, str):
-        parts = [part.strip() for part in value.split(",") if part.strip()]
-        try:
-            delays = tuple(float(part) for part in parts)
-        except ValueError as exc:
-            raise CoopOnlineSourcePolicyError(
-                "COOP_ONLINE_OUTAGE_RETRY_DELAYS must be comma-separated seconds"
-            ) from exc
-    else:
-        delays = tuple(float(delay) for delay in value)
-    if len(delays) > _MAX_OUTAGE_RETRIES or any(
-        not 0 <= delay <= _MAX_OUTAGE_DELAY_SECONDS for delay in delays
-    ):
-        raise CoopOnlineSourcePolicyError(
-            f"Coop outage retries allow at most {_MAX_OUTAGE_RETRIES} pauses of "
-            f"0-{_MAX_OUTAGE_DELAY_SECONDS:.0f} seconds"
-        )
-    return delays
+    return configured_outage_delays(
+        value,
+        env_name="COOP_ONLINE_OUTAGE_RETRY_DELAYS",
+        error=CoopOnlineSourcePolicyError,
+    )
 
 
 def _is_transient_outage(exc: BaseException) -> bool:
@@ -731,15 +706,16 @@ class CoopOnlineCatalogClient:
     async def _api_request(self, *args: Any, **kwargs: Any) -> RawFetch:
         """One API call that waits out a short Coop-side outage, then fails closed."""
 
-        for attempt in range(len(self._outage_delays) + 1):
-            try:
-                return await self._api_request_once(*args, **kwargs)
-            except Exception as exc:
-                if attempt >= len(self._outage_delays) or not _is_transient_outage(exc):
-                    raise
+        def counted() -> None:
             self.outage_wait_count += 1
-            await self._sleep(self._outage_delays[attempt])
-        raise RuntimeError("Coop outage retry exhausted without a result")  # pragma: no cover
+
+        return await wait_out_outage(
+            lambda: self._api_request_once(*args, **kwargs),
+            delays=self._outage_delays,
+            is_transient=_is_transient_outage,
+            sleep=self._sleep,
+            on_wait=counted,
+        )
 
     async def _api_request_once(
         self,

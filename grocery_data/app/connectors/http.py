@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+import os
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from email.utils import parsedate_to_datetime
 from random import random
@@ -15,6 +16,69 @@ class RetryPolicy:
     attempts: int = 3
     base_delay_seconds: float = 0.5
     max_delay_seconds: float = 5.0
+
+
+# A short outage on the retailer's side (server errors, dropped connections)
+# is waited out with these pauses before a full-catalogue run fails closed.
+# Rate limits and access challenges are never retried here, and nothing about
+# the request identity changes between attempts. Seen in the Stockholm pilot
+# (2026-12-20/21), where single-minute network drops stopped multi-hour runs.
+DEFAULT_OUTAGE_RETRY_DELAYS: tuple[float, ...] = (30.0, 60.0, 120.0, 240.0)
+MAX_OUTAGE_RETRIES = 6
+MAX_OUTAGE_DELAY_SECONDS = 900.0
+
+
+def configured_outage_delays(
+    value: Iterable[float] | str | None,
+    *,
+    env_name: str,
+    error: type[Exception] = ValueError,
+) -> tuple[float, ...]:
+    """Bounded outage pauses from an argument or ``env_name``; empty disables them."""
+
+    if value is None:
+        raw = os.getenv(env_name)
+        if raw is None:
+            return DEFAULT_OUTAGE_RETRY_DELAYS
+        value = raw
+    if isinstance(value, str):
+        parts = [part.strip() for part in value.split(",") if part.strip()]
+        try:
+            delays = tuple(float(part) for part in parts)
+        except ValueError as exc:
+            raise error(f"{env_name} must be comma-separated seconds") from exc
+    else:
+        delays = tuple(float(delay) for delay in value)
+    if len(delays) > MAX_OUTAGE_RETRIES or any(
+        not 0 <= delay <= MAX_OUTAGE_DELAY_SECONDS for delay in delays
+    ):
+        raise error(
+            f"{env_name} allows at most {MAX_OUTAGE_RETRIES} pauses of "
+            f"0-{MAX_OUTAGE_DELAY_SECONDS:.0f} seconds"
+        )
+    return delays
+
+
+async def wait_out_outage[T](
+    call: Callable[[], Awaitable[T]],
+    *,
+    delays: tuple[float, ...],
+    is_transient: Callable[[BaseException], bool],
+    sleep: Callable[[float], Awaitable[object]],
+    on_wait: Callable[[], None] | None = None,
+) -> T:
+    """Run ``call``; on a transient outage pause and repeat, then fail closed."""
+
+    for attempt in range(len(delays) + 1):
+        try:
+            return await call()
+        except Exception as exc:
+            if attempt >= len(delays) or not is_transient(exc):
+                raise
+        if on_wait is not None:
+            on_wait()
+        await sleep(delays[attempt])
+    raise RuntimeError("outage retry exhausted without a result")  # pragma: no cover
 
 
 class AsyncRateLimiter:

@@ -21,7 +21,9 @@ from grocery_data.app.connectors.http import (
     AsyncRateLimiter,
     RetryPolicy,
     bounded_request,
+    configured_outage_delays,
     retry_after_seconds,
+    wait_out_outage,
 )
 from grocery_data.app.domain import (
     CatalogCompletion,
@@ -61,6 +63,19 @@ class HemkopRateLimitStop(HemkopHttpError):
         super().__init__(message, raw)
         self.retry_after = retry_after
         self.retry_after_raw = retry_after_raw
+
+
+def _is_transient_outage(exc: BaseException) -> bool:
+    """Only Hemköp-side outages are retried; refusals never are."""
+
+    if isinstance(exc, (HemkopAccessChallenge, HemkopRateLimitStop)):
+        return False
+    if isinstance(exc, httpx.TransportError):
+        return True
+    if isinstance(exc, HemkopHttpError):
+        status = exc.raw.http_status
+        return status is not None and status >= 500
+    return False
 
 
 class HemkopAccessChallengeFetchError(ConnectorFetchError):
@@ -400,6 +415,7 @@ class HemkopClient:
         allow_full_crawl: bool | None = None,
         max_concurrency: int | None = None,
         allowed_store_ids: Iterable[str] | str | None = None,
+        outage_retry_delays: Iterable[float] | str | None = None,
         client: httpx.AsyncClient | None = None,
     ) -> None:
         if page_size <= 0:
@@ -461,6 +477,13 @@ class HemkopClient:
             raise ValueError("Hemköp retry attempts must be between 1 and 3")
         if self._retry.base_delay_seconds < 0 or self._retry.max_delay_seconds < 0:
             raise ValueError("Hemköp retry delays must be non-negative")
+        self._outage_delays = configured_outage_delays(
+            outage_retry_delays,
+            env_name="HEMKOP_OUTAGE_RETRY_DELAYS",
+            error=HemkopSourcePolicyError,
+        )
+        self._sleep = asyncio.sleep
+        self.outage_wait_count = 0
         self._request_count = 0
         self._http_error_count = 0
         self._rate_limit_count = 0
@@ -545,7 +568,21 @@ class HemkopClient:
             page_number=page_number,
         )
 
-    async def _send(
+    async def _send(self, *args: Any, **kwargs: Any) -> tuple[httpx.Response, RawFetch]:
+        """One request that waits out a short Hemköp-side outage, then fails closed."""
+
+        def counted() -> None:
+            self.outage_wait_count += 1
+
+        return await wait_out_outage(
+            lambda: self._send_once(*args, **kwargs),
+            delays=self._outage_delays,
+            is_transient=_is_transient_outage,
+            sleep=self._sleep,
+            on_wait=counted,
+        )
+
+    async def _send_once(
         self,
         method: str,
         path: str,

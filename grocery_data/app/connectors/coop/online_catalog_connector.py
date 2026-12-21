@@ -44,6 +44,14 @@ class CoopOnlineCatalogConnector:
     # collapse guard; subsequent runs are additionally compared with their
     # promoted baseline by the shared health assessment.
     minimum_full_catalog_products = 8_000
+    # Store-local collapse floors for smaller, independently scoped contexts.
+    # Coop Hagastaden (Stockholm) is a small city store: two exact traversals
+    # on 2026-12-20/21 observed 6,902 and 6,898 unique priced products, with
+    # all 748 categories and 767 pages reconciled. The floor keeps ~10 %
+    # margin; full pagination, conflict and price gates remain unchanged.
+    verified_context_minimum_products: ClassVar[dict[str, int]] = {
+        "016041": 6_200,
+    }
     full_catalog_page_size = 48
     _VERIFIED_CONTEXT_LABELS: ClassVar[dict[str, str]] = {
         "730400": "Coop Online Syd",
@@ -145,7 +153,7 @@ class CoopOnlineCatalogConnector:
         target = configured_policy.require(context_id)
         if policy is not None:
             policy.require(target)
-        return cls.for_full_collection(
+        connector = cls.for_full_collection(
             client=CoopOnlineCatalogClient(
                 category_page_size=cls.full_catalog_page_size,
                 search_page_size=24,
@@ -156,6 +164,18 @@ class CoopOnlineCatalogConnector:
             ),
             parser=parser,
         )
+        connector.minimum_full_catalog_products = cls._scoped_minimum((target,))
+        return connector
+
+    @classmethod
+    def _scoped_minimum(cls, context_ids: tuple[str, ...]) -> int:
+        """A store-local floor applies only to a run of exactly that one context."""
+
+        if len(context_ids) == 1:
+            return cls.verified_context_minimum_products.get(
+                context_ids[0], cls.minimum_full_catalog_products
+            )
+        return cls.minimum_full_catalog_products
 
     @classmethod
     def for_replay(
@@ -169,7 +189,7 @@ class CoopOnlineCatalogConnector:
         captured = tuple(dict.fromkeys(value.strip() for value in context_ids if value.strip()))
         if not captured:
             raise ValueError("Coop online replay requires non-blank context identities")
-        return cls(
+        connector = cls(
             client=CoopOnlineCatalogClient(
                 category_page_size=1,
                 search_page_size=1,
@@ -181,6 +201,8 @@ class CoopOnlineCatalogConnector:
             parser=parser,
             coverage=CoverageLevel.FULL_ONLINE_CATALOG,
         )
+        connector.minimum_full_catalog_products = cls._scoped_minimum(captured)
+        return connector
 
     @classmethod
     def source_store(

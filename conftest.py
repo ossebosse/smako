@@ -16,6 +16,15 @@ import os
 
 os.environ["PYTHON_DOTENV_DISABLED"] = "1"
 
+# Mocked connector failures must not sleep through real outage pauses
+# (30-240 s). Tests of the outage policy pass their own delays.
+for _outage_env in (
+    "COOP_ONLINE_OUTAGE_RETRY_DELAYS",
+    "HEMKOP_OUTAGE_RETRY_DELAYS",
+    "WILLYS_OUTAGE_RETRY_DELAYS",
+):
+    os.environ.setdefault(_outage_env, "")
+
 # --- Private default databases per pytest-xdist worker -------------------------
 # Importing grocery_data.app.main creates the default ./grocery_data.sqlite, and
 # the consumer app defaults to data/consumer_plans.sqlite3. Parallel workers

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import os
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from typing import Any
 
@@ -12,7 +14,9 @@ from grocery_data.app.connectors.http import (
     AsyncRateLimiter,
     RetryPolicy,
     bounded_request,
+    configured_outage_delays,
     retry_after_seconds,
+    wait_out_outage,
 )
 from grocery_data.app.connectors.willys.models import validated_catalog_page
 from grocery_data.app.connectors.willys.parser import WillysParser
@@ -67,6 +71,19 @@ def _transport_stop_classification(response: httpx.Response) -> str | None:
     return None
 
 
+def _is_transient_outage(exc: BaseException) -> bool:
+    """Only Willys-side outages are retried; refusals and missing pages never are."""
+
+    if isinstance(exc, httpx.TransportError):
+        return True
+    if isinstance(exc, WillysHttpError):
+        status = exc.raw.http_status
+        if exc.raw.kind == "http_error":
+            return status is not None and status >= 500
+        return exc.raw.kind == "non_json_response" and status == 200
+    return False
+
+
 class WillysClient:
     connector_version = "willys-v1"
     default_api_url = "https://www.willys.prod.axcsfprod.aws.axfoodapp.cloud"
@@ -81,6 +98,7 @@ class WillysClient:
         max_categories: int | None = None,
         max_pages_per_category: int | None = None,
         detail_enrichment_limit: int | None = 0,
+        outage_retry_delays: Iterable[float] | str | None = None,
         client: httpx.AsyncClient | None = None,
     ) -> None:
         self.base_url = (base_url or self.default_api_url).rstrip("/")
@@ -94,6 +112,11 @@ class WillysClient:
         self.max_concurrency = 1
         self._limiter = AsyncRateLimiter(self.requests_per_second)
         self._retry = retry_policy or RetryPolicy()
+        self._outage_delays = configured_outage_delays(
+            outage_retry_delays, env_name="WILLYS_OUTAGE_RETRY_DELAYS"
+        )
+        self._sleep = asyncio.sleep
+        self.outage_wait_count = 0
         if page_size <= 0:
             raise ValueError("page_size must be positive")
         if max_categories is not None and max_categories <= 0:
@@ -155,7 +178,21 @@ class WillysClient:
         if self._owns_client:
             await self._client.aclose()
 
-    async def _request(
+    async def _request(self, *args: Any, **kwargs: Any) -> RawFetch:
+        """One request that waits out a short Willys-side outage, then fails closed."""
+
+        def counted() -> None:
+            self.outage_wait_count += 1
+
+        return await wait_out_outage(
+            lambda: self._request_once(*args, **kwargs),
+            delays=self._outage_delays,
+            is_transient=_is_transient_outage,
+            sleep=self._sleep,
+            on_wait=counted,
+        )
+
+    async def _request_once(
         self,
         method: str,
         path: str,

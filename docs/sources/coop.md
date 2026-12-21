@@ -39,6 +39,14 @@ it off). If the outage lasts longer, the run fails closed as before. A 429,
 run immediately; nothing about the request identity or pace changes. Observed
 in the Stockholm pilot: two runs stopped at 10:52–10:58 on a 200 non-JSON page
 and on store discovery, and the same requests succeeded a few minutes later.
+The pause logic is shared with Hemköp and Willys
+(`grocery_data/app/connectors/http.py`, `wait_out_outage`).
+
+Store-local floor: Coop Hagastaden (`016041`, Stockholm) has its own minimum of
+6,200 unique products (`verified_context_minimum_products`), from two exact
+traversals on 2026-12-20/21 (6,902 and 6,898). It applies only to a run of that
+single context; other contexts keep 8,000. The floor does not add the context
+to the production allowlist.
 
 ## Final discovery classification
 

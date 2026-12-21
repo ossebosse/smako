@@ -27,7 +27,11 @@ from grocery_data.app.connectors.coop.online_catalog_models import (
     CoopOnlineCategoryNode,
     validated_category_tree,
 )
-from grocery_data.app.connectors.http import AsyncRateLimiter, RetryPolicy
+from grocery_data.app.connectors.http import (
+    DEFAULT_OUTAGE_RETRY_DELAYS,
+    AsyncRateLimiter,
+    RetryPolicy,
+)
 from grocery_data.app.domain import Chain, CoverageLevel, GeographicArea, RawBatch, RawFetch
 
 
@@ -55,6 +59,7 @@ def _client(handler, *, full: bool = False, category_page_size: int = 48):
         max_pages_per_category=None if full else 1,
         allow_full_crawl=full,
         allowed_context_ids=("730400",),
+        outage_retry_delays=DEFAULT_OUTAGE_RETRY_DELAYS,
         client=http_client,
     )
     # Keep policy values production-realistic while removing waits in mocked tests.
@@ -769,3 +774,23 @@ def test_outage_delays_are_bounded(monkeypatch, value) -> None:
     monkeypatch.setenv("COOP_ONLINE_OUTAGE_RETRY_DELAYS", value)
     with pytest.raises(CoopOnlineSourcePolicyError):
         CoopOnlineCatalogClient(public_api_config=_config())
+
+
+def test_small_stockholm_context_has_its_own_reviewed_floor(monkeypatch) -> None:
+    # Hagastaden (016041): two exact 2026-12-20/21 traversals saw 6,902 and 6,898.
+    monkeypatch.setenv("COOP_ALLOW_FULL_CRAWL", "true")
+    monkeypatch.setenv("COOP_ONLINE_CONTEXT_IDS", "016041,730400")
+    hagastaden = CoopOnlineCatalogConnector.for_exact_full_collection("016041")
+    syd = CoopOnlineCatalogConnector.for_exact_full_collection("730400")
+    assert hagastaden.minimum_full_catalog_products == 6_200
+    assert syd.minimum_full_catalog_products == 8_000
+    assert (
+        CoopOnlineCatalogConnector.for_replay(context_ids=("016041",)).minimum_full_catalog_products
+        == 6_200
+    )
+    assert (
+        CoopOnlineCatalogConnector.for_replay(
+            context_ids=("016041", "730400")
+        ).minimum_full_catalog_products
+        == 8_000
+    )
