@@ -348,7 +348,8 @@ async def test_coop_regional_catalog_failure_isolated_from_city_offers_and_peers
     assert exit_code == 2
     assert engine.disposed is True
     assert closed == ["coop:bounded", "willys:bounded"]
-    assert lkg_scopes == ["Lund", "coop:online:730400", "Lund"]
+    # Coop's webshops run beside the other targets, so only the set is fixed.
+    assert sorted(lkg_scopes) == ["Lund", "Lund", "coop:online:730400"]
     assert report["summary"] == {
         "targets": 3,
         "completed": 2,
