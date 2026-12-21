@@ -21,7 +21,9 @@ from grocery_data.app.connectors.http import (
     AsyncRateLimiter,
     RetryPolicy,
     bounded_request,
+    configured_outage_delays,
     retry_after_seconds,
+    wait_out_outage,
 )
 from grocery_data.app.domain import (
     CatalogCompletion,
@@ -63,6 +65,19 @@ class HemkopRateLimitStop(HemkopHttpError):
         self.retry_after_raw = retry_after_raw
 
 
+def _is_transient_outage(exc: BaseException) -> bool:
+    """Only Hemköp-side outages are retried; refusals never are."""
+
+    if isinstance(exc, (HemkopAccessChallenge, HemkopRateLimitStop)):
+        return False
+    if isinstance(exc, httpx.TransportError):
+        return True
+    if isinstance(exc, HemkopHttpError):
+        status = exc.raw.http_status
+        return status is not None and status >= 500
+    return False
+
+
 class HemkopAccessChallengeFetchError(ConnectorFetchError):
     """Persistable fail-closed access-challenge result."""
 
@@ -87,6 +102,7 @@ _ACCESS_CHALLENGE_MARKERS = (
     b"verify you are human",
 )
 _SANITIZED_ACCESS_PAYLOAD = b'{"reason":"access_challenge"}'
+_SANITIZED_SERVER_ERROR_PAYLOAD = b'{"reason":"server_error_page"}'
 _SANITIZED_RATE_PAYLOAD = b'{"reason":"rate_limited"}'
 _DUPLICATE_SEMANTIC_FIELDS = (
     "code",
@@ -173,16 +189,38 @@ class HemkopOperatorCrawlPolicy:
         return store_id
 
 
-def _looks_like_access_challenge(response: httpx.Response) -> bool:
+def _access_challenge_reason(response: httpx.Response) -> str | None:
+    """Why a response is a refusal, or None. Names only our own markers.
+
+    A 5xx error page without any challenge marker is Hemköp's own server error
+    (seen in the Stockholm pilot 2026-12-21: HTTP 500 mid-category after four
+    good pages). It is waited out like any other outage instead of being
+    treated as a refusal. 401/403/405 and every marker still stop at once.
+    """
+
     if response.status_code == 429:
-        return False
+        return None
     if response.status_code in {401, 403, 405}:
-        return True
-    content_type = response.headers.get("content-type", "").casefold()
+        return f"status_{response.status_code}"
     beginning = response.content[:65536].lstrip().lower()
-    return "json" not in content_type or any(
-        marker in beginning for marker in _ACCESS_CHALLENGE_MARKERS
-    )
+    for marker in _ACCESS_CHALLENGE_MARKERS:
+        if marker in beginning:
+            return "marker_" + marker.decode("ascii").replace(" ", "_")
+    if response.status_code >= 500:
+        return None
+    content_type = response.headers.get("content-type", "").casefold()
+    if "json" not in content_type:
+        return "non_json"
+    return None
+
+
+def _looks_like_access_challenge(response: httpx.Response) -> bool:
+    return _access_challenge_reason(response) is not None
+
+
+def _is_server_error_page(response: httpx.Response) -> bool:
+    content_type = response.headers.get("content-type", "").casefold()
+    return response.status_code >= 500 and "json" not in content_type
 
 
 def _product_semantic_fingerprint(row: dict[str, Any]) -> str:
@@ -400,6 +438,7 @@ class HemkopClient:
         allow_full_crawl: bool | None = None,
         max_concurrency: int | None = None,
         allowed_store_ids: Iterable[str] | str | None = None,
+        outage_retry_delays: Iterable[float] | str | None = None,
         client: httpx.AsyncClient | None = None,
     ) -> None:
         if page_size <= 0:
@@ -461,6 +500,13 @@ class HemkopClient:
             raise ValueError("Hemköp retry attempts must be between 1 and 3")
         if self._retry.base_delay_seconds < 0 or self._retry.max_delay_seconds < 0:
             raise ValueError("Hemköp retry delays must be non-negative")
+        self._outage_delays = configured_outage_delays(
+            outage_retry_delays,
+            env_name="HEMKOP_OUTAGE_RETRY_DELAYS",
+            error=HemkopSourcePolicyError,
+        )
+        self._sleep = asyncio.sleep
+        self.outage_wait_count = 0
         self._request_count = 0
         self._http_error_count = 0
         self._rate_limit_count = 0
@@ -517,11 +563,14 @@ class HemkopClient:
     ) -> RawFetch:
         is_challenge = _looks_like_access_challenge(response)
         is_rate_limit = response.status_code == 429
+        is_error_page = not is_challenge and _is_server_error_page(response)
         payload = (
             _SANITIZED_ACCESS_PAYLOAD
             if is_challenge
             else _SANITIZED_RATE_PAYLOAD
             if is_rate_limit
+            else _SANITIZED_SERVER_ERROR_PAYLOAD
+            if is_error_page
             else response.content
             if capture
             else b"{}"
@@ -537,7 +586,7 @@ class HemkopClient:
             http_status=response.status_code,
             content_type=(
                 "application/json"
-                if is_challenge or is_rate_limit
+                if is_challenge or is_rate_limit or is_error_page
                 else response.headers.get("content-type")
             ),
             payload=payload,
@@ -545,7 +594,21 @@ class HemkopClient:
             page_number=page_number,
         )
 
-    async def _send(
+    async def _send(self, *args: Any, **kwargs: Any) -> tuple[httpx.Response, RawFetch]:
+        """One request that waits out a short Hemköp-side outage, then fails closed."""
+
+        def counted() -> None:
+            self.outage_wait_count += 1
+
+        return await wait_out_outage(
+            lambda: self._send_once(*args, **kwargs),
+            delays=self._outage_delays,
+            is_transient=_is_transient_outage,
+            sleep=self._sleep,
+            on_wait=counted,
+        )
+
+    async def _send_once(
         self,
         method: str,
         path: str,
@@ -586,9 +649,11 @@ class HemkopClient:
                 retry_after=retry_after_seconds(response, self._retry.max_delay_seconds),
                 retry_after_raw=response.headers.get("Retry-After"),
             )
-        if _looks_like_access_challenge(response):
+        challenge_reason = _access_challenge_reason(response)
+        if challenge_reason is not None:
             raise HemkopAccessChallenge(
-                f"Hemköp ACCESS_CHALLENGE stopped the current run (HTTP {response.status_code})",
+                "Hemköp ACCESS_CHALLENGE stopped the current run "
+                f"(HTTP {response.status_code}, {challenge_reason})",
                 raw,
             )
         if response.is_error:

@@ -855,3 +855,27 @@ def test_catalog_read_hot_paths_have_explicit_indexes(storage) -> None:  # type:
     for table, index_name in expected.items():
         actual = {item["name"] for item in inspector.get_indexes(table)}
         assert index_name in actual
+
+
+def test_sqlite_savepoints_stay_inside_the_callers_transaction(tmp_path) -> None:
+    """A per-product savepoint must not commit (and sync the disk) on its own."""
+    from sqlalchemy import text
+
+    engine = create_database_engine(f"sqlite+pysqlite:///{tmp_path / 'tx.sqlite'}")
+    try:
+        with engine.connect() as connection:
+            connection.execute(text("CREATE TABLE t (x INTEGER)"))
+            connection.commit()
+        with Session(engine) as session:
+            for value in range(3):
+                with session.begin_nested():
+                    session.execute(text("INSERT INTO t VALUES (:x)"), {"x": value})
+                assert session.connection().connection.dbapi_connection.in_transaction
+            with pytest.raises(RuntimeError), session.begin_nested():
+                session.execute(text("INSERT INTO t VALUES (99)"))
+                raise RuntimeError("late failure")
+            session.rollback()
+        with engine.connect() as connection:
+            assert connection.execute(text("SELECT count(*) FROM t")).scalar_one() == 0
+    finally:
+        engine.dispose()

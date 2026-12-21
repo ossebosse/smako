@@ -216,3 +216,14 @@ Högvärdiga health-signaler:
 - Kampanjernas startdatum var inte konsekvent tillgängligt i stickproven.
 - Villkors-/robotsgranskning ska göras innan bred kontinuerlig produktion; PoC:n
   använder konservativ takt och en liten opt-in-canary.
+
+## Korta avbrott (2026-12-21)
+
+En butiks katalog tar 11–14 minuter i den vanliga takten. Ett kort avbrott hos
+Willys (serverfel 5xx eller en bruten anslutning, eller ett 200-svar som inte är JSON) avbryter inte längre
+körningen direkt: samma anrop görs om efter 30, 60, 120 och 240 sekunder
+(`WILLYS_OUTAGE_RETRY_DELAYS`, högst sex pauser på 0–900 s; tomt värde stänger av). Varar avbrottet
+längre stoppar körningen som tidigare. 429, åtkomstutmaningar och andra
+4xx-svar (även 404) görs aldrig om, och anropens identitet och takt ändras
+inte. Bakgrund: Stockholmspiloten 2026-12-20/21, där ett nätavbrott på någon
+minut stoppade flertimmarskörningar för Coop och Hemköp samtidigt.

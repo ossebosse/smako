@@ -742,3 +742,28 @@ IMPLEMENTED CONNECTOR: YES
 ACTIVE SNAPSHOTS: 00db33803746408796d118c91270fccc; a579353ef6844296a03d75b69fedbf53; 2d669d3dd375462fbb5fb8cf5a5ec934 (PROMOTED/HEALTHY)
 FULL BASKET SOURCE: YES, per active verified context, including both Lund stores 4224 and 4123
 ```
+
+## Korta avbrott (2026-12-21)
+
+En hel katalog tar 15–20 minuter i den vanliga takten. Ett kort avbrott hos
+Hemköp (serverfel 5xx eller en bruten anslutning) avbryter inte längre
+körningen direkt: samma anrop görs om efter 30, 60, 120 och 240 sekunder
+(`HEMKOP_OUTAGE_RETRY_DELAYS`, högst sex pauser på 0–900 s; tomt värde stänger av). Varar avbrottet
+längre stoppar körningen som tidigare. 429, åtkomstutmaningar och andra
+4xx-svar (även 404) görs aldrig om, och anropens identitet och takt ändras
+inte. Bakgrund: Stockholmspiloten 2026-12-20/21, där ett nätavbrott på någon
+minut stoppade flertimmarskörningar för Coop och Hemköp samtidigt.
+
+Serverfel eller åtkomstutmaning (ägarbeslut 2026-12-21): en felsida med
+status 5xx som inte är JSON och saknar spärrmarkering är Hemköps eget
+serverfel. Den väntas ut som ovan och sparas bara som
+`{"reason":"server_error_page"}`. Status 401/403/405, ett svar med någon av
+spärrmarkeringarna (oavsett status) och ett svar som inte är JSON men har
+status under 500 är fortfarande en åtkomstutmaning som stoppar körningen
+direkt. Felmeddelandet anger status och vilken regel som slog till, aldrig
+svarets innehåll. Bakgrund: i piloten 2026-12-21 räknades ett HTTP 500 mitt i
+en kategori, efter fyra lyckade sidor, som en utmaning.
+
+Butiksegen gräns: Skarpnäck (`4162`, orten heter Sköndal hos Hemköp) har
+minimigränsen 7 000 unika varor efter två exakta genomgångar 2026-12-20/21
+(7 818 och 7 831; alla 20 kategorier och 95–96 sidor stämde).

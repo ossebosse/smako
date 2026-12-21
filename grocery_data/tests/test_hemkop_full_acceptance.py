@@ -356,7 +356,7 @@ def test_hemkop_full_and_replay_gate_rejects_a_future_collapsed_catalog(
         engine.dispose()
 
 
-@pytest.mark.parametrize("store,floor", [("4199", 6_300), ("4212", 5_800)])
+@pytest.mark.parametrize("store,floor", [("4199", 6_300), ("4212", 5_800), ("4162", 7_000)])
 def test_verified_malmo_floor_preserves_completion_and_replay_guards(tmp_path, store, floor):
     engine = create_database_engine("sqlite+pysqlite:///:memory:")
     create_schema(engine)
