@@ -46,6 +46,9 @@ class Provider:
     async def find_stores(self, postal):
         return self.stores
 
+    async def exact_online_context(self, chain, context_id, *, city):
+        return [s for s in self.stores if s.chain == chain and s.source_store_id == context_id]
+
     async def get_store_products(self, store):
         assert store in {s.store_id for s in self.stores}
         return self.products.get(store, [])
@@ -219,3 +222,30 @@ async def test_stockholm_webshop_never_prices_another_store():
     stores = await provider.find_stores("11366")
     assert "3706" not in {s.physical_store_external_id for s in stores}
     assert provider.report()["stora_coop_syd_base"]["stores"]["3706"]["status"] == "source_unavailable"
+
+
+async def test_own_finds_a_webshop_by_exact_id_without_a_pickup_link():
+    """Real /stores rows for a webshop have no city, postal code or pickup link."""
+    import httpx
+    from app.providers.own import OwnGroceryPriceProvider
+
+    def row(**updates):
+        return {"id": "local-1", "chain": "coop", "external_id": "016041", "name": "Coop Hagastaden",
+                "city": None, "postal_code": None, "coverage": "full_online_catalog",
+                "price_context_type": "online_fulfillment", "physical_store_external_id": None,
+                "price_semantics": "online_price", "active": True, "snapshot_id": "snap",
+                "observed_at": datetime.now(UTC).isoformat(), "data_age_hours": 1,
+                "connector_status": "healthy", "source_provider": "own", "source_channel": "catalog",
+                "source_observed_at": datetime.now(UTC).isoformat(),
+                "source_snapshot_id": "snap"} | updates
+
+    rows = [row(), row(id="local-2", external_id="016042"), row(id="local-3", active=False),
+            row(id="local-4", coverage="offers_only"), row(id="local-5", physical_store_external_id="3706")]
+    client = httpx.AsyncClient(base_url="http://own.example", transport=httpx.MockTransport(
+        lambda request: httpx.Response(200, json={"stores": rows})))
+    own = OwnGroceryPriceProvider(base_url="http://own.example", client=client)
+    found = await own.exact_online_context("coop", "016041", city="Stockholm")
+    assert [(s.store_id, s.source_store_id, s.city) for s in found] == [("local-1", "016041", "Stockholm")]
+    assert found[0].source_provenance.provider_store_id == "016041"
+    assert await own.exact_online_context("coop", "999999", city="Stockholm") == []
+    await client.aclose()

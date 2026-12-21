@@ -125,3 +125,27 @@ async def test_stockholm_contexts_run_side_by_side_and_lund_once(monkeypatch, tm
 async def test_one_at_a_time_when_configured(monkeypatch, tmp_path) -> None:
     *_, peak = await _run(monkeypatch, tmp_path, parallel="1")
     assert peak == 1
+
+
+@pytest.mark.parametrize("context_id", sorted(STOCKHOLM))
+def test_promotion_needs_no_lund_pickup_evidence_for_reviewed_webshops(context_id) -> None:
+    """The hook demanded 730400 evidence, so no Stockholm catalogue could be promoted."""
+    from grocery_data.app.services.coop_online_context_activation import (
+        activate_promoted_coop_online_context,
+    )
+
+    snapshot = SimpleNamespace(chain="coop", coverage="full_online_catalog",
+                               scope_key=f"coop:online:{context_id}", id="s")
+    assert activate_promoted_coop_online_context(None, snapshot) is None
+
+
+@pytest.mark.parametrize("scope", ["coop:online:730400", "coop:online:999999", "stockholm"])
+def test_every_other_coop_scope_still_requires_evidence(monkeypatch, scope) -> None:
+    from grocery_data.app.services import coop_online_context_activation as module
+
+    calls = []
+    monkeypatch.setattr(module.CoopOnlineContextActivationService, "activate",
+                        lambda self, snapshot_id: calls.append(snapshot_id))
+    module.activate_promoted_coop_online_context(None, SimpleNamespace(
+        chain="coop", coverage="full_online_catalog", scope_key=scope, id="s"))
+    assert calls == ["s"]

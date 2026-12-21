@@ -58,13 +58,17 @@ class CoopSydBaseProvider(GroceryPriceProvider):
         self.diagnostics = {}
         self._loaded = False
 
-    async def _source_rows(self, context_id, lookup_postal_code):
+    async def _source_rows(self, context_id, city):
         """The exact OWN online context and its qualified ordinary prices."""
 
         label = "Coop Online Syd" if context_id == SOURCE_CONTEXT_ID else f"Coop online {context_id}"
-        # Look up the source in its existing verified service area. This
-        # reads the frozen OWN database, never another retailer or network.
-        sources = await self.own.find_stores(lookup_postal_code)
+        # Reads the frozen OWN database, never another retailer or network.
+        if context_id == SOURCE_CONTEXT_ID:
+            # Its existing verified pickup service area.
+            sources = await self.own.find_stores(_SYD_LOOKUP_POSTAL_CODE)
+        else:
+            # A store's own webshop has no pickup link; only its exact ID counts.
+            sources = await self.own.exact_online_context("coop", context_id, city=city)
         sources = [s for s in sources if s.chain == "coop"
                    and s.source_store_id == context_id
                    and s.price_context_type == "online_fulfillment"
@@ -107,12 +111,11 @@ class CoopSydBaseProvider(GroceryPriceProvider):
                 if context_id == SOURCE_CONTEXT_ID:
                     if context_id not in loaded:
                         loaded[context_id] = await self._source_rows(
-                            context_id, _SYD_LOOKUP_POSTAL_CODE)
+                            context_id, None)
                 else:
                     try:
-                        # The store's own webshop serves pickup at that store.
                         loaded[context_id] = await self._source_rows(
-                            context_id, official["postal_code"])
+                            context_id, official["city"])
                     except PriceProviderError as exc:
                         self.diagnostics[identity] = {
                             "context_id": None, "source_context_id": context_id,
