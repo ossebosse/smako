@@ -67,7 +67,8 @@ def test_plan_schedules_one_basket_target_per_city() -> None:
     assert baskets == [("Stockholm", ("basket",)), ("Lund", ("basket",))]
 
 
-async def _run(monkeypatch, tmp_path: Path, *, parallel: str, requested: str | None = None):
+async def _run(monkeypatch, tmp_path: Path, *, parallel: str, requested: str | None = None,
+               hemkop: tuple = ()):
     monkeypatch.setenv("COOP_ONLINE_PARALLEL_CONTEXTS", parallel)
     active = {"now": 0, "peak": 0}
     seen: list[tuple[str, str]] = []
@@ -97,7 +98,9 @@ async def _run(monkeypatch, tmp_path: Path, *, parallel: str, requested: str | N
         SimpleNamespace(raw_snapshot_root=tmp_path / "raw"), Engine(), object()))
     monkeypatch.setattr(cli, "_collect_all_plan", lambda cities, *, selected_chains: (
         [(Chain.COOP, "Stockholm", ("basket",)), (Chain.COOP, "Lund", ("basket",))], []))
-    monkeypatch.setattr(cli, "_hemkop_collect_all_contexts", lambda *_: ([], [], 0))
+    monkeypatch.setattr(cli, "_hemkop_collect_all_contexts", lambda *_: (list(hemkop), [], 0))
+    monkeypatch.setattr(cli.HemkopConnector, "for_exact_full_collection",
+                        lambda ctx, policy: SimpleNamespace(context_id=ctx))
     monkeypatch.setattr(cli, "_review_target_skip", lambda *_a, **_k: None)
     monkeypatch.setattr(cli, "_exact_collection_connector",
                         lambda chain, context_id: SimpleNamespace(context_id=context_id))
@@ -105,7 +108,7 @@ async def _run(monkeypatch, tmp_path: Path, *, parallel: str, requested: str | N
                         lambda connector: SimpleNamespace(store_allowlist=(connector.context_id,)))
     monkeypatch.setattr(cli, "_last_known_good", lambda *_a: {})
     monkeypatch.setattr(cli, "GroceryCollector", Collector)
-    args = SimpleNamespace(city=["Stockholm", "Lund"], chain=[Chain.COOP.value],
+    args = SimpleNamespace(city=["Stockholm", "Lund"], chain=[Chain.COOP.value, Chain.HEMKOP.value],
                            context_store_id=requested, no_promote=False)
     report, code = await cli._run_collect_all(args)
     return report, code, seen, active["peak"]
@@ -149,3 +152,16 @@ def test_every_other_coop_scope_still_requires_evidence(monkeypatch, scope) -> N
     module.activate_promoted_coop_online_context(None, SimpleNamespace(
         chain="coop", coverage="full_online_catalog", scope_key=scope, id="s"))
     assert calls == ["s"]
+
+
+async def test_hemkop_stores_do_not_wait_for_coop_but_run_one_at_a_time(monkeypatch, tmp_path) -> None:
+    """Stockholm: Coop then Hemköp in sequence would pass the two-hour child limit."""
+    targets = tuple(
+        (SimpleNamespace(store_external_id=i, physical_store_id=i, grocery_context_id=i,
+                         scope_key=f"stockholm:hemkop:{i}", roles=("basket",), city="Stockholm"), None)
+        for i in ("4127", "4190"))
+    report, code, seen, peak = await _run(monkeypatch, tmp_path, parallel="1", hemkop=targets)
+    assert code == 0 and peak == 2  # one Coop and one Hemköp, never two Hemköp
+    order = [ctx for ctx, _city in seen]
+    assert order.index("4190") < len(order) - 1  # finished before the last Coop webshop
+    assert {r["context_store_id"] for r in report["results"] if r["chain"] == "hemkop"} == {"4127", "4190"}

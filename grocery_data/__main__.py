@@ -1274,79 +1274,84 @@ async def _run_collect_all(args: argparse.Namespace) -> tuple[dict[str, object],
                     continue
                 await run_target(chain, city, roles)
 
-        await asyncio.gather(run_others(), *(run_coop(job) for job in coop_jobs))
-
-        for target, policy in hemkop_contexts:
-            connector = None
-            try:
-                connector = HemkopConnector.for_exact_full_collection(
-                    target.store_external_id,
-                    policy=policy,
-                )
-                audit = collection_policy_audit(connector)
-                if audit is None or tuple(audit.store_allowlist) != (target.store_external_id,):
-                    raise ValueError("Hemköp daily context connector is not exactly scoped")
-                result = await GroceryCollector(factory, raw_store).collect_area(
-                    connector,
-                    GeographicArea(city=target.city),
-                    auto_promote=not args.no_promote,
-                    scope_key=target.scope_key,
-                )
-                accepted_staged = args.no_promote and result.status.value == "healthy"
-                results.append(
-                    {
-                        "chain": Chain.HEMKOP.value,
-                        "city": target.city,
-                        "context_store_id": target.store_external_id,
-                        "physical_store_id": target.physical_store_id,
-                        "grocery_context_id": target.grocery_context_id,
-                        "scope_key": target.scope_key,
-                        "roles": target.roles,
-                        "source_provider": SourceProvider.OWN.value,
-                        "fallback_used": False,
-                        "snapshot_id": result.snapshot_id,
-                        "status": result.status.value,
-                        "promoted": result.promoted,
-                        "candidate_staged": accepted_staged,
-                        "stores": len(result.stores),
-                        "products": result.metrics.products_parsed,
-                        "requests": result.metrics.request_count,
-                        "metrics": result.metrics.model_dump(mode="json"),
-                        "warnings": result.warnings,
-                        **_policy_audit_fields(result.source_policy_audit),
-                        **_last_known_good(
-                            factory,
-                            Chain.HEMKOP,
-                            target.scope_key,
-                        ),
-                    }
-                )
-                if not result.promoted and not accepted_staged:
+        async def run_hemkop() -> None:
+            # One Hemköp store at a time (its own request rate), beside Coop.
+            nonlocal failures
+            for target, policy in hemkop_contexts:
+                connector = None
+                try:
+                    connector = HemkopConnector.for_exact_full_collection(
+                        target.store_external_id,
+                        policy=policy,
+                    )
+                    audit = collection_policy_audit(connector)
+                    if audit is None or tuple(audit.store_allowlist) != (target.store_external_id,):
+                        raise ValueError("Hemköp daily context connector is not exactly scoped")
+                    result = await GroceryCollector(factory, raw_store).collect_area(
+                        connector,
+                        GeographicArea(city=target.city),
+                        auto_promote=not args.no_promote,
+                        scope_key=target.scope_key,
+                    )
+                    accepted_staged = args.no_promote and result.status.value == "healthy"
+                    results.append(
+                        {
+                            "chain": Chain.HEMKOP.value,
+                            "city": target.city,
+                            "context_store_id": target.store_external_id,
+                            "physical_store_id": target.physical_store_id,
+                            "grocery_context_id": target.grocery_context_id,
+                            "scope_key": target.scope_key,
+                            "roles": target.roles,
+                            "source_provider": SourceProvider.OWN.value,
+                            "fallback_used": False,
+                            "snapshot_id": result.snapshot_id,
+                            "status": result.status.value,
+                            "promoted": result.promoted,
+                            "candidate_staged": accepted_staged,
+                            "stores": len(result.stores),
+                            "products": result.metrics.products_parsed,
+                            "requests": result.metrics.request_count,
+                            "metrics": result.metrics.model_dump(mode="json"),
+                            "warnings": result.warnings,
+                            **_policy_audit_fields(result.source_policy_audit),
+                            **_last_known_good(
+                                factory,
+                                Chain.HEMKOP,
+                                target.scope_key,
+                            ),
+                        }
+                    )
+                    if not result.promoted and not accepted_staged:
+                        failures += 1
+                except Exception as exc:  # noqa: BLE001 - one context never blocks its peers
                     failures += 1
-            except Exception as exc:  # noqa: BLE001 - one context never blocks its peers
-                failures += 1
-                results.append(
-                    {
-                        "chain": Chain.HEMKOP.value,
-                        "city": target.city,
-                        "context_store_id": target.store_external_id,
-                        "physical_store_id": target.physical_store_id,
-                        "grocery_context_id": target.grocery_context_id,
-                        "scope_key": target.scope_key,
-                        "roles": target.roles,
-                        "source_provider": SourceProvider.OWN.value,
-                        "fallback_used": False,
-                        "status": "failed",
-                        "error_type": type(exc).__name__,
-                        **_last_known_good(
-                            factory,
-                            Chain.HEMKOP,
-                            target.scope_key,
-                        ),
-                    }
-                )
-            finally:
-                await _close_connector(connector)
+                    results.append(
+                        {
+                            "chain": Chain.HEMKOP.value,
+                            "city": target.city,
+                            "context_store_id": target.store_external_id,
+                            "physical_store_id": target.physical_store_id,
+                            "grocery_context_id": target.grocery_context_id,
+                            "scope_key": target.scope_key,
+                            "roles": target.roles,
+                            "source_provider": SourceProvider.OWN.value,
+                            "fallback_used": False,
+                            "status": "failed",
+                            "error_type": type(exc).__name__,
+                            **_last_known_good(
+                                factory,
+                                Chain.HEMKOP,
+                                target.scope_key,
+                            ),
+                        }
+                    )
+                finally:
+                    await _close_connector(connector)
+
+        await asyncio.gather(
+            run_others(), run_hemkop(), *(run_coop(job) for job in coop_jobs)
+        )
     finally:
         engine.dispose()
 
