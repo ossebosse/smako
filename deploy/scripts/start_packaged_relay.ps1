@@ -4,7 +4,9 @@ param(
     [Parameter(Mandatory=$true)][string]$Config,
     [switch]$CheckInstall,
     [switch]$Municipalities,
-    [ValidateSet('legacy','mon_thu')][string]$CollectionCadence = 'legacy'
+    [ValidateSet('legacy','mon_thu')][string]$CollectionCadence = 'legacy',
+    # Owner decision 2026-12-21: full catalogues only the night to Monday.
+    [ValidateSet('Mon','Mon,Thu')][string]$BaseCollectionDays = 'Mon,Thu'
 )
 $ErrorActionPreference = 'Stop'
 $relayRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).Path
@@ -42,6 +44,7 @@ if (-not (Test-Path -LiteralPath $relayPython)) { throw 'Install the release env
 $env:PYTHON_DOTENV_DISABLED = '1'
 $env:PYTHONDONTWRITEBYTECODE = '1'
 $env:PRICE_COLLECTION_CADENCE = $CollectionCadence
+$env:PRICE_BASE_COLLECTION_DAYS = $BaseCollectionDays
 $relayArgs = @('-I', '-B', (Join-Path $relayRoot 'scripts/run_packaged_relay.py'))
 if ($CheckInstall) { $relayArgs += '--check-install' }
 else { $relayArgs += @('--workspace', $relayWorkspace, '--config', $relayConfig) }

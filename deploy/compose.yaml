@@ -30,6 +30,8 @@ x-app-environment: &app-environment
   REFRESH_RUNNER_STATUS_PATH: ${REFRESH_RUNNER_STATUS_PATH:-/srv/app/var/reports/operations/refresh-runner-status.json}
   DAILY_REFRESH_SCHEDULE: ${DAILY_REFRESH_SCHEDULE:-03:17 Europe/Stockholm Mon,Thu}
   PRICE_COLLECTION_CADENCE: ${PRICE_COLLECTION_CADENCE:-mon_thu}
+  # Full catalogues (base prices): Mon,Thu or Mon (owner decision 2026-12-21).
+  PRICE_BASE_COLLECTION_DAYS: ${PRICE_BASE_COLLECTION_DAYS:-Mon,Thu}
   ICA_PRIMAT_BASE_ENABLED: ${ICA_PRIMAT_BASE_ENABLED:-true}
   # Explicit structured-only release. Disabled preserves the existing schedule.
   ICA_STRUCTURED_OFFERS_ENABLED: ${ICA_STRUCTURED_OFFERS_ENABLED:-false}

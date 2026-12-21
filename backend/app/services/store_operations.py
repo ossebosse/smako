@@ -12,7 +12,19 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from grocery_data.app.domain.campaign_validity import STOCKHOLM, is_campaign_only
-from grocery_data.app.services.campaign_refresh_policy import twice_weekly
+from grocery_data.app.services.campaign_refresh_policy import (
+    base_collection_weekdays,
+    twice_weekly,
+)
+
+
+def _collection_schedule_text() -> str:
+    if not twice_weekly():
+        return "Enligt källornas ordinarie schema"
+    if base_collection_weekdays() == frozenset({0}):
+        return ("Hela sortiment måndag 03:17, kampanjer måndag och torsdag 03:17, "
+                "butikserbjudanden varje morgon (svensk tid)")
+    return "Måndag och torsdag 03:17 svensk tid"
 from grocery_data.app.services.freshness import FreshnessPolicy, assess_freshness
 from grocery_data.app.services.price_context_audit import PriceContextAuditor
 from grocery_data.app.storage.models import (
@@ -385,8 +397,7 @@ def municipal_store_status(
         "runtime_active": prepared is not None,
         "warning_age_hours": policy.warning_age_hours,
         "stale_age_hours": policy.stale_age_hours,
-        "server_collection_schedule": "Måndag och torsdag 03:17 svensk tid" if twice_weekly()
-        else "Enligt källornas ordinarie schema",
+        "server_collection_schedule": _collection_schedule_text(),
         "summary": {
             "physical_stores": len(stores),
             "stores_with_prices": sum(
