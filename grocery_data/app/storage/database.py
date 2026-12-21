@@ -63,9 +63,20 @@ def create_database_engine(
 
         @event.listens_for(engine, "connect")
         def _enable_sqlite_foreign_keys(dbapi_connection: Any, _: Any) -> None:
+            # The sqlite3 driver's own transaction handling never opens a
+            # transaction for SAVEPOINT, so every begin_nested() became its own
+            # durable commit: a savepoint per product meant one disk sync per
+            # product (about 100 ms each on the workstation's D: drive) and no
+            # outer transaction for the caller. SQLAlchemy emits BEGIN itself
+            # instead (its documented pysqlite recipe).
+            dbapi_connection.isolation_level = None
             cursor = dbapi_connection.cursor()
             cursor.execute("PRAGMA foreign_keys=ON")
             cursor.close()
+
+        @event.listens_for(engine, "begin")
+        def _begin_sqlite_transaction(connection: Any) -> None:
+            connection.exec_driver_sql("BEGIN")
 
     return engine
 
