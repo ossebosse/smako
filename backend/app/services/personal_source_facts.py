@@ -26,6 +26,8 @@ from time import monotonic
 from app.services.personal_policy import ProductFacts
 from app.services.universe_retirement import on_retire
 
+from grocery_data.app.services.coop_refresh_configuration import COOP_VERIFIED_ONLINE_CONTEXT_IDS
+
 FACTS_VERSION = "retained-catalog-facts-v14-store-allergens"
 _CACHE = {}
 _LOCK = RLock()
@@ -943,14 +945,14 @@ def raw_product(document, reference):
 
 
 def _catalog_source_id(product, stores):
-    """Resolve only the exact, owner-assigned Online Syd product namespace."""
+    """Resolve only the exact, owner-assigned Coop online product namespace."""
     provenance = product.source_provenance
     if provenance.source_role != "owner_assigned_base_price":
         return product.product_id
     store = stores.get(product.store_id)
     match = re.fullmatch(r"([0-9a-f]{32}):stora-syd:([0-9]+)", product.product_id)
     if (product.chain != "coop" or provenance.source_channel != "catalog"
-            or provenance.provider_store_id != "730400"
+            or provenance.provider_store_id not in COOP_VERIFIED_ONLINE_CONTEXT_IDS
             or provenance.price_context != "online_fulfillment"
             or product.price_context_type != "physical_store"
             or not store or store.chain != "coop"

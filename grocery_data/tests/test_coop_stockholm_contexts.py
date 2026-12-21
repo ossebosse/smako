@@ -1,0 +1,127 @@
+"""Owner decision 2026-12-21: Stockholm's six Coop webshops, fetched in parallel."""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from grocery_data import __main__ as cli
+from grocery_data.app.domain.enums import Chain
+from grocery_data.app.services.coop_refresh_configuration import (
+    COOP_STOCKHOLM_ONLINE_CONTEXT_IDS,
+    assess_coop_refresh_configuration,
+)
+
+STOCKHOLM = {"016041", "016170", "030500", "035000", "252700", "256600"}
+
+
+def test_the_six_reviewed_stockholm_contexts_are_the_only_additions() -> None:
+    assert set(COOP_STOCKHOLM_ONLINE_CONTEXT_IDS) == STOCKHOLM
+    every = ",".join(["730400", *sorted(STOCKHOLM)])
+    ok = assess_coop_refresh_configuration(
+        {"COOP_ALLOW_FULL_CRAWL": "true", "COOP_ONLINE_CONTEXT_IDS": every}
+    )
+    assert ok.valid and ok.context_id == "730400"
+    for ids, code in [
+        (every + ",016142", "coop_online_context_allowlist_too_broad"),
+        ("016041", "coop_online_context_not_allowlisted"),
+    ]:
+        bad = assess_coop_refresh_configuration(
+            {"COOP_ALLOW_FULL_CRAWL": "true", "COOP_ONLINE_CONTEXT_IDS": ids}
+        )
+        assert not bad.valid and bad.diagnostic_code == code
+
+
+def test_stockholm_maps_to_six_contexts_and_lund_keeps_one() -> None:
+    assert set(cli._coop_online_contexts_for_city("Stockholm")) == STOCKHOLM
+    assert cli._coop_online_contexts_for_city("Lund") == ("730400",)
+    assert cli._coop_online_context_for_city("Malmö") == "730400"
+    with pytest.raises(ValueError, match="more than one"):
+        cli._coop_online_context_for_city("Stockholm")
+    assert cli._coop_online_discovery_city("030500", "Stockholm") == "Vällingby"
+    assert cli._coop_online_discovery_city("016170", "Stockholm") == "Spånga"
+    assert cli._coop_online_discovery_city("730400", "Lund") == "Lund"
+
+
+@pytest.mark.parametrize(("value", "expected"), [("", 3), ("1", 1), ("7", 7)])
+def test_parallel_contexts_is_bounded(monkeypatch, value, expected) -> None:
+    monkeypatch.setenv("COOP_ONLINE_PARALLEL_CONTEXTS", value)
+    assert cli._coop_online_parallel_contexts() == expected
+
+
+@pytest.mark.parametrize("value", ["0", "8", "many"])
+def test_parallel_contexts_rejects_out_of_bounds(monkeypatch, value) -> None:
+    monkeypatch.setenv("COOP_ONLINE_PARALLEL_CONTEXTS", value)
+    with pytest.raises(ValueError):
+        cli._coop_online_parallel_contexts()
+
+
+def test_plan_schedules_one_basket_target_per_city() -> None:
+    targets, _ = cli._collect_all_plan(
+        ["Stockholm", "Lund", "Malmö"], selected_chains=frozenset({Chain.COOP})
+    )
+    baskets = [(city, roles) for chain, city, roles in targets if roles == ("basket",)]
+    assert baskets == [("Stockholm", ("basket",)), ("Lund", ("basket",))]
+
+
+async def _run(monkeypatch, tmp_path: Path, *, parallel: str, requested: str | None = None):
+    monkeypatch.setenv("COOP_ONLINE_PARALLEL_CONTEXTS", parallel)
+    active = {"now": 0, "peak": 0}
+    seen: list[tuple[str, str]] = []
+
+    class Engine:
+        def dispose(self) -> None:
+            return None
+
+    class Collector:
+        def __init__(self, *_args) -> None:
+            return None
+
+        async def collect_area(self, connector, area, **kwargs):
+            active["now"] += 1
+            active["peak"] = max(active["peak"], active["now"])
+            await asyncio.sleep(0.01)
+            active["now"] -= 1
+            seen.append((connector.context_id, area.city))
+            metrics = SimpleNamespace(products_parsed=1, request_count=1,
+                                      model_dump=lambda mode: {})
+            return SimpleNamespace(snapshot_id="s", scope_key=kwargs["scope_key"],
+                                   status=SimpleNamespace(value="healthy"), promoted=True,
+                                   stores=[1], metrics=metrics, warnings=[],
+                                   source_policy_audit=None)
+
+    monkeypatch.setattr(cli, "_runtime", lambda: (
+        SimpleNamespace(raw_snapshot_root=tmp_path / "raw"), Engine(), object()))
+    monkeypatch.setattr(cli, "_collect_all_plan", lambda cities, *, selected_chains: (
+        [(Chain.COOP, "Stockholm", ("basket",)), (Chain.COOP, "Lund", ("basket",))], []))
+    monkeypatch.setattr(cli, "_hemkop_collect_all_contexts", lambda *_: ([], [], 0))
+    monkeypatch.setattr(cli, "_review_target_skip", lambda *_a, **_k: None)
+    monkeypatch.setattr(cli, "_exact_collection_connector",
+                        lambda chain, context_id: SimpleNamespace(context_id=context_id))
+    monkeypatch.setattr(cli, "collection_policy_audit",
+                        lambda connector: SimpleNamespace(store_allowlist=(connector.context_id,)))
+    monkeypatch.setattr(cli, "_last_known_good", lambda *_a: {})
+    monkeypatch.setattr(cli, "GroceryCollector", Collector)
+    args = SimpleNamespace(city=["Stockholm", "Lund"], chain=[Chain.COOP.value],
+                           context_store_id=requested, no_promote=False)
+    report, code = await cli._run_collect_all(args)
+    return report, code, seen, active["peak"]
+
+
+async def test_stockholm_contexts_run_side_by_side_and_lund_once(monkeypatch, tmp_path) -> None:
+    report, code, seen, peak = await _run(monkeypatch, tmp_path, parallel="3")
+    assert code == 0
+    assert sorted(ctx for ctx, _city in seen) == sorted([*STOCKHOLM, "730400"])
+    assert ("030500", "Vällingby") in seen and ("730400", "Lund") in seen
+    assert peak == 3
+    rows = [r for r in report["results"] if r.get("context_store_id") in STOCKHOLM]
+    assert {r["city"] for r in rows} == {"Stockholm"}
+    assert {r["context_name"] for r in rows} >= {"Coop Hagastaden", "Stora Coop Spånga"}
+
+
+async def test_one_at_a_time_when_configured(monkeypatch, tmp_path) -> None:
+    *_, peak = await _run(monkeypatch, tmp_path, parallel="1")
+    assert peak == 1

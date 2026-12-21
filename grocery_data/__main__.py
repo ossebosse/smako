@@ -82,7 +82,8 @@ from grocery_data.app.services.coop_online_context_activation import (
     CoopOnlineContextActivationService,
 )
 from grocery_data.app.services.coop_refresh_configuration import (
-    COOP_VERIFIED_ONLINE_CONTEXT_ID,
+    COOP_STOCKHOLM_ONLINE_CONTEXT_IDS,
+    COOP_VERIFIED_ONLINE_CONTEXT_IDS,
     assess_coop_refresh_configuration,
 )
 from grocery_data.app.services.daily_refresh import (
@@ -525,19 +526,61 @@ _GLOBAL_OWN_COLLECTION_CONTEXTS = {Chain.LIDL: "Sverige"}
 # than one of these cities must still schedule exactly one catalogue job.
 _COOP_ONLINE_CONTEXT_CITIES: dict[str, frozenset[str]] = {
     "730400": frozenset({"lund", "hjärup", "hjarup", "malmö", "malmo"}),
+    # Owner decision 2026-12-21: each Stockholm store's own webshop is one
+    # context of its own. All six belong to the municipality's refresh city.
+    **{context_id: frozenset({"stockholm"}) for context_id in COOP_STOCKHOLM_ONLINE_CONTEXT_IDS},
 }
+# The pickup search that lists each context (the store's own town, as in the
+# 2026-12-20/21 pilot). Contexts without an entry use the requested city.
+_COOP_ONLINE_DISCOVERY_CITIES = {
+    "016041": "Stockholm",
+    "016170": "Spånga",
+    "030500": "Vällingby",
+    "035000": "Stockholm",
+    "252700": "Stockholm",
+    "256600": "Stockholm",
+}
+_COOP_ONLINE_PARALLEL_DEFAULT = 3
+_COOP_ONLINE_PARALLEL_MAX = 7
+
+
+def _coop_online_contexts_for_city(city: str) -> tuple[str, ...]:
+    normalized = city.casefold().strip()
+    return tuple(
+        sorted(
+            context_id
+            for context_id, cities in _COOP_ONLINE_CONTEXT_CITIES.items()
+            if normalized in cities and context_id in COOP_VERIFIED_ONLINE_CONTEXT_IDS
+        )
+    )
 
 
 def _coop_online_context_for_city(city: str) -> str | None:
-    normalized = city.casefold().strip()
-    matches = [
-        context_id
-        for context_id, cities in _COOP_ONLINE_CONTEXT_CITIES.items()
-        if normalized in cities
-    ]
+    """The single context of a one-context city (Lund/Malmö: 730400)."""
+
+    matches = _coop_online_contexts_for_city(city)
     if len(matches) > 1:
         raise ValueError("city maps to more than one Coop online price context")
     return matches[0] if matches else None
+
+
+def _coop_online_discovery_city(context_id: str, city: str) -> str:
+    return _COOP_ONLINE_DISCOVERY_CITIES.get(context_id, city)
+
+
+def _coop_online_parallel_contexts() -> int:
+    """How many Coop online contexts are fetched at once (each at its own rate)."""
+
+    raw = os.getenv("COOP_ONLINE_PARALLEL_CONTEXTS", "").strip()
+    if not raw:
+        return _COOP_ONLINE_PARALLEL_DEFAULT
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise ValueError("COOP_ONLINE_PARALLEL_CONTEXTS must be an integer") from exc
+    if not 1 <= value <= _COOP_ONLINE_PARALLEL_MAX:
+        raise ValueError(f"COOP_ONLINE_PARALLEL_CONTEXTS must be 1-{_COOP_ONLINE_PARALLEL_MAX}")
+    return value
 
 
 def _coop_context_served_cities(context_id: str, requested: list[str]) -> tuple[str, ...]:
@@ -685,8 +728,8 @@ def _collect_all_plan(
             scheduled_contexts: set[str] = set()
             if "basket" in roles:
                 for city in unique_cities:
-                    context_id = _coop_online_context_for_city(city)
-                    if context_id is None:
+                    city_contexts = set(_coop_online_contexts_for_city(city))
+                    if not city_contexts:
                         skipped.append(
                             {
                                 "chain": chain.value,
@@ -697,9 +740,9 @@ def _collect_all_plan(
                             }
                         )
                         continue
-                    if context_id in scheduled_contexts:
+                    if city_contexts <= scheduled_contexts:
                         continue
-                    scheduled_contexts.add(context_id)
+                    scheduled_contexts |= city_contexts
                     targets.append((chain, city, ("basket",)))
             continue
         global_scope = _GLOBAL_OWN_COLLECTION_CONTEXTS.get(chain)
@@ -1009,11 +1052,7 @@ async def _run_collect_all(args: argparse.Namespace) -> tuple[dict[str, object],
                 "--context-store-id requires exactly --chain hemkop/coop and one --city"
             )
         if selected_chains == frozenset({Chain.COOP}):
-            verified_context = _coop_online_context_for_city(args.city[0])
-            if (
-                requested_context != COOP_VERIFIED_ONLINE_CONTEXT_ID
-                or verified_context != requested_context
-            ):
+            if requested_context not in _coop_online_contexts_for_city(args.city[0]):
                 raise ValueError(
                     "requested Coop context is not the verified online context for this city"
                 )
@@ -1080,7 +1119,15 @@ async def _run_collect_all(args: argparse.Namespace) -> tuple[dict[str, object],
     results: list[dict[str, object]] = [*skipped, *context_diagnostics, *municipal_preparation_diagnostics]
     failures = planning_failures
     try:
-        for chain, city, roles in targets:
+
+        async def run_target(
+            chain: Chain,
+            city: str,
+            roles: tuple[str, ...],
+            coop_context: str | None = None,
+        ) -> None:
+            nonlocal failures
+            area_city = city
             connector = None
             collection_scope: str | None = None
             lkg_scope = city
@@ -1089,8 +1136,8 @@ async def _run_collect_all(args: argparse.Namespace) -> tuple[dict[str, object],
                 if chain is Chain.COOP and "basket" in roles:
                     if roles != ("basket",):
                         raise ValueError("Coop daily catalogue and physical offers must be split")
-                    context_id = _coop_online_context_for_city(city)
-                    if context_id is None:
+                    context_id = coop_context
+                    if context_id not in _coop_online_contexts_for_city(city):
                         raise ValueError("Coop daily target lacks a verified online context")
                     collection_scope = _exact_collection_scope(chain, city, context_id)
                     lkg_scope = collection_scope
@@ -1098,7 +1145,7 @@ async def _run_collect_all(args: argparse.Namespace) -> tuple[dict[str, object],
                     context_fields = {
                         "context_store_id": context_id,
                         "grocery_context_id": f"own:coop:{context_id}",
-                        "context_name": "Coop Online Syd",
+                        "context_name": CoopOnlineCatalogConnector.context_label(context_id),
                         "scope_key": collection_scope,
                         "served_cities": served_cities,
                         "price_context_type": "online_fulfillment",
@@ -1122,7 +1169,7 @@ async def _run_collect_all(args: argparse.Namespace) -> tuple[dict[str, object],
                                 **_last_known_good(factory, chain, lkg_scope),
                             }
                         )
-                        continue
+                        return
                     connector = _exact_collection_connector(chain, context_id)
                     audit = collection_policy_audit(connector)
                     if audit is None or tuple(audit.store_allowlist) != (context_id,):
@@ -1141,19 +1188,22 @@ async def _run_collect_all(args: argparse.Namespace) -> tuple[dict[str, object],
                                 **_last_known_good(factory, chain, lkg_scope),
                             }
                         )
-                        continue
+                        return
                     connector = _collection_connector(chain)
                 collector = GroceryCollector(factory, raw_store)
+                if collection_scope is not None and chain is Chain.COOP:
+                    # The pickup search that lists this exact context.
+                    area_city = _coop_online_discovery_city(context_id, city)
                 if collection_scope is None:
                     result = await collector.collect_area(
                         connector,
-                        GeographicArea(city=city),
+                        GeographicArea(city=area_city),
                         auto_promote=not args.no_promote,
                     )
                 else:
                     result = await collector.collect_area(
                         connector,
-                        GeographicArea(city=city),
+                        GeographicArea(city=area_city),
                         auto_promote=not args.no_promote,
                         scope_key=collection_scope,
                     )
@@ -1198,6 +1248,33 @@ async def _run_collect_all(args: argparse.Namespace) -> tuple[dict[str, object],
                 )
             finally:
                 await _close_connector(connector)
+
+
+        # Coop online contexts run side by side (each keeps its own request
+        # rate); every other target keeps its existing order. Database work is
+        # synchronous inside short sessions, so the event loop never interleaves
+        # two writers.
+        coop_jobs = [
+            (chain, city, roles, context_id)
+            for chain, city, roles in targets
+            if chain is Chain.COOP and roles == ("basket",)
+            for context_id in _coop_online_contexts_for_city(city)
+            if not requested_context or context_id == requested_context
+        ]
+        coop_slots = asyncio.Semaphore(_coop_online_parallel_contexts())
+
+        async def run_coop(job: tuple[Chain, str, tuple[str, ...], str]) -> None:
+            async with coop_slots:
+                await run_target(*job)
+
+        async def run_others() -> None:
+            for chain, city, roles in targets:
+                if (chain is Chain.COOP and roles == ("basket",)
+                        and _coop_online_contexts_for_city(city)):
+                    continue
+                await run_target(chain, city, roles)
+
+        await asyncio.gather(run_others(), *(run_coop(job) for job in coop_jobs))
 
         for target, policy in hemkop_contexts:
             connector = None
@@ -1412,14 +1489,12 @@ def _daily_refresh_dry_run(args: argparse.Namespace) -> dict[str, object]:
         for chain, city, roles in targets:
             if chain is not Chain.COOP or roles != ("basket",):
                 continue
-            context_id = _coop_online_context_for_city(city)
-            if context_id is None:
-                continue
-            coop_lkg_by_context[context_id] = _last_known_good(
-                factory,
-                chain,
-                _exact_collection_scope(chain, city, context_id),
-            )
+            for context_id in _coop_online_contexts_for_city(city):
+                coop_lkg_by_context[context_id] = _last_known_good(
+                    factory,
+                    chain,
+                    _exact_collection_scope(chain, city, context_id),
+                )
     finally:
         engine.dispose()
 
@@ -1433,10 +1508,7 @@ def _daily_refresh_dry_run(args: argparse.Namespace) -> dict[str, object]:
                 "--context-store-id requires exactly --chain hemkop/coop and one --city"
             )
         if selected == frozenset({Chain.COOP}):
-            if (
-                requested_context != COOP_VERIFIED_ONLINE_CONTEXT_ID
-                or _coop_online_context_for_city(args.city[0]) != requested_context
-            ):
+            if requested_context not in _coop_online_contexts_for_city(args.city[0]):
                 raise ValueError(
                     "requested Coop context is not the verified online context for this city"
                 )
@@ -1482,12 +1554,16 @@ def _daily_refresh_dry_run(args: argparse.Namespace) -> dict[str, object]:
     ]
 
     planned: list[dict[str, object]] = []
-    for chain, city, roles in targets:
-        context_id = (
-            _coop_online_context_for_city(city)
-            if chain is Chain.COOP and "basket" in roles
-            else None
+    planned_targets = [
+        (target_chain, target_city, target_roles, target_context)
+        for target_chain, target_city, target_roles in targets
+        for target_context in (
+            (_coop_online_contexts_for_city(target_city) or (None,))
+            if target_chain is Chain.COOP and "basket" in target_roles
+            else (None,)
         )
+    ]
+    for chain, city, roles, context_id in planned_targets:
         policy_skip = _review_target_skip(
             chain,
             roles,
@@ -2327,7 +2403,7 @@ def _annotate_source_freshness(
         row["operational_warnings"] = list(dict.fromkeys(operational_warnings))
     if (
         row.get("chain") == Chain.COOP.value
-        and str(row.get("context_store_id") or "") == COOP_VERIFIED_ONLINE_CONTEXT_ID
+        and str(row.get("context_store_id") or "") in COOP_VERIFIED_ONLINE_CONTEXT_IDS
         and basket_critical
     ):
         configuration = assess_coop_refresh_configuration(os.environ)

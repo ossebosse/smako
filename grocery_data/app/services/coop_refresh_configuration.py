@@ -1,4 +1,4 @@
-"""Fail-closed production policy for the one verified Coop online context.
+"""Fail-closed production policy for the verified Coop online contexts.
 
 The connector continues to own transport and source-policy enforcement.  This
 small module only makes the deployment contract explicit and reusable by the
@@ -11,6 +11,14 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 COOP_VERIFIED_ONLINE_CONTEXT_ID = "730400"
+# Owner decision 2026-12-21: the six Stockholm (0180) store-picked online shops,
+# each the Coop store's own webshop (its ledger account in Coop's public store
+# registry equals the context ID). Verified by two isolated pilot collections
+# 2026-12-20/21; see docs/sources/coop.md. Anything else still fails closed.
+COOP_STOCKHOLM_ONLINE_CONTEXT_IDS = ("016041", "016170", "030500", "035000", "252700", "256600")
+COOP_VERIFIED_ONLINE_CONTEXT_IDS = frozenset(
+    {COOP_VERIFIED_ONLINE_CONTEXT_ID, *COOP_STOCKHOLM_ONLINE_CONTEXT_IDS}
+)
 
 
 class CoopRefreshConfigurationError(RuntimeError):
@@ -61,8 +69,9 @@ def assess_coop_refresh_configuration(
 ) -> CoopRefreshConfiguration:
     """Assess the exact shared scheduler/application Coop policy.
 
-    Only ``730400`` is currently verified.  Additional identifiers fail the
-    production preflight rather than silently broadening the crawl boundary.
+    ``730400`` is required; the reviewed Stockholm contexts may be added.
+    Any other identifier fails the production preflight rather than silently
+    broadening the crawl boundary.
     """
 
     raw_flag = _flag(environment.get("COOP_ALLOW_FULL_CRAWL"))
@@ -81,7 +90,7 @@ def assess_coop_refresh_configuration(
         code = "coop_full_catalog_disabled"
     elif COOP_VERIFIED_ONLINE_CONTEXT_ID not in context_ids:
         code = "coop_online_context_not_allowlisted"
-    elif context_ids != (COOP_VERIFIED_ONLINE_CONTEXT_ID,):
+    elif not set(context_ids) <= COOP_VERIFIED_ONLINE_CONTEXT_IDS:
         code = "coop_online_context_allowlist_too_broad"
     else:
         code = None
@@ -107,7 +116,9 @@ def require_coop_refresh_configuration(
 
 
 __all__ = [
+    "COOP_STOCKHOLM_ONLINE_CONTEXT_IDS",
     "COOP_VERIFIED_ONLINE_CONTEXT_ID",
+    "COOP_VERIFIED_ONLINE_CONTEXT_IDS",
     "CoopRefreshConfiguration",
     "CoopRefreshConfigurationError",
     "assess_coop_refresh_configuration",

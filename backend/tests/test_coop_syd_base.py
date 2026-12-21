@@ -170,3 +170,52 @@ async def test_no_assignment_for_unverified_destination_or_source(change):
     with pytest.raises((ValueError, PriceProviderError)):
         provider = CoopSydBaseProvider(Provider(), own, inventory=inv)
         await provider.find_stores("22350")
+
+
+STOCKHOLM = {"3706": "016041", "16170": "016170", "1958": "030500",
+             "2207": "035000", "657": "252700", "2275": "256600"}
+
+
+def webshop(context_id):
+    p = product(store_id=f"online-{context_id}", source_provenance=product().source_provenance.model_copy(
+        update={"provider_store_id": context_id, "source_snapshot_id": f"snap-{context_id}"}))
+    store = Store(store_id=f"online-{context_id}", name=f"Coop online {context_id}", chain="coop",
+                  city="Stockholm", source_store_id=context_id, price_context_type="online_fulfillment",
+                  coverage="full_online_catalog", source_provenance=p.source_provenance)
+    return store, p
+
+
+@pytest.mark.slow
+async def test_stockholm_each_store_is_priced_by_its_own_webshop_and_a_gap_stays_local():
+    """Owner decision 2026-12-21; ledger account = the store's online context."""
+    inv = inventory("0180", "Stockholm")
+    targets = assigned_stores(inv)
+    assert {identity: row["source_fields"]["ledger_account_number"]
+            for identity, row in targets.items()} == STOCKHOLM
+    shops = [webshop(ctx) for ctx in sorted(STOCKHOLM.values()) if ctx != "016170"]
+    own = Provider([s for s, _p in shops], {s.store_id: [p] for s, p in shops})
+    provider = CoopSydBaseProvider(Provider(), own, inventory=inv)
+    stores = await provider.find_stores("11366")
+    by_identity = {s.physical_store_external_id: s for s in stores}
+    assert set(by_identity) == set(STOCKHOLM) - {"16170"}
+    for identity, store in by_identity.items():
+        rows = await provider.get_store_products(store.store_id)
+        assert [r.source_provenance.provider_store_id for r in rows] == [STOCKHOLM[identity]]
+        assert rows[0].source_provenance.source_snapshot_id == f"snap-{STOCKHOLM[identity]}"
+        assert rows[0].product_id.endswith(":stora-syd:" + identity)
+        assert (rows[0].price, rows[0].member_price, rows[0].offers) == (15.5, None, [])
+    report = provider.report()["stora_coop_syd_base"]
+    assert report["policy"] == "coop-own-webshop-base-v1"
+    assert report["stores"]["16170"]["status"] == "source_unavailable"
+    assert report["stores"]["3706"]["source_context_id"] == "016041"
+
+
+@pytest.mark.slow
+async def test_stockholm_webshop_never_prices_another_store():
+    inv = inventory("0180", "Stockholm")
+    store, p = webshop("016041")
+    wrong = store.model_copy(update={"source_store_id": "035000"})
+    provider = CoopSydBaseProvider(Provider(), Provider([wrong], {wrong.store_id: [p]}), inventory=inv)
+    stores = await provider.find_stores("11366")
+    assert "3706" not in {s.physical_store_external_id for s in stores}
+    assert provider.report()["stora_coop_syd_base"]["stores"]["3706"]["status"] == "source_unavailable"

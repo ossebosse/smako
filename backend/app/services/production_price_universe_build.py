@@ -843,10 +843,11 @@ async def build_city_price_universe(
         if coop_syd_base_inventory is not None:
             from app.providers.coop_syd_base import assigned_stores
 
-            from grocery_data.app.domain.coop_syd_base import POLICY_VERSION
+            from grocery_data.app.domain.coop_syd_base import policy_version
 
             if assigned_stores(coop_syd_base_inventory):
-                strategy_version += "+" + POLICY_VERSION
+                strategy_version += "+" + str(policy_version(
+                    coop_syd_base_inventory.get("area", {}).get("municipality_code")))
         build_started = perf_counter()
         with activate_performance_trace() as trace, _network_disabled() as attempts:
             try:

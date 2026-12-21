@@ -55,7 +55,18 @@ class CoopOnlineCatalogConnector:
     full_catalog_page_size = 48
     _VERIFIED_CONTEXT_LABELS: ClassVar[dict[str, str]] = {
         "730400": "Coop Online Syd",
+        "016041": "Coop Hagastaden",
+        "016170": "Stora Coop Spånga",
+        "030500": "Stora Coop Vinsta",
+        "035000": "Coop Daglivs",
+        "252700": "Stora Coop Bromma",
+        "256600": "Stora Coop Västberga",
     }
+
+    @classmethod
+    def context_label(cls, context_id: str) -> str:
+        normalized = context_id.strip()
+        return cls._VERIFIED_CONTEXT_LABELS.get(normalized, f"Coop Online {normalized}")
 
     def __init__(
         self,
@@ -220,7 +231,7 @@ class CoopOnlineCatalogConnector:
         return SourceStore(
             chain=Chain.COOP,
             external_id=normalized,
-            name=cls._VERIFIED_CONTEXT_LABELS.get(normalized, f"Coop Online {normalized}"),
+            name=cls.context_label(normalized),
             online_shopping=True,
             coverage=coverage,
             price_context_type=PriceContextType.ONLINE_FULFILLMENT,
