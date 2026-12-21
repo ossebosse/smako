@@ -12,6 +12,7 @@ import httpx
 import pytest
 
 from grocery_data.app.connectors.hemkop.client import (
+    HemkopAccessChallenge,
     HemkopClient,
     HemkopHttpError,
     HemkopRateLimitStop,
@@ -158,3 +159,58 @@ def test_outage_delays_are_bounded(monkeypatch) -> None:
     monkeypatch.setenv("WILLYS_OUTAGE_RETRY_DELAYS", "1,1,1,1,1,1,1")
     with pytest.raises(ValueError):
         WillysClient()
+
+
+async def test_hemkop_html_server_error_page_is_an_outage_not_a_refusal() -> None:
+    """Pilot 2026-12-21: an HTTP 500 page mid-category was read as a challenge."""
+    pages = [httpx.Response(500, text="<html>Internal error</html>",
+                            headers={"content-type": "text/html"})]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return pages.pop(0) if pages else httpx.Response(200, json=[])
+
+    client = _hemkop(handler)
+    waits = _record(client)
+    raw = await client._request("GET", "/c/skafferi", kind="catalog_page")
+    assert raw.http_status == 200
+    assert waits == [30.0]
+
+
+async def test_hemkop_server_error_page_is_stored_without_its_content() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(502, text="<html>trace-secret</html>",
+                              headers={"content-type": "text/html"})
+
+    client = HemkopClient(
+        requests_per_second=10_000, retry_policy=RetryPolicy(attempts=1),
+        outage_retry_delays=(),
+        client=httpx.AsyncClient(base_url="https://public.example",
+                                 transport=httpx.MockTransport(handler)),
+    )
+    with pytest.raises(HemkopHttpError) as caught:
+        await client._request("GET", "/c/skafferi", kind="catalog_page")
+    assert caught.value.raw.payload == b'{"reason":"server_error_page"}'
+    assert caught.value.raw.content_type == "application/json"
+    assert caught.value.raw.kind == "catalog_page"
+
+
+@pytest.mark.parametrize(("status", "body"), [
+    (500, b"<html>Verify you are human</html>"),
+    (503, b"<html>/cdn-cgi/challenge-platform/ x</html>"),
+    (403, b"<html>plain</html>"),
+    (200, b"<html>login</html>"),
+])
+async def test_hemkop_real_refusals_still_stop_at_once(status, body) -> None:
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        return httpx.Response(status, content=body, headers={"content-type": "text/html"})
+
+    client = _hemkop(handler)
+    waits = _record(client)
+    with pytest.raises(HemkopAccessChallenge) as caught:
+        await client._request("GET", "/c/skafferi", kind="catalog_page")
+    assert waits == [] and calls["n"] == 1
+    assert caught.value.raw.payload == b'{"reason":"access_challenge"}'
+    assert f"HTTP {status}," in str(caught.value)

@@ -102,6 +102,7 @@ _ACCESS_CHALLENGE_MARKERS = (
     b"verify you are human",
 )
 _SANITIZED_ACCESS_PAYLOAD = b'{"reason":"access_challenge"}'
+_SANITIZED_SERVER_ERROR_PAYLOAD = b'{"reason":"server_error_page"}'
 _SANITIZED_RATE_PAYLOAD = b'{"reason":"rate_limited"}'
 _DUPLICATE_SEMANTIC_FIELDS = (
     "code",
@@ -188,16 +189,38 @@ class HemkopOperatorCrawlPolicy:
         return store_id
 
 
-def _looks_like_access_challenge(response: httpx.Response) -> bool:
+def _access_challenge_reason(response: httpx.Response) -> str | None:
+    """Why a response is a refusal, or None. Names only our own markers.
+
+    A 5xx error page without any challenge marker is Hemköp's own server error
+    (seen in the Stockholm pilot 2026-12-21: HTTP 500 mid-category after four
+    good pages). It is waited out like any other outage instead of being
+    treated as a refusal. 401/403/405 and every marker still stop at once.
+    """
+
     if response.status_code == 429:
-        return False
+        return None
     if response.status_code in {401, 403, 405}:
-        return True
-    content_type = response.headers.get("content-type", "").casefold()
+        return f"status_{response.status_code}"
     beginning = response.content[:65536].lstrip().lower()
-    return "json" not in content_type or any(
-        marker in beginning for marker in _ACCESS_CHALLENGE_MARKERS
-    )
+    for marker in _ACCESS_CHALLENGE_MARKERS:
+        if marker in beginning:
+            return "marker_" + marker.decode("ascii").replace(" ", "_")
+    if response.status_code >= 500:
+        return None
+    content_type = response.headers.get("content-type", "").casefold()
+    if "json" not in content_type:
+        return "non_json"
+    return None
+
+
+def _looks_like_access_challenge(response: httpx.Response) -> bool:
+    return _access_challenge_reason(response) is not None
+
+
+def _is_server_error_page(response: httpx.Response) -> bool:
+    content_type = response.headers.get("content-type", "").casefold()
+    return response.status_code >= 500 and "json" not in content_type
 
 
 def _product_semantic_fingerprint(row: dict[str, Any]) -> str:
@@ -540,11 +563,14 @@ class HemkopClient:
     ) -> RawFetch:
         is_challenge = _looks_like_access_challenge(response)
         is_rate_limit = response.status_code == 429
+        is_error_page = not is_challenge and _is_server_error_page(response)
         payload = (
             _SANITIZED_ACCESS_PAYLOAD
             if is_challenge
             else _SANITIZED_RATE_PAYLOAD
             if is_rate_limit
+            else _SANITIZED_SERVER_ERROR_PAYLOAD
+            if is_error_page
             else response.content
             if capture
             else b"{}"
@@ -560,7 +586,7 @@ class HemkopClient:
             http_status=response.status_code,
             content_type=(
                 "application/json"
-                if is_challenge or is_rate_limit
+                if is_challenge or is_rate_limit or is_error_page
                 else response.headers.get("content-type")
             ),
             payload=payload,
@@ -623,9 +649,11 @@ class HemkopClient:
                 retry_after=retry_after_seconds(response, self._retry.max_delay_seconds),
                 retry_after_raw=response.headers.get("Retry-After"),
             )
-        if _looks_like_access_challenge(response):
+        challenge_reason = _access_challenge_reason(response)
+        if challenge_reason is not None:
             raise HemkopAccessChallenge(
-                f"Hemköp ACCESS_CHALLENGE stopped the current run (HTTP {response.status_code})",
+                "Hemköp ACCESS_CHALLENGE stopped the current run "
+                f"(HTTP {response.status_code}, {challenge_reason})",
                 raw,
             )
         if response.is_error:
