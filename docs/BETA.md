@@ -1,3 +1,9 @@
+# 2026-12-22 kväll: Förslag i Matplan (Alternativ C), ny schemaläggare
+
+Main `6ee147a`. App `app-6ee147a9477c-b6296b8d`, schemaläggare
+**source-ops-6ee147a9477c**. Hela sortiment hämtas fortfarande båda nätterna.
+[Aktiveringsjournal](releases/main-20261222/ACTIVATED.md).
+
 # 2026-12-22: Alla kampanjer syns på kartan
 
 Main `99877f8`, app `app-99877f86fef7-76841765`, aktiverad 13:47 UTC.

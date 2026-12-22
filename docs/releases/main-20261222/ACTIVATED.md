@@ -33,3 +33,35 @@
   schemaläggaren utan den filen.
 - Reläversion `00e09e1d77af` är installerad. Uppgiften pekar kvar på
   `e4b4cc219317` tills ägaren kör bytet som administratör.
+
+## Kväll: förslag i Matplan (Alternativ C) och ny schemaläggare
+
+| Del | Bygge | Main | Aktiverad (UTC) |
+|---|---|---|---|
+| App | `app-6ee147a9477c-b6296b8d` (`sha256:f71f8aaa…`) | `6ee147a` (#124) | 14:47 |
+| Schemaläggare | `source-ops-6ee147a9477c` (`sha256:45896ae9…`) | `6ee147a` på `source-ops-ac571f531bfc` | ca 15:27 |
+
+- Förslagen prövade på betan i Lund: tre rätter tillagda, ca-priset lika med
+  planens exakta pris på öret (51,61, 62,88 och 41,61 kr). Ett tillägg nådde
+  tidsgränsen medan appen värmde upp efter omstarten; samma rätt gick sedan på
+  högst 10 s.
+- Schemaläggaren: 16 filer, `--coop-syd-base`, bas
+  `release/scheduler-base-20261222` (serverns egna två providerfiler).
+  Paketeraren tar nu med `own.py` och utelämnar `.ps1` (gren
+  `scheduler-package-webshops`).
+- Provbygge av Lund med den nya bilden (4 GB tak, inget nätverk, skrivskyddade
+  data): exakt samma pris-ID som den aktiva listan (`79b0514e…`), 64 940 varor,
+  1,4 GB, 24 min.
+- Compose-skillnad: bara bild, BUILD_ID och `PRICE_BASE_COLLECTION_DAYS=Mon,Thu`.
+  Måndagsrytmen är **inte** påslagen, se nedan.
+- Återställning: appen `app-99877f86fef7-76841765`; schemaläggaren
+  `compose-args-ica-stockholm-catalog-20261221`.
+
+## Öppet: Hemköp Karhögstorg utan veckans kampanjer
+
+Måndagens hämtning av 4123 avbröts efter 85 anrop (`ConnectorFetchError`, inget
+felsvar sparat). Omförsöket var satt till 04:00 UTC men Malmö höll driftlåset
+tills fönstret var slut. Listan är från 17 december och dess vanliga kampanjer
+gick ut den 20:e. Hemköps och de stora Willys-butikernas kampanjer ligger i
+sortimentet, så med bas bara på måndag blir en misslyckad måndag en hel vecka
+utan kampanjer. Väntar på ägarens beslut om omförsök natten mot torsdag.
