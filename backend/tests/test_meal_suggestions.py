@@ -171,3 +171,43 @@ def test_the_list_mixes_fish_meat_chicken_and_vegetarian(area, monkeypatch):
 def test_the_places_of_the_mix(kinds, count, expected):
     places = meal_suggestions._places(kinds, count)
     assert tuple(places[k] for k in ("fish", "meat", "chicken", "vegetarian")) == expected
+
+
+# ---- Through the API --------------------------------------------------------
+
+from backend.tests.test_store_map import (  # noqa: F401 -- the fixture is used by name
+    api,
+    milk_dinner,
+)
+
+
+def test_the_api_says_when_the_prices_are_not_ready(api):  # noqa: F811
+    found = api.post("/api/personal/suggestions", json={"postal_code": "223 50"})
+    assert (found.status_code, found.json()) == (200, {"ready": False, "suggestions": []})
+    assert found.headers["cache-control"] == "private, no-store"
+    assert api.post("/api/personal/suggestions", json={"postal_code": "11122"}).status_code == 404
+
+
+def test_the_api_uses_the_plan_its_shops_and_the_free_pantry(api, monkeypatch):  # noqa: F811
+    asked = {}
+    monkeypatch.setattr("app.services.meal_suggestions.suggest",
+                        lambda prepared, choices, **kw: asked.update(kw, choices=choices) or {"ready": True, "suggestions": []})
+    made = api.post("/api/plans", json=milk_dinner().model_dump(mode="json"))
+    assert made.status_code == 201, made.text
+    state = api.get("/api/personal/state").json()
+    state = api.put("/api/personal/pantry", json={"revision": state["revision"], "items": [
+        {"name": "ris", "quantity": 300, "unit": "g"}]})
+    assert state.status_code == 200, state.text
+    body = {"postal_code": "22350", "plan_id": made.json()["plan_id"], "servings": 3, "skip": ["x"], "at_home": ["salt"],
+            "shopping": {"store_ids": ["coop"], "max_stores": 1}, "choices": {"diet": "vegetarian"}}
+    found = api.post("/api/personal/suggestions", json=body)
+    assert found.status_code == 200, found.text
+    assert [r.name for r in asked["week"].recipes] == ["Mjölk och bröd"] and asked["week"].store_ids == ("coop",)
+    assert [(p.name, p.quantity) for p in asked["pantry"]] == [("ris", 300)]
+    assert (asked["servings"], asked["skip"], asked["shopping"].max_stores, asked["choices"].diet) == (3, ["x"], 1, "vegetarian")
+    api.cookies.clear()  # Somebody else.
+    assert api.post("/api/personal/suggestions", json=body).status_code == 404
+
+
+def test_the_api_refuses_a_recipe_that_is_gone(api):  # noqa: F811
+    assert api.post("/api/personal/suggestions", json={"postal_code": "22350", "recipe_ids": ["gone"]}).status_code == 422
