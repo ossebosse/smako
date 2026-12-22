@@ -581,3 +581,17 @@ def test_mina_matval_are_saved_through_the_api(api):
     assert saved.status_code == 200, saved.text
     assert api.get("/api/personal/state").json()["food_choices"]["allergies"] == ["sesam"]
     assert api.put("/api/personal/food-choices", json=body, headers={"Origin": "http://testserver"}).status_code == 409
+
+
+def test_every_campaign_is_sent_with_food_to_cook_with_before_snacks(monkeypatch):
+    """Owner report 2026-12-22: 80 of Hemköp's 570 campaigns were shown, mostly crisps and sweets."""
+    shelf = {"Prinskorv": "Kött, fågel & chark", "Brysselkål": "Frukt & grönt", "Glögg": "Dryck", "Knäckebröd": "Skafferi",
+             "Kanelbulle": "Bröd & Kakor > Kondis & fika > Kaffebröd", "Limpa": "Bröd & Kakor > Bröd > Matbröd"}
+    rows = [product(n, 100, "g", 20, store="hemkop", offers=[deal(15)]).model_copy(update={"category": c}) for n, c in shelf.items()]
+    rows += [product(f"Chips {n}", 100, "g", 40, store="hemkop", offers=[deal(10)]).model_copy(
+        update={"category": "Godis, snacks & glass"}) for n in range(120)]
+    store_map._cache.clear()
+    _, others = store_map.offers_in(prepared(*rows), "hemkop", store_map.MapChoices())
+    names = [r["name"] for r in others]
+    assert names[:4] == ["Brysselkål", "Prinskorv", "Knäckebröd", "Limpa"]
+    assert len(names) == 126 <= store_map.MAX_OTHER_OFFERS and set(names[4:6]) <= {n for n in names if n.startswith("Chips")}

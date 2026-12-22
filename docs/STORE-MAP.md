@@ -76,6 +76,24 @@ butikerna och tipset om en billigare butik.
 - "Fyll på till N måltider" läser skafferiets nya version efter att planen
   sparats.
 
+## Alla kampanjer syns (ägarens rapport 2026-12-22)
+
+ICA:s, Hemköps och Willys kampanjer såg ut att saknas på kartan. De fanns i
+prislistan, men:
+
+- Siffran på kartan var antalet kampanjer *med recept* (ICA Clemenstorget 1 av
+  99). Nu är den butikens alla kampanjer, och listan säger hur många som har
+  recept.
+- Resten låg hopfälld, och bara 80 skickades (Hemköp Brunnshög har 570), mest
+  chips och godis. Nu är listan öppen, alla skickas, 40 ritas åt gången och råvaror
+  kommer före övrig mat, snacks och dryck (`store_map._shelf`).
+
+Kvar: ICA skriver ofta en kampanj för flera varor utan storlek ("Nyskördade
+morötter i påse, Gul lök i nät"). 52 av Clemenstorgets 111 saknar mängd och kan
+därför inte få recept. Willys fyra stora Malmöbutiker får sina kampanjer med
+sortimentet från reläet; när det inte har hämtats faller de bort på sitt
+slutdatum (sortimentet var från 2026-11-05).
+
 ## Så fungerar det
 
 | Del | Fil |
