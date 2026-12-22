@@ -14,6 +14,11 @@ inte nya prishämtningar. Ett jobb som redan har startat får avslutas normalt.
 Om en källa inte kan hämtas under fönstret behålls kvalificerad LKG; nästa
 ordinarie hämtningsfönster visas utan att gamla källtider förnyas.
 
+Morgonkontrollen hämtade inte alltid (rättat 2026-12-22): Coop, Willys reklamblad,
+Lidl och City Gross planerades varje morgon, men jobbet läste butikens sparade
+tid i stället för planens. Var den måndag eller torsdag hämtades ingenting, och
+prislistan byggdes ändå om. Jobben hämtar nu de butiker planen anger.
+
 Baspriser bara natten mot måndag (ägarbeslut 2026-12-21): med
 `PRICE_BASE_COLLECTION_DAYS=Mon` hämtas hela sortimenten (Coop online, Hemköp,
 Willys via reläet, Primat-steget) bara natten mot måndag. Det gäller allt som

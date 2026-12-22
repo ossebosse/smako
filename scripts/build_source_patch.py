@@ -124,7 +124,8 @@ def selected_paths(changed, *, axfood_reader_only=False, include_source_dashboar
         if not AXFOOD_READER_FILES <= set(changed):
             raise ValueError('Axfood reader release requires every reviewed reader dependency')
         return sorted(AXFOOD_READER_FILES)
-    return [x for x in changed if x.startswith(('grocery_data/app/', 'deploy/scripts/'))
+    # PowerShell files belong to the Windows relay release, never to the Linux image.
+    return [x for x in changed if (x.startswith(('grocery_data/app/', 'deploy/scripts/')) and not x.endswith('.ps1'))
             or x in ('grocery_data/__main__.py', 'grocery_data/ops.py', 'backend/app/services/price_universe.py',
                      'backend/app/providers/coop_municipality_offers.py',
                      'grocery_data/scripts/collect_coop_municipality.py')
@@ -133,6 +134,8 @@ def selected_paths(changed, *, axfood_reader_only=False, include_source_dashboar
             or (build_memory and x in BUILD_MEMORY_FILES)
             or (ica_ordinary and x in ICA_ORDINARY_FILES)
             or (coop_syd_base and x in {'backend/app/providers/coop_syd_base.py',
+                                       # The webshop lookup coop_syd_base calls (2026-12-22).
+                                       'backend/app/providers/own.py',
                                        'backend/app/services/price_universe_runtime.py',
                                        'backend/app/services/production_price_universe_build.py'})]
 

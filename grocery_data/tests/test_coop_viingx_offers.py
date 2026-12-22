@@ -195,3 +195,21 @@ async def test_a_shop_without_campaigns_is_confirmed_only_by_its_own_empty_answe
     wrong = [{**captures[0], "source_url": viingx_offers.offers_url(1681)}]
     assert not confirmed_empty_response(wrong, store)
     assert not confirmed_empty_response([{k: v for k, v in captures[0].items() if k != "site_evidence"}], store)
+
+
+async def test_the_keyhole_label_does_not_hide_the_shops_campaigns():
+    """2026-12-21: one labelled offer stopped every campaign in three Stora Coop shops."""
+    data = copy.deepcopy(FIXTURE["2696"]["offers_response"]["data"])
+    before, approved, _ = await read("2696")
+    data["categories"][0]["offers"][0]["nutritionCode"] = "1"
+    parsed, labelled, _ = await read("2696", offers=data)
+    assert not parsed.failures and len(parsed.products) == len(before.products)
+    assert len(labelled.products) == len(approved.products) > 0
+
+
+@pytest.mark.parametrize("value", ["2", 1, ["1"], ""])
+def test_another_nutrition_code_still_needs_review(value):
+    data = copy.deepcopy(FIXTURE["2696"]["offers_response"]["data"])
+    data["categories"][0]["offers"][0]["nutritionCode"] = value
+    with pytest.raises((ValueError, TypeError)):
+        viingx_offers.sanitized_response(data)

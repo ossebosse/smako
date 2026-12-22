@@ -11,7 +11,6 @@ import os
 import sqlite3
 import sys
 from datetime import UTC, datetime, timedelta
-from grocery_data.app.services.freshness import price_max_age
 from pathlib import Path
 from uuid import uuid4
 
@@ -24,6 +23,7 @@ from grocery_data.app.services.campaign_refresh_policy import (
     campaign_schedule,
 )
 from grocery_data.app.services.coop_offer_job import read, write
+from grocery_data.app.services.freshness import price_max_age
 
 
 def configuration(environment=None):
@@ -210,7 +210,10 @@ async def run_source_job(*, environment=None, now=None):
     if plan["inventory_due"]:
         selection["next_inventory_check"] = (now + (timedelta(hours=72)
             if state["inventory_status"]["status"] == "success" else timedelta(minutes=15))).isoformat()
-    chosen = set(selection["due_store_ids"])
+    # The plan's daily times decide (scheduled_source_times); the stored time alone is
+    # Monday/Thursday, so a morning check planned work and then fetched nothing (2026-12-22).
+    selected = {r["store_id"] for r in selection["stores"] if r["selected"]}
+    chosen = set(selection["due_store_ids"]) | (set(plan["due_store_ids"]) & selected)
     outcomes, references, partial_references = {}, {}, {}
     if chosen:
         try:
