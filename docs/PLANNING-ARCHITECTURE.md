@@ -726,6 +726,43 @@ Uppdateringsprocessen har `oom_score_adj` 500. Om minnet ändå tar slut
 stoppar kärnan planprocesser (800) först, sedan uppdateringen och sist
 appen. En stoppad uppdatering lämnar förra prislistan aktiv.
 
+### Vad appens minne består av (mätt 2026-12-22)
+
+Mätt i en avskild kopia av appbilden `app-c195a22d5bd9` på servern, utan
+nätverk och med skrivskyddade data. Appen i drift använde 7,4–7,5 GB.
+
+| Steg | Minne |
+|---|---|
+| Kod, priser, produktfakta och kampanjkartans recept, Lund och Malmö | 1,9 GB |
+| Samma efter sex byten av prislista (planar ut) | 2,3 GB, som mest 3,5 GB under ett byte |
+| Dessutom prisförberedelse och uppvärmning av hela veckor, Malmö | +1,0 GB |
+| Samma, Lund | ca +1 GB |
+
+Gamla prislistor frigörs vid byte (en levande prislista efter fyra byten, med
+och utan planer). De återstående ca 3 GB i drift byggs upp medan planeraren
+används; exakt vilka cachar det är har inte mätts. `gc.collect()` räcker inte
+för att se vad som frigörs, eftersom appen fryser det inlästa (`gc.freeze`).
+
+### Förslag runt valda recept (ägarbeslut 2026-12-22)
+
+`services/meal_suggestions.py`. Ingen veckosökning. Varje recept i biblioteket
+får priset för att *läggas till*: det som är kvar att köpa efter skafferiet och
+efter det som blir över i förpackningar de valda recepten redan kräver.
+
+- Priserna är kampanjkartans (`campaign_recipes`, `recipe_costs`), uträknade en
+  gång per prislista. Planen räknar exakt när receptet läggs till, så förslagets
+  pris är ett ca-pris.
+- Veckans butiker räknas som en; andra butiker får tillkomma upp till
+  användarens högsta antal och måste spara minst 10 kr var.
+- Med allergi räknas bara skafferivaror som är valda som exakt produkt.
+- Ordningen: priset att lägga till, 5 % sämre per steg lägre popularitet, 30 %
+  sämre per tidigare rätt med samma huvudingrediens. Recept under adminens
+  lägsta popularitet, valda och ogillade recept visas inte.
+- Mätt på betans priser: 1,2–2,6 s i Lund, 2,1–2,9 s i Malmö, 2,4 GB med båda.
+
+Inte byggt än: API, gränssnitt, egna recept vars ingredienser inte finns i
+biblioteket, näringsgränser, ekologisk andel och fiskregeln.
+
 ### Prisuppdateringen går först (2026-12-05)
 
 Morgonens prisuppdatering körde 05:47–07:02 UTC 2026-12-05. Uppdateringsprocessen
