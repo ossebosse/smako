@@ -885,3 +885,21 @@ Coop lade till fältet i erbjudandetjänsten. Den 21 december stoppade det alla
 kampanjer i Stora Coop Lund, Stadion och Jägersro. På Coops öppna sida hade ett av
 84 erbjudanden fältet (Coops valnötter, `"1"`), och sidan visade ett nyckelhål.
 Det är alltså nyckelhålsmärkningen, inte ett köpvillkor. Bara `"1"` godtas.
+
+## Okända fält stoppar bara sitt erbjudande (ägarbeslut 2026-12-22)
+
+Ett fält som ingen har granskat kan vara ett köpvillkor. Därför hålls erbjudandet
+som har det utanför priserna (`unreviewed_public_offer_field`), medan butikens
+övriga används. Koder, tal och ja/nej-värden sparas i `unreviewedFields`; fri text
+sparas bara som längd. Ändras svarets, kategoriernas eller de kända fältens form
+stoppas hela butiken som förut. Hålls alla erbjudanden tillbaka behålls det senaste
+godkända underlaget.
+
+Jobbet noterar varje morgon `problem` per butik: `unread` (gick inte att läsa),
+`new_field` (väntar på granskning) och `few` (under 40 % av det vanliga antalet,
+minst 15). /admin visar det i klartext, även för butiker med ordinarie priser.
+Kartan säger att några kampanjer kan saknas när de inte gick att läsa, och när
+Hemköps eller Willys sortiment är äldre än måndagens hämtning.
+
+Godkänn ett fält genom att lägga till det i `_OFFER_KEYS` med de granskade värdena
+och ett test, som för `nutritionCode`.
