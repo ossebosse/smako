@@ -14,6 +14,7 @@ when the person adds it, so these prices are shown as approximate.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
 
 from app.services import campaign_recipes, recipe_costs
 
@@ -24,6 +25,12 @@ SAME_MAIN_INGREDIENT = 1.3
 # Per step of general popularity (1-5) under the top.
 LESS_POPULAR = 0.05
 POOL = 8  # Dishes priced exactly for each one shown, so that variety has a choice.
+
+
+# Owner decision 2026-12-22: the cheapest dishes alone were nearly all lentils, chickpeas
+# and tofu, so of every six shown one is fish, one meat, one chicken and the rest vegetarian.
+MIX = ("fish", "meat", "chicken")
+MIX_OF = 6
 
 
 @dataclass(frozen=True)
@@ -167,9 +174,66 @@ def _main_ingredient(recipe):
     return next((i.canonical_name or i.name for i in recipe.ingredients if i.role == "primary"), None)
 
 
+def _kind(recipe):
+    from app.services.personal_policy import protein_category
+
+    category = protein_category(recipe)
+    return "fish" if category == "shellfish" else category if category in MIX else "vegetarian"
+
+
+@lru_cache(maxsize=2)
+def _kinds(_library):
+    """The kind of every library dish; worked out once per library."""
+    return tuple(_kind(recipe) for recipe in campaign_recipes.library())
+
+
+def _places(kinds, count):
+    """{kind: how many of ``count``}, vegetarian for the rest; a kind without dishes leaves its places."""
+    places = {k: min(len(range(n, count, MIX_OF)), kinds.get(k, 0)) for n, k in enumerate(MIX)}
+    places["vegetarian"] = min(count - sum(places.values()), kinds.get("vegetarian", 0))
+    while (left := count - sum(places.values())) > 0:
+        room = [k for k in ("vegetarian", *MIX) if kinds.get(k, 0) > places[k]]
+        if not room:
+            break
+        for k in room[:left]:
+            places[k] += 1
+    return places
+
+
+def _cheapest(adding, waiting, count, mains):
+    """The ``count`` cheapest to add of ``waiting`` (sorted by its lower bound), with some variety.
+
+    ``mains`` holds the main ingredients so far and gets those of the chosen dishes.
+    """
+    if count < 1:
+        return []
+    # ``least`` never exceeds the real price, so the search stops when no later dish can be cheaper.
+    priced, best_of = [], {}
+    for least, factor, base, index, wanted, rows in waiting:
+        if len(best_of) >= count * POOL and least >= sorted(best_of.values())[count * POOL - 1]:
+            break
+        found = adding.total(rows)
+        if found is None:
+            continue
+        rank = found[0] * factor
+        if rank < best_of.get(base, float("inf")):
+            best_of[base] = rank
+            priced.append((rank, base, index, wanted, found))
+    priced, chosen = [p for p in priced if p[0] == best_of[p[1]]], []
+    while priced and len(chosen) < count:
+        best = min(priced, key=lambda p: ((p[0] + 1) * SAME_MAIN_INGREDIENT ** mains.count(_main_ingredient(p[3])), p[1]))
+        chosen.append(best)
+        mains.append(_main_ingredient(best[3]))
+        priced = [p for p in priced if p[1] != best[1]]
+    return chosen
+
+
 def suggest(prepared, choices, *, week=None, servings=2, shopping=None, pantry=(), at_home=(),
-            meal_type="dinner", disliked=(), skip=(), count=6, popularity_floor=None):
-    """``count`` dishes to choose between, or ``ready: False`` while the prices are being worked out."""
+            meal_type="dinner", disliked=(), skip=(), count=6, popularity_floor=None, mixed=True):
+    """``count`` dishes to choose between, or ``ready: False`` while the prices are being worked out.
+
+    ``mixed`` shows the cheapest of each kind (MIX); without it the cheapest dishes of all.
+    """
     from app.services import store_map
     from app.services.recipe_popularity import popularity
     from app.services.recipe_search import _summary
@@ -209,25 +273,17 @@ def suggest(prepared, choices, *, week=None, servings=2, shopping=None, pantry=(
             factor = 1 + LESS_POPULAR * (5 - liked)
             waiting.append((least * factor, factor, base, index, wanted, rows))
     waiting.sort(key=lambda w: w[:1] + w[2:4])
-    # ``least`` never exceeds the real price, so the search stops when no later dish can be cheaper.
-    priced, best_of = [], {}
-    for least, factor, base, index, wanted, rows in waiting:
-        if len(best_of) >= count * POOL and least >= sorted(best_of.values())[count * POOL - 1]:
-            break
-        found = adding.total(rows)
-        if found is None:
-            continue
-        rank = found[0] * factor
-        if rank < best_of.get(base, float("inf")):
-            best_of[base] = rank
-            priced.append((rank, base, index, wanted, found))
-    priced = [p for p in priced if p[0] == best_of[p[1]]]
+    groups, kinds = {}, _kinds(id(library)) if mixed else None
+    for row in waiting:
+        groups.setdefault(kinds[row[3]] if mixed else "all", []).append(row)
+    if mixed:
+        places = _places({k: len({w[2] for w in rows}) for k, rows in groups.items()}, count)
+    else:
+        places = {"all": count}
     chosen, mains = [], [m for r in week.recipes if (m := _main_ingredient(r))]
-    while priced and len(chosen) < count:
-        best = min(priced, key=lambda p: ((p[0] + 1) * SAME_MAIN_INGREDIENT ** mains.count(_main_ingredient(p[3])), p[1]))
-        chosen.append(best)
-        mains.append(_main_ingredient(best[3]))
-        priced = [p for p in priced if p[1] != best[1]]
+    for kind in ("all", *MIX, "vegetarian"):
+        chosen += _cheapest(adding, groups.get(kind, ()), places.get(kind, 0), mains)
+    chosen.sort(key=lambda p: (p[0], p[1]))
     return {"ready": True, "suggestions": [{
         **_summary(wanted),
         "adds": {"total": round(found[0], 2), "portion": round(found[1] / wanted.servings, 2)},

@@ -51,12 +51,15 @@ def area(monkeypatch):
     monkeypatch.setattr("app.services.recipe_popularity.popularity", lambda _base: 5)
     monkeypatch.setitem(campaign_recipes._links, id(p), links)
     store_map._suitable.cache_clear()
+    meal_suggestions._kinds.cache_clear()
     yield p
     store_map._suitable.cache_clear()
+    meal_suggestions._kinds.cache_clear()
 
 
 def added(area, **kwargs):
     kwargs.setdefault("popularity_floor", 1)
+    kwargs.setdefault("mixed", False)
     choices = kwargs.pop("choices", store_map.MapChoices())
     found = meal_suggestions.suggest(area, choices, **kwargs)
     assert found["ready"]
@@ -148,3 +151,23 @@ def test_the_same_main_ingredient_twice_gives_way(area):
 def test_nothing_is_guessed_before_the_prices_are_ready(area):
     campaign_recipes._links.pop(id(area))
     assert meal_suggestions.suggest(area, store_map.MapChoices()) == {"ready": False, "suggestions": []}
+
+
+def test_the_list_mixes_fish_meat_chicken_and_vegetarian(area, monkeypatch):
+    kinds = {"Gräddpasta": "vegetarian", "Laxpasta": "shellfish", "Linsgryta": "chicken", "Pasta med linser": "vegetarian"}
+    monkeypatch.setattr("app.services.personal_policy.protein_category", lambda r: kinds[r.name])
+    assert list(added(area, count=3, mixed=False)[0]) == ["Gräddpasta", "Pasta med linser", "Linsgryta"]
+    # Fish though it costs the most, and chicken before a second vegetarian dish.
+    assert list(added(area, count=3, mixed=True)[0]) == ["Gräddpasta", "Linsgryta", "Laxpasta"]
+
+
+@pytest.mark.parametrize(("kinds", "count", "expected"), [
+    ({"fish": 9, "meat": 9, "chicken": 9, "vegetarian": 9}, 6, (1, 1, 1, 3)),
+    ({"fish": 9, "meat": 9, "chicken": 9, "vegetarian": 90}, 12, (2, 2, 2, 6)),
+    ({"vegetarian": 90}, 6, (0, 0, 0, 6)),  # A vegetarian's list.
+    ({"fish": 9, "vegetarian": 2}, 6, (4, 0, 0, 2)),
+    ({"meat": 1}, 6, (0, 1, 0, 0)),
+])
+def test_the_places_of_the_mix(kinds, count, expected):
+    places = meal_suggestions._places(kinds, count)
+    assert tuple(places[k] for k in ("fish", "meat", "chicken", "vegetarian")) == expected

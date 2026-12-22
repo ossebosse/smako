@@ -758,6 +758,9 @@ efter det som blir över i förpackningar de valda recepten redan kräver.
 - Ordningen: priset att lägga till, 5 % sämre per steg lägre popularitet, 30 %
   sämre per tidigare rätt med samma huvudingrediens. Recept under adminens
   lägsta popularitet, valda och ogillade recept visas inte.
+- Listan blandas (ägarbeslut 2026-12-22): av sex förslag en fiskrätt, en kötträtt,
+  en kycklingrätt och tre vegetariska, den billigaste av varje sort. En sort utan
+  rätter lämnar sin plats till de andra. `mixed=False` ger bara de billigaste.
 - Mätt på betans priser: 1,2–2,6 s i Lund, 2,1–2,9 s i Malmö, 2,4 GB med båda.
 
 Inte byggt än: API, gränssnitt, egna recept vars ingredienser inte finns i
