@@ -578,6 +578,46 @@ class OwnGroceryPriceProvider(GroceryPriceProvider):
                         and candidate.postal_code == "".join((evidence.postal_code or "").split())):
                     result[candidate.store_id] = candidate
 
+    async def exact_online_context(self, chain: str, context_id: str, *, city: str) -> list[Store]:
+        """The promoted online-fulfillment catalogue with exactly this public ID.
+
+        For an owner-reviewed assignment only: the caller names the context and
+        the city it serves. No pickup link or geography is inferred, and the
+        ordinary freshness gate still applies.
+        """
+
+        payload = await self._request("/stores", params={"chain": chain, "limit": 500, "offset": 0})
+        found: list[Store] = []
+        for row in self._records(payload, "stores", "items"):
+            source_id = _text(row.get("id"))
+            if (
+                source_id is None
+                or _text(row.get("chain")) != chain
+                or _text(row.get("external_id")) != context_id
+                or row.get("active") is False
+                or row.get("price_context_type") != "online_fulfillment"
+                or row.get("coverage") != "full_online_catalog"
+                or row.get("physical_store_external_id") is not None
+            ):
+                continue
+            freshness = {key: row.get(key) for key in (
+                "connector_status", "snapshot_id", "observed_at", "data_age_hours")}
+            freshness["is_stale"] = row.get("is_stale", False)
+            self._validate_freshness(freshness)
+            store = Store(
+                store_id=source_id, name=_text(row.get("name")) or context_id, chain=chain, city=city,
+                tier="full_online_catalog", coverage="full_online_catalog",
+                price_context_type="online_fulfillment", source_store_id=context_id,
+                confirmed_at=_text(row.get("observed_at")),
+                price_semantics=_text(row.get("price_semantics")),
+                price_label=_text(row.get("price_label")),
+                source_provenance=self._source_provenance(row, default_channel="catalog"),
+            )
+            self._stores[store.store_id] = store
+            self._store_freshness[store.store_id] = freshness
+            found.append(store)
+        return found
+
     async def find_offer_stores(self, postal_code: str) -> list[Store]:
         """Discover offers-only stores for explicit diagnostics/enrichment.
 

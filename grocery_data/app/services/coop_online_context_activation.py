@@ -19,6 +19,9 @@ from grocery_data.app.domain import (
     PriceContextType,
     SnapshotState,
 )
+from grocery_data.app.services.coop_refresh_configuration import (
+    COOP_STOCKHOLM_ONLINE_CONTEXT_IDS,
+)
 from grocery_data.app.storage import StoreContextLinkRepository
 from grocery_data.app.storage.models import (
     CatalogSnapshotModel,
@@ -30,6 +33,9 @@ from grocery_data.app.storage.models import (
     StoreModel,
 )
 
+_OWN_WEBSHOP_SCOPES = frozenset(
+    f"coop:online:{context_id}" for context_id in COOP_STOCKHOLM_ONLINE_CONTEXT_IDS
+)
 COOP_SYD_CONTEXT_EXTERNAL_ID = "730400"
 COOP_SYD_GROCERY_CONTEXT_ID = "own:coop:730400"
 STORA_COOP_LUND_PHYSICAL_STORE_ID = "physical:coop:2696"
@@ -370,6 +376,12 @@ def activate_promoted_coop_online_context(
         snapshot.chain != Chain.COOP.value
         or snapshot.coverage != CoverageLevel.FULL_ONLINE_CATALOG.value
     ):
+        return None
+    if snapshot.scope_key in _OWN_WEBSHOP_SCOPES:
+        # A Stockholm store's own webshop (owner decision 2026-12-21) has no
+        # shared pickup area to link. Its prices reach only that store, through
+        # the exact assignment in coop_syd_base. Every other scope still needs
+        # the 730400 evidence and fails closed.
         return None
     return CoopOnlineContextActivationService(session).activate(snapshot.id)
 

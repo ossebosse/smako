@@ -46,6 +46,9 @@ class Provider:
     async def find_stores(self, postal):
         return self.stores
 
+    async def exact_online_context(self, chain, context_id, *, city):
+        return [s for s in self.stores if s.chain == chain and s.source_store_id == context_id]
+
     async def get_store_products(self, store):
         assert store in {s.store_id for s in self.stores}
         return self.products.get(store, [])
@@ -170,3 +173,79 @@ async def test_no_assignment_for_unverified_destination_or_source(change):
     with pytest.raises((ValueError, PriceProviderError)):
         provider = CoopSydBaseProvider(Provider(), own, inventory=inv)
         await provider.find_stores("22350")
+
+
+STOCKHOLM = {"3706": "016041", "16170": "016170", "1958": "030500",
+             "2207": "035000", "657": "252700", "2275": "256600"}
+
+
+def webshop(context_id):
+    p = product(store_id=f"online-{context_id}", source_provenance=product().source_provenance.model_copy(
+        update={"provider_store_id": context_id, "source_snapshot_id": f"snap-{context_id}"}))
+    store = Store(store_id=f"online-{context_id}", name=f"Coop online {context_id}", chain="coop",
+                  city="Stockholm", source_store_id=context_id, price_context_type="online_fulfillment",
+                  coverage="full_online_catalog", source_provenance=p.source_provenance)
+    return store, p
+
+
+@pytest.mark.slow
+async def test_stockholm_each_store_is_priced_by_its_own_webshop_and_a_gap_stays_local():
+    """Owner decision 2026-12-21; ledger account = the store's online context."""
+    inv = inventory("0180", "Stockholm")
+    targets = assigned_stores(inv)
+    assert {identity: row["source_fields"]["ledger_account_number"]
+            for identity, row in targets.items()} == STOCKHOLM
+    shops = [webshop(ctx) for ctx in sorted(STOCKHOLM.values()) if ctx != "016170"]
+    own = Provider([s for s, _p in shops], {s.store_id: [p] for s, p in shops})
+    provider = CoopSydBaseProvider(Provider(), own, inventory=inv)
+    stores = await provider.find_stores("11366")
+    by_identity = {s.physical_store_external_id: s for s in stores}
+    assert set(by_identity) == set(STOCKHOLM) - {"16170"}
+    for identity, store in by_identity.items():
+        rows = await provider.get_store_products(store.store_id)
+        assert [r.source_provenance.provider_store_id for r in rows] == [STOCKHOLM[identity]]
+        assert rows[0].source_provenance.source_snapshot_id == f"snap-{STOCKHOLM[identity]}"
+        assert rows[0].product_id.endswith(":stora-syd:" + identity)
+        assert (rows[0].price, rows[0].member_price, rows[0].offers) == (15.5, None, [])
+    report = provider.report()["stora_coop_syd_base"]
+    assert report["policy"] == "coop-own-webshop-base-v1"
+    assert report["stores"]["16170"]["status"] == "source_unavailable"
+    assert report["stores"]["3706"]["source_context_id"] == "016041"
+
+
+@pytest.mark.slow
+async def test_stockholm_webshop_never_prices_another_store():
+    inv = inventory("0180", "Stockholm")
+    store, p = webshop("016041")
+    wrong = store.model_copy(update={"source_store_id": "035000"})
+    provider = CoopSydBaseProvider(Provider(), Provider([wrong], {wrong.store_id: [p]}), inventory=inv)
+    stores = await provider.find_stores("11366")
+    assert "3706" not in {s.physical_store_external_id for s in stores}
+    assert provider.report()["stora_coop_syd_base"]["stores"]["3706"]["status"] == "source_unavailable"
+
+
+async def test_own_finds_a_webshop_by_exact_id_without_a_pickup_link():
+    """Real /stores rows for a webshop have no city, postal code or pickup link."""
+    import httpx
+    from app.providers.own import OwnGroceryPriceProvider
+
+    def row(**updates):
+        return {"id": "local-1", "chain": "coop", "external_id": "016041", "name": "Coop Hagastaden",
+                "city": None, "postal_code": None, "coverage": "full_online_catalog",
+                "price_context_type": "online_fulfillment", "physical_store_external_id": None,
+                "price_semantics": "online_price", "active": True, "snapshot_id": "snap",
+                "observed_at": datetime.now(UTC).isoformat(), "data_age_hours": 1,
+                "connector_status": "healthy", "source_provider": "own", "source_channel": "catalog",
+                "source_observed_at": datetime.now(UTC).isoformat(),
+                "source_snapshot_id": "snap"} | updates
+
+    rows = [row(), row(id="local-2", external_id="016042"), row(id="local-3", active=False),
+            row(id="local-4", coverage="offers_only"), row(id="local-5", physical_store_external_id="3706")]
+    client = httpx.AsyncClient(base_url="http://own.example", transport=httpx.MockTransport(
+        lambda request: httpx.Response(200, json={"stores": rows})))
+    own = OwnGroceryPriceProvider(base_url="http://own.example", client=client)
+    found = await own.exact_online_context("coop", "016041", city="Stockholm")
+    assert [(s.store_id, s.source_store_id, s.city) for s in found] == [("local-1", "016041", "Stockholm")]
+    assert found[0].source_provenance.provider_store_id == "016041"
+    assert await own.exact_online_context("coop", "999999", city="Stockholm") == []
+    await client.aclose()

@@ -847,3 +847,34 @@ catalogue collector and must not be inferred from a green physical-offers canary
 12. Verify generic API and `OwnGroceryPriceProvider` lineage. Activate the catalogue
     channel only for a healthy promoted `FULL_ONLINE_CATALOG` snapshot; otherwise retain
     its LKG or use only an explicitly configured fallback.
+
+## Stockholms egna nätbutiker (ägarbeslut 2026-12-21)
+
+Sex Coop-butiker i Stockholms kommun (0180) har egna nätbutiker med eget
+sortiment och egna priser (butiksplock). Butikens kontonummer i Coops publika
+butiksregister är samma som nätbutikens id:
+
+| Butik (registrets id) | Nätbutik | Upphämtningssökning |
+|---|---|---|
+| Coop Hagastaden (3706) | 016041 | Stockholm |
+| Stora Coop Spånga (16170) | 016170 | Spånga |
+| Stora Coop Vinsta (1958) | 030500 | Vällingby |
+| Coop Daglivs (2207) | 035000 | Stockholm |
+| Stora Coop Bromma (657) | 252700 | Stockholm |
+| Stora Coop Västberga (2275) | 256600 | Stockholm |
+
+- Ägaren beslutade att varje nätbutiks ordinarie pris är baspris för just den
+  butiken (`coop-own-webshop-base-v1`, `coop_syd_base.OWN_WEBSHOP_TARGETS`).
+  Kampanjerna kommer som förut från butikens egna erbjudanden. En nätbutik utan
+  användbar katalog lämnar bara den butiken utan baspris, och det redovisas.
+  Den sätter aldrig pris på en annan butik. Lund och Malmö (730400) är
+  oförändrade och stoppar som förut vid fel.
+- `COOP_ONLINE_CONTEXT_IDS` får innehålla 730400 och dessa sex, inget annat.
+  Stadens alla nätbutiker hämtas samtidigt, `COOP_ONLINE_PARALLEL_CONTEXTS`
+  stycken åt gången (standard 3, högst 7). Varje nätbutik behåller sin egen takt
+  (0,5 anrop/s).
+- Underlag: två isolerade pilotinsamlingar 2026-12-20/21 (13 085–15 624 varor,
+  6 898 för Hagastaden, 11 790 för Spånga, 770–886 anrop per butik), samt
+  upphämtningssökning på varje butiks ort och postnummer (148 anrop). Övriga 57
+  Coop-butiker i kommunen har ingen egen nätbutik.
+- Återförsöksjobbet (`run_source_retry.py`) gäller fortfarande bara 730400.

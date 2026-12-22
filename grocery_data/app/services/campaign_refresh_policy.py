@@ -4,6 +4,10 @@ No network, collection or activation here. Campaigns retain their original
 source dates. Explicit mon_thu deployments collect twice weekly; legacy
 deployments retain their 35 h timer. Both still warn at 36/48 h.
 Qualified base prices remain usable until replaced.
+
+Owner decision 2026-12-21: with PRICE_BASE_COLLECTION_DAYS=Mon the full
+catalogues (base prices) are collected only the night to Monday; campaign
+sources keep both nights and store offers their daily morning check.
 """
 import os
 from datetime import UTC, date, datetime, time, timedelta
@@ -20,24 +24,41 @@ def twice_weekly(environment=None) -> bool:
     return value == 'mon_thu'
 
 
-def collection_slots(now: datetime) -> tuple[datetime, datetime]:
-    """Previous and next Monday/Thursday 03:17, in Swedish civil time."""
+COLLECTION_WEEKDAYS = frozenset({0, 3})
+_DAY_NAMES = {'mon': 0, 'thu': 3}
+
+
+def base_collection_weekdays(environment=None) -> frozenset[int]:
+    """Nights on which full catalogues (base prices) are collected: Mon,Thu or Mon."""
+    env = os.environ if environment is None else environment
+    raw = env.get('PRICE_BASE_COLLECTION_DAYS', 'Mon,Thu')
+    names = [part.strip().casefold() for part in raw.split(',') if part.strip()]
+    days = frozenset(_DAY_NAMES.get(name, -1) for name in names)
+    if not days or -1 in days or 0 not in days:
+        raise ValueError('PRICE_BASE_COLLECTION_DAYS must be Mon or Mon,Thu')
+    return days
+
+
+def collection_slots(now: datetime, weekdays: frozenset[int] = COLLECTION_WEEKDAYS,
+                     ) -> tuple[datetime, datetime]:
+    """Previous and next collection night 03:17 (Mon/Thu), in Swedish civil time."""
     if now.tzinfo is None or now.utcoffset() is None:
         raise ValueError('aware clock required')
     local = now.astimezone(STOCKHOLM)
     slots = [datetime.combine(local.date() + timedelta(days=offset), time(3, 17), STOCKHOLM)
-             .astimezone(UTC) for offset in range(-7, 8)
-             if (local.date() + timedelta(days=offset)).weekday() in {0, 3}]
+             .astimezone(UTC) for offset in range(-8, 9)
+             if (local.date() + timedelta(days=offset)).weekday() in weekdays]
     return max(s for s in slots if s <= now), min(s for s in slots if s > now)
 
 
-def scheduled_fetch_due(observed_at: datetime | None, *, now: datetime) -> datetime:
-    """Two collection nights; bounded retries share their three-hour window.
+def scheduled_fetch_due(observed_at: datetime | None, *, now: datetime,
+                        weekdays: frozenset[int] = COLLECTION_WEEKDAYS) -> datetime:
+    """Collection nights; bounded retries share their three-hour window.
 
     Local expiry/publication work may still run between these windows. Missing
     sources never authorize an extra daytime collection or a renewed timestamp.
     """
-    previous, following = collection_slots(now)
+    previous, following = collection_slots(now, weekdays)
     if (observed_at is None or observed_at < previous) and now < previous + timedelta(hours=3):
         return now
     return following
@@ -144,7 +165,8 @@ def campaign_schedule(windows: list[dict], *, now: datetime, failed_attempts: in
 def base_fetch_due(observed_at: datetime | None, *, now: datetime,
                    campaign_at: datetime | None = None, environment=None) -> datetime:
     if twice_weekly(environment):
-        return scheduled_fetch_due(observed_at, now=now)
+        return scheduled_fetch_due(observed_at, now=now,
+                                   weekdays=base_collection_weekdays(environment))
     if observed_at is None:
         return now
     due = observed_at + timedelta(hours=35)

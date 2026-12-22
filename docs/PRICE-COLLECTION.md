@@ -14,6 +14,17 @@ inte nya prishämtningar. Ett jobb som redan har startat får avslutas normalt.
 Om en källa inte kan hämtas under fönstret behålls kvalificerad LKG; nästa
 ordinarie hämtningsfönster visas utan att gamla källtider förnyas.
 
+Baspriser bara natten mot måndag (ägarbeslut 2026-12-21): med
+`PRICE_BASE_COLLECTION_DAYS=Mon` hämtas hela sortimenten (Coop online, Hemköp,
+Willys via reläet, Primat-steget) bara natten mot måndag. Det gäller allt som
+schemaläggs med `base_fetch_due`. Kampanjkällor (reklamblad, Coops, Lidls och
+City Gross erbjudanden) behåller båda nätterna, och butikernas erbjudanden
+kontrolleras fortfarande varje morgon kl. 05:17. Ett misslyckat måndagspass
+försöks bara igen inom samma tretimmarsfönster. Basen hämtas inte på torsdagen,
+och kvalificerade baspriser behålls tills nästa måndag. Standardvärdet
+`Mon,Thu` behåller den tidigare rytmen. Reläet tar samma val med
+`start_packaged_relay.ps1 -BaseCollectionDays Mon`.
+
 Samma policy används för ICA, Hemköp, Coop/X:-tra, City Gross, Lidl och Willys
 reklamblad i aktiverade kommuner. Schemalagda Willys-kataloger kommer via
 befintligt Windowsrelä med en veckotrigger måndag/torsdag 03:17, utan tidigare
