@@ -124,7 +124,8 @@ def selected_paths(changed, *, axfood_reader_only=False, include_source_dashboar
         if not AXFOOD_READER_FILES <= set(changed):
             raise ValueError('Axfood reader release requires every reviewed reader dependency')
         return sorted(AXFOOD_READER_FILES)
-    return [x for x in changed if x.startswith(('grocery_data/app/', 'deploy/scripts/'))
+    # PowerShell files belong to the Windows relay release, never to the Linux image.
+    return [x for x in changed if (x.startswith(('grocery_data/app/', 'deploy/scripts/')) and not x.endswith('.ps1'))
             or x in ('grocery_data/__main__.py', 'grocery_data/ops.py', 'backend/app/services/price_universe.py',
                      'backend/app/providers/coop_municipality_offers.py',
                      'grocery_data/scripts/collect_coop_municipality.py')
