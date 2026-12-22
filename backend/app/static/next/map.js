@@ -204,6 +204,7 @@
     const head = el("div", null, "shop-head"), text = el("div");
     text.append(el("p", [shop.address, km(shop.distance_km)].filter(Boolean).join(" · "), "meta"), el("p", shop.campaigns ? `${plural(shop.campaigns, "kampanj", "kampanjer")}${shop.valid_to ? ` · de flesta t.o.m. ${day(shop.valid_to)}` : ""}` : "Inga kampanjer just nu", "meta"));
     if (shop.with_recipes) text.append(el("p", `${number(shop.with_recipes)} av dem har recept för dig`, "meta"));
+    if (shop.campaigns_unread) text.append(el("p", "Vi kunde inte läsa butikens kampanjer senast, så några kan saknas här.", "hint unread"));
     head.append(logo(shop.logo, "logo big"), text); const status = el("p", "Hämtar kampanjerna.", "hint", { role: "status" });
     body.replaceChildren(head, ...(shop.offers_only ? [el("p", shop.ordinary_prices ? `Smako har butikens kampanjer och ordinarie pris på ${plural(shop.ordinary_prices, "vara", "varor")} som har varit på kampanj. Övriga varor köps i andra butiker.` : "Smako har bara kampanjpriserna i den här butiken. Varor utan kampanj köps i andra butiker.", "hint only-offers")] : []), status);
     let data;
@@ -350,7 +351,7 @@
     }
     function shopRow(s) {
       const r = button(null, () => open(s), "row"), t = el("span"), far = me && s.latitude != null ? distance(me, spot(s)) : s.distance_km;
-      t.append(el("span", s.name, "row-title"), el("span", [km(far), plural(s.campaigns, "kampanj", "kampanjer"), s.with_recipes ? `${number(s.with_recipes)} med recept` : null, s.offers_only ? (s.ordinary_prices ? "kampanjer och några ordinarie priser" : "bara kampanjpriser") : null].filter(Boolean).join(" · "), "row-note"));
+      t.append(el("span", s.name, "row-title"), el("span", [km(far), plural(s.campaigns, "kampanj", "kampanjer"), s.with_recipes ? `${number(s.with_recipes)} med recept` : null, s.campaigns_unread ? "några kampanjer kan saknas" : null, s.offers_only ? (s.ordinary_prices ? "kampanjer och några ordinarie priser" : "bara kampanjpriser") : null].filter(Boolean).join(" · "), "row-note"));
       r.append(logo(s.logo), t, el("span")); return r;
     }
     let shownKey = null;

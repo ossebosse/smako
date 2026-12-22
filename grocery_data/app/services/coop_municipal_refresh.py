@@ -2,10 +2,10 @@
 import hashlib
 import json
 from datetime import UTC, datetime, timedelta
-from grocery_data.app.services.freshness import price_max_age
 
 from grocery_data.app.services.area_membership import approved_municipal_stores
 from grocery_data.app.services.campaign_refresh_policy import campaign_schedule
+from grocery_data.app.services.freshness import price_max_age
 
 
 def update_selection(inventory, outcomes=None, *, previous=None, now=None):
@@ -30,6 +30,7 @@ def update_selection(inventory, outcomes=None, *, previous=None, now=None):
             result=outcomes[identity];failed=result["status"] not in {"partial_candidate","partial_text_candidate","confirmed_no_qualified_rows"}
             count=(old.get(identity,{}).get("failed_attempts",0)+1) if failed else 0
             schedule=campaign_schedule(result.get("windows",[]),now=now,failed_attempts=count)
+            row.update({k:v for k,v in old.get(identity,{}).items() if k=="usual_offers"})
             row.update(**schedule,status=result["status"],failed_attempts=count,
                        last_success=old.get(identity,{}).get("last_success") if failed else result.get("observed_at"),
                        last_fetch_at=result.get("last_fetched_at") or result.get("observed_at") or old.get(identity,{}).get("last_fetch_at"),

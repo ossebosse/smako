@@ -177,13 +177,15 @@ async def test_offers_from_another_site_or_a_missing_card_stop_the_source():
         assert not approved.products and evidence["shared_blockers"]
 
 
-@pytest.mark.asyncio
-async def test_unknown_field_is_named_and_its_value_never_saved():
+async def test_unknown_field_is_named_and_its_text_never_saved():
+    """Owner decision 2026-12-22: codes are kept to review the field by, free text never is."""
     data = copy.deepcopy(FIXTURE["2696"]["offers_response"]["data"])
-    offer_of(data, "Blandfärs")["activationRequired"] = "private text"
+    offer_of(data, "Blandfärs").update(activationRequired="private text", newLabel="A1", newFlag=True)
     _, captures = await captured(FIXTURE["2696"], offers=data)
-    assert "data" not in captures[0] and "offer.activationRequired" in captures[0]["schema_review_reason"]
     assert "private text" not in str(captures)
+    assert offer_of(captures[0]["data"], "Blandfärs")["unreviewedFields"] == [
+        {"field": "offer.activationRequired", "value": "str[12]"}, {"field": "offer.newFlag", "value": True},
+        {"field": "offer.newLabel", "value": "A1"}]
 
 
 @pytest.mark.asyncio
@@ -207,9 +209,33 @@ async def test_the_keyhole_label_does_not_hide_the_shops_campaigns():
     assert len(labelled.products) == len(approved.products) > 0
 
 
-@pytest.mark.parametrize("value", ["2", 1, ["1"], ""])
-def test_another_nutrition_code_still_needs_review(value):
+@pytest.mark.parametrize("field,value", [
+    ("nutritionCode", "2"), ("nutritionCode", 1), ("newCondition", "Handla för 500 kr"), ("newCondition", {"min": 500})])
+async def test_an_unreviewed_field_holds_back_only_its_own_offer(field, value):
     data = copy.deepcopy(FIXTURE["2696"]["offers_response"]["data"])
-    data["categories"][0]["offers"][0]["nutritionCode"] = value
-    with pytest.raises((ValueError, TypeError)):
+    _, approved, _ = await read("2696")
+    ids = {str(o.source_payload["source_offer_id"]).split("-")[1] for p in approved.products for o in p.offers}
+    number = next(iter(ids))
+    changed = [o for c in data["categories"] for o in c["offers"] if str(o["offerId"]) == number]
+    for offer in changed:
+        offer[field] = value
+    parsed, left, evidence = await read("2696", offers=data)
+    assert not parsed.failures
+    held = {p.external_product_id for p in approved.products} - {p.external_product_id for p in left.products}
+    assert held and all(f"-{number}-" in i for i in held) and left.products
+    blockers = [b for d in evidence["decisions"] for b in d["blockers"]]
+    assert "unreviewed_public_offer_field" in blockers
+    record = next(o.source_payload["source_record"] for p in parsed.products for o in p.offers
+                  if o.source_payload["source_record"].get("unreviewedFields"))
+    assert record["unreviewedFields"] == [{"field": "offer." + field, "value": viingx_offers._shape(value)}]
+
+
+def test_a_changed_response_still_stops_the_shop():
+    for change in ({"newPart": 1}, {"categories": [{"name": "Alla", "count": 0, "offers": [], "rule": "x"}]}):
+        data = copy.deepcopy(FIXTURE["2696"]["offers_response"]["data"]) | change
+        with pytest.raises(ValueError, match="schema review"):
+            viingx_offers.sanitized_response(data)
+    data = copy.deepcopy(FIXTURE["2696"]["offers_response"]["data"])
+    data["categories"][0]["offers"][0]["dealRole"] = "MF"
+    with pytest.raises(ValueError, match="schema review"):
         viingx_offers.sanitized_response(data)
