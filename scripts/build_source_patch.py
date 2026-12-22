@@ -133,6 +133,8 @@ def selected_paths(changed, *, axfood_reader_only=False, include_source_dashboar
             or (build_memory and x in BUILD_MEMORY_FILES)
             or (ica_ordinary and x in ICA_ORDINARY_FILES)
             or (coop_syd_base and x in {'backend/app/providers/coop_syd_base.py',
+                                       # The webshop lookup coop_syd_base calls (2026-12-22).
+                                       'backend/app/providers/own.py',
                                        'backend/app/services/price_universe_runtime.py',
                                        'backend/app/services/production_price_universe_build.py'})]
 
