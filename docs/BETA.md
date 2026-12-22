@@ -1,3 +1,9 @@
+# 2026-12-22: Alla kampanjer syns på kartan
+
+Main `99877f8`, app `app-99877f86fef7-76841765`, aktiverad 13:47 UTC.
+Schemaläggaren orörd.
+[Aktiveringsjournal](releases/main-20261222/ACTIVATED.md).
+
 # 2026-12-20: Laddningssidan kan avbrytas, procenten följer stegen
 
 Main `c195a22`, app `app-c195a22d5bd9-e060e1fd`, aktiverad 09:17 UTC.
