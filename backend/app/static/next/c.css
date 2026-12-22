@@ -44,3 +44,10 @@
 
 /* How many shops, in "Var handlar du?": its own heading is shown here */
 .ui-c .store-cap legend{position:static;width:auto;height:auto;overflow:visible;clip-path:none;margin-bottom:var(--s2);font:var(--t-label)}
+
+/* Suggestions that fit what is chosen */
+.ui-c .suggest-list{display:grid;gap:0}
+.ui-c .suggest{display:flex;align-items:center;justify-content:space-between;gap:var(--s3);padding:var(--s3) 0;border-bottom:1px solid var(--line)}
+.ui-c .suggest:last-child{border-bottom:0}
+.ui-c .suggest h3{margin:0;font:var(--t-label)}
+.ui-c .suggest .btn{flex:none}
