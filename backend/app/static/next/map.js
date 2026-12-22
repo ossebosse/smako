@@ -184,6 +184,7 @@
   }
 
   // ---- One shop ------------------------------------------------------------
+  const OFFERS_AT_A_TIME = 40;
   function offerRow(offer, shop, opts) {
     const row = button(null, () => void openOffer(offer, shop, opts), "offer"), text = el("span", null, "offer-text");
     text.append(el("strong", offer.name), el("small", [offer.brand, offer.amount].filter(Boolean).join(" · ")));
@@ -210,11 +211,14 @@
     if (!data.offers.length && !data.others.length) { status.textContent = shop.offers_only ? "Vi hittar inga kampanjer i butiken just nu." : "Smako har butikens vanliga priser och använder dem i matplanen."; return; }
     if (data.offers.length) { const box = el("section", null, "offers"); box.append(el("h3", "Kampanjer med recept"), ...data.offers.map(o => offerRow(o, shop, opts))); body.append(box); }
     if (data.others.length) {
-      const more = el("details", null, "offers"); if (!data.offers.length) more.open = true;
-      const extra = data.others_total - data.others.length;
-      more.append(el("summary", `Fler kampanjer (${data.others_total})`)); let filled = false;
-      const fill = () => { if (filled || !more.open) return; filled = true; more.append(...data.others.map(o => offerRow(o, shop, opts))); if (extra > 0) more.append(el("p", `Och ${extra} till i butiken.`, "hint")); };
-      more.addEventListener("toggle", fill); fill(); body.append(more);
+      // Open from the start, a part at a time: a big shop has several hundred.
+      const more = el("section", null, "offers"), rest = [...data.others];
+      more.append(el("h3", `${data.offers.length ? "Fler kampanjer" : "Kampanjer"} (${data.others_total})`));
+      const next = button("", () => draw(), "btn"), draw = () => {
+        next.before(...rest.splice(0, OFFERS_AT_A_TIME).map(o => offerRow(o, shop, opts)));
+        if (rest.length) next.textContent = `Visa fler (${number(rest.length)} kvar)`; else next.remove();
+      };
+      more.append(next); draw(); body.append(more);
     }
   }
 
@@ -256,8 +260,9 @@
       layers: [{ id: "back", type: "background", paint: { "background-color": "#eef1ec" } }, ...from("south", 0, SOUTH.to), ...from("area", SOUTH.to, 24)] };
   }
   function pin(shop, open) {
-    const b = button(null, () => open(shop), "pin", { "aria-label": `${shop.name}, ${shop.with_recipes ? plural(shop.with_recipes, "kampanj med recept", "kampanjer med recept") : plural(shop.campaigns, "kampanj", "kampanjer")}` });
-    b.append(logo(shop.logo, "pin-logo")); if (shop.with_recipes) b.append(el("span", String(shop.with_recipes), "pin-badge")); return b;
+    // Every campaign, not only the ones with recipes: ICA's 99 campaigns looked like one (owner report 2026-12-22).
+    const b = button(null, () => open(shop), "pin", { "aria-label": `${shop.name}, ${plural(shop.campaigns, "kampanj", "kampanjer")}${shop.with_recipes ? `, ${number(shop.with_recipes)} med recept` : ""}` });
+    b.append(logo(shop.logo, "pin-logo")); if (shop.campaigns) b.append(el("span", String(shop.campaigns), "pin-badge")); return b;
   }
   // Kilometres between two [longitude, latitude] points.
   function distance([a, b], [c, d]) {
@@ -327,7 +332,7 @@
     const lead = el("p", "Hämtar butikerna.", "lead", { role: "status" }), notice = el("p", null, "hint", { role: "status" });
     const place = el("div", null, "links"); place.append(button(saved.postcode ? N.placeText() : "Ange postnummer", openPlace, "btn small", { "aria-label": saved.postcode ? `Var du handlar: ${N.placeText()}. Ändra` : "Ange postnummer" }), button("Mina matval", () => { location.hash = "#matval"; }, "btn small quiet"));
     head.append(el("h1", "Kampanjer nära dig"), lead, notice, place);
-    const legend = el("p", "Tryck på en butik för att se kampanjerna. Siffran visar hur många av dem som har recept för dig.", "hint map-legend"); legend.hidden = true;
+    const legend = el("p", "Tryck på en butik för att se kampanjerna. Siffran visar hur många kampanjer butiken har.", "hint map-legend"); legend.hidden = true;
     head.append(legend); stage.append(box); side.append(head, ...(week?.panel ? [week.panel] : []), list); root.append(side, stage);
     function open(shop) {
       drawn?.pins.forEach((e, id) => e.classList.toggle("on", id === shop.store_id));
@@ -343,8 +348,8 @@
     }
     function shopRow(s) {
       const r = button(null, () => open(s), "row"), t = el("span"), far = me && s.latitude != null ? distance(me, spot(s)) : s.distance_km;
-      t.append(el("span", s.name, "row-title"), el("span", [km(far), plural(s.campaigns, "kampanj", "kampanjer"), s.offers_only ? (s.ordinary_prices ? "kampanjer och några ordinarie priser" : "bara kampanjpriser") : null].filter(Boolean).join(" · "), "row-note"));
-      r.append(logo(s.logo), t, s.with_recipes ? el("span", String(s.with_recipes), "count", { "aria-label": `${s.with_recipes} med recept` }) : el("span")); return r;
+      t.append(el("span", s.name, "row-title"), el("span", [km(far), plural(s.campaigns, "kampanj", "kampanjer"), s.with_recipes ? `${number(s.with_recipes)} med recept` : null, s.offers_only ? (s.ordinary_prices ? "kampanjer och några ordinarie priser" : "bara kampanjpriser") : null].filter(Boolean).join(" · "), "row-note"));
+      r.append(logo(s.logo), t, el("span")); return r;
     }
     let shownKey = null;
     function shopList() {
@@ -388,7 +393,7 @@
         : `${plural(data.stores.length, "butik", "butiker")} i ${data.area_name}.${waiting}`;
       legend.hidden = !data.recipes_ready;
       if (!data.recipes_ready) timer = setTimeout(() => void load(false), 8000);
-      if (drawn) { for (const s of data.stores) { const e = drawn.pins.get(s.store_id); if (e) { e.querySelector(".pin-badge")?.remove(); if (s.with_recipes) e.append(el("span", String(s.with_recipes), "pin-badge")); } } shopList(); return; }
+      if (drawn) { for (const s of data.stores) { const e = drawn.pins.get(s.store_id); if (e) { e.querySelector(".pin-badge")?.remove(); if (s.campaigns) e.append(el("span", String(s.campaigns), "pin-badge")); } } shopList(); return; }
       shopList();
       if (!first) return;
       try {

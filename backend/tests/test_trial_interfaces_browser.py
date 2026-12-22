@@ -1065,7 +1065,7 @@ def test_a_campaign_on_the_map_becomes_a_meal_bought_in_that_shop(ui):
     open_map(page)
     expect(page.get_by_text("2 butiker i Lund.")).to_be_visible()
     expect(page.get_by_text("Vi vet inte var Butiken utan plats ligger")).to_be_visible()
-    expect(page.get_by_text("Siffran visar hur många av dem som har recept för dig.")).to_be_visible()
+    expect(page.get_by_text("Siffran visar hur många kampanjer butiken har.")).to_be_visible()
     shot("map")
     page.locator(".map-list").get_by_role("button", name=re.compile("Butiken utan plats.*bara kampanjpriser")).click()
     few = page.get_by_role("dialog", name="Butiken utan plats")
@@ -1079,7 +1079,8 @@ def test_a_campaign_on_the_map_becomes_a_meal_bought_in_that_shop(ui):
     expect(offer).to_contain_text("79,90 kr")
     expect(offer).to_contain_text("ord. 109,00 kr")
     expect(offer).to_contain_text("1 recept för dig")
-    sheet.get_by_text("Fler kampanjer (1)").click()
+    expect(sheet.get_by_role("heading", name="Fler kampanjer (1)")).to_be_visible()  # Open from the start.
+    expect(page.locator(".map-list").get_by_role("button", name=re.compile("Testbutiken Lund"))).to_contain_text("2 kampanjer · 1 med recept")
     expect(sheet.get_by_role("button", name=re.compile("Kaffe"))).to_contain_text("2 för 99,00 kr")
     shot("map-shop")
     offer.click()
