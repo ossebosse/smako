@@ -25,6 +25,21 @@ def twice_weekly(environment=None) -> bool:
 
 
 COLLECTION_WEEKDAYS = frozenset({0, 3})
+# Owner decision 2026-12-22: a shop whose collection failed is tried again as
+# soon as possible, at any time of day: after 15, 30, 60, 120 and 240 minutes.
+# After that it is tried once a night, so a shop that always fails does not
+# rebuild the price list all day.
+QUICK_RETRIES = 5
+
+
+def failure_retry_at(now: datetime, failures: int, *, blocked: bool = False) -> datetime:
+    """When a failed collection is tried again; never quickly when the source refused us."""
+    if failures <= QUICK_RETRIES and not blocked:
+        return now + timedelta(minutes=15 * 2 ** (max(1, failures) - 1))
+    local = now.astimezone(STOCKHOLM)
+    nights = [datetime.combine(local.date() + timedelta(days=n), time(3, 17), STOCKHOLM).astimezone(UTC)
+              for n in (0, 1)]
+    return next(night for night in nights if night > now)
 _DAY_NAMES = {'mon': 0, 'thu': 3}
 
 
@@ -81,7 +96,9 @@ def daily_offer_times(rows, *, now):
     """Hemkop club days last one day: offers-only rows refresh every morning.
 
     Same bounded three-hour retry window as the twice-weekly collection; base
-    catalogs and store inventories keep their own schedule.
+    catalogs and store inventories keep their own schedule. A failed row is
+    tried again after its backoff also outside the window (owner decision
+    2026-12-22), up to QUICK_RETRIES times.
     """
     previous, following = daily_offer_slots(now)
     for row in rows:
@@ -92,7 +109,9 @@ def daily_offer_times(rows, *, now):
         due = now if (observed is None or observed < previous) and now < previous + timedelta(hours=3) else following
         if row.get('failed_attempts') and row.get('next_fetch_at'):
             retry = datetime.fromisoformat(row['next_fetch_at'])
-            if previous <= retry < previous + timedelta(hours=3):
+            if row['failed_attempts'] <= QUICK_RETRIES and retry < following:
+                due = max(now, retry)
+            elif previous <= retry < previous + timedelta(hours=3):
                 due = max(due, retry)
         row['next_fetch_at'] = due.isoformat()
         row['reason'] = 'daily_offer_collection'
@@ -152,19 +171,24 @@ def campaign_schedule(windows: list[dict], *, now: datetime, failed_attempts: in
             reason = 'campaign_rollover_retry' if recent else 'expired_source_fallback'
     if twice_weekly():
         _, following = collection_slots(now)
-        due = min(due, following) if failed_attempts else following
-        if failed_attempts and due < following:
-            previous, _ = collection_slots(now)
-            if due >= previous + timedelta(hours=3):
-                due = following
+        due = min(due, following) if 0 < failed_attempts <= QUICK_RETRIES else following
         reason = 'bounded_failure_retry' if failed_attempts else 'mon_thu_collection'
     return {'next_fetch_at': due.isoformat(), 'reason': reason,
             'next_transition_at': transition.isoformat() if transition else None}
 
 
 def base_fetch_due(observed_at: datetime | None, *, now: datetime,
-                   campaign_at: datetime | None = None, environment=None) -> datetime:
+                   campaign_at: datetime | None = None, environment=None,
+                   catch_up: bool = False) -> datetime:
+    """``catch_up``: a source that missed its last collection night is due at once.
+
+    The caller keeps the backoff after a failure (failure_retry_at).
+    """
     if twice_weekly(environment):
+        if catch_up:
+            previous, _ = collection_slots(now, base_collection_weekdays(environment))
+            if observed_at is None or observed_at < previous:
+                return now
         return scheduled_fetch_due(observed_at, now=now,
                                    weekdays=base_collection_weekdays(environment))
     if observed_at is None:

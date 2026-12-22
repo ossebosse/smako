@@ -7,7 +7,6 @@ import asyncio
 import json
 import subprocess
 from datetime import UTC, datetime, timedelta
-from grocery_data.app.services.freshness import price_max_age
 from pathlib import Path
 from time import monotonic, sleep
 from types import SimpleNamespace
@@ -16,6 +15,7 @@ from zoneinfo import ZoneInfo
 
 from grocery_data import source_cli
 from grocery_data.app.services.durable_files import atomic_write_bytes
+from grocery_data.app.services.freshness import price_max_age
 from grocery_data.app.services.manual_refresh_operations import (
     RefreshAlreadyRunningError,
     RefreshRunLock,
@@ -156,7 +156,7 @@ def run(
             demand_enabled = demand_policy.exists() or municipality is not None
             if twice_weekly():
                 stamp = receipt.get('observed_from')
-                due = base_fetch_due(datetime.fromisoformat(stamp) if stamp else None, now=now)
+                due = base_fetch_due(datetime.fromisoformat(stamp) if stamp else None, now=now, catch_up=True)
                 if due > now:
                     log('not_due', next_fetch_at=due.isoformat(), external_price_requests=0)
                     return 0
@@ -265,9 +265,22 @@ def run(
         log("task_failed", error_type=type(exc).__name__, causes=failure_details(exc),
             storage=getattr(exc, "storage_status", None) or
                 (exc.status() if hasattr(exc, "preflight") else None))
-        return 1
+        return REFUSED if _refused(exc) else 1
     finally:
         log("task_end", seconds=round(monotonic() - started, 3))
+
+
+REFUSED = 3  # The shop answered with 401, 403 or 429: no quick retry.
+
+
+def _refused(exc):
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        if getattr(getattr(exc, "raw", None), "http_status", None) in {401, 403, 429} or "challenge" in str(exc).casefold():
+            return True
+        exc = exc.__cause__ or exc.__context__
+    return False
 
 
 def main():
@@ -291,7 +304,11 @@ def main():
 def run_municipalities(workspace, transport, *, scopes=None, run_scope=run, budget_seconds=10200):
     """Use the server's one registry; each municipality keeps its own receipts."""
     from grocery_data.app.domain.municipality import municipality_name
-    from grocery_data.app.services.campaign_refresh_policy import base_fetch_due, twice_weekly
+    from grocery_data.app.services.campaign_refresh_policy import (
+        base_fetch_due,
+        failure_retry_at,
+        twice_weekly,
+    )
     from grocery_data.app.services.willys_municipal_scope import relay_municipality
     from grocery_data.relay_storage import receiver_capacity
 
@@ -325,8 +342,10 @@ def run_municipalities(workspace, transport, *, scopes=None, run_scope=run, budg
             receipt = read_state(workspace / ("municipality-" + code) / "last-success.json")
             observed = receipt.get("observed_from") if receipt.get("municipality_code") == code else None
             stamp = datetime.fromisoformat(observed) if observed else None
+            retry = state.get("jobs", {}).get(code, {}).get("retry_at")
+            waiting = bool(twice_weekly() and retry and datetime.fromisoformat(retry) > now)
             items.append({"municipality_code": code,
-                "work_due": base_fetch_due(stamp, now=now) <= now if twice_weekly() else not stamp or now >= stamp + timedelta(hours=35),
+                "work_due": not waiting and base_fetch_due(stamp, now=now, catch_up=True) <= now if twice_weekly() else not stamp or now >= stamp + timedelta(hours=35),
                 "deadline": (stamp + price_max_age()).isoformat() if stamp else None})
         ordered = order_work(items, state, now=now)
         save_state(journal, state)
@@ -360,6 +379,13 @@ def run_municipalities(workspace, transport, *, scopes=None, run_scope=run, budg
             # Collection deferred for time (2) after a peer used the window:
             # the scope was starved, not served, so it goes first next run.
             mark_squeezed(state, code, result == 2 and not ran_first)
+            job = state["jobs"][code]
+            if result in {0, 2}:  # Deferred work has its pages saved and goes on at the next start.
+                job.pop("failures", None)
+                job.pop("retry_at", None)
+            else:
+                job["failures"] = job.get("failures", 0) + 1
+                job["retry_at"] = failure_retry_at(datetime.now(UTC), job["failures"], blocked=result == REFUSED).isoformat()
             save_state(journal, state)
         atomic_write_bytes(workspace / "municipal-relay-status.json", json.dumps({
             "checked_at": datetime.now(UTC).isoformat(), "municipalities": outcomes}).encode())

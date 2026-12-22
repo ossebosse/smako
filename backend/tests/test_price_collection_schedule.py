@@ -54,6 +54,9 @@ def test_campaign_boundaries_stay_local_while_network_waits(monkeypatch):
     assert datetime.fromisoformat(result['next_transition_at']) == local('2026-10-28', 0, 0)
     assert windows[0]['valid_to'] == '2026-10-27'
     result = campaign_schedule([], now=local('2026-10-28', 12), failed_attempts=4)
+    # Owner decision 2026-12-22: a failed shop is tried again soon, also in daytime.
+    assert datetime.fromisoformat(result['next_fetch_at']) == local('2026-10-28', 14, 17)
+    result = campaign_schedule([], now=local('2026-10-28', 12), failed_attempts=6)
     assert datetime.fromisoformat(result['next_fetch_at']) == local('2026-10-29')
 
 
@@ -179,7 +182,7 @@ def test_hemkop_empty_scope_waits_without_inventory_or_network(monkeypatch, tmp_
     assert result['status'] == 'not_due' and result['external_price_requests'] == 0
 
 
-def test_relay_missed_start_waits_and_thursday_is_not_skipped(monkeypatch, tmp_path):
+def test_relay_waits_after_a_delivery_and_thursday_is_not_skipped(monkeypatch, tmp_path):
     import json
 
     from grocery_data import local_relay
@@ -189,6 +192,9 @@ def test_relay_missed_start_waits_and_thursday_is_not_skipped(monkeypatch, tmp_p
     def forbidden(*args):
         raise AssertionError('No daytime collection, push or activation')
 
+    # Delivered on Monday night: nothing to do until Thursday.
+    path = tmp_path / 'last-success.json'
+    path.write_text(json.dumps({'municipality_code': None, 'observed_from': local('2026-10-26', 4).isoformat()}))
     assert local_relay.run(tmp_path, now=local('2026-10-28', 12), collect=forbidden,
                            push=forbidden, activate=forbidden) == 0
     # A retained delivery from before Thursday's slot is not a Thursday fetch.
