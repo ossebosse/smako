@@ -10,7 +10,6 @@ import json
 import os
 import sqlite3
 from datetime import UTC, datetime, timedelta
-from grocery_data.app.services.freshness import price_max_age
 from pathlib import Path
 from uuid import uuid4
 
@@ -19,6 +18,7 @@ from sqlalchemy.engine import make_url
 from grocery_data.app.services.area_membership import approved_municipal_stores
 from grocery_data.app.services.coop_municipal_refresh import update_selection
 from grocery_data.app.services.durable_files import atomic_write_bytes
+from grocery_data.app.services.freshness import price_max_age
 
 
 def read(path):
