@@ -52,6 +52,16 @@ påhittade fakta, inköp utanför valda butiker eller tyst ändrade ingredienser
 
 Läs [det aktuella täckningsuppdraget](CODEX-ASTRA-FULL-COVERAGE-20261027.md).
 
+## Ägarbeslut 2026-12-22: användaren väljer, Smako fyller på
+
+Användaren väljer recept själv, efter kampanjer eller med egna recept.
+Matplaneraren fyller bara på med förslag som passar det valda, skafferiet och
+användarens val, och som är billiga att lägga till. Den som inte har valt något
+får några förslag i taget att välja bland, inte en färdig vecka. Sökningen som
+gör en hel vecka från noll ska bort när förslagen har ersatt den i gränssnittet;
+till dess gäller flödet nedan. Se "Förslag runt valda recept" i
+[PLANNING-ARCHITECTURE.md](PLANNING-ARCHITECTURE.md).
+
 ## Användarens flöde
 
 1. I **Mina val** anger användaren sin plats och väljer vilka butiker som

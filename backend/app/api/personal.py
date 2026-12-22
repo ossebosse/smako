@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 from datetime import UTC, datetime
+from typing import Literal
 
 from app.api.beta_ops import _require_same_origin
 from app.api.plan import (
@@ -22,15 +24,18 @@ from app.config import get_settings
 from app.models.personal import (
     FoodChoices,
     FoodChoicesWrite,
+    PantryItem,
     PantryWrite,
     PersonalMutation,
     PersonalPlanning,
     ProductGenericQuery,
     ProfileWrite,
     ShoppingWrite,
+    Staple,
     TasteProfile,
     VariationWrite,
 )
+from app.models.recipe import Recipe
 from app.services.personal_planner import PersonalPlanner
 from app.services.personal_policy import (
     PolicyConflict,
@@ -42,6 +47,7 @@ from app.services.personal_policy import (
 from app.services.personal_store import PersonalConflict, PersonalStore, available_items
 from app.services.plan_store import PlanNotFoundError, PlanOwnerMismatchError, PlanReadOnlyError
 from app.services.price_universe_runtime import GLOBAL_PREPARED_PRICE_UNIVERSES
+from app.services.store_map import MapChoices, Shopping
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -321,6 +327,62 @@ def recipe_from_link(payload: LinkInput, request: Request, response: Response):
 
         choices = MapChoices(**payload.choices.model_dump(exclude={"cooking"}))
     return read_draft(payload.url, owner, area, choices)
+
+
+class SuggestionQuery(BaseModel):
+    """What the person has chosen so far: a saved plan, or recipes not planned yet."""
+
+    model_config = ConfigDict(extra="forbid")
+    postal_code: str = Field(pattern=r"^\d{3}\s?\d{2}$")
+    choices: MapChoices = Field(default_factory=MapChoices)
+    shopping: Shopping = Field(default_factory=Shopping)
+    plan_id: str | None = Field(default=None, min_length=1, max_length=64)
+    recipe_ids: list[str] = Field(default_factory=list, max_length=21)
+    recipes: list[Recipe] = Field(default_factory=list, max_length=21)
+    servings: int = Field(default=2, ge=1, le=8)
+    meal_type: Literal["dinner", "breakfast", "snack"] = "dinner"
+    at_home: list[Staple] = Field(default_factory=list, max_length=14)
+    skip: list[str] = Field(default_factory=list, max_length=200)
+    count: int = Field(default=6, ge=1, le=12)
+    mixed: bool = True
+
+
+@router.post("/suggestions")
+async def suggestions(payload: SuggestionQuery, request: Request, response: Response):
+    """Dishes that fit beside the chosen ones, with what each costs to add (owner decision 2026-12-22)."""
+    from app.api.store_map import _prepared_near
+    from app.services import campaign_recipes, recipe_costs
+    from app.services.meal_suggestions import Week, suggest
+    from app.services.member_rewards import member_choices
+
+    settings, plans, owner = context(request, response)
+    prepared = await _prepared_near(payload.postal_code)
+    await asyncio.to_thread(campaign_recipes.prepare, prepared, settings)
+
+    def work():
+        state = PersonalStore(plans).read(owner)
+        recipes, stores = list(payload.recipes), ()
+        if payload.plan_id:
+            try:
+                plan = plans.get_owned(payload.plan_id, owner_actor_hash=owner).plan
+            except (PlanNotFoundError, PlanOwnerMismatchError, PlanReadOnlyError) as exc:
+                raise HTTPException(404, "Planen finns inte i din session.") from exc
+            recipes += [slot.recipe for slot in (plan.personal.slots if plan.personal else ()) if slot.recipe]
+            stores = tuple(s.store_id for s in plan.optimized_basket.stores) if plan.optimized_basket else ()
+        if payload.recipe_ids:
+            known = recipe_costs.by_identity(payload.servings)
+            if missing := [i for i in payload.recipe_ids if i not in known]:
+                raise HTTPException(422, f"{len(missing)} av recepten finns inte längre. Ladda om sidan.")
+            recipes += [known[i] for i in payload.recipe_ids]
+        # What other plans have reserved is not free; this plan's own part is counted by the suggestions.
+        pantry = [PantryItem.model_validate({**{k: v for k, v in item.items() if k not in {"reserved", "available"}},
+                                             "quantity": item["available"]})
+                  for item in available_items(state, plan_id=payload.plan_id)]
+        return suggest(prepared, payload.choices, week=Week(tuple(recipes), stores), servings=payload.servings,
+                       shopping=payload.shopping, pantry=pantry, at_home=payload.at_home, meal_type=payload.meal_type,
+                       disliked=member_choices(plans, owner)[1], skip=payload.skip, count=payload.count, mixed=payload.mixed)
+
+    return await asyncio.to_thread(work)
 
 
 @router.get("/pantry-use")

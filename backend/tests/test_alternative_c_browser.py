@@ -26,6 +26,7 @@ class WeekFake(Fake):
         self.offers = True
         self.revisions = {}  # revision -> the plan as it was then
         self.changes = []
+        self.suggestions_ready = True
         self.contexts = [{"context_id": "s1", "display_name": "Testbutiken Lund", "address": "Storgatan 1", "distance_km": 1.2},
                          {"context_id": "s2", "display_name": "Butiken vid torget", "address": "Torget 2", "distance_km": 1.6}]
 
@@ -44,6 +45,17 @@ class WeekFake(Fake):
             status, data = super().answer(method, path, query, body)
             data["stores"][1].update(store_id="s2", name="Butiken vid torget", latitude=55.71, longitude=13.20, distance_km=1.6)
             return status, data
+        if path == "personal/suggestions":
+            self.calls.append((method, path, body))
+            if not self.suggestions_ready:
+                self.suggestions_ready = True
+                return 200, {"ready": False, "suggestions": []}
+            rows = [("Laxsoppa", 62.4, True, False, []), ("Linsgryta", 17.2, False, True, [{"name": "krossade tomater", "enough": True}]),
+                    ("Falukorv i ugn", 45.0, False, False, [])]
+            return 200, {"ready": True, "suggestions": [
+                {"recipe_id": f"{n}:1:a", "base_id": n, "name": n, "servings": 2, "meal_type": "dinner", "fish": fish, "vegetarian": green,
+                 "total_minutes": 30, "adds": {"total": cost, "portion": cost / 2}, "from_pantry": home}
+                for n, cost, fish, green, home in rows if n not in body["skip"]]}
         if path == "personal/plans/plan-1/change" and body["action"] in {"add_recipe", "edit", "restore_revision", "recalculate"}:
             self.calls.append((method, path, body))
             self.changes.append(body)
@@ -205,3 +217,47 @@ def test_the_place_is_chosen_on_a_map_and_alternative_a_is_unchanged(c):
         shot("place")
     page.goto(re.sub(r"/ui/c.*", "/ui/a", page.url))
     expect(page.locator("header.top").get_by_role("link", name="Kampanjkarta")).to_be_visible()
+
+
+def asked(fake):
+    return [body for _, path, body in fake.calls if path == "personal/suggestions"]
+
+
+def test_suggestions_beside_the_plan_can_be_added_and_undone(c):
+    """Owner decision 2026-12-22: the person chooses, Smako suggests what fits and what it costs to add."""
+    page, fake, shot = c
+    make_plan(page)
+    panel = page.locator(".suggestions")
+    expect(panel.get_by_role("heading", name="Förslag som passar dina recept")).to_be_visible()
+    expect(panel.locator(".suggest")).to_have_count(3)
+    expect(panel.locator(".suggest", has_text="Linsgryta")).to_contain_text("Ca 17 kr till · Vegetariskt · 30 min")
+    expect(panel.locator(".suggest", has_text="Linsgryta")).to_contain_text("Använder krossade tomater från skafferiet")
+    assert asked(fake)[-1]["plan_id"] == "plan-1" and "recipe_ids" not in asked(fake)[-1]
+    shot("suggestions-plan")
+    panel.get_by_role("button", name="Lägg till Linsgryta").click()
+    expect(page.get_by_text(re.compile("Linsgryta ligger i veckan"))).to_be_visible()
+    assert fake.changes[-1]["action"] == "add_recipe"
+    page.get_by_role("button", name="Ångra").click()
+    expect(page.get_by_text(re.compile("Ändringen är ångrad"))).to_be_visible()
+
+
+def test_without_a_plan_a_few_dishes_are_shown_to_choose_between(c):
+    page, fake, shot = c
+    fake.suggestions_ready = False  # The prices are still being worked out the first time.
+    page.goto(re.sub(r"#.*|$", "#mat", page.url, count=1))
+    page.get_by_label("Ditt postnummer").fill("22350")
+    page.get_by_role("button", name="Hitta butiker").click()
+    panel = page.locator(".suggestions")
+    expect(panel.get_by_role("heading", name="Förslag att välja bland")).to_be_visible()
+    expect(panel.get_by_text("Smako räknar fram priserna.")).to_be_visible()
+    expect(panel.locator(".suggest")).to_have_count(3, timeout=12000)
+    shot("suggestions-start")
+    panel.get_by_role("button", name="Visa andra förslag").click()
+    expect(panel.get_by_text("Det finns inga fler förslag.")).to_be_visible()
+    assert asked(fake)[-1]["skip"] == ["Laxsoppa", "Linsgryta", "Falukorv i ugn"]
+    page.reload()
+    page.locator(".suggestions").get_by_role("button", name="Lägg till Laxsoppa").click()
+    expect(page.get_by_role("heading", name="1 valt recept", exact=True)).to_be_visible()
+    expect(page.locator(".suggestions").get_by_role("heading", name="Förslag som passar dina recept")).to_be_visible()
+    expect(page.locator(".suggestions .suggest")).to_have_count(3)
+    assert asked(fake)[-1]["recipe_ids"] == ["Laxsoppa:1:a"]

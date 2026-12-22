@@ -28,6 +28,8 @@
     picks().push(pickOf(row, offer, shop, recipe));
     savePicks(); snack();
   }
+  // A suggestion chosen before there is a plan waits with the recipes from the map.
+  function addRow(row) { if (!picks().some(p => p.key === pickKey(row))) { picks().push({ key: pickKey(row), name: row.name, meal_type: row.meal_type || "dinner", recipe_id: row.recipe_id, recipe: null }); savePicks(); } }
   function removePick(key) { saved.mapPicks = picks().filter(p => p.key !== key); savePicks(); snack(); }
   let snackBar = null;
   function snack() {
@@ -453,9 +455,10 @@
   function picksPanel({ onDone }) {
     const rows = picks(); if (!rows.length) return null;
     const box = el("section", null, "panel picks"), has = N.planHasRecipes();
-    box.append(el("h2", `${plural(rows.length, "valt recept", "valda recept")} från kartan`));
-    for (const p of rows) { const r = el("div", null, "pick"), t = el("div"); t.append(el("strong", p.name), el("p", p.pick ? `${p.item} köps på ${p.store}` : p.item, "meta")); r.append(t, button("Ta bort", () => removePick(p.key), "btn small quiet", { "aria-label": `Ta bort ${p.name}` })); box.append(r); }
-    box.append(el("p", "Kampanjvarorna köps i butiken du valde på kartan. Resten av listan jämför Smako som vanligt.", "hint"));
+    const mapped = rows.every(p => p.item); // Otherwise some are suggestions.
+    box.append(el("h2", `${plural(rows.length, "valt recept", "valda recept")}${mapped ? " från kartan" : ""}`));
+    for (const p of rows) { const r = el("div", null, "pick"), t = el("div"); t.append(el("strong", p.name), el("p", p.pick ? `${p.item} köps på ${p.store}` : p.item || "Förslag från Smako", "meta")); r.append(t, button("Ta bort", () => removePick(p.key), "btn small quiet", { "aria-label": `Ta bort ${p.name}` })); box.append(r); }
+    if (rows.some(p => p.pick)) box.append(el("p", "Kampanjvarorna köps i butiken du valde på kartan. Resten av listan jämför Smako som vanligt.", "hint"));
     // A plan made for another place cannot take these: the picks are bought here.
     const here = has && (S.plan.request?.postal_code || "") === (S.location?.area_postal_code || saved.postcode || "");
     if (here) box.append(button("Lägg till i matplanen", async () => { if (await N.addPicks(picks(), removePick)) onDone(); }, "btn primary cta"),
@@ -477,5 +480,5 @@
     for (const r of rows) { const p = el("div", null, "pick"), t = el("div"); t.append(el("strong", r.name), el("p", text(r), "meta")); p.append(t); box.append(p); }
     return box;
   }
-  N.storeMap = { screen, picksPanel, pickNotes, picks, libraryId, pickOf, closeSheets, miniMap, logo };
+  N.storeMap = { screen, picksPanel, pickNotes, picks, addRow, libraryId, pickOf, closeSheets, miniMap, logo };
 })();

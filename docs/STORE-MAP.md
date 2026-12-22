@@ -76,6 +76,15 @@ butikerna och tipset om en billigare butik.
 - "Fyll på till N måltider" läser skafferiets nya version efter att planen
   sparats.
 
+## Förslag i Matplan (Alternativ C, ägarbeslut 2026-12-22)
+
+Under recepten i Matplan visas sex rätter i taget med ungefär vad var och en
+lägger till: "Förslag som passar dina recept", eller "Förslag att välja bland"
+när inget är valt. "Lägg till" lägger rätten i veckan (`add_recipe`, kan ångras),
+eller bland de valda recepten när det inte finns någon plan. Priserna och
+blandningen beskrivs i PLANNING-ARCHITECTURE.md, "Förslag runt valda recept".
+"Skapa matplan" gör fortfarande en hel vecka tills förslagen har ersatt den.
+
 ## Alla kampanjer syns (ägarens rapport 2026-12-22)
 
 ICA:s, Hemköps och Willys kampanjer såg ut att saknas på kartan. De fanns i

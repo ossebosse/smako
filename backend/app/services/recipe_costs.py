@@ -168,6 +168,13 @@ def _portions(servings, _library):
     return {identity(r): r for r in _registered_portions(servings)}
 
 
+def by_identity(servings):
+    """{recipe ID: the library's recipe for ``servings`` portions}"""
+    from app.services import campaign_recipes
+
+    return _portions(servings, id(campaign_recipes.library()))
+
+
 def in_portions(recipe, servings):
     """The same recipe for ``servings`` portions, or as it is when it has no such size."""
     from app.services import campaign_recipes
