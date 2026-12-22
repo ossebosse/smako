@@ -190,7 +190,10 @@ async def run_offer_job(*, environment=None, now=None):
     if plan["inventory_due"]:
         selection["next_inventory_check"] = (now + timedelta(hours=72) if state["inventory_status"]["status"] == "success" else now + timedelta(minutes=15)).isoformat()
     approved = approved_municipal_stores(inventory, concepts=("Coop", "Stora Coop", "X:-tra"))
-    chosen = {i for i in selection["due_store_ids"] if config["xtra_enabled"] or approved[i].source_fields["concept"] != "X:-tra"}
+    # The plan's daily times decide (scheduled_source_times); the stored time alone is
+    # Monday/Thursday, so a morning check planned work and then fetched nothing (2026-12-22).
+    selected = {r["store_id"] for r in selection["stores"] if r["selected"]}
+    chosen = {i for i in set(selection["due_store_ids"]) | (set(plan["due_store_ids"]) & selected) if config["xtra_enabled"] or approved[i].source_fields["concept"] != "X:-tra"}
     structured = {i for i in chosen if approved[i].source_fields["concept"] != "X:-tra"}
     outcomes, references = {}, {}
     if structured:

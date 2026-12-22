@@ -878,3 +878,10 @@ butiksregister är samma som nätbutikens id:
   upphämtningssökning på varje butiks ort och postnummer (148 anrop). Övriga 57
   Coop-butiker i kommunen har ingen egen nätbutik.
 - Återförsöksjobbet (`run_source_retry.py`) gäller fortfarande bara 730400.
+
+## `nutritionCode` i butikserbjudanden (2026-12-22)
+
+Coop lade till fältet i erbjudandetjänsten. Den 21 december stoppade det alla
+kampanjer i Stora Coop Lund, Stadion och Jägersro. På Coops öppna sida hade ett av
+84 erbjudanden fältet (Coops valnötter, `"1"`), och sidan visade ett nyckelhål.
+Det är alltså nyckelhålsmärkningen, inte ett köpvillkor. Bara `"1"` godtas.

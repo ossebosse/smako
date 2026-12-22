@@ -19,7 +19,11 @@ _OFFER_KEYS = frozenset({
     "dealRole", "description", "descriptionMedium", "discountType", "isPil", "leadingCategory", "mediaCode",
     "offerHeading", "offerLimitationText", "productArea", "productGroup", "productType", "recyclingInfo",
     "siteId", "priceTerm", "termStyle", "validityEnd", "validityStart", "weeks", "ageRestriction", "otherLogos",
-    "offerRulesText"})
+    "offerRulesText", "nutritionCode"})
+# The Keyhole label. On 2026-12-22 one of Stora Coop Lund's 84 offers had it (Coop's
+# walnuts) and the page drew one "Nyckelhål" mark. Not a purchase condition. Any other
+# value is unreviewed and still stops the source.
+_NUTRITION_CODES = frozenset({"1"})
 _ARTICLE_KEYS = frozenset({"brand", "materialId", "onlineName", "unitOfMeasurement", "valueOfMeasurement"})
 _TERM_KEYS = frozenset({"termStyle", "discountType", "unitOfMeasure", "quantityOfMeasure", "offerPrice",
                         "percentageOff", "steps"})
@@ -75,6 +79,9 @@ def sanitized_response(payload):
             else _TERM_KEYS, "priceTerm")
         if "steps" in term:
             term["steps"] = [_known(s, _STEP_KEYS, "priceTerm.steps") for s in term["steps"]]
+        code = row.get("nutritionCode")
+        if code is not None and not (isinstance(code, str) and code in _NUTRITION_CODES):
+            raise ValueError("offer.nutritionCode has unreviewed value or type; requires schema review")
         for field in ("dealRole", "mediaCode"):
             if not isinstance(row[field], list) or not all(isinstance(v, str) for v in row[field]):
                 raise ValueError(f"offer.{field} requires schema review")
