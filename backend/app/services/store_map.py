@@ -26,7 +26,9 @@ from pydantic import Field
 from grocery_data.app.domain.campaign_validity import is_remembered_price
 
 MAX_RECIPES = 12
-MAX_OTHER_OFFERS = 80
+# Every food campaign is sent; the page draws them a few at a time (owner report 2026-12-22:
+# only the first 80 of Hemköp's 570 were shown, most of them crisps and sweets).
+MAX_OTHER_OFFERS = 1500
 _NOT_FOOD = ("djur", "barn", "hem ", "hem,", "hem&", "hushåll", "städ", "skönhet", "hälsa", "apotek", "kiosk", "blommor",
              "trädgård", "tobak", "kläder", "fritid", "elektronik", "papper")
 
@@ -206,6 +208,21 @@ def _food(product):
     return not is_nonfood(product.name) and not category.startswith(_NOT_FOOD)
 
 
+# What people cook with comes before what they snack on.
+_COOKING = ("kött", "fågel", "fisk", "skaldjur", "frukt", "grönt", "grönsak", "mejeri", "ost", "ägg", "färskvaror",
+            "delikatess", "manuell", "chark")
+_SNACKS = ("godis", "snacks", "choklad", "glass", "dryck", "läsk", "kaffebröd", "kondis", "fika", "kakor", "kiosk", "chips")
+
+
+def _shelf(product):
+    """0 for fresh food, 1 for other food, 2 for snacks and drinks; from the shop's own category."""
+    category = (product.category or "").casefold()
+    if any(word in category for word in _SNACKS):
+        # "Bröd & Kakor > Bröd" is bread; the shelf below says which.
+        return 1 if category.startswith("bröd") and "> bröd" in category else 2
+    return 0 if any(word in category for word in _COOKING) else 1
+
+
 def _amount(product):
     q, unit = product.package_quantity, product.package_unit
     if not q or unit not in {"g", "ml", "st"}:
@@ -285,7 +302,8 @@ def _area(prepared, choices, shopping):
         main = {b for b, rank in fits.items() if rank < 3} or set(fits)
         ok = not needs or accepted(product)
         row.update(recipes=len(main) if ok else 0, hidden=len(others - fits.keys()) if ok else len(others | fits.keys()),
-                   rank=min(fits.values(), default=9) if ok else 9, checked=ok, food=_food(product))
+                   rank=min(fits.values(), default=9) if ok else 9, checked=ok, food=_food(product),
+                   shelf=_shelf(product))
         result.setdefault(product.store_id, []).append(row)
     with _cache_lock:
         _cache[key] = result
@@ -310,7 +328,8 @@ def offers_in(prepared, store_id, choices, shopping=ANYWHERE):
             if other is None or (row["recipes"], -row["price"] / row["packages"]) > (other["recipes"], -other["price"] / other["packages"]):
                 best[identity] = row
     rows = sorted(best.values(), key=lambda r: (r["rank"], -_saving(r), r["name"]))
-    return [r for r in rows if r["recipes"]], [r for r in rows if not r["recipes"] and r["food"]]
+    others = [r for r in rows if not r["recipes"] and r["food"]]
+    return [r for r in rows if r["recipes"]], sorted(others, key=lambda r: (r["shelf"], -_saving(r), r["name"]))
 
 
 def shops(prepared, contexts, choices, shopping=ANYWHERE):
