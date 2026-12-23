@@ -1,3 +1,8 @@
+# 2026-12-23: Ett okänt fält stoppar bara sitt erbjudande (Coop, Hemköp)
+
+App `app-77240720edb0-9a4d8800`, schemaläggare **source-ops-65c1a4ed2f06**.
+[Aktiveringsjournal](releases/main-20261223/ACTIVATED.md).
+
 # 2026-12-22 kväll: Förslag i Matplan (Alternativ C), ny schemaläggare
 
 Main `6ee147a`. App `app-6ee147a9477c-b6296b8d`, schemaläggare
