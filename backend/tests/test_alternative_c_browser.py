@@ -261,3 +261,39 @@ def test_without_a_plan_a_few_dishes_are_shown_to_choose_between(c):
     expect(page.locator(".suggestions").get_by_role("heading", name="Förslag som passar dina recept")).to_be_visible()
     expect(page.locator(".suggestions .suggest")).to_have_count(3)
     assert asked(fake)[-1]["recipe_ids"] == ["Laxsoppa:1:a"]
+
+
+def test_a_plan_can_be_started_over_and_gives_back_the_pantry(c):
+    """Owner report 2026-12-23: there was no way to remove the plan and begin again."""
+    page, fake, shot = c
+    make_plan(page)
+    page.evaluate("SmakoNext.S.state.reservations = {'plan-1': [{item_id: 'x', quantity: 1}]}")
+    page.once("dialog", lambda d: d.dismiss())
+    page.get_by_role("button", name="Börja om").click()
+    expect(page.get_by_role("heading", name="Din matplan", exact=True)).to_be_visible()
+    page.once("dialog", lambda d: d.accept())
+    page.get_by_role("button", name="Börja om").click()
+    expect(page.get_by_role("heading", name="Planera veckans mat")).to_be_visible()
+    assert any(path.endswith("/change") and body["action"] == "release" for _, path, body in fake.calls if body)
+    page.reload()
+    expect(page.get_by_role("heading", name="Planera veckans mat")).to_be_visible()
+
+
+def test_a_plan_the_server_no_longer_knows_offers_two_ways_on(c):
+    from app.api.personal import LOST_PLAN
+
+    page, fake, shot = c
+    make_plan(page)
+    known = fake.answer
+    fake.answer = lambda method, path, query, body: (404, {"detail": LOST_PLAN}) if path.endswith("/change") or (
+        path == "personal/suggestions" and body.get("plan_id")) else known(method, path, query, body)
+    page.get_by_role("button", name="Ta bort").first.click()
+    alert = page.get_by_role("alert")
+    expect(alert).to_contain_text("Vi hittar inte din matplan längre.")
+    expect(alert.get_by_role("button", name="Logga in")).to_be_visible()
+    shot("lost-plan")
+    page.once("dialog", lambda d: d.accept())
+    alert.get_by_role("button", name="Börja om").click()
+    expect(page.get_by_role("heading", name="Planera veckans mat")).to_be_visible()
+    expect(page.get_by_role("alert")).to_be_hidden()
+    expect(page.get_by_role("heading", name="Förslag att välja bland")).to_be_visible()

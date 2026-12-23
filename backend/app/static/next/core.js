@@ -40,8 +40,12 @@
   const listeners = new Set();
   const emit = () => { for (const fn of [...listeners]) fn(S); };
   const on = fn => { listeners.add(fn); return () => listeners.delete(fn); };
-  const fail = error => { S.error = error?.message || String(error); S.busy = null; emit(); };
-  const clearError = () => { if (S.error || S.notice) { S.error = ""; S.notice = ""; } };
+  // The plan in this browser belongs to somebody the server no longer sees: signed out, or cleared.
+  // Every change then fails, so the message offers the two ways on (owner report 2026-12-23).
+  const LOST_PLAN = "Vi hittar inte din matplan längre. Gjorde du den när du var inloggad kan du logga in igen. Annars kan du börja om.";
+  const isLostPlan = error => error?.status === 404 && error.message === LOST_PLAN;
+  const fail = error => { S.error = error?.message || String(error); S.planLost = isLostPlan(error); S.busy = null; emit(); };
+  const clearError = () => { if (S.error || S.notice) { S.error = ""; S.notice = ""; } S.planLost = false; };
   // An error belongs to the screen it happened on; another tab starts without it.
   // core.js loads before a.js/b.js, so this runs before their render on the same change.
   window.addEventListener("hashchange", clearError);
@@ -576,6 +580,19 @@
   const removeRecipe = slotId => change("Tar bort receptet och räknar om inköpen", "remove", { slot_id: slotId });
   const updateListInPlan = () => change("Räknar om inköpslistan", "extras", { extras: S.items });
   const forgetPlan = () => { S.plan = null; saved.plan = null; persist(); emit(); };
+  // "Börja om": the plan goes, with what it had set aside in the pantry. Own goods and the pantry stay.
+  async function startOver() {
+    if (!confirm("Ta bort matplanen och börja om? Dina egna varor och ditt skafferi är kvar.")) return false;
+    const plan = S.plan;
+    if (plan && S.state?.reservations?.[plan.plan_id]?.length) {
+      try { await api(`/api/personal/plans/${encodeURIComponent(plan.plan_id)}/change`, { action: "release", revision: plan.revision, pantry_revision: S.state.revision }); }
+      catch (_) { /* Somebody else's or a cleared plan has nothing to give back here. */ }
+    }
+    clearError(); saved.mapPicks = []; forgetPlan(); await refreshState();
+    // Draw Matplan from the start, also when it is the page that is open.
+    if (location.hash === "#mat") window.dispatchEvent(new HashChangeEvent("hashchange")); else location.hash = "#mat";
+    return true;
+  }
   const planHasRecipes = () => Boolean(S.plan?.plan?.personal?.slots?.some(slot => slot.recipe));
   const itemsChanged = () => S.plan ? JSON.stringify((S.plan.request.personal.extras || []).map(r => [r.id, r.quantity])) !== JSON.stringify(S.items.map(r => [r.id, r.quantity])) : false;
 
@@ -1323,7 +1340,13 @@
   }
   // Puts the busy view in its place without moving it, so the drawing keeps going.
   function showBusy(container) { const view = busyView(); if (container.firstChild !== view) container.replaceChildren(view); }
-  function errorView() { const box = el("div", null, "error", { role: "alert" }); if (!S.error) { box.hidden = true; return box; } box.append(el("p", S.error), button("Stäng", () => { S.error = ""; emit(); }, "btn small")); return box; }
+  function errorView() { const box = el("div", null, "error", { role: "alert" }); if (!S.error) { box.hidden = true; return box; } box.append(el("p", S.error));
+    if (S.planLost) {
+      const ways = el("div", null, "links"); ways.append(button("Börja om", () => void startOver(), "btn small primary"));
+      if (S.state?.account?.status !== "SIGNED_IN") ways.append(button("Logga in", () => { location.hash = "#konto"; }, "btn small"));
+      ways.append(button("Stäng", () => { S.error = ""; S.planLost = false; emit(); }, "btn small quiet")); box.append(ways); return box;
+    }
+    box.append(button("Stäng", () => { S.error = ""; emit(); }, "btn small")); return box; }
 
   async function start() {
     try { await loadState(); } catch (error) { fail(error); }
@@ -1335,7 +1358,7 @@
 
   window.SmakoNext = { el, button, money, number, amount, S, saved, persist, on, emit, start, lookup, placeText, postcodeBox, storePicker, itemsEditor, settings, moreChoices, settingsSummary, recipesView, recipeSearch, linkRecipe, storesView, areaCode, usedView, atHomeView, busyView, showBusy, errorView,
     mapChoices, mapShopping, staplesAtHome, foodText, foodView, foodNote, planServings, plannedMeals, createFromPicks, addPicks,
-    calculateList, createPlan, updateListInPlan, forgetPlan, planHasRecipes, itemsChanged, basket, totalText, guest, set,
+    calculateList, createPlan, updateListInPlan, forgetPlan, startOver, isLostPlan, fail, planHasRecipes, itemsChanged, basket, totalText, guest, set,
     // Used by c.js (the map and the plan together).
     chooseStores, onOffer, offerNote,
     // Used by mine.js (account, pantry, registering what was bought).
