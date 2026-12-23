@@ -169,3 +169,13 @@ def test_new_intent_survives_owned_get_and_cannot_silently_revert_to_legacy(scen
     assert rejected.status_code==422 and rejected.json()['code']=='SEARCH_POLICY_UNAVAILABLE'
     assert client.post('/api/plans',json=body).json()['code']=='SEARCH_POLICY_UNAVAILABLE'
     assert client.get('/api/plans/'+created['plan_id']).json()['revision']==1
+
+
+def test_state_says_whether_this_person_can_still_change_the_plan(scenario):
+    client, app, saved, *_ = scenario
+    known = lambda who, plan_id: who.get('/api/personal/state', params={'plan_id': plan_id}).json()['plan_known']
+    assert known(client, saved['plan_id']) is True
+    assert known(client, 'finns-inte') is False
+    with TestClient(app) as somebody_else:
+        assert known(somebody_else, saved['plan_id']) is False
+    assert 'plan_known' not in client.get('/api/personal/state').json()

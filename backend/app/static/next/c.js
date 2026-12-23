@@ -227,7 +227,7 @@
       try {
         data = await api("/api/personal/suggestions", { postal_code: S.location.area_postal_code || saved.postcode, choices: N.mapChoices(), shopping: N.mapShopping(), servings: N.planServings("dinner"), at_home: N.staplesAtHome(), skip: seen.bases,
           ...(planned ? { plan_id: S.plan.plan_id } : { recipe_ids: chosen.map(p => p.recipe_id).filter(Boolean), recipes: own }) });
-      } catch (error) { note.textContent = error.message; return; }
+      } catch (error) { note.textContent = N.isLostPlan(error) ? "" : error.message; if (N.isLostPlan(error)) N.fail(error); return; }
       if (!box.isConnected) return;
       if (!data.ready) { note.textContent = "Smako räknar fram priserna. Det tar ungefär en minut."; setTimeout(() => { if (box.isConnected) void load(); }, 8000); return; }
       if (!data.suggestions.length) { note.textContent = seen.bases.length ? "Det finns inga fler förslag." : "Inga rätter passar dina matval och butiker just nu."; more.hidden = true; return; }
@@ -271,7 +271,7 @@
     mat() {
       if (N.planHasRecipes() && !screens.mat.editing) {
         const head = el("div"); head.append(el("h1", "Din matplan"), live(el("p", null, "lead"), () => document.createTextNode(`${N.totalText()} för recepten och dina egna varor.`)));
-        const links = el("div", null, "links"); links.append(button("Ändra val och skapa en ny plan", () => { screens.mat.editing = true; render(); }, "btn small"), button("Hitta recept på kartan", () => go("#karta"), "btn small quiet"));
+        const links = el("div", null, "links"); links.append(button("Ändra val och skapa en ny plan", () => { screens.mat.editing = true; render(); }, "btn small"), button("Hitta recept på kartan", () => go("#karta"), "btn small quiet"), button("Börja om", () => void N.startOver(), "btn small quiet"));
         return [steps(2), head, mapPicks(), live(el("div"), () => N.storeMap.pickNotes()), live(el("div"), () => N.usedView()), keyed(el("div"), planKey, () => weekMap()), links, live(el("div"), () => N.recipesView({ extra: offerBadges })), suggested(), N.recipeSearch(), sticky(button("Till handlingslistan", () => go("#handla"), "btn primary cta"))];
       }
       const head = el("div"); head.append(el("h1", "Planera veckans mat"), el("p", "Välj hur mycket och vad ni äter. Smako föreslår recept som blir billiga att handla till just nu.", "lead"));

@@ -261,3 +261,96 @@ def test_without_a_plan_a_few_dishes_are_shown_to_choose_between(c):
     expect(page.locator(".suggestions").get_by_role("heading", name="Förslag som passar dina recept")).to_be_visible()
     expect(page.locator(".suggestions .suggest")).to_have_count(3)
     assert asked(fake)[-1]["recipe_ids"] == ["Laxsoppa:1:a"]
+
+
+def test_a_plan_can_be_started_over_and_gives_back_the_pantry(c):
+    """Owner report 2026-12-23: there was no way to remove the plan and begin again."""
+    page, fake, _shot = c
+    make_plan(page)
+    page.evaluate("SmakoNext.S.state.reservations = {'plan-1': [{item_id: 'x', quantity: 1}]}")
+    page.once("dialog", lambda d: d.dismiss())
+    page.get_by_role("button", name="Börja om").click()
+    expect(page.get_by_role("heading", name="Din matplan", exact=True)).to_be_visible()
+    page.once("dialog", lambda d: d.accept())
+    page.get_by_role("button", name="Börja om").click()
+    expect(page.get_by_role("heading", name="Planera veckans mat")).to_be_visible()
+    assert any(path.endswith("/change") and body["action"] == "release" for _, path, body in fake.calls if body)
+    page.reload()
+    expect(page.get_by_role("heading", name="Planera veckans mat")).to_be_visible()
+
+
+class Lost:
+    """The server no longer lets this browser change the plan, until ``owner`` is the one who made it."""
+
+    def __init__(self, fake, owner):
+        from app.api.personal import LOST_PLAN
+
+        known = fake.answer
+
+        def answer(method, path, query, body):
+            uses_plan = path.endswith("/change") or (path == "personal/suggestions" and body.get("plan_id"))
+            if uses_plan and fake.owner != owner:
+                return 404, {"detail": LOST_PLAN}
+            status, data = known(method, path, query, body)
+            if path == "personal/state" and "plan_id" in query:
+                data = {**data, "plan_known": fake.owner == owner}
+            return status, data
+
+        fake.answer = answer
+
+
+def test_a_plan_made_signed_in_says_so_when_the_sign_in_has_run_out_and_comes_back(c):
+    page, fake, shot = c
+    fake.owner = "account"
+    page.reload()
+    make_plan(page)
+    fake.owner = "guest"
+    Lost(fake, "account")
+    page.reload()
+    alert = page.get_by_role("alert")
+    expect(alert).to_contain_text("Du har blivit utloggad. Logga in för att ändra din matplan.")
+    expect(alert.get_by_role("button", name="Börja om")).to_be_visible()
+    shot("signed-out-plan")
+    alert.get_by_role("button", name="Logga in").click()
+    page.get_by_label("E-postadress").fill("test@example.com")
+    page.get_by_label(re.compile("Lösenord")).fill("ett-langt-losenord")
+    page.locator("main").get_by_role("button", name="Logga in", exact=True).click()
+    expect(page.get_by_role("heading", name="Du är inloggad")).to_be_visible()
+    page.goto(re.sub(r"#.*|$", "#mat", page.url, count=1))
+    expect(page.get_by_role("heading", name="Din matplan", exact=True)).to_be_visible()
+    expect(page.get_by_role("alert")).to_be_hidden()
+
+
+@pytest.mark.parametrize("when", ["open", "change"])
+def test_a_guests_lost_plan_is_put_away(c, when):
+    page, fake, shot = c
+    make_plan(page)
+    address = page.url
+    if when == "open":  # Left first, so that the open page does not find out and tell before it is loaded again.
+        page.goto("about:blank")
+    Lost(fake, "nobody")
+    if when == "open":
+        page.goto(address)
+    else:
+        page.get_by_role("button", name="Ta bort").first.click()
+    expect(page.get_by_text("Din förra matplan går inte att öppna längre. Välj recept för att göra en ny.")).to_be_visible()
+    expect(page.get_by_role("heading", name="Planera veckans mat")).to_be_visible()
+    expect(page.get_by_role("alert")).to_be_hidden()
+    shot(f"lost-guest-plan-{when}")
+
+
+def test_a_lost_plan_from_before_the_owner_was_saved_offers_both_ways_on(c):
+    page, fake, shot = c
+    make_plan(page)
+    page.evaluate("delete SmakoNext.saved.planBy; SmakoNext.persist()")
+    Lost(fake, "nobody")
+    page.reload()
+    alert = page.get_by_role("alert")
+    expect(alert).to_contain_text("Den här matplanen går inte att ändra just nu.")
+    expect(alert.get_by_role("button", name="Logga in")).to_be_visible()
+    shot("lost-plan")
+    page.once("dialog", lambda d: d.accept())
+    alert.get_by_role("button", name="Börja om").click()
+    expect(page.get_by_role("heading", name="Planera veckans mat")).to_be_visible()
+    expect(page.get_by_role("alert")).to_be_hidden()
+    expect(page.get_by_role("heading", name="Förslag att välja bland")).to_be_visible()

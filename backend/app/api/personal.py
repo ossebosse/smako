@@ -48,10 +48,12 @@ from app.services.personal_store import PersonalConflict, PersonalStore, availab
 from app.services.plan_store import PlanNotFoundError, PlanOwnerMismatchError, PlanReadOnlyError
 from app.services.price_universe_runtime import GLOBAL_PREPARED_PRICE_UNIVERSES
 from app.services.store_map import MapChoices, Shopping
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 router = APIRouter(prefix="/api/personal", tags=["private planning"])
+# core.js recognises exactly this text and says more when it knows why.
+LOST_PLAN = "Den här matplanen går inte att ändra just nu."
 
 
 @router.get("/nutrition-references")
@@ -104,9 +106,17 @@ def public_state(state, request=None, profile=None):
 
 
 @router.get("/state")
-def state(request: Request, response: Response):
+def state(request: Request, response: Response, plan_id: str | None = Query(default=None, min_length=1, max_length=64)):
+    """``plan_known`` tells a page that keeps ``plan_id`` whether this person can still change it."""
     _settings, plans, owner = context(request, response)
-    return public_state(PersonalStore(plans).read(owner), request)
+    found = public_state(PersonalStore(plans).read(owner), request)
+    if plan_id is not None:
+        try:
+            plans.get_owned(plan_id, owner_actor_hash=owner)
+            found["plan_known"] = True
+        except (PlanNotFoundError, PlanOwnerMismatchError, PlanReadOnlyError):
+            found["plan_known"] = False
+    return found
 
 
 @router.post("/interpret-profile")
@@ -366,7 +376,7 @@ async def suggestions(payload: SuggestionQuery, request: Request, response: Resp
             try:
                 plan = plans.get_owned(payload.plan_id, owner_actor_hash=owner).plan
             except (PlanNotFoundError, PlanOwnerMismatchError, PlanReadOnlyError) as exc:
-                raise HTTPException(404, "Planen finns inte i din session.") from exc
+                raise HTTPException(404, LOST_PLAN) from exc
             recipes += [slot.recipe for slot in (plan.personal.slots if plan.personal else ()) if slot.recipe]
             stores = tuple(s.store_id for s in plan.optimized_basket.stores) if plan.optimized_basket else ()
         if payload.recipe_ids:
@@ -521,7 +531,7 @@ async def _dispatch_change_plan(plan_id, payload, request, response):
         try:
             saved = plans.get_owned(plan_id, owner_actor_hash=owner)
         except (PlanNotFoundError, PlanOwnerMismatchError, PlanReadOnlyError) as exc:
-            raise HTTPException(404, "Planen finns inte i din session.") from exc
+            raise HTTPException(404, LOST_PLAN) from exc
         _check_membership_change(saved, payload, request, plans, owner)
         from app.services.plan_jobs import PlanJobsFull
         key = hashlib.sha256(json.dumps([plan_id, payload.model_dump(mode="json"),
@@ -594,7 +604,7 @@ async def _change_plan_body(plan_id, payload, request, response):
     try:
         saved = plans.get_owned(plan_id, owner_actor_hash=owner)
     except (PlanNotFoundError, PlanOwnerMismatchError, PlanReadOnlyError) as exc:
-        raise HTTPException(404, "Planen finns inte i din session.") from exc
+        raise HTTPException(404, LOST_PLAN) from exc
     if saved.plan.personal is None:
         raise HTTPException(422, "Öppna den äldre planen i dess befintliga redigeringsflöde.")
     _check_membership_change(saved, payload, request, plans, owner)
@@ -818,7 +828,7 @@ async def surplus_suggestions(plan_id: str, request: Request, response: Response
     try:
         saved = plans.get_owned(plan_id, owner_actor_hash=owner)
     except (PlanNotFoundError, PlanOwnerMismatchError, PlanReadOnlyError) as exc:
-        raise HTTPException(404, "Planen finns inte i din session.") from exc
+        raise HTTPException(404, LOST_PLAN) from exc
     if not saved.plan.personal:
         raise HTTPException(422, "Planen saknar personligt skafferiunderlag.")
     state = PersonalStore(plans).read(owner)
