@@ -40,11 +40,26 @@
   const listeners = new Set();
   const emit = () => { for (const fn of [...listeners]) fn(S); };
   const on = fn => { listeners.add(fn); return () => listeners.delete(fn); };
-  // The plan in this browser belongs to somebody the server no longer sees: signed out, or cleared.
-  // Every change then fails, so the message offers the two ways on (owner report 2026-12-23).
-  const LOST_PLAN = "Vi hittar inte din matplan längre. Gjorde du den när du var inloggad kan du logga in igen. Annars kan du börja om.";
+  // The plan in this browser belongs to somebody the server no longer sees: the sign-in ran out, or
+  // the browser is another guest. Found when the page opens, or by the first change that fails.
+  const LOST_PLAN = "Den här matplanen går inte att ändra just nu.";
   const isLostPlan = error => error?.status === 404 && error.message === LOST_PLAN;
-  const fail = error => { S.error = error?.message || String(error); S.planLost = isLostPlan(error); S.busy = null; emit(); };
+  const fail = error => { S.error = error?.message || String(error); S.busy = null; if (isLostPlan(error)) { S.error = ""; void refreshState().then(settleLostPlan); } emit(); };
+  // Owner decision 2026-12-23: say only what is known. ``planBy`` is who the plan was made as;
+  // plans kept before that was saved have none.
+  function settleLostPlan() {
+    if (!S.plan) return;
+    const member = S.state?.account?.status === "SIGNED_IN", by = saved.planBy;
+    if (by === "guest" || (by === "member" && member)) { // Nothing the person does brings it back.
+      forgetPlan();
+      if (["#mat", "#handla"].includes(location.hash)) history.replaceState(null, "", "#mat");
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+      S.notice = "Din förra matplan går inte att öppna längre. Välj recept för att göra en ny.";
+    } else {
+      S.error = by === "member" ? "Du har blivit utloggad. Logga in för att ändra din matplan." : LOST_PLAN; S.planLost = true;
+    }
+    emit();
+  }
   const clearError = () => { if (S.error || S.notice) { S.error = ""; S.notice = ""; } S.planLost = false; };
   // An error belongs to the screen it happened on; another tab starts without it.
   // core.js loads before a.js/b.js, so this runs before their render on the same change.
@@ -276,7 +291,13 @@
 
   // ---- Own items -----------------------------------------------------------
   const NONFOOD = /(servett|toalettpapper|hushållspapper|diskmedel|diskborste|bakplåtspapper|avfallspåsar|soppåsar|blöj|tvättmedel|sköljmedel|tandkräm|tandborste|schampo|tvål|folie|plastpåsar|batteri|tändstick|våtservett|bindor|tampong|deodorant|rakblad|disktablett|kattmat|hundmat|kattsand)/i;
-  async function loadState() { S.state = await api("/api/personal/state"); adoptFood(); S.items = structuredClone(S.state.shopping_items || []); emit(); return S.state; }
+  async function loadState() {
+    const id = S.plan?.plan_id;
+    S.state = await api(`/api/personal/state${id ? `?plan_id=${encodeURIComponent(id)}` : ""}`);
+    if (id && S.state.plan_known) { saved.planBy = planOwner(); persist(); }
+    adoptFood(); S.items = structuredClone(S.state.shopping_items || []); emit(); return S.state;
+  }
+  const planOwner = () => (S.state?.account?.status === "SIGNED_IN" ? "member" : "guest");
   async function saveItems() {
     try { S.state = await api("/api/personal/shopping-list", { revision: S.state.revision, items: S.items }, "PUT"); }
     catch (error) { if (error.status === 409) { const mine = S.items; await loadState(); S.items = mine; S.state = await api("/api/personal/shopping-list", { revision: S.state.revision, items: S.items }, "PUT"); } else throw error; }
@@ -442,7 +463,7 @@
     const plan = structuredClone(envelope);
     if (plan.plan?.personal?.checks) delete plan.plan.personal.checks.planning_diagnostics;
     for (const key of ["data", "source_diagnostics", "debug_info", "optimization_scenarios", "single_store_options", "cheap_ingredients", "ingredients", "plans"]) if (plan.plan && key in plan.plan) delete plan.plan[key];
-    S.plan = plan; saved.plan = plan;
+    S.plan = plan; saved.plan = plan; saved.planBy = planOwner();
     try { persist(); } catch (_) { saved.plan = null; }
     S.items = structuredClone(plan.request.personal.extras || []);
   }
@@ -579,7 +600,7 @@
   const replaceRecipe = slotId => change("Byter recept och räknar om inköpen", "replace", { slot_id: slotId });
   const removeRecipe = slotId => change("Tar bort receptet och räknar om inköpen", "remove", { slot_id: slotId });
   const updateListInPlan = () => change("Räknar om inköpslistan", "extras", { extras: S.items });
-  const forgetPlan = () => { S.plan = null; saved.plan = null; persist(); emit(); };
+  const forgetPlan = () => { S.plan = null; saved.plan = null; delete saved.planBy; persist(); emit(); };
   // "Börja om": the plan goes, with what it had set aside in the pantry. Own goods and the pantry stay.
   async function startOver() {
     if (!confirm("Ta bort matplanen och börja om? Dina egna varor och ditt skafferi är kvar.")) return false;
@@ -1340,10 +1361,12 @@
   }
   // Puts the busy view in its place without moving it, so the drawing keeps going.
   function showBusy(container) { const view = busyView(); if (container.firstChild !== view) container.replaceChildren(view); }
-  function errorView() { const box = el("div", null, "error", { role: "alert" }); if (!S.error) { box.hidden = true; return box; } box.append(el("p", S.error));
+  function errorView() { if (!S.error && S.notice) return el("p", S.notice, "notice", { role: "status" });
+    const box = el("div", null, "error", { role: "alert" }); if (!S.error) { box.hidden = true; return box; } box.append(el("p", S.error));
     if (S.planLost) {
-      const ways = el("div", null, "links"); ways.append(button("Börja om", () => void startOver(), "btn small primary"));
-      if (S.state?.account?.status !== "SIGNED_IN") ways.append(button("Logga in", () => { location.hash = "#konto"; }, "btn small"));
+      const ways = el("div", null, "links");
+      if (S.state?.account?.status !== "SIGNED_IN") ways.append(button("Logga in", () => { location.hash = "#konto"; }, "btn small primary"));
+      ways.append(button("Börja om", () => void startOver(), "btn small"));
       ways.append(button("Stäng", () => { S.error = ""; S.planLost = false; emit(); }, "btn small quiet")); box.append(ways); return box;
     }
     box.append(button("Stäng", () => { S.error = ""; emit(); }, "btn small")); return box; }
@@ -1352,6 +1375,7 @@
     try { await loadState(); } catch (error) { fail(error); }
     if (S.plan?.request?.personal?.extras && !S.items.length && !S.state?.shopping_initialized) S.items = structuredClone(S.plan.request.personal.extras);
     if (saved.postcode) { try { await lookup(saved.postcode); } catch (_) { /* asked for again where it is needed */ } }
+    if (S.state?.plan_known === false) settleLostPlan();
     emit();
   }
   setInterval(() => { if (S.busy) emit(); }, 1000);

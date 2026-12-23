@@ -48,13 +48,12 @@ from app.services.personal_store import PersonalConflict, PersonalStore, availab
 from app.services.plan_store import PlanNotFoundError, PlanOwnerMismatchError, PlanReadOnlyError
 from app.services.price_universe_runtime import GLOBAL_PREPARED_PRICE_UNIVERSES
 from app.services.store_map import MapChoices, Shopping
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 router = APIRouter(prefix="/api/personal", tags=["private planning"])
-# core.js offers "Börja om" and "Logga in" on exactly this text.
-LOST_PLAN = ("Vi hittar inte din matplan längre. Gjorde du den när du var inloggad kan du logga in igen. "
-             "Annars kan du börja om.")
+# core.js recognises exactly this text and says more when it knows why.
+LOST_PLAN = "Den här matplanen går inte att ändra just nu."
 
 
 @router.get("/nutrition-references")
@@ -107,9 +106,17 @@ def public_state(state, request=None, profile=None):
 
 
 @router.get("/state")
-def state(request: Request, response: Response):
+def state(request: Request, response: Response, plan_id: str | None = Query(default=None, min_length=1, max_length=64)):
+    """``plan_known`` tells a page that keeps ``plan_id`` whether this person can still change it."""
     _settings, plans, owner = context(request, response)
-    return public_state(PersonalStore(plans).read(owner), request)
+    found = public_state(PersonalStore(plans).read(owner), request)
+    if plan_id is not None:
+        try:
+            plans.get_owned(plan_id, owner_actor_hash=owner)
+            found["plan_known"] = True
+        except (PlanNotFoundError, PlanOwnerMismatchError, PlanReadOnlyError):
+            found["plan_known"] = False
+    return found
 
 
 @router.post("/interpret-profile")
