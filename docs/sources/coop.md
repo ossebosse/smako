@@ -884,7 +884,9 @@ butiksregister är samma som nätbutikens id:
 Coop lade till fältet i erbjudandetjänsten. Den 21 december stoppade det alla
 kampanjer i Stora Coop Lund, Stadion och Jägersro. På Coops öppna sida hade ett av
 84 erbjudanden fältet (Coops valnötter, `"1"`), och sidan visade ett nyckelhål.
-Det är alltså nyckelhålsmärkningen, inte ett köpvillkor. Bara `"1"` godtas.
+Det är alltså nyckelhålsmärkningen, inte ett köpvillkor. Tjänsten skickar
+värdet som en lista, `["1"]`; den 23 december stoppades butikerna en gång till
+eftersom bara texten `"1"` var godkänd. Båda godtas nu.
 
 ## Okända fält stoppar bara sitt erbjudande (ägarbeslut 2026-12-22)
 

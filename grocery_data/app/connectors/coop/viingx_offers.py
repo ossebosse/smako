@@ -10,8 +10,9 @@ variant rule in structured_offers.py applies unchanged.
 """
 from __future__ import annotations
 
-import re
 from urllib.parse import urlsplit
+
+from grocery_data.app.domain.unreviewed_fields import shape
 
 ITEM_NAMESPACE = "coop:material-number"
 _HOST, _STORE_HOST = "external.api.coop.se", "proxy.api.coop.se"
@@ -22,10 +23,9 @@ _OFFER_KEYS = frozenset({
     "siteId", "priceTerm", "termStyle", "validityEnd", "validityStart", "weeks", "ageRestriction", "otherLogos",
     "offerRulesText", "nutritionCode"})
 # The Keyhole label. On 2026-12-22 one of Stora Coop Lund's 84 offers had it (Coop's
-# walnuts) and the page drew one "Nyckelhål" mark. Not a purchase condition. Any other
-# value is unreviewed and holds back its own offer.
-_NUTRITION_CODES = frozenset({"1"})
-_CODE = re.compile(r"[A-Za-z0-9_-]{1,12}")
+# walnuts) and the page drew one "Nyckelhål" mark. Not a purchase condition. The service
+# sends it as a list of codes. Any other value is unreviewed and holds back its own offer.
+_NUTRITION_CODES = ("1", ["1"])
 _ARTICLE_KEYS = frozenset({"brand", "materialId", "onlineName", "unitOfMeasurement", "valueOfMeasurement"})
 _TERM_KEYS = frozenset({"termStyle", "discountType", "unitOfMeasure", "quantityOfMeasure", "offerPrice",
                         "percentageOff", "steps"})
@@ -70,14 +70,6 @@ def _known(value, allowed, where, ignored=()):
     return {k: v for k, v in value.items() if k in allowed}
 
 
-def _shape(value):
-    """The value to review the field by: codes, numbers and flags. Free text is never kept, only its length."""
-    if value is None or isinstance(value, bool | int | float) or (
-            isinstance(value, str) and _CODE.fullmatch(value)):
-        return value
-    return f"{type(value).__name__}[{len(value)}]" if isinstance(value, str | list | dict) else type(value).__name__
-
-
 def sanitized_response(payload):
     """Known fields only.
 
@@ -92,7 +84,7 @@ def sanitized_response(payload):
         def _known(part, allowed, where, ignored=()):
             if not isinstance(part, dict):
                 raise ValueError(f"{where} requires schema review")  # noqa: TRY004 - reported as a schema change
-            unreviewed.extend({"field": f"{where}.{k}", "value": _shape(part[k])}
+            unreviewed.extend({"field": f"{where}.{k}", "value": shape(part[k])}
                               for k in sorted(set(part) - allowed - set(ignored)))
             return {k: v for k, v in part.items() if k in allowed}
 
@@ -105,8 +97,8 @@ def sanitized_response(payload):
         if "steps" in term:
             term["steps"] = [_known(s, _STEP_KEYS, "priceTerm.steps") for s in term["steps"]]
         code = row.get("nutritionCode")
-        if code is not None and not (isinstance(code, str) and code in _NUTRITION_CODES):
-            unreviewed.append({"field": "offer.nutritionCode", "value": _shape(row.pop("nutritionCode"))})
+        if code not in (None, [], *_NUTRITION_CODES):
+            unreviewed.append({"field": "offer.nutritionCode", "value": shape(row.pop("nutritionCode"))})
         for field in ("dealRole", "mediaCode"):
             if not isinstance(row[field], list) or not all(isinstance(v, str) for v in row[field]):
                 raise ValueError(f"offer.{field} requires schema review")

@@ -63,12 +63,13 @@ def offer_collection_history(city, database, *, now=None):
         "ica": Path(os.getenv("ICA_STRUCTURED_OFFERS_ROOT", str(parent / "ica-structured-offers"))),
         "coop": Path(os.getenv("COOP_MUNICIPAL_OFFERS_ROOT", str(parent / "coop-municipal-offers"))),
         "willys": Path(os.getenv("WILLYS_FLYER_ROOT", str(parent / "willys-flyer"))),
+        "hemkop": Path(os.getenv("HEMKOP_MUNICIPAL_ROOT", str(parent / "hemkop-municipal"))),
     }
     result = {}
     for chain, root in roots.items():
         state = _read(root / code / ("structured-source.json" if chain == "ica" else "source-state.json"))
-        if chain == "ica":
-            area = _mapping(_mapping(state.get("coverage")).get("area"))
+        if chain in {"ica", "hemkop"}:
+            area = _mapping(_mapping(state.get("coverage" if chain == "ica" else "inventory")).get("area"))
             rows = state.get("store_schedule", {})
             if area.get("municipality_code") != code or not isinstance(rows, dict):
                 continue
