@@ -325,9 +325,12 @@ def test_a_plan_made_signed_in_says_so_when_the_sign_in_has_run_out_and_comes_ba
 def test_a_guests_lost_plan_is_put_away(c, when):
     page, fake, shot = c
     make_plan(page)
+    address = page.url
+    if when == "open":  # Left first, so that the open page does not find out and tell before it is loaded again.
+        page.goto("about:blank")
     Lost(fake, "nobody")
     if when == "open":
-        page.reload()
+        page.goto(address)
     else:
         page.get_by_role("button", name="Ta bort").first.click()
     expect(page.get_by_text("Din förra matplan går inte att öppna längre. Välj recept för att göra en ny.")).to_be_visible()
