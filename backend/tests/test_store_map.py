@@ -595,3 +595,22 @@ def test_every_campaign_is_sent_with_food_to_cook_with_before_snacks(monkeypatch
     names = [r["name"] for r in others]
     assert names[:4] == ["Brysselkål", "Prinskorv", "Knäckebröd", "Limpa"]
     assert len(names) == 126 <= store_map.MAX_OTHER_OFFERS and set(names[4:6]) <= {n for n in names if n.startswith("Chips")}
+
+
+def test_a_shop_whose_campaigns_were_not_read_says_so(area, monkeypatch):
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    monkeypatch.setenv("GROCERY_DATABASE_URL", "sqlite:///x")
+    monkeypatch.setattr(store_map, "_history", lambda *_: {("coop", "1"): {"problem": "unread"}, ("coop", "2"): {"problem": "few"}})
+    tuesday = datetime(2026, 12, 22, 12, tzinfo=UTC)
+
+    def unread(chain="coop", identity="3", coverage="full_catalog", observed=datetime(2026, 12, 17, 2, tzinfo=UTC)):
+        store = SimpleNamespace(chain=chain, physical_store_external_id=identity, coverage=coverage,
+                                source_provenance=SimpleNamespace(source_observed_at=observed))
+        return store_map._campaigns_unread(area, store, tuesday)
+
+    assert unread(identity="1") and not unread(identity="2") and not unread()
+    # Karhögstorg 2026-12-22: the range, with its campaigns, was from Thursday.
+    assert unread("hemkop") and not unread("hemkop", observed=datetime(2026, 12, 21, 3, tzinfo=UTC))
+    assert not unread("hemkop", coverage="offers_only")

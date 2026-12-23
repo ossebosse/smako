@@ -7,7 +7,7 @@ from typing import Any
 
 from app.config import Settings
 from app.services.price_universe_runtime import GLOBAL_PREPARED_PRICE_UNIVERSES
-from app.services.store_collection_history import offer_collection_history
+from app.services.store_collection_history import offer_collection_history, problem_text
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
@@ -46,6 +46,8 @@ def _describe_context(context):
         attempts = collection.get("failed_attempts")
         reasons.append(f"{attempts} misslyckade insamlingsförsök i följd." if attempts
                        else "Senaste insamlingen misslyckades.")
+    if context.get("campaign_problem"):
+        reasons.append(context["campaign_problem"])
     if not context["runtime_active"]:
         reasons.append("Vi har inga priser från butiken just nu.")
     if not context["available_prices"]:
@@ -219,6 +221,10 @@ def municipal_store_status(
             history = offer_history.get((active_store.chain, active_store.physical_store_external_id))
             collection = dict(history) if history else {"status": "unknown"}
             collection["retained_snapshot"] = collection["status"] == "failed" and bool(products)
+        # A shop with ordinary prices too (Stora Coop) loses only its campaigns, which
+        # never showed here: 21-22 December nobody was told.
+        campaign_problem = problem_text(offer_history.get(
+            (active_store.chain, active_store.physical_store_external_id))) if active_store else None
         on_date = now.astimezone(STOCKHOLM).date()
         available = (
             sum(
@@ -256,6 +262,7 @@ def municipal_store_status(
             "available_base_prices": available - len(available_campaigns),
             "next_campaign_end": min(campaign_ends) if campaign_ends else None,
             "collection": collection,
+            "campaign_problem": campaign_problem,
             "warning_age_hours": policy.warning_age_hours,
             "stale_age_hours": policy.stale_age_hours,
         }
