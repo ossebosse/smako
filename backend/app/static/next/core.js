@@ -576,7 +576,7 @@
       const count = own.length + extra; if (!count) continue;
       for (let i = 0; i < count; i++) { const slot = { id: uuid().replace(/-/g, ""), day: i + 1, meal_type: m.meal_type, recipe: own[i] ? await pickedRecipe(own[i], m.servings) : null }; slots.push(slot); if (own[i]?.pick) personal.push({ ...own[i].pick, slot_id: slot.id }); }
       // The person has picked the dishes, so the week's counts and limits do not choose for them.
-      Object.assign(m, { count, distribution: {}, max_same_base_meals: null, recipe_choices: m.recipe_choices || (m.meal_type === "dinner" ? dinnerChoices(saved.settings) : null) });
+      Object.assign(m, { count, distribution: {}, max_same_base_meals: null, recipe_choices: m.recipe_choices || (m.meal_type === "dinner" ? dinnerChoices(saved.settings) : {}) });
     }
     const meals = rows.filter(m => slots.some(s => s.meal_type === m.meal_type)), request = baseRequest(meals);
     Object.assign(request.personal, { slots, ...(personal.length ? { store_picks: personal } : {}) });

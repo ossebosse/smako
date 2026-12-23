@@ -129,6 +129,26 @@ def test_no_more_shops_than_the_plan_may_use(area):
     assert added(area, week=week, shopping=store_map.Shopping(max_stores=2))[0]["Laxpasta"] == 50
 
 
+def test_a_dish_is_bought_in_the_same_shops_as_the_chosen_ones(area):
+    """Beta trial 2026-12-23: each dish alone fitted in two shops, the whole week in none."""
+    one = store_map.Shopping(max_stores=1)
+    # Alone the salmon is bought at Coop; the chosen dish needs pasta, which only ICA sells.
+    assert added(area, week=Week(recipes=(DISHES[0],)), shopping=one)[0] == {
+        "Laxpasta": 80, "Linsgryta": 25, "Pasta med linser": 25}
+    assert added(area, week=Week(recipes=(DISHES[0],)), shopping=store_map.Shopping(max_stores=2))[0]["Laxpasta"] == 50
+
+
+def test_the_empty_meals_are_filled_from_shops_the_plan_may_use_together(area, monkeypatch):
+    seen = []
+    real = meal_suggestions._cheapest
+    monkeypatch.setattr(meal_suggestions, "_cheapest", lambda adding, *a: seen.append(adding.only) or real(adding, *a))
+    prices, _ = added(area, fill=True, count=4, shopping=store_map.Shopping(max_stores=1))
+    assert prices == {"Gräddpasta": 30, "Laxpasta": 90, "Linsgryta": 45, "Pasta med linser": 35}
+    assert seen and all(len(shops) == 1 for shops in seen)
+    prices, _ = added(area, fill=True, count=4, shopping=store_map.Shopping(max_stores=2))
+    assert prices["Laxpasta"] == 60
+
+
 def test_another_shop_has_to_save_ten_kronor(area, monkeypatch):
     monkeypatch.setattr("app.services.personal_planner.extra_store_saving", lambda: 31.0)
     assert added(area, week=Week(recipes=(DISHES[0],), store_ids=("ica",)))[0]["Laxpasta"] == 80
