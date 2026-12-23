@@ -265,7 +265,7 @@ def test_without_a_plan_a_few_dishes_are_shown_to_choose_between(c):
 
 def test_a_plan_can_be_started_over_and_gives_back_the_pantry(c):
     """Owner report 2026-12-23: there was no way to remove the plan and begin again."""
-    page, fake, shot = c
+    page, fake, _shot = c
     make_plan(page)
     page.evaluate("SmakoNext.S.state.reservations = {'plan-1': [{item_id: 'x', quantity: 1}]}")
     page.once("dialog", lambda d: d.dismiss())
