@@ -270,7 +270,7 @@ def test_dishes_outside_the_nutrition_limits_are_left_out(area, monkeypatch):
 
     class Planner:
         def __init__(self, *_args, **_kwargs):
-            pass
+            self.nutrition_cache = {}
 
         def _nutrition_recipe_key(self, recipe, name, requested):
             return name
@@ -288,6 +288,13 @@ def test_dishes_outside_the_nutrition_limits_are_left_out(area, monkeypatch):
     assert {r["name"]: r["nutrition"]["protein_g"] for r in rows} == {
         "Laxpasta": 42.0, "Linsgryta": 25.0, "Pasta med linser": 24.0}
     assert set(added(area, limits=PortionLimits(min_protein_g=24.5, max_protein_g=30))[0]) == {"Linsgryta"}
+    assert prices["Laxpasta"] == 90  # The undeclared salmon at Coop is not one the plan buys.
+    # The first reading of a city takes most of a minute: the page is told to ask again.
+    from app.services import suggestion_nutrition
+
+    monkeypatch.setattr(suggestion_nutrition.Evidence, "ready", lambda _self: False)
+    assert meal_suggestions.suggest(area, store_map.MapChoices(), limits=PortionLimits(min_protein_g=24)) == {
+        "ready": False, "suggestions": []}
 
 
 from backend.tests.test_store_map import (  # noqa: F401 -- the fixture is used by name

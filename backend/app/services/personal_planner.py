@@ -5262,6 +5262,11 @@ class PersonalPlanner:
                 )
             )
         draft = any(not group[0].recipe for group in options if len(group) == 1)
+        # Owner decisions 2026-12-22/23: the person picks the dishes. A week where every meal is
+        # already chosen is bought as it is; the rules for variation are for what Smako chooses.
+        # Diet, allergies, limits and the same dish twice are checked as always.
+        picked = (self.complete and not generating and replace_slot is None and balanced_reference is None
+                  and not draft and all(len(group) == 1 for group in options))
         # Owner decision 2026-11-15: "Allt" means a mixed week of dinners. Only
         # for a new week without an own distribution, and only when the other
         # choices leave recipes of both kinds.
@@ -5417,7 +5422,7 @@ class PersonalPlanner:
                     classify=self._protein_category, needed=fish_count):
                 self.diagnostics.branch(len(chosen), "policy_taste")
                 return False
-            if self.complete:
+            if self.complete and not picked:
                 from app.services.recipe_week_variation import accepts_week
                 if not accepts_week(dinners, self.request.recipe_preferences,
                                     dinner_count=dinner_count, final=constraint_final and not draft):
@@ -5431,6 +5436,8 @@ class PersonalPlanner:
             if self.complete and len(set(bases)) != len(bases):
                 self.diagnostics.branch(len(chosen), "variation")
                 return False
+            if picked:
+                return True
             # Repeated breakfasts/snacks are permitted. Dinner variation follows
             # the existing actual ingredient/preparation constraints.
             # A person's own recipe is accepted as chosen (owner 2026-12-05) and
@@ -5624,7 +5631,7 @@ class PersonalPlanner:
                 capacity = (self.service.menu_optimizer.dish_form_capacity_conflict(
                     [r for r in dinner_pool if r.design] if self.complete else dinner_pool,
                     constraints, dinner_count - own_dinners)
-                    if type(self.service.menu_optimizer) is MenuOptimizer and prepared_menu is None else None)
+                    if type(self.service.menu_optimizer) is MenuOptimizer and prepared_menu is None and not picked else None)
                 if capacity is not None:
                     self.diagnostics.branch(dinner_count, "variation")
                     self.diagnostics.search.append({

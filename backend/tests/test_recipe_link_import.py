@@ -397,6 +397,46 @@ def test_a_week_of_three_own_dinners_is_not_stopped_by_variation():
     assert [slot.recipe.name for slot in result.personal.slots] == ["Korvstroganoff", "Tacopaj", "Pannkakor"]
 
 
+@pytest.mark.parametrize("twice", [False, True])
+def test_a_week_the_person_has_picked_is_not_stopped_by_variation(monkeypatch, twice):
+    # Owner decisions 2026-12-22/23: the person picks the dishes. Beta trial 2026-12-23: every
+    # week of three or more library dinners picked by hand was refused by the rules for variation.
+    from app.config import Settings
+    from app.models.diversity import DiversityMode
+    from app.models.personal import MealSettings, MealSlot
+    from app.models.recipe import RecipeIngredient
+    from app.services.menu_optimizer import MenuOptimizer
+    from app.services.personal_planner import PersonalPlanner
+    from app.services.personal_policy import PolicyConflict
+
+    from backend.tests.test_personal_planning_v2 import (
+        NOW,
+        prepared,
+        product,
+        recipe,
+        request,
+        state,
+    )
+
+    dinners = [recipe(name=name, ingredients=[RecipeIngredient(name="mjölk", quantity=ml, unit="ml")])
+               for name, ml in (("Soppa", 100), ("Gröt", 200), ("Paj", 300), ("Gratäng", 400))]
+    if twice:
+        dinners[3] = dinners[0]
+    monkeypatch.setattr(MenuOptimizer, "accepts_recipes", lambda *_a, **_k: False)
+    monkeypatch.setattr(MenuOptimizer, "dish_form_capacity_conflict", lambda *_a: {"dimension": "dish_form"})
+    meal = MealSettings.model_validate({"meal_type": "dinner", "count": 4, "servings": 1, "recipe_choices": {}})
+    req = request(slots=[MealSlot(id=f"d{i}", day=i, meal_type="dinner", recipe=r) for i, r in enumerate(dinners, 1)],
+                  meals=[meal]).model_copy(update={"diversity_mode": DiversityMode.BALANCED})
+    planner = PersonalPlanner(req, Settings(price_provider="mock", complete_recipes_enabled=True),
+                              prepared(product("mjölk", 1000, "ml", 20), product("bröd", 500, "g", 25)), state(), now=NOW)
+    if twice:  # The same dish twice is still refused.
+        with pytest.raises(PolicyConflict):
+            planner.create()
+        return
+    result = planner.create()
+    assert [slot.recipe.name for slot in result.personal.slots] == [r.name for r in dinners]
+
+
 def test_garlic_cloves_use_the_clove_weight(monkeypatch):
     monkeypatch.setitem(KNOWN, "vitlöksklyfta", "g")
     for text in ("2 klyftor vitlök", "2 vitlöksklyftor", "2 st vitlöksklyftor"):

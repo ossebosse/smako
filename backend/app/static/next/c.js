@@ -227,7 +227,7 @@
     return button(label, async () => {
       S.error = ""; tell("Letar rätter som passar");
       try {
-        const { rows, missing, likes } = await N.fillMeals(picks, () => tell("Räknar fram priserna, ungefär en minut"));
+        const { rows, missing, likes } = await N.fillMeals(picks, () => tell("Räknar fram priserna, det tar någon minut"));
         filling = "";
         for (const row of rows) N.storeMap.addRow({ ...row, about: about(row) });
         const lines = [];
@@ -262,7 +262,7 @@
       try { data = await api("/api/personal/suggestions", { ...body(), skip: seen.bases }); }
       catch (error) { note.textContent = N.isLostPlan(error) ? "" : error.message; if (N.isLostPlan(error)) N.fail(error); return; }
       if (!list.isConnected) return;
-      if (!data.ready) { note.textContent = "Smako räknar fram priserna. Det tar ungefär en minut."; setTimeout(() => { if (list.isConnected) void load(); }, 8000); return; }
+      if (!data.ready) { note.textContent = "Smako räknar fram priserna. Det tar någon minut."; setTimeout(() => { if (list.isConnected) void load(); }, 8000); return; }
       if (!data.suggestions.length) { note.textContent = seen.bases.length ? "Det finns inga fler förslag." : `Inga rätter passar ${fits()} just nu.`; more.hidden = true; return; }
       note.textContent = ""; list.replaceChildren(...data.suggestions.map(card)); more.hidden = false;
       seen.shown = data.suggestions.map(s => s.base_id);

@@ -55,7 +55,7 @@ class Adding:
     """Prices for adding a dish to one person's week."""
 
     def __init__(self, prepared, links, week, shopping, *, pantry=(), home=(), accepted=None,
-                 organic=None, share=0):
+                 organic=None, share=0, nutrition=None):
         from app.services.personal_planner import extra_store_saving
         from app.services.store_picks import shop_contexts
 
@@ -80,11 +80,13 @@ class Adding:
             self.numbers.setdefault((need.ingredient, need.unit), []).append(number)
         self._suits, self._costs, self._organic_costs = {}, {}, {}
         self.organic, self.share = organic, share  # product -> bool, and the least part of the cost (0-1).
-        self.stock = self._stock(prepared, pantry)
+        self.nutrition = nutrition
+        self.stock, self.needed_for = self._stock(prepared, pantry), {}
         self.needed = self._needed(week.recipes)
         # What the chosen dishes need, in every shop; a food nobody sells says nothing about the shops.
         self.together = [row for (key, amount) in self.needed.items()
-                         if any(row := self._in_shops(self.numbers[key][0], max(0.0, amount - self.stock.get(key, 0))))]
+                         if any(row := self._in_shops(self.numbers[key][0], max(0.0, amount - self.stock.get(key, 0)),
+                                                       self.needed_for[key]))]
         self.only, self._shops = None, None
 
     def _suitable(self, position):
@@ -130,11 +132,17 @@ class Adding:
                 need = self.links.needs[number]
                 key = (need.ingredient, need.unit)
                 needed[key] = needed.get(key, 0) + amount
+                self.needed_for.setdefault(key, recipe)
         return needed
 
-    def _in_shops(self, number, amount):
+    def _may_buy(self, number, recipe):
+        """(for the cache, positions or None for all): with nutrition limits only products that declare them."""
+        return (None, None) if self.nutrition is None else self.nutrition.products(number, recipe)
+
+    def _in_shops(self, number, amount, recipe):
         """[cheapest purchase of ``amount`` per column]; (0, 0) when nothing has to be bought."""
-        key = (number, round(amount, 3))
+        kind, may = self._may_buy(number, recipe)
+        key = (number, round(amount, 3), kind)
         if key not in self._costs:
             row = [None] * self.columns
             if amount <= 1e-6:
@@ -144,19 +152,20 @@ class Adding:
                     column = self.column.get(self.products[position].store_id)
                     if column is None or (found := recipe_costs.buy(terms, amount)) is None:
                         continue
-                    if (row[column] is None or found < row[column]) and self._suitable(position):
+                    if ((row[column] is None or found < row[column]) and (may is None or position in may)
+                            and self._suitable(position)):
                         row[column] = found
             self._costs[key] = row
         return self._costs[key]
 
-    def row(self, number, amount):
+    def row(self, number, amount, recipe):
         """[(more to pay, of which used)] per column for ``amount`` more of the ingredient."""
         need = self.links.needs[number]
         key = (need.ingredient, need.unit)
         before, stock = self.needed.get(key, 0), self.stock.get(key, 0)
         bought, wanted = max(0.0, before - stock), max(0.0, before + amount - stock)
-        with_it, without = self._in_shops(number, wanted), self._in_shops(number, bought)
-        alone = self._in_shops(number, wanted - bought)
+        with_it, without = self._in_shops(number, wanted, recipe), self._in_shops(number, bought, recipe)
+        alone = self._in_shops(number, wanted - bought, recipe)
         row = []
         for column in range(self.columns):
             options = [alone[column]]
@@ -166,13 +175,14 @@ class Adding:
             row.append(min((o for o in options if o), default=None))
         return row
 
-    def _organic_row(self, number, amount):
+    def _organic_row(self, number, amount, recipe):
         """[cheapest organic purchase per column] for what has to be bought for ``amount`` more."""
         need = self.links.needs[number]
         key = (need.ingredient, need.unit)
         before, stock = self.needed.get(key, 0), self.stock.get(key, 0)
         amount = max(0.0, before + amount - stock) - max(0.0, before - stock)
-        key = (number, round(amount, 3))
+        kind, may = self._may_buy(number, recipe)
+        key = (number, round(amount, 3), kind)
         if key not in self._organic_costs:
             row = [None] * self.columns
             for position, *terms in need.prices if amount > 1e-6 else ():
@@ -180,7 +190,8 @@ class Adding:
                 column = self.column.get(product.store_id)
                 if column is None or (found := recipe_costs.buy(terms, amount)) is None:
                     continue
-                if (row[column] is None or found < row[column]) and self._suitable(position) and self.organic(product):
+                if (row[column] is None or found < row[column]) and (
+                        may is None or position in may) and self._suitable(position) and self.organic(product):
                     row[column] = found
             self._organic_costs[key] = row
         return self._organic_costs[key]
@@ -188,7 +199,7 @@ class Adding:
     def organic_total(self, index, recipe, rows):
         """As ``total``, with ``share`` of what the dish costs being organic; None when that is impossible."""
         amounts = recipe_costs.to_buy(recipe, self.links.by_recipe.get(index, ()), self.home) or ()
-        pairs = [(row, self._organic_row(number, amount))
+        pairs = [(row, self._organic_row(number, amount, recipe))
                  for (number, row), (_, amount) in zip(rows, amounts, strict=True)]
         best = None
         for before, dearer, here in self.shops():
@@ -205,7 +216,7 @@ class Adding:
 
     def rows(self, index, recipe):
         found = recipe_costs.to_buy(recipe, self.links.by_recipe.get(index, ()), self.home)
-        return None if not found else [(number, self.row(number, amount)) for number, amount in found]
+        return None if not found else [(number, self.row(number, amount, recipe)) for number, amount in found]
 
     def total(self, rows):
         """(more to pay, used) in the week's shops and as many more as the plan may use, or None."""
@@ -490,6 +501,8 @@ def suggest(prepared, choices, *, week=None, servings=2, shopping=None, pantry=(
         from app.services.suggestion_nutrition import Nutrition
 
         nutrition = Nutrition(prepared, settings, links, limits)
+        if not nutrition.ready():
+            return {"ready": False, "suggestions": []}
     if organic_percent:
         fact_of = store_map.product_facts(prepared)
 
@@ -500,7 +513,7 @@ def suggest(prepared, choices, *, week=None, servings=2, shopping=None, pantry=(
                     # With allergies or nutrition limits the planner buys the staples too, to read their declarations.
                     home=() if choices.profile().allergies or nutrition else at_home,
                     accepted=store_map._checker(prepared, choices) if choices.avoided else None,
-                    organic=organic, share=organic_percent / 100)
+                    organic=organic, share=organic_percent / 100, nutrition=nutrition)
     taken = {r.design.base_id for r in week.recipes if getattr(r, "design", None)} | set(disliked) | set(skip)
     suitable, library = store_map.suitable_recipes(choices), campaign_recipes.library()
     waiting = []

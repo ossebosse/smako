@@ -350,6 +350,8 @@ def test_a_guests_lost_plan_is_put_away(c, when):
     address = page.url
     if when == "open":  # Left first, so that the open page does not find out and tell before it is loaded again.
         page.goto("about:blank")
+    else:  # The suggestions beside the plan ask with the plan too; let them come in first.
+        expect(page.locator(".suggest")).to_have_count(3)
     Lost(fake, "nobody")
     if when == "open":
         page.goto(address)

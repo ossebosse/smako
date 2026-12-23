@@ -781,6 +781,15 @@ Recept som läggs till i en färdig plan väntar på samma sätt och räknas en 
 - Näringsgränser (`suggestion_nutrition.py`): den billigaste varan med
   näringsdeklaration räknas. Rätter där en vara saknar uppgift visas inte.
 - Ekologisk andel: varje rätt räknas med minst den andelen ekologiskt i kronor.
+- Alla rätter väljs för samma få butiker. Varje rätt i sina egna billigaste butiker
+  gav veckor som inte gick att köpa i två butiker (prov på betans priser 2026-12-23).
+- En vecka där alla måltider redan är valda räknas som den är: reglerna för variation
+  (rättform, råvara, matkök) gäller bara det Smako väljer. Kost, allergier, gränser och
+  samma rätt två gånger prövas som förut.
+- Första läsningen av näringsuppgifter per prislista tar ungefär 1 min i Lund och
+  2 min i Malmö. Den görs i bakgrunden, och sidan frågar igen (`ready: false`).
+- Mätt: förslag 2–3 s i Lund och 5–6 s i Malmö (3–10 s med näringsgränser),
+  inköpen för 3–7 middagar 8–16 s.
 - Förslagen använder recepten i grundstorlek. Med snäva näringsgränser kan den
   gamla sökningen därför hitta fler rätter.
 
