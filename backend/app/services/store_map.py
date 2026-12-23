@@ -172,23 +172,34 @@ def unbuyable_recipes(prepared, links, shop, shopping):
     return _unbuyable(links, shop, products_catalogue(prepared, shop), tuple(sorted(stores)), shopping.max_stores)
 
 
+def product_facts(prepared):
+    """product -> its declared facts, or None when they are not about this very observation of it."""
+    from app.services.personal_source_facts import cached_retained_facts
+
+    facts = cached_retained_facts(prepared)
+
+    def fact_of(product):
+        fact, source = facts.get((product.store_id, product.product_id)), product.source_provenance
+        if fact and not (fact.source and fact.source_product_id == product.product_id
+                         and source and fact.source_snapshot_id == source.source_snapshot_id):
+            return None
+        return fact
+
+    return fact_of
+
+
 def _checker(prepared, choices):
     """Whether the planner would accept the item itself for this person."""
     profile = choices.profile()
     if not profile.exclusions and not profile.allergies:
         return lambda product: True
     from app.services.personal_policy import PolicyConflict, check_product
-    from app.services.personal_source_facts import cached_retained_facts
 
-    facts = cached_retained_facts(prepared)
+    fact_of = product_facts(prepared)
 
     def accepted(product):
-        fact, source = facts.get((product.store_id, product.product_id)), product.source_provenance
-        if fact and not (fact.source and fact.source_product_id == product.product_id
-                         and source and fact.source_snapshot_id == source.source_snapshot_id):
-            fact = None
         try:
-            check_product(product, profile, fact)
+            check_product(product, profile, fact_of(product))
         except PolicyConflict:
             return False
         return True

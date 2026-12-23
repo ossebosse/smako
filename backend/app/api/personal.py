@@ -6,7 +6,7 @@ import asyncio
 import hashlib
 import json
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Annotated, Literal
 
 from app.api.beta_ops import _require_same_origin
 from app.api.plan import (
@@ -28,8 +28,10 @@ from app.models.personal import (
     PantryWrite,
     PersonalMutation,
     PersonalPlanning,
+    PortionLimits,
     ProductGenericQuery,
     ProfileWrite,
+    Protein,
     ShoppingWrite,
     Staple,
     TasteProfile,
@@ -355,6 +357,17 @@ class SuggestionQuery(BaseModel):
     skip: list[str] = Field(default_factory=list, max_length=200)
     count: int = Field(default=6, ge=1, le=12)
     mixed: bool = True
+    # Dishes for ``count`` empty meals, by the week's own rules, instead of a list to choose from.
+    fill: bool = False
+    distribution: dict[Protein, Annotated[int, Field(ge=0, le=7)]] = Field(default_factory=dict)
+    # A meal of the plan that is to be swapped: the suggestions fit the others.
+    swap_slot: str | None = Field(default=None, min_length=1, max_length=64)
+    likes: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(default_factory=list, max_length=30)
+    limits: PortionLimits = Field(default_factory=PortionLimits)
+    organic_percent: float = Field(default=0, ge=0, le=100)
+    use_pantry: bool = True
+    popularity_floor: int | None = Field(default=None, ge=1, le=5)
+    varied: bool = False
 
 
 @router.post("/suggestions")
@@ -371,26 +384,35 @@ async def suggestions(payload: SuggestionQuery, request: Request, response: Resp
 
     def work():
         state = PersonalStore(plans).read(owner)
-        recipes, stores = list(payload.recipes), ()
+        recipes, dinners, stores, skip = list(payload.recipes), list(payload.recipes), (), list(payload.skip)
         if payload.plan_id:
             try:
                 plan = plans.get_owned(payload.plan_id, owner_actor_hash=owner).plan
             except (PlanNotFoundError, PlanOwnerMismatchError, PlanReadOnlyError) as exc:
                 raise HTTPException(404, LOST_PLAN) from exc
-            recipes += [slot.recipe for slot in (plan.personal.slots if plan.personal else ()) if slot.recipe]
+            for slot in plan.personal.slots if plan.personal else ():
+                if slot.recipe and slot.id == payload.swap_slot:
+                    skip += [slot.recipe.design.base_id] if slot.recipe.design else []
+                elif slot.recipe:
+                    recipes.append(slot.recipe)
+                    dinners += [slot.recipe] if slot.meal_type == "dinner" else []
             stores = tuple(s.store_id for s in plan.optimized_basket.stores) if plan.optimized_basket else ()
         if payload.recipe_ids:
             known = recipe_costs.by_identity(payload.servings)
             if missing := [i for i in payload.recipe_ids if i not in known]:
                 raise HTTPException(422, f"{len(missing)} av recepten finns inte längre. Ladda om sidan.")
             recipes += [known[i] for i in payload.recipe_ids]
+            dinners += [known[i] for i in payload.recipe_ids if "dinner" in known[i].design.meal_types]
         # What other plans have reserved is not free; this plan's own part is counted by the suggestions.
         pantry = [PantryItem.model_validate({**{k: v for k, v in item.items() if k not in {"reserved", "available"}},
                                              "quantity": item["available"]})
-                  for item in available_items(state, plan_id=payload.plan_id)]
-        return suggest(prepared, payload.choices, week=Week(tuple(recipes), stores), servings=payload.servings,
+                  for item in available_items(state, plan_id=payload.plan_id)] if payload.use_pantry else []
+        return suggest(prepared, payload.choices, week=Week(tuple(recipes), tuple(dinners), stores), servings=payload.servings,
                        shopping=payload.shopping, pantry=pantry, at_home=payload.at_home, meal_type=payload.meal_type,
-                       disliked=member_choices(plans, owner)[1], skip=payload.skip, count=payload.count, mixed=payload.mixed)
+                       disliked=member_choices(plans, owner)[1], skip=skip, count=payload.count, mixed=payload.mixed,
+                       fill=payload.fill, distribution=payload.distribution, likes=payload.likes, limits=payload.limits,
+                       organic_percent=payload.organic_percent, varied=payload.varied,
+                       popularity_floor=payload.popularity_floor, settings=settings)
 
     return await asyncio.to_thread(work)
 
@@ -574,6 +596,11 @@ def _check_membership_change(saved, payload, request, plans, owner):
             "personal": None, "recipes": sum(m.count for m in spec.meals) + 1,
             "servings": payload.recipe.servings if payload.recipe else 1,
         }), request)
+    if payload.added:
+        require_membership_limits(saved.request.model_copy(update={
+            "personal": None, "recipes": sum(m.count for m in spec.meals) + len(payload.added),
+            "servings": max(a.recipe.servings for a in payload.added),
+        }), request)
     require_membership_limits(saved.request.model_copy(update={"personal": spec}), request)
 
 
@@ -731,30 +758,32 @@ async def _change_plan_body(plan_id, payload, request, response):
         if payload.extras is None:
             raise HTTPException(422, "Extravaror saknas.")
         spec.extras = payload.extras
-    elif payload.action == "add_recipe":
+    elif payload.action in {"add_recipe", "add_recipes"}:
         from uuid import uuid4
 
-        from app.models.personal import MealSettings, MealSlot
+        from app.models.personal import AddedRecipe, MealSettings, MealSlot
 
-        if payload.recipe is None:
+        if payload.recipe is None and not payload.added:
             raise HTTPException(422, "Välj ett recept till den nya måltiden.")
-        kind = payload.meal_type or "dinner"
-        meal = next((m for m in spec.meals if m.meal_type == kind), None)
-        if meal is None:
-            # A new kind of meal follows the diet of the plan, also when its recipe is replaced later.
-            diet = spec.meals[0].diet if spec.meals else "mixed"
-            meal = MealSettings(meal_type=kind, count=0, servings=payload.recipe.servings, diet="mixed" if diet == "meat" else diet)
-            spec.meals.append(meal)
-        if meal.count >= 7:
-            many = {"dinner": "middagar", "breakfast": "frukostar", "snack": "mellanmål"}[kind]
-            raise HTTPException(
-                422, f"Planen har redan sju {many}. Byt ut ett av recepten i stället."
-            )
-        meal.count += 1
-        added = MealSlot(id=uuid4().hex, day=meal.count, meal_type=kind, recipe=payload.recipe)
-        spec.slots.append(added)
-        if payload.store_pick is not None:
-            spec.store_picks = [*spec.store_picks, payload.store_pick.model_copy(update={"slot_id": added.id})]
+        for new in payload.added or [AddedRecipe(recipe=payload.recipe, meal_type=payload.meal_type or "dinner",
+                                                 store_pick=payload.store_pick)]:
+            kind = new.meal_type
+            meal = next((m for m in spec.meals if m.meal_type == kind), None)
+            if meal is None:
+                # A new kind of meal follows the diet of the plan, also when its recipe is replaced later.
+                diet = spec.meals[0].diet if spec.meals else "mixed"
+                meal = MealSettings(meal_type=kind, count=0, servings=new.recipe.servings, diet="mixed" if diet == "meat" else diet)
+                spec.meals.append(meal)
+            if meal.count >= 7:
+                many = {"dinner": "middagar", "breakfast": "frukostar", "snack": "mellanmål"}[kind]
+                raise HTTPException(
+                    422, f"Planen har redan sju {many}. Byt ut ett av recepten i stället."
+                )
+            meal.count += 1
+            slot = MealSlot(id=uuid4().hex, day=meal.count, meal_type=kind, recipe=new.recipe)
+            spec.slots.append(slot)
+            if new.store_pick is not None:
+                spec.store_picks = [*spec.store_picks, new.store_pick.model_copy(update={"slot_id": slot.id})]
     if payload.allow_nutrition_estimates is not None:
         spec.allow_nutrition_estimates = payload.allow_nutrition_estimates
     try:

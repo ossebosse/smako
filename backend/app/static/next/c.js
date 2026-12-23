@@ -1,7 +1,7 @@
 /* Alternativ C (owner request 2026-12-19): Alternativ A with the map and the meal
-   plan joined. The map shows the week's shops and the week itself; a recipe for a
-   campaign item goes straight into the week (or takes a meal's place) and can be
-   undone; the plan marks its campaign items and shows its shops on a small map;
+   plan joined. The map shows the week's shops and the week itself; recipes
+   chosen there wait in Matplan with the suggestions until the purchases are worked
+   out once (or take a meal's place at once), and that can be undone; the plan marks its campaign items and shows its shops on a small map;
    Handla numbers the shops on a map and asks "Allt i en butik?"; the place is
    chosen on a map. Alternativ A stays as it is. */
 (() => {
@@ -114,7 +114,7 @@
     const ok = slot ? await N.change("Byter recept och räknar om inköpen", "edit", { slot_id: slot.id, recipe, ...picked })
       : await N.change("Lägger till receptet och räknar om inköpen", "add_recipe", { meal_type: type, recipe, ...picked });
     if (!ok) return;
-    undo = { text: `${pick.name} ${slot ? `ersätter ${slot.recipe.name}` : "ligger i veckan"}.${change(before, totalNow())}`, revision }; showUndo();
+    undo = { text: `${pick.name} ${slot?.recipe ? `ersätter ${slot.recipe.name}` : "ligger i veckan"}.${change(before, totalNow())}`, revision }; showUndo();
     if ((location.hash || "").startsWith("#karta")) render(); // The week's shops may have changed.
   }
   let undoBar = null;
@@ -131,25 +131,21 @@
   }
   function status(text) { undoBar?.remove(); undoBar = el("div", null, "snack", { role: "status" }); undoBar.append(el("span", text), button("Stäng", () => undoBar.remove(), "snack-go")); document.body.append(undoBar); setTimeout(() => undoBar?.remove(), 6000); }
   window.addEventListener("hashchange", () => { if (!undo) { undoBar?.remove(); undoBar = null; } });
-  // The buttons on a recipe in the campaign sheet. Without a plan here, the map's own "Lägg till" collects recipes.
-  function adder(row, { offer, shop, status: note, external }) {
-    if (!sameArea()) return null;
+  // Beside the map's own "Lägg till", which collects recipes until the purchases are worked out in Matplan.
+  function adder(row, { offer, shop, external }) {
+    const type = row.meal_type || "dinner", same = sameArea() ? slots().filter(s => s.meal_type === type) : [];
+    if (!same.length) return null;
     const box = el("div", null, "add-week");
     const take = async slot => {
       if (!external) return intoWeek(N.storeMap.pickOf(row, offer, shop), slot);
       N.linkRecipe(null, { url: row.url, draft: row.read?.draft || null, onPick: recipe => void intoWeek(N.storeMap.pickOf({ ...row, name: recipe.name }, offer, shop, recipe), slot) });
     };
-    box.append(button("Lägg i veckan", () => void take(null), "btn small primary", { "aria-label": `Lägg ${row.name} i veckan` }));
-    const type = row.meal_type || "dinner", same = slots().filter(s => s.meal_type === type);
-    if (same.length) {
-      const swap = button("Byt mot ett recept i veckan", () => {
-        if (choose.hidden === false) { choose.hidden = true; return; }
-        choose.replaceChildren(el("p", "Vilket recept ska bytas ut?", "hint"), ...same.map(s => button(`Dag ${s.day}: ${s.recipe.name}`, () => void take(s), "btn small quiet swap-one")));
-        choose.hidden = false; choose.querySelector("button")?.focus();
-      }, "btn small", { "aria-label": `Byt ett recept i veckan mot ${row.name}` });
-      const choose = el("div", null, "swap-list"); choose.hidden = true; box.append(swap, choose);
-    }
-    if (note) note.textContent = "";
+    const swap = button("Byt mot ett recept i veckan", () => {
+      if (choose.hidden === false) { choose.hidden = true; return; }
+      choose.replaceChildren(el("p", "Vilket recept ska bytas ut?", "hint"), ...same.map(s => button(`Dag ${s.day}: ${s.recipe.name}`, () => void take(s), "btn small quiet swap-one")));
+      choose.hidden = false; choose.querySelector("button")?.focus();
+    }, "btn small", { "aria-label": `Byt ett recept i veckan mot ${row.name}` });
+    const choose = el("div", null, "swap-list"); choose.hidden = true; box.append(swap, choose);
     return box;
   }
 
@@ -201,44 +197,102 @@
     dialog.addEventListener("close", () => { off(); mini?.dispose(); }, { once: true }); dialog.showModal();
   }
 
-  const mapPicks = () => live(el("div"), () => N.storeMap.picksPanel({ onDone: () => { screens.mat.editing = false; go("#mat"); render(); } }));
+  // ---- The chosen dishes, before the purchases are worked out (owner decision 2026-12-23) ----
+  let weekNote = ""; // What filling or swapping could not do.
+  const planning = () => N.planHasRecipes() && !screens.mat.editing; // Adding to the plan, not making a new one.
+  const madePlan = () => { weekNote = ""; screens.mat.editing = false; go("#mat"); render(); };
+  const say = text => { weekNote = text; N.emit(); };
+  async function swapPick(pick) {
+    try {
+      const row = await N.anotherMeal(pick, N.storeMap.picks(), planning());
+      if (!row) return say(`Det finns inget annat förslag i stället för ${pick.name}.`);
+      weekNote = ""; N.storeMap.swapPick(pick.key, { ...row, about: about(row) });
+    } catch (error) { say(error.message); }
+  }
+  async function addWaiting(rows) {
+    const before = totalNow(), revision = S.plan.revision, text = rows.length === 1 ? `${rows[0].name} ligger i veckan.` : `${rows.length} recept ligger i veckan.`;
+    if (!await N.addPicks(rows, N.storeMap.removePick)) return false;
+    undo = { text: `${text}${change(before, totalNow())}`, revision }; setTimeout(showUndo); return true;
+  }
+  const mapPicks = () => live(el("div"), () => N.storeMap.picksPanel({ onDone: madePlan, swap: swapPick, note: weekNote, add: addWaiting, fresh: !planning() && sameArea(), full: !N.emptyMeals(N.storeMap.picks()).length }));
+  // The one button at the bottom: fill the empty meals, or work out the purchases.
+  let filling = ""; // What the button says while the week is being filled.
+  function nextStep() {
+    if (!S.location) return placeFirst();
+    const picks = N.storeMap.picks(), empty = N.emptyMeals(picks).reduce((sum, [, n]) => sum + n, 0);
+    if (!empty) return picks.length ? button("Räkna ut inköpen", async () => { if (await N.createFromPicks(picks, false)) { for (const p of [...picks]) N.storeMap.removePick(p.key); madePlan(); } }, "btn primary cta") : button("Välj minst en måltid", () => {}, "btn primary cta", { disabled: true });
+    if (filling) return button(filling, () => {}, "btn primary cta", { disabled: true });
+    const label = picks.length ? `Fyll på med ${empty} förslag` : `Fyll veckan med ${empty} förslag`;
+    const tell = text => { filling = text; N.emit(); };
+    return button(label, async () => {
+      S.error = ""; tell("Letar rätter som passar");
+      try {
+        const { rows, missing, likes } = await N.fillMeals(picks, () => tell("Räknar fram priserna, ungefär en minut"));
+        filling = "";
+        for (const row of rows) N.storeMap.addRow({ ...row, about: about(row) });
+        const lines = [];
+        if (missing) lines.push(rows.length ? `Smako hittade bara ${plural(rows.length, "rätt", "rätter")} som passar dina val.` : `Inga rätter passar ${fits()} just nu.`);
+        for (const l of likes) lines.push(l.status === "not_available" ? `Ingen middag med ${l.term} passar dina val.` : `${N.capital(l.term)} fick inte plats bland middagarna.`);
+        say(lines.join(" ")); if (!rows.length) { S.error = lines[0]; N.emit(); }
+        document.querySelector(rows.length ? ".picks" : ".error")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      } catch (error) { filling = ""; S.error = error.message; N.emit(); window.scrollTo(0, 0); }
+    }, "btn primary cta");
+  }
 
   // ---- Suggestions that fit what is chosen (owner decision 2026-12-22) ------------
   // Nobody gets a whole week made from nothing: a few dishes at a time, with what each costs to add.
-  const seen = { key: null, bases: [] };
-  function suggestions() {
-    const planned = N.planHasRecipes(), chosen = planned ? [] : N.storeMap.picks();
-    if (!S.location || (planned && !sameArea())) return null;
-    const box = el("section", null, "panel suggestions"), list = el("div", null, "suggest-list"), note = el("p", "Letar rätter som passar.", "hint", { role: "status" });
-    box.append(el("h2", planned || chosen.length ? "Förslag som passar dina recept" : "Förslag att välja bland"),
-      el("p", planned || chosen.length ? "Priset är ungefär vad rätten lägger till, när skafferiet och det som blir över från dina recept har räknats bort." : "Priset är ungefär vad det kostar att handla rätten. Skafferiet är borträknat.", "meta"), list, note);
-    const start = suggestKey(); if (seen.key !== start) { seen.key = start; seen.bases = []; }
+  const kindOf = row => row.fish ? "Fisk" : row.vegetarian ? "Vegetariskt" : null;
+  const about = row => [`Ca ${Math.round(row.adds.total)} kr till`, kindOf(row), row.total_minutes ? `${row.total_minutes} min` : null, ...(row.likes || []).map(t => `Du gillar ${t}`)].filter(Boolean).join(" · ");
+  const NUTRITION = [["kcal", "kcal"], ["protein_g", "g protein"], ["carbs_g", "g kolhydrater"], ["fat_g", "g fett"]];
+  const nutritionOf = row => row.nutrition ? `Per portion, uppskattat: ${NUTRITION.filter(([k]) => row.nutrition[k] != null).map(([k, unit]) => `${Math.round(row.nutrition[k])} ${unit}`).join(" · ")}` : "";
+  const limited = (type = "dinner") => Object.keys(N.suggestionChoices(type).limits).length > 0;
+  const fits = () => limited() ? "dina matval, näringsvärden och butiker" : "dina matval och butiker";
+  const rules = () => [limited() ? "Rätterna håller dina gränser för näringsvärden." : null, Number(saved.settings.organic) ? `Priset räknar med minst ${saved.settings.organic} % ekologiskt.` : null].filter(Boolean).join(" ");
+  // A list to choose from: ``body()`` is what to ask, ``use(row)`` what a choice does.
+  function suggestList({ body, use, label, name, seen }) {
+    const list = el("div", null, "suggest-list"), note = el("p", "Letar rätter som passar.", "hint", { role: "status" });
     const card = row => {
-      const c = el("article", null, "suggest"), t = el("div"), home = row.from_pantry.map(i => i.name);
-      const kind = row.fish ? "Fisk" : row.vegetarian ? "Vegetariskt" : null;
-      t.append(el("h3", row.name), el("p", [`Ca ${Math.round(row.adds.total)} kr till`, kind, row.total_minutes ? `${row.total_minutes} min` : null].filter(Boolean).join(" · "), "meta"));
+      const c = el("article", null, "suggest"), t = el("div"), home = row.from_pantry.map(i => i.name), facts = nutritionOf(row);
+      t.append(el("h3", row.name), el("p", about(row), "meta")); if (facts) t.append(el("p", facts, "meta"));
       if (home.length) t.append(el("p", `Använder ${home.join(", ")} från skafferiet`, "fits"));
-      c.append(t, button("Lägg till", () => { if (planned) void intoWeek({ ...row, pick: null }); else N.storeMap.addRow(row); }, "btn small primary", { "aria-label": `Lägg till ${row.name}` }));
-      return c;
+      c.append(t, button(label, () => use(row), "btn small primary", { "aria-label": name(row) })); return c;
     };
     async function load() {
       note.textContent = "Letar rätter som passar."; let data;
-      const own = chosen.filter(p => !p.recipe_id && p.recipe).map(p => p.recipe);
-      try {
-        data = await api("/api/personal/suggestions", { postal_code: S.location.area_postal_code || saved.postcode, choices: N.mapChoices(), shopping: N.mapShopping(), servings: N.planServings("dinner"), at_home: N.staplesAtHome(), skip: seen.bases,
-          ...(planned ? { plan_id: S.plan.plan_id } : { recipe_ids: chosen.map(p => p.recipe_id).filter(Boolean), recipes: own }) });
-      } catch (error) { note.textContent = N.isLostPlan(error) ? "" : error.message; if (N.isLostPlan(error)) N.fail(error); return; }
-      if (!box.isConnected) return;
-      if (!data.ready) { note.textContent = "Smako räknar fram priserna. Det tar ungefär en minut."; setTimeout(() => { if (box.isConnected) void load(); }, 8000); return; }
-      if (!data.suggestions.length) { note.textContent = seen.bases.length ? "Det finns inga fler förslag." : "Inga rätter passar dina matval och butiker just nu."; more.hidden = true; return; }
+      try { data = await api("/api/personal/suggestions", { ...body(), skip: seen.bases }); }
+      catch (error) { note.textContent = N.isLostPlan(error) ? "" : error.message; if (N.isLostPlan(error)) N.fail(error); return; }
+      if (!list.isConnected) return;
+      if (!data.ready) { note.textContent = "Smako räknar fram priserna. Det tar ungefär en minut."; setTimeout(() => { if (list.isConnected) void load(); }, 8000); return; }
+      if (!data.suggestions.length) { note.textContent = seen.bases.length ? "Det finns inga fler förslag." : `Inga rätter passar ${fits()} just nu.`; more.hidden = true; return; }
       note.textContent = ""; list.replaceChildren(...data.suggestions.map(card)); more.hidden = false;
       seen.shown = data.suggestions.map(s => s.base_id);
     }
     const more = button("Visa andra förslag", () => { seen.bases = [...seen.bases, ...(seen.shown || [])].slice(-200); void load(); }, "btn small"); more.hidden = true;
-    box.append(more); setTimeout(() => void load()); // When the page has the panel.
+    setTimeout(() => void load()); // When the page has the list.
+    return [list, note, more];
+  }
+  // "Byt recept" in the plan: choose among suggestions, then the purchases are worked out once.
+  function swapSlot(slot) {
+    const dialog = el("dialog", null, "sheet suggestions", { "aria-label": "Välj ett annat recept" }), type = slot.meal_type;
+    dialog.append(el("h2", slot.recipe ? `Byt ut ${slot.recipe.name}` : "Välj ett recept"), el("p", ["Priset är ungefär vad rätten lägger till bredvid veckans andra recept.", rules()].filter(Boolean).join(" "), "meta"),
+      ...suggestList({ body: () => ({ ...N.suggestionChoices(type, true), swap_slot: slot.id }), seen: { bases: [] }, label: "Välj", name: row => `Välj ${row.name}`,
+        use: row => { dialog.close(); void intoWeek({ ...row, meal_type: type, pick: null }, slot); } }), button("Avbryt", () => dialog.close(), "btn quiet"));
+    dialog.addEventListener("close", () => dialog.remove()); document.body.append(dialog); dialog.showModal();
+  }
+  const seen = { key: null, bases: [] };
+  function suggestions() {
+    const planned = planning(), chosen = N.storeMap.picks();
+    if (!S.location || (planned && !sameArea())) return null;
+    const box = el("section", null, "panel suggestions");
+    box.append(el("h2", planned || chosen.length ? "Förslag som passar dina recept" : "Förslag att välja bland"),
+      el("p", planned || chosen.length ? "Priset är ungefär vad rätten lägger till, när skafferiet och det som blir över från dina recept har räknats bort." : "Priset är ungefär vad det kostar att handla rätten. Skafferiet är borträknat.", "meta"));
+    if (rules()) box.append(el("p", rules(), "meta"));
+    const start = suggestKey(); if (seen.key !== start) { seen.key = start; seen.bases = []; }
+    box.append(...suggestList({ seen, label: "Lägg till", name: row => `Lägg till ${row.name}`, use: row => N.storeMap.addRow({ ...row, about: about(row) }),
+      body: () => ({ ...N.suggestionChoices("dinner", planned), ...N.suggestionWeek(chosen) }) }));
     return { node: box };
   }
-  const suggestKey = () => JSON.stringify([S.plan?.plan_id, S.plan?.revision, N.storeMap.picks().map(p => p.key), S.location?.area_postal_code, N.mapChoices(), N.mapShopping(), N.planServings("dinner"), S.state?.revision]);
+  const suggestKey = () => JSON.stringify([planning() && [S.plan.plan_id, S.plan.revision], N.storeMap.picks().map(p => p.key), S.location?.area_postal_code, S.location && N.suggestionChoices("dinner", planning()), S.state?.revision]);
   const suggested = () => keyed(el("div"), suggestKey, suggestions);
 
   const screens = {
@@ -272,14 +326,14 @@
       if (N.planHasRecipes() && !screens.mat.editing) {
         const head = el("div"); head.append(el("h1", "Din matplan"), live(el("p", null, "lead"), () => document.createTextNode(`${N.totalText()} för recepten och dina egna varor.`)));
         const links = el("div", null, "links"); links.append(button("Ändra val och skapa en ny plan", () => { screens.mat.editing = true; render(); }, "btn small"), button("Hitta recept på kartan", () => go("#karta"), "btn small quiet"), button("Börja om", () => void N.startOver(), "btn small quiet"));
-        return [steps(2), head, mapPicks(), live(el("div"), () => N.storeMap.pickNotes()), live(el("div"), () => N.usedView()), keyed(el("div"), planKey, () => weekMap()), links, live(el("div"), () => N.recipesView({ extra: offerBadges })), suggested(), N.recipeSearch(), sticky(button("Till handlingslistan", () => go("#handla"), "btn primary cta"))];
+        return [steps(2), head, mapPicks(), live(el("div"), () => N.storeMap.pickNotes()), live(el("div"), () => N.usedView()), keyed(el("div"), planKey, () => weekMap()), links, live(el("div"), () => N.recipesView({ extra: offerBadges, swap: swapSlot })), suggested(), N.recipeSearch(), sticky(button("Till handlingslistan", () => go("#handla"), "btn primary cta"))];
       }
-      const head = el("div"); head.append(el("h1", "Planera veckans mat"), el("p", "Välj hur mycket och vad ni äter. Smako föreslår recept som blir billiga att handla till just nu.", "lead"));
+      const head = el("div"); head.append(el("h1", "Planera veckans mat"), el("p", "Välj recept själv eller fyll veckan med förslag. Byt det du inte vill ha och räkna sedan ut inköpen.", "lead"));
       const meals = live(el("div"), () => N.settings("meals")), basic = live(el("section", null, "panel"), () => N.settings("basic"));
       const more = el("section", null, "more"); more.append(el("h2", "Fler val"), choiceRows());
       const own = live(el("section", null, "panel"), () => [el("h2", "Egna varor"), el("p", S.items.length ? `${S.items.length} egna varor räknas ihop med recepten.` : "Behöver du något mer än maten? Lägg till det i inköpslistan, så räknas allt ihop.", "meta"), link(S.items.length ? "Ändra egna varor" : "Lägg till egna varor", "#lista")]);
       const fromMap = el("section", null, "panel"); fromMap.append(el("h2", "Börja med kampanjerna"), el("p", "Välj recept till det som är nedsatt nära dig. Smako fyller på resten av veckan efter dina val.", "meta"), link("Öppna kartan", "#karta"));
-      const cta = live(el("div"), () => S.location && N.storeMap.picks().length ? button("Till recepten från kartan", () => document.querySelector(".picks")?.scrollIntoView({ behavior: "smooth", block: "center" }), "btn cta") : S.location ? button("Skapa matplan", async () => { if (await N.createPlan()) { screens.mat.editing = false; go("#mat"); render(); } }, "btn primary cta") : placeFirst());
+      const cta = live(el("div"), nextStep);
       const nodes = [steps(1), head, placeRow(), mapPicks(), suggested(), meals, basic, live(el("div"), () => N.foodNote()), fromMap, more, own, N.recipeSearch(), sticky(cta)];
       if (N.planHasRecipes()) nodes.splice(1, 0, button("‹ Tillbaka till recepten", () => { screens.mat.editing = false; render(); }, "btn quiet small"));
       return nodes;
@@ -302,7 +356,7 @@
         for (const s of slots()) list.append(el("li", `Dag ${s.day}: ${s.recipe.name}`));
         const row = el("div", null, "links"); row.append(button("Matplanen", () => go("#mat"), "btn small"), button("Handla", () => go("#handla"), "btn small primary"));
         return [el("p", "Din vecka", "eyebrow"), el("h2", `${N.totalText()} i ${plural(b.store_count, "butik", "butiker")}`), list,
-          el("p", "De gröna siffrorna på kartan är veckans butiker, i den ordning du handlar. Recept till kampanjerna lägger du direkt i veckan.", "hint"), row];
+          el("p", "De gröna siffrorna på kartan är veckans butiker, i den ordning du handlar. Recept du lägger till väntar i Matplan tills du räknar om inköpen.", "hint"), row];
       }) : null;
       const map = N.storeMap.screen({ openPlace, offer: { adder }, week: sameArea() ? { panel, numberOf, focus: arg || null } : (arg ? { focus: arg } : null) }); disposers.push(map.dispose);
       let postcode = saved.postcode; disposers.push(N.on(() => { if (saved.postcode !== postcode) { postcode = saved.postcode; setTimeout(render); } }));
