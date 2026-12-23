@@ -199,11 +199,12 @@ async def test_a_shop_without_campaigns_is_confirmed_only_by_its_own_empty_answe
     assert not confirmed_empty_response([{k: v for k, v in captures[0].items() if k != "site_evidence"}], store)
 
 
-async def test_the_keyhole_label_does_not_hide_the_shops_campaigns():
+@pytest.mark.parametrize("label", ["1", ["1"]])  # The service sends a list of codes.
+async def test_the_keyhole_label_does_not_hide_the_shops_campaigns(label):
     """2026-12-21: one labelled offer stopped every campaign in three Stora Coop shops."""
     data = copy.deepcopy(FIXTURE["2696"]["offers_response"]["data"])
     before, approved, _ = await read("2696")
-    data["categories"][0]["offers"][0]["nutritionCode"] = "1"
+    data["categories"][0]["offers"][0]["nutritionCode"] = label
     parsed, labelled, _ = await read("2696", offers=data)
     assert not parsed.failures and len(parsed.products) == len(before.products)
     assert len(labelled.products) == len(approved.products) > 0
@@ -227,7 +228,7 @@ async def test_an_unreviewed_field_holds_back_only_its_own_offer(field, value):
     assert "unreviewed_public_offer_field" in blockers
     record = next(o.source_payload["source_record"] for p in parsed.products for o in p.offers
                   if o.source_payload["source_record"].get("unreviewedFields"))
-    assert record["unreviewedFields"] == [{"field": "offer." + field, "value": viingx_offers._shape(value)}]
+    assert record["unreviewedFields"] == [{"field": "offer." + field, "value": viingx_offers.shape(value)}]
 
 
 def test_a_changed_response_still_stops_the_shop():

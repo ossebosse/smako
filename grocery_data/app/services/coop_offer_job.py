@@ -165,37 +165,16 @@ def unreviewed_fields(parsed):
     return [{"field": f, "value": json.loads(v), "offers": len(o)} for (f, v), o in sorted(seen.items())]
 
 
-# A shop that suddenly has less than this share of its usual campaigns needs a look.
-LARGE_DROP = 0.4
-FEWEST_TO_COMPARE = 15
-
-
 def note_problems(selection, outcomes, *, previous=None):
-    """Set ``problem`` on each fetched shop (owner decision 2026-12-22: say it the same morning).
+    """Set ``problem`` on each fetched shop (offer_problems.note)."""
+    from grocery_data.app.services.offer_problems import note
 
-    "unread": the campaigns could not be read. "new_field": offers are held back until a
-    new field is reviewed. "few": far fewer usable campaigns than the last good reading.
-    """
     old = {r["store_id"]: r for r in (previous or {}).get("stores", [])}
     for row in selection["stores"]:
-        identity = row["store_id"]
-        if identity not in outcomes or not row.get("selected"):
-            continue
-        outcome, before = outcomes[identity], old.get(identity, {})
-        counts = outcome.get("offer_counts") or {"read": 0, "used": 0}
-        usual = before.get("usual_offers") or 0
-        row.pop("problem", None)
-        row["offer_counts"], row["unreviewed_fields"] = counts, outcome.get("unreviewed_fields") or []
-        if row.get("failed_attempts"):
-            row.update(problem="unread", usual_offers=usual)
-            continue
-        few = usual >= FEWEST_TO_COMPARE and counts["used"] < usual * LARGE_DROP
-        if row["unreviewed_fields"]:
-            row["problem"] = "new_field"
-        elif few:
-            row["problem"] = "few"
-        # A drop that lasts becomes the usual number slowly, so it is said for some mornings.
-        row["usual_offers"] = round((usual * 3 + counts["used"]) / 4) if few else counts["used"]
+        if row["store_id"] in outcomes and row.get("selected"):
+            outcome = outcomes[row["store_id"]]
+            note(row, outcome.get("offer_counts"), outcome.get("unreviewed_fields"),
+                 usual=old.get(row["store_id"], {}).get("usual_offers"))
 
 
 async def run_offer_job(*, environment=None, now=None):

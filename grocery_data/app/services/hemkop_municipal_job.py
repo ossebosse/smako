@@ -128,6 +128,17 @@ def persist_official_inventory(inventory, database):
         engine.dispose()
 
 
+def _new_fields(rows):
+    """[{"field", "value", "offers"}] for the public fields nobody has reviewed yet."""
+    from grocery_data.app.connectors.hemkop.physical_offers import unreviewed
+
+    seen = {}
+    for row in rows:
+        for item in {json.dumps(u, sort_keys=True) for u in unreviewed(row)}:
+            seen[item] = seen.get(item, 0) + 1
+    return [{**json.loads(item), 'offers': n} for item, n in sorted(seen.items())]
+
+
 async def run_source_job(*, city=None, environment=None, now=None):
     """Caller owns normal refresh lock; no catalog traversal or mandatory-policy edit."""
     from grocery_data.app.connectors.hemkop import HemkopConnector
@@ -138,6 +149,7 @@ async def run_source_job(*, city=None, environment=None, now=None):
     from grocery_data.app.services.campaign_refresh_policy import campaign_schedule
     from grocery_data.app.services.collector import GroceryCollector
     from grocery_data.app.services.municipality_geometry import fetch_boundary, validate_boundary
+    from grocery_data.app.services.offer_problems import note
     from grocery_data.app.services.raw_storage import FilesystemRawSnapshotStore
     from grocery_data.app.storage import (
         create_database_engine,
@@ -218,6 +230,10 @@ async def run_source_job(*, city=None, environment=None, now=None):
                 result = await collector.collect_area(retained, area, auto_promote=True,
                     scope_key=f'{area.city.casefold()}:hemkop:{identity}:offer-rows')
                 evidence = retained.row_acceptance
+                rows = [r for d in batch.documents for r in d.json_payload().get('results') or []]
+                new_fields = _new_fields(rows)
+                if new_fields and not result.promoted:
+                    raise ValueError('every offer waits for review of a new field')  # Keeps the last good offers.
                 windows = [{'valid_from': p.get('startDate'), 'valid_to': p.get('endDate')}
                     for d in batch.documents for r in d.json_payload().get('results') or [] for p in r.get('potentialPromotions', [])]
                 windows = [{k: datetime.strptime(v, '%d/%m-%Y').replace(tzinfo=UTC).date().isoformat() if v else None
@@ -237,6 +253,8 @@ async def run_source_job(*, city=None, environment=None, now=None):
                 schedules[identity]['next_fetch_at'] = min(
                     datetime.fromisoformat(schedules[identity]['next_fetch_at']),
                     datetime.fromisoformat(observed) + timedelta(hours=35)).isoformat()
+                note(schedules[identity], {'read': len(rows), 'used': outcomes[identity]['own_rows']}, new_fields,
+                     usual=prior.get('store_schedule', {}).get(identity, {}).get('usual_offers'))
             except Exception as exc:  # noqa: BLE001 - independent optional source keeps LKG
                 if isinstance(exc, (HemkopAccessChallenge, HemkopRateLimitStop)):
                     access_stop = type(exc).__name__
@@ -244,6 +262,7 @@ async def run_source_job(*, city=None, environment=None, now=None):
                 failures = schedules.get(identity, {}).get('failed_attempts', 0) + 1
                 schedules[identity] = {**schedules.get(identity, {}),
                     **campaign_schedule([], now=now, failed_attempts=failures), 'failed_attempts': failures}
+                note(schedules[identity], None, None, usual=schedules[identity].get('usual_offers'))
                 outcomes[identity] = {'status': 'source_failed_lkg_retained', 'error_type': type(exc).__name__,
                     'reason': str(exc)[:250], 'own_rows': None}
         current = {'status': 'municipal_optional_source', 'inventory': inventory,
