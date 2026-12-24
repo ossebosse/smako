@@ -412,6 +412,12 @@ class FoodChoicesWrite(PrivateModel):
     choices: FoodChoices
 
 
+class AddedRecipe(PrivateModel):
+    recipe: Recipe
+    meal_type: MealType = "dinner"
+    store_pick: StorePick | None = None
+
+
 class PersonalMutation(PrivateModel):
     revision: int = Field(ge=1)
     pantry_revision: int = Field(ge=0)
@@ -427,6 +433,7 @@ class PersonalMutation(PrivateModel):
         "product",
         "extras",
         "add_recipe",
+        "add_recipes",
         "restore_revision",
     ]
     slot_id: str | None = Field(default=None, max_length=64)
@@ -456,6 +463,8 @@ class PersonalMutation(PrivateModel):
     # the server) and which kind of meal it becomes.
     store_pick: StorePick | None = Field(default=None, exclude_if=lambda v: v is None)
     meal_type: MealType | None = Field(default=None, exclude_if=lambda v: v is None)
+    # With add_recipes: several new meals, with the purchases worked out once (owner decision 2026-12-23).
+    added: list[AddedRecipe] = Field(default_factory=list, max_length=21, exclude_if=lambda v: not v)
     # With recalculate: buy the same recipes in at most this many shops, or "all" chosen
     # shops (Alternativ C asks "Allt i en butik?" and can undo it).
     max_stores: int | Literal["all"] | None = Field(default=None, exclude_if=lambda v: v is None)
@@ -463,6 +472,8 @@ class PersonalMutation(PrivateModel):
     @model_validator(mode="after")
     def partial_event_identity(self):
         import math
+        if bool(self.added) != (self.action == "add_recipes"):
+            raise ValueError("Välj minst ett recept att lägga till.")
         if self.meal_type is not None and self.action != "add_recipe":
             raise ValueError("En kampanjvara väljs tillsammans med ett nytt recept.")
         # A campaign item comes with a new recipe, or with the recipe that takes a meal's place.

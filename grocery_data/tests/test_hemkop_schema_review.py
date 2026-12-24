@@ -89,13 +89,13 @@ def test_physical_offers_other_type_changes_still_block(change):
 
 
 def test_physical_offers_unknown_additions_and_bad_flag_type_still_block():
-    diff = SchemaDiff(added=("4123:physical_offers:$[].results[].newField",
+    diff = SchemaDiff(added=("4123:physical_offers:$[].newPart",
                              "stores:$[][].hasPickingBaseStore"), removed=(), type_changed=())
     bad = {"stores": {"paths": {"$[][].hasPickingBaseStore": ["string"]}}}
     reviewed = _review_schema_diff(Chain.HEMKOP, _OFFERS, diff, schemas=bad)
     assert set(reviewed.added) == set(diff.added)
     reviewed = _review_schema_diff(Chain.HEMKOP, _OFFERS, diff, schemas=_STORE_SCHEMA)
-    assert reviewed.added == ("4123:physical_offers:$[].results[].newField",)
+    assert reviewed.added == ("4123:physical_offers:$[].newPart",)
 
 
 def test_physical_offers_accept_malmo_nullable_package_and_compare_unit():
@@ -111,3 +111,17 @@ def test_physical_offers_accept_malmo_nullable_package_and_compare_unit():
         SchemaTypeChange(path="4114:physical_offers:$[].results[].displayVolume",
                          old_types=("string",), new_types=("number",)),))
     assert _review_schema_diff(Chain.HEMKOP, _OFFERS, bad, schemas=_STORE_SCHEMA) is not None
+
+
+def test_a_new_field_in_one_campaign_does_not_stop_the_shop_but_a_changed_response_does():
+    from grocery_data.app.connectors.hemkop.schema_review import (
+        reviewed_hemkop_physical_offer_schema_diff,
+    )
+
+    row = "physical_offers:$[].results[]"
+    held = (row + ".newLabel", row + ".newLabel.text", row + ".potentialPromotions[].newRule",
+            row + ".potentialPromotions[].newRule[].x")
+    stops = (row + ".potentialPromotions[].price", row + ".name", "physical_offers:$[].newPart")
+    diff = SchemaDiff(added=(*held, *stops), removed=(held[0], stops[0]), type_changed=())
+    left = reviewed_hemkop_physical_offer_schema_diff(diff)
+    assert left.added == stops and left.removed == (stops[0],)

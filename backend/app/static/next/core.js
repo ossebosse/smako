@@ -40,8 +40,27 @@
   const listeners = new Set();
   const emit = () => { for (const fn of [...listeners]) fn(S); };
   const on = fn => { listeners.add(fn); return () => listeners.delete(fn); };
-  const fail = error => { S.error = error?.message || String(error); S.busy = null; emit(); };
-  const clearError = () => { if (S.error || S.notice) { S.error = ""; S.notice = ""; } };
+  // The plan in this browser belongs to somebody the server no longer sees: the sign-in ran out, or
+  // the browser is another guest. Found when the page opens, or by the first change that fails.
+  const LOST_PLAN = "Den här matplanen går inte att ändra just nu.";
+  const isLostPlan = error => error?.status === 404 && error.message === LOST_PLAN;
+  const fail = error => { S.error = error?.message || String(error); S.busy = null; if (isLostPlan(error)) { S.error = ""; void refreshState().then(settleLostPlan); } emit(); };
+  // Owner decision 2026-12-23: say only what is known. ``planBy`` is who the plan was made as;
+  // plans kept before that was saved have none.
+  function settleLostPlan() {
+    if (!S.plan) return;
+    const member = S.state?.account?.status === "SIGNED_IN", by = saved.planBy;
+    if (by === "guest" || (by === "member" && member)) { // Nothing the person does brings it back.
+      forgetPlan();
+      if (["#mat", "#handla"].includes(location.hash)) history.replaceState(null, "", "#mat");
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+      S.notice = "Din förra matplan går inte att öppna längre. Välj recept för att göra en ny.";
+    } else {
+      S.error = by === "member" ? "Du har blivit utloggad. Logga in för att ändra din matplan." : LOST_PLAN; S.planLost = true;
+    }
+    emit();
+  }
+  const clearError = () => { if (S.error || S.notice) { S.error = ""; S.notice = ""; } S.planLost = false; };
   // An error belongs to the screen it happened on; another tab starts without it.
   // core.js loads before a.js/b.js, so this runs before their render on the same change.
   window.addEventListener("hashchange", clearError);
@@ -272,7 +291,13 @@
 
   // ---- Own items -----------------------------------------------------------
   const NONFOOD = /(servett|toalettpapper|hushållspapper|diskmedel|diskborste|bakplåtspapper|avfallspåsar|soppåsar|blöj|tvättmedel|sköljmedel|tandkräm|tandborste|schampo|tvål|folie|plastpåsar|batteri|tändstick|våtservett|bindor|tampong|deodorant|rakblad|disktablett|kattmat|hundmat|kattsand)/i;
-  async function loadState() { S.state = await api("/api/personal/state"); adoptFood(); S.items = structuredClone(S.state.shopping_items || []); emit(); return S.state; }
+  async function loadState() {
+    const id = S.plan?.plan_id;
+    S.state = await api(`/api/personal/state${id ? `?plan_id=${encodeURIComponent(id)}` : ""}`);
+    if (id && S.state.plan_known) { saved.planBy = planOwner(); persist(); }
+    adoptFood(); S.items = structuredClone(S.state.shopping_items || []); emit(); return S.state;
+  }
+  const planOwner = () => (S.state?.account?.status === "SIGNED_IN" ? "member" : "guest");
   async function saveItems() {
     try { S.state = await api("/api/personal/shopping-list", { revision: S.state.revision, items: S.items }, "PUT"); }
     catch (error) { if (error.status === 409) { const mine = S.items; await loadState(); S.items = mine; S.state = await api("/api/personal/shopping-list", { revision: S.state.revision, items: S.items }, "PUT"); } else throw error; }
@@ -438,7 +463,7 @@
     const plan = structuredClone(envelope);
     if (plan.plan?.personal?.checks) delete plan.plan.personal.checks.planning_diagnostics;
     for (const key of ["data", "source_diagnostics", "debug_info", "optimization_scenarios", "single_store_options", "cheap_ingredients", "ingredients", "plans"]) if (plan.plan && key in plan.plan) delete plan.plan[key];
-    S.plan = plan; saved.plan = plan;
+    S.plan = plan; saved.plan = plan; saved.planBy = planOwner();
     try { persist(); } catch (_) { saved.plan = null; }
     S.items = structuredClone(plan.request.personal.extras || []);
   }
@@ -551,7 +576,7 @@
       const count = own.length + extra; if (!count) continue;
       for (let i = 0; i < count; i++) { const slot = { id: uuid().replace(/-/g, ""), day: i + 1, meal_type: m.meal_type, recipe: own[i] ? await pickedRecipe(own[i], m.servings) : null }; slots.push(slot); if (own[i]?.pick) personal.push({ ...own[i].pick, slot_id: slot.id }); }
       // The person has picked the dishes, so the week's counts and limits do not choose for them.
-      Object.assign(m, { count, distribution: {}, max_same_base_meals: null, recipe_choices: m.recipe_choices || (m.meal_type === "dinner" ? dinnerChoices(saved.settings) : null) });
+      Object.assign(m, { count, distribution: {}, max_same_base_meals: null, recipe_choices: m.recipe_choices || (m.meal_type === "dinner" ? dinnerChoices(saved.settings) : {}) });
     }
     const meals = rows.filter(m => slots.some(s => s.meal_type === m.meal_type)), request = baseRequest(meals);
     Object.assign(request.personal, { slots, ...(personal.length ? { store_picks: personal } : {}) });
@@ -565,17 +590,68 @@
       keep(result.saved); if (result.state) S.state = result.state;
     }
   });
+  // All of them at once, so the purchases are worked out one time (owner decision 2026-12-23).
   const addPicks = (picks, done) => run("Lägger till recepten och räknar om inköpen", async () => {
-    for (const [i, pick] of [...picks].entries()) {
-      const recipe = await pickedRecipe(pick, planServings(pick.meal_type));
-      const result = await job(`/api/personal/plans/${encodeURIComponent(S.plan.plan_id)}/change`, { revision: S.plan.revision, pantry_revision: S.state.revision, action: "add_recipe", recipe, meal_type: pick.meal_type, ...(pick.pick ? { store_pick: pick.pick } : {}) }, picks.length > 1 ? `Lägger till recept ${i + 1} av ${picks.length}` : "Lägger till receptet och räknar om inköpen");
-      keep(result.saved); if (result.state) S.state = result.state; done(pick.key);
-    }
+    const waiting = [...picks], added = [];
+    for (const pick of waiting) added.push({ recipe: await pickedRecipe(pick, planServings(pick.meal_type)), meal_type: pick.meal_type, ...(pick.pick ? { store_pick: pick.pick } : {}) });
+    const result = await job(`/api/personal/plans/${encodeURIComponent(S.plan.plan_id)}/change`, { revision: S.plan.revision, pantry_revision: S.state.revision, action: "add_recipes", added }, waiting.length > 1 ? "Lägger till recepten och räknar om inköpen" : "Lägger till receptet och räknar om inköpen");
+    keep(result.saved); if (result.state) S.state = result.state; for (const pick of waiting) done(pick.key);
   });
+  // ---- Suggestions (services/meal_suggestions.py) ------------------------------
+  // Everything the person has chosen that decides which dishes fit, for one kind of meal.
+  // ``planned``: beside the plan there is, with its portions, instead of a new week.
+  function suggestionChoices(type = "dinner", planned = false) {
+    const s = saved.settings, dinner = type === "dinner";
+    return { postal_code: areaCode(), choices: { ...mapChoices(), diet: mealDiet(type) }, shopping: mapShopping(), servings: planned ? planServings(type) : Math.max(1, Math.min(meal(type).servings, limit("servings", 8))), ...(planned ? { plan_id: S.plan.plan_id } : {}), meal_type: type, at_home: staplesAtHome(),
+      limits: cleanLimits(type), organic_percent: Number(s.organic) || 0, use_pantry: s.usePantry, popularity_floor: POPULARITY_FLOORS[s.popularity] ?? 3, ...(dinner ? { likes: s.likes } : { mixed: false }) };
+  }
+  const suggestionWeek = picks => ({ recipe_ids: picks.map(p => p.recipe_id).filter(Boolean), recipes: picks.filter(p => !p.recipe_id && p.recipe).map(p => p.recipe) });
+  async function suggestMeals(body, wait) {
+    for (let tries = 0; ; tries++) {
+      const data = await api("/api/personal/suggestions", body); if (data.ready) return data;
+      if (tries > 30) throw new Error("Priserna är inte klara än. Försök igen om en stund.");
+      wait?.(); await new Promise(resolve => setTimeout(resolve, 8000));
+    }
+  }
+  // The empty meals: how many more of each kind the person has asked for than are chosen.
+  function emptyMeals(picks) {
+    let left = limit("recipes", 21) - picks.length;
+    return mealRows().map(m => { const n = Math.max(0, Math.min(left, m.count - picks.filter(p => p.meal_type === m.meal_type).length)); left -= n; return [m.meal_type, n]; }).filter(([, n]) => n > 0);
+  }
+  // Dishes for the empty meals: { rows, missing, likes }. Nothing is bought or saved.
+  async function fillMeals(picks, wait) {
+    const problem = mealsProblem(); if (problem) throw new Error(problem);
+    const rows = [], likes = []; let missing = 0;
+    for (const [type, count] of emptyMeals(picks)) {
+      const data = await suggestMeals({ ...suggestionChoices(type), ...suggestionWeek(picks.concat(rows)), count, fill: true, distribution: cleanDistribution(type), varied: saved.settings.variety === "normal" }, wait);
+      rows.push(...data.suggestions.map(r => ({ ...r, meal_type: type }))); missing += count - data.suggestions.length;
+      likes.push(...(data.likes || []).filter(l => l.status !== "included"));
+    }
+    return { rows, missing, likes };
+  }
+  // Another dish for one chosen meal, beside the others.
+  async function anotherMeal(pick, picks, planned = false) {
+    const others = picks.filter(p => p !== pick), tried = [...(pick.tried || []), pick.base].filter(Boolean);
+    const data = await suggestMeals({ ...suggestionChoices(pick.meal_type, planned), ...suggestionWeek(others), count: 1, fill: true, distribution: cleanDistribution(pick.meal_type), varied: saved.settings.variety === "normal", skip: tried });
+    return data.suggestions[0] ? { ...data.suggestions[0], meal_type: pick.meal_type, tried } : null;
+  }
   const replaceRecipe = slotId => change("Byter recept och räknar om inköpen", "replace", { slot_id: slotId });
   const removeRecipe = slotId => change("Tar bort receptet och räknar om inköpen", "remove", { slot_id: slotId });
   const updateListInPlan = () => change("Räknar om inköpslistan", "extras", { extras: S.items });
-  const forgetPlan = () => { S.plan = null; saved.plan = null; persist(); emit(); };
+  const forgetPlan = () => { S.plan = null; saved.plan = null; delete saved.planBy; persist(); emit(); };
+  // "Börja om": the plan goes, with what it had set aside in the pantry. Own goods and the pantry stay.
+  async function startOver() {
+    if (!confirm("Ta bort matplanen och börja om? Dina egna varor och ditt skafferi är kvar.")) return false;
+    const plan = S.plan;
+    if (plan && S.state?.reservations?.[plan.plan_id]?.length) {
+      try { await api(`/api/personal/plans/${encodeURIComponent(plan.plan_id)}/change`, { action: "release", revision: plan.revision, pantry_revision: S.state.revision }); }
+      catch (_) { /* Somebody else's or a cleared plan has nothing to give back here. */ }
+    }
+    clearError(); saved.mapPicks = []; forgetPlan(); await refreshState();
+    // Draw Matplan from the start, also when it is the page that is open.
+    if (location.hash === "#mat") window.dispatchEvent(new HashChangeEvent("hashchange")); else location.hash = "#mat";
+    return true;
+  }
   const planHasRecipes = () => Boolean(S.plan?.plan?.personal?.slots?.some(slot => slot.recipe));
   const itemsChanged = () => S.plan ? JSON.stringify((S.plan.request.personal.extras || []).map(r => [r.id, r.quantity])) !== JSON.stringify(S.items.map(r => [r.id, r.quantity])) : false;
 
@@ -925,10 +1001,11 @@
     const box = el("div"); box.append(row, status); return box;
   }
   // extra(slot): more on the card from another interface (Alternativ C: its campaign items).
-  function recipeCard(slot, { actions = true, extra = null } = {}) {
+  function recipeCard(slot, { actions = true, extra = null, swap = null } = {}) {
+    const another = () => swap ? swap(slot) : replaceRecipe(slot.id);
     const card = el("article", null, "recipe"), recipe = slot.recipe;
     card.append(el("p", `Dag ${slot.day} · ${MEALS[slot.meal_type] || "Måltid"}`, "eyebrow"), el("h3", recipe?.name || "Tom måltid"));
-    if (!recipe) { if (actions) card.append(button("Föreslå ett recept", () => replaceRecipe(slot.id), "btn"), button("Recept från en länk", () => linkRecipe(slot.id), "btn quiet")); return card; }
+    if (!recipe) { if (actions) card.append(button("Föreslå ett recept", another, "btn"), button("Recept från en länk", () => linkRecipe(slot.id), "btn quiet")); return card; }
     const minutes = recipe.design?.active_minutes ?? recipe.design?.time?.active_minutes;
     card.append(el("p", [plural(recipe.servings, "portion", "portioner"), plural(recipe.ingredients.length, "ingrediens", "ingredienser"), minutes ? `${minutes} min` : null].filter(Boolean).join(" · "), "meta"));
     const facts = nutritionText(slot.id); if (facts) card.append(el("p", facts, "meta nutrition-facts"));
@@ -946,7 +1023,7 @@
     const ingredients = el("ul", null, "ingredients"); for (const i of recipe.ingredients) ingredients.append(el("li", `${number(i.quantity)} ${i.unit} ${i.name}`));
     const steps = el("ol", null, "steps"); for (const step of recipe.instructions || []) steps.append(el("li", FORMS.reduce((text, [from, to]) => text.replace(from, to), plainStep(step, recipe))));
     more.append(el("h4", "Ingredienser"), ingredients, el("h4", "Gör så här"), steps); card.append(more);
-    if (actions) { const row = el("div", null, "recipe-actions"); row.append(button("Byt recept", () => replaceRecipe(slot.id), "btn"), button("Recept från en länk", () => linkRecipe(slot.id), "btn quiet"), button("Ta bort", () => removeRecipe(slot.id), "btn quiet")); card.append(row); }
+    if (actions) { const row = el("div", null, "recipe-actions"); row.append(button("Byt recept", another, "btn"), button("Recept från en länk", () => linkRecipe(slot.id), "btn quiet"), button("Ta bort", () => removeRecipe(slot.id), "btn quiet")); card.append(row); }
     return card;
   }
   // Owner request 2026-11-27: search Smako's recipes and put one in the plan or its ingredients in the shopping list.
@@ -1323,19 +1400,28 @@
   }
   // Puts the busy view in its place without moving it, so the drawing keeps going.
   function showBusy(container) { const view = busyView(); if (container.firstChild !== view) container.replaceChildren(view); }
-  function errorView() { const box = el("div", null, "error", { role: "alert" }); if (!S.error) { box.hidden = true; return box; } box.append(el("p", S.error), button("Stäng", () => { S.error = ""; emit(); }, "btn small")); return box; }
+  function errorView() { if (!S.error && S.notice) return el("p", S.notice, "notice", { role: "status" });
+    const box = el("div", null, "error", { role: "alert" }); if (!S.error) { box.hidden = true; return box; } box.append(el("p", S.error));
+    if (S.planLost) {
+      const ways = el("div", null, "links");
+      if (S.state?.account?.status !== "SIGNED_IN") ways.append(button("Logga in", () => { location.hash = "#konto"; }, "btn small primary"));
+      ways.append(button("Börja om", () => void startOver(), "btn small"));
+      ways.append(button("Stäng", () => { S.error = ""; S.planLost = false; emit(); }, "btn small quiet")); box.append(ways); return box;
+    }
+    box.append(button("Stäng", () => { S.error = ""; emit(); }, "btn small")); return box; }
 
   async function start() {
     try { await loadState(); } catch (error) { fail(error); }
     if (S.plan?.request?.personal?.extras && !S.items.length && !S.state?.shopping_initialized) S.items = structuredClone(S.plan.request.personal.extras);
     if (saved.postcode) { try { await lookup(saved.postcode); } catch (_) { /* asked for again where it is needed */ } }
+    if (S.state?.plan_known === false) settleLostPlan();
     emit();
   }
   setInterval(() => { if (S.busy) emit(); }, 1000);
 
   window.SmakoNext = { el, button, money, number, amount, S, saved, persist, on, emit, start, lookup, placeText, postcodeBox, storePicker, itemsEditor, settings, moreChoices, settingsSummary, recipesView, recipeSearch, linkRecipe, storesView, areaCode, usedView, atHomeView, busyView, showBusy, errorView,
-    mapChoices, mapShopping, staplesAtHome, foodText, foodView, foodNote, planServings, plannedMeals, createFromPicks, addPicks,
-    calculateList, createPlan, updateListInPlan, forgetPlan, planHasRecipes, itemsChanged, basket, totalText, guest, set,
+    mapChoices, mapShopping, staplesAtHome, foodText, foodView, foodNote, planServings, plannedMeals, createFromPicks, addPicks, suggestionChoices, suggestionWeek, suggestMeals, emptyMeals, fillMeals, anotherMeal,
+    calculateList, createPlan, updateListInPlan, forgetPlan, startOver, isLostPlan, fail, planHasRecipes, itemsChanged, basket, totalText, guest, set,
     // Used by c.js (the map and the plan together).
     chooseStores, onOffer, offerNote,
     // Used by mine.js (account, pantry, registering what was bought).

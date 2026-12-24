@@ -29,7 +29,9 @@
     savePicks(); snack();
   }
   // A suggestion chosen before there is a plan waits with the recipes from the map.
-  function addRow(row) { if (!picks().some(p => p.key === pickKey(row))) { picks().push({ key: pickKey(row), name: row.name, meal_type: row.meal_type || "dinner", recipe_id: row.recipe_id, recipe: null }); savePicks(); } }
+  const suggested = row => ({ key: pickKey(row), name: row.name, meal_type: row.meal_type || "dinner", recipe_id: row.recipe_id, recipe: null, base: row.base_id, about: row.about || "", ...(row.tried ? { tried: row.tried } : {}) });
+  function addRow(row) { if (!picks().some(p => p.key === pickKey(row))) { picks().push(suggested(row)); savePicks(); } }
+  function swapPick(key, row) { saved.mapPicks = picks().map(p => p.key === key ? suggested(row) : p); savePicks(); }
   function removePick(key) { saved.mapPicks = picks().filter(p => p.key !== key); savePicks(); snack(); }
   let snackBar = null;
   function snack() {
@@ -79,7 +81,7 @@
   const request = (extra, shop) => ({ postal_code: shop?.postal_code || saved.postcode, choices: N.mapChoices(), shopping: N.mapShopping(), ...extra });
 
   // ---- One campaign item ---------------------------------------------------
-  // opts.adder(row, context) may give a recipe its own buttons (Alternativ C); null keeps "Lägg till".
+  // opts.adder(row, context) may give a recipe more buttons beside "Lägg till" (Alternativ C).
   async function openOffer(offer, shop, opts = {}) {
     const { dialog, body } = sheet(offer.name), status = el("p", "Letar recept.", "hint", { role: "status" });
     const top = el("div", null, "offer-top"), text = el("div");
@@ -137,7 +139,7 @@
       for (const row of data.recipes) {
         const card = el("article", null, "map-recipe"), facts = el("div");
         facts.append(el("h4", row.name), el("p", [{ breakfast: "Frukost", snack: "Mellanmål" }[row.meal_type], plural(row.ingredients.length, "ingrediens", "ingredienser"), row.active_minutes ? `${row.active_minutes} min` : null].filter(Boolean).join(" · "), "meta"), recipePrice(row.price));
-        card.append(facts, opts.adder?.(row, { offer, shop, status }) || addButton(row, async () => addPick(row, offer, shop)));
+        card.append(facts, addButton(row, async () => addPick(row, offer, shop)), opts.adder?.(row, { offer, shop, status }) || "");
         const more = el("details", null, "recipe-more"), ul = el("ul", null, "ingredients");
         for (const i of row.ingredients) ul.append(el("li", `${number(i.quantity)} ${i.unit} ${i.name}`));
         more.append(el("summary", "Visa ingredienserna"), ul); card.append(more); list.append(card);
@@ -154,7 +156,7 @@
           else if (d) facts.append(recipePrice(read.price));
           facts.append(a);
           if (row.check.length && !against.length) facts.append(el("p", `Kontrollera själv: ${row.check.join(", ")}.${d?.checks?.unclear?.length ? ` Smako vet inte vad de här innehåller: ${d.checks.unclear.join(", ")}.` : ""}`, "check-self"));
-          card.append(facts, opts.adder?.(row, { offer, shop, status, external: true }) || addButton(row, async () => N.linkRecipe(null, { url: row.url, draft: row.read?.draft || null, onPick: recipe => { addPick({ ...row, name: recipe.name }, offer, shop, recipe); draw(); } })));
+          card.append(facts, addButton(row, async () => N.linkRecipe(null, { url: row.url, draft: row.read?.draft || null, onPick: recipe => { addPick({ ...row, name: recipe.name }, offer, shop, recipe); draw(); } })), opts.adder?.(row, { offer, shop, status, external: true }) || "");
           if (d) {
             const more = el("details", null, "recipe-more"), ul = el("ul", null, "ingredients");
             for (const i of d.ingredients) ul.append(el("li", i.text, i.status === "heading" ? "part" : null));
@@ -204,6 +206,7 @@
     const head = el("div", null, "shop-head"), text = el("div");
     text.append(el("p", [shop.address, km(shop.distance_km)].filter(Boolean).join(" · "), "meta"), el("p", shop.campaigns ? `${plural(shop.campaigns, "kampanj", "kampanjer")}${shop.valid_to ? ` · de flesta t.o.m. ${day(shop.valid_to)}` : ""}` : "Inga kampanjer just nu", "meta"));
     if (shop.with_recipes) text.append(el("p", `${number(shop.with_recipes)} av dem har recept för dig`, "meta"));
+    if (shop.campaigns_unread) text.append(el("p", "Vi kunde inte läsa butikens kampanjer senast, så några kan saknas här.", "hint unread"));
     head.append(logo(shop.logo, "logo big"), text); const status = el("p", "Hämtar kampanjerna.", "hint", { role: "status" });
     body.replaceChildren(head, ...(shop.offers_only ? [el("p", shop.ordinary_prices ? `Smako har butikens kampanjer och ordinarie pris på ${plural(shop.ordinary_prices, "vara", "varor")} som har varit på kampanj. Övriga varor köps i andra butiker.` : "Smako har bara kampanjpriserna i den här butiken. Varor utan kampanj köps i andra butiker.", "hint only-offers")] : []), status);
     let data;
@@ -350,7 +353,7 @@
     }
     function shopRow(s) {
       const r = button(null, () => open(s), "row"), t = el("span"), far = me && s.latitude != null ? distance(me, spot(s)) : s.distance_km;
-      t.append(el("span", s.name, "row-title"), el("span", [km(far), plural(s.campaigns, "kampanj", "kampanjer"), s.with_recipes ? `${number(s.with_recipes)} med recept` : null, s.offers_only ? (s.ordinary_prices ? "kampanjer och några ordinarie priser" : "bara kampanjpriser") : null].filter(Boolean).join(" · "), "row-note"));
+      t.append(el("span", s.name, "row-title"), el("span", [km(far), plural(s.campaigns, "kampanj", "kampanjer"), s.with_recipes ? `${number(s.with_recipes)} med recept` : null, s.campaigns_unread ? "några kampanjer kan saknas" : null, s.offers_only ? (s.ordinary_prices ? "kampanjer och några ordinarie priser" : "bara kampanjpriser") : null].filter(Boolean).join(" · "), "row-note"));
       r.append(logo(s.logo), t, el("span")); return r;
     }
     let shownKey = null;
@@ -452,19 +455,31 @@
   }
 
   // ---- In the plan ---------------------------------------------------------
-  function picksPanel({ onDone }) {
+  // Alternativ C gives ``swap`` (another suggestion in a meal's place), ``note`` (after filling the
+  // week), ``add`` (instead of addPicks), ``full`` (the page's own button works out the purchases) and ``fresh`` (a new week although there is a plan).
+  function picksPanel({ onDone, swap = null, note = "", add = null, fresh = false, full = false }) {
     const rows = picks(); if (!rows.length) return null;
-    const box = el("section", null, "panel picks"), has = N.planHasRecipes();
+    const box = el("section", null, "panel picks"), has = N.planHasRecipes() && !fresh;
     const mapped = rows.every(p => p.item); // Otherwise some are suggestions.
     box.append(el("h2", `${plural(rows.length, "valt recept", "valda recept")}${mapped ? " från kartan" : ""}`));
-    for (const p of rows) { const r = el("div", null, "pick"), t = el("div"); t.append(el("strong", p.name), el("p", p.pick ? `${p.item} köps på ${p.store}` : p.item || "Förslag från Smako", "meta")); r.append(t, button("Ta bort", () => removePick(p.key), "btn small quiet", { "aria-label": `Ta bort ${p.name}` })); box.append(r); }
+    if (note) box.append(el("p", note, "hint", { role: "status" }));
+    for (const p of rows) {
+      const r = el("div", null, "pick"), t = el("div"), acts = el("div", null, "pick-acts");
+      t.append(el("strong", p.name), el("p", p.pick ? `${p.item} köps på ${p.store}` : p.item || p.about || "Förslag från Smako", "meta"));
+      if (swap && p.base) acts.append(button("Byt", async e => { const b = e?.currentTarget; if (b) b.disabled = true; await swap(p); if (b) b.disabled = false; }, "btn small", { "aria-label": `Byt ${p.name} mot ett annat förslag` }));
+      acts.append(button("Ta bort", () => removePick(p.key), "btn small quiet", { "aria-label": `Ta bort ${p.name}` })); r.append(t, acts); box.append(r);
+    }
     if (rows.some(p => p.pick)) box.append(el("p", "Kampanjvarorna köps i butiken du valde på kartan. Resten av listan jämför Smako som vanligt.", "hint"));
     // A plan made for another place cannot take these: the picks are bought here.
     const here = has && (S.plan.request?.postal_code || "") === (S.location?.area_postal_code || saved.postcode || "");
-    if (here) box.append(button("Lägg till i matplanen", async () => { if (await N.addPicks(picks(), removePick)) onDone(); }, "btn primary cta"),
+    if (here) box.append(button(add ? "Lägg till och räkna om inköpen" : "Lägg till i matplanen", async () => { if (await (add ? add(rows) : N.addPicks(picks(), removePick))) onDone(); }, "btn primary cta"),
       button(rows.length === 1 ? "Skapa en ny matplan med receptet" : `Skapa en ny matplan med de ${rows.length} recepten`, async () => { if (await N.createFromPicks(rows, false)) { saved.mapPicks = []; savePicks(); onDone(); } }, "btn"),
       el("p", "En ny matplan ersätter den du har nu.", "hint"));
-    else if (S.location) {
+    else if (S.location && swap) {
+      if (has) box.append(el("p", "Din matplan är gjord för en annan plats. Recepten blir en ny matplan som ersätter den.", "hint"));
+      if (!full) box.append(button("Räkna ut inköpen", async () => { if (await N.createFromPicks(rows, false)) { saved.mapPicks = []; savePicks(); onDone(); } }, "btn"));
+      box.append(el("p", fresh && N.planHasRecipes() ? "Den nya matplanen ersätter den du har nu." : "Smako räknar ut var det är billigast att handla recepten och dina egna varor.", "hint"));
+    } else if (S.location) {
       if (has) box.append(el("p", "Din matplan är gjord för en annan plats. Recepten från kartan blir en ny matplan som ersätter den.", "hint"));
       const want = N.plannedMeals(rows);
       box.append(button(`Skapa matplan med ${plural(rows.length, "recept", "recept")}`, async () => { if (await N.createFromPicks(rows, false)) { saved.mapPicks = []; savePicks(); onDone(); } }, "btn primary cta"));
@@ -480,5 +495,5 @@
     for (const r of rows) { const p = el("div", null, "pick"), t = el("div"); t.append(el("strong", r.name), el("p", text(r), "meta")); p.append(t); box.append(p); }
     return box;
   }
-  N.storeMap = { screen, picksPanel, pickNotes, picks, addRow, libraryId, pickOf, closeSheets, miniMap, logo };
+  N.storeMap = { screen, picksPanel, pickNotes, picks, addRow, swapPick, removePick, libraryId, pickOf, closeSheets, miniMap, logo };
 })();

@@ -12,6 +12,8 @@ from __future__ import annotations
 
 from urllib.parse import urlsplit
 
+from grocery_data.app.domain.unreviewed_fields import shape
+
 ITEM_NAMESPACE = "coop:material-number"
 _HOST, _STORE_HOST = "external.api.coop.se", "proxy.api.coop.se"
 _OFFER_KEYS = frozenset({
@@ -21,9 +23,9 @@ _OFFER_KEYS = frozenset({
     "siteId", "priceTerm", "termStyle", "validityEnd", "validityStart", "weeks", "ageRestriction", "otherLogos",
     "offerRulesText", "nutritionCode"})
 # The Keyhole label. On 2026-12-22 one of Stora Coop Lund's 84 offers had it (Coop's
-# walnuts) and the page drew one "Nyckelhål" mark. Not a purchase condition. Any other
-# value is unreviewed and still stops the source.
-_NUTRITION_CODES = frozenset({"1"})
+# walnuts) and the page drew one "Nyckelhål" mark. Not a purchase condition. The service
+# sends it as a list of codes. Any other value is unreviewed and holds back its own offer.
+_NUTRITION_CODES = ("1", ["1"])
 _ARTICLE_KEYS = frozenset({"brand", "materialId", "onlineName", "unitOfMeasurement", "valueOfMeasurement"})
 _TERM_KEYS = frozenset({"termStyle", "discountType", "unitOfMeasure", "quantityOfMeasure", "offerPrice",
                         "percentageOff", "steps"})
@@ -69,8 +71,23 @@ def _known(value, allowed, where, ignored=()):
 
 
 def sanitized_response(payload):
-    """Known fields only. An unknown field may be a purchase condition, so it stops the source."""
+    """Known fields only.
+
+    An unknown field may be a purchase condition, so its own offer is held back
+    (``unreviewedFields``, with the value to review) while the shop's other offers
+    are used (owner decision 2026-12-22: one Keyhole label hid 84 offers). A changed
+    response, category or known field still stops the shop.
+    """
     def offer(value):
+        unreviewed = []
+
+        def _known(part, allowed, where, ignored=()):
+            if not isinstance(part, dict):
+                raise ValueError(f"{where} requires schema review")  # noqa: TRY004 - reported as a schema change
+            unreviewed.extend({"field": f"{where}.{k}", "value": shape(part[k])}
+                              for k in sorted(set(part) - allowed - set(ignored)))
+            return {k: v for k, v in part.items() if k in allowed}
+
         row = _known(value, _OFFER_KEYS, "offer", ("imageURL",))
         row["articles"] = [_known(a, _ARTICLE_KEYS, "article", ("imageURL",)) for a in value["articles"]]
         term = row["priceTerm"] = _known(
@@ -80,11 +97,13 @@ def sanitized_response(payload):
         if "steps" in term:
             term["steps"] = [_known(s, _STEP_KEYS, "priceTerm.steps") for s in term["steps"]]
         code = row.get("nutritionCode")
-        if code is not None and not (isinstance(code, str) and code in _NUTRITION_CODES):
-            raise ValueError("offer.nutritionCode has unreviewed value or type; requires schema review")
+        if code not in (None, [], *_NUTRITION_CODES):
+            unreviewed.append({"field": "offer.nutritionCode", "value": shape(row.pop("nutritionCode"))})
         for field in ("dealRole", "mediaCode"):
             if not isinstance(row[field], list) or not all(isinstance(v, str) for v in row[field]):
                 raise ValueError(f"offer.{field} requires schema review")
+        if unreviewed:
+            row["unreviewedFields"] = [u for n, u in enumerate(unreviewed) if u not in unreviewed[:n]][:20]
         return row
 
     _known(payload, frozenset({"categories"}), "response")
@@ -152,6 +171,7 @@ def _row(offer, card, ledger):
         "storeLedgerAccountNumber": ledger, "channelCodes": offer["mediaCode"],
         "roleDescriptions": offer["dealRole"], "eagId": offer["offerId"], "isPil": offer["isPil"],
         **({"ageRestriction": offer["ageRestriction"]} if "ageRestriction" in offer else {}),
+        **({"unreviewedFields": offer["unreviewedFields"]} if offer.get("unreviewedFields") else {}),
         "priceInformation": _price(offer["priceTerm"], _member(offer, card))}
     amount, text = offer.get("contentAndTypeEnriched"), offer.get("descriptionMedium")
     if str(amount or "").strip().rstrip(".").casefold() == "lösvikt":

@@ -172,23 +172,34 @@ def unbuyable_recipes(prepared, links, shop, shopping):
     return _unbuyable(links, shop, products_catalogue(prepared, shop), tuple(sorted(stores)), shopping.max_stores)
 
 
+def product_facts(prepared):
+    """product -> its declared facts, or None when they are not about this very observation of it."""
+    from app.services.personal_source_facts import cached_retained_facts
+
+    facts = cached_retained_facts(prepared)
+
+    def fact_of(product):
+        fact, source = facts.get((product.store_id, product.product_id)), product.source_provenance
+        if fact and not (fact.source and fact.source_product_id == product.product_id
+                         and source and fact.source_snapshot_id == source.source_snapshot_id):
+            return None
+        return fact
+
+    return fact_of
+
+
 def _checker(prepared, choices):
     """Whether the planner would accept the item itself for this person."""
     profile = choices.profile()
     if not profile.exclusions and not profile.allergies:
         return lambda product: True
     from app.services.personal_policy import PolicyConflict, check_product
-    from app.services.personal_source_facts import cached_retained_facts
 
-    facts = cached_retained_facts(prepared)
+    fact_of = product_facts(prepared)
 
     def accepted(product):
-        fact, source = facts.get((product.store_id, product.product_id)), product.source_provenance
-        if fact and not (fact.source and fact.source_product_id == product.product_id
-                         and source and fact.source_snapshot_id == source.source_snapshot_id):
-            fact = None
         try:
-            check_product(product, profile, fact)
+            check_product(product, profile, fact_of(product))
         except PolicyConflict:
             return False
         return True
@@ -332,6 +343,38 @@ def offers_in(prepared, store_id, choices, shopping=ANYWHERE):
     return [r for r in rows if r["recipes"]], sorted(others, key=lambda r: (r["shelf"], -_saving(r), r["name"]))
 
 
+@lru_cache(maxsize=8)
+def _history(city, database, _minute):
+    from app.services.store_collection_history import offer_collection_history
+
+    return offer_collection_history(city, database)
+
+
+def _campaigns_unread(prepared, store, now=None):
+    """Whether the shop's campaigns could not be read last time, so that some may be missing.
+
+    Either its own campaign source failed, or its whole range (where Hemköp's and
+    Willys campaigns are) is from before this week's Monday night collection.
+    """
+    import os
+    from datetime import UTC, timedelta
+
+    from grocery_data.app.services.campaign_refresh_policy import collection_slots
+
+    now = now or datetime.now(UTC)
+    url = os.getenv("GROCERY_DATABASE_URL", "")
+    if url.startswith("sqlite:///"):
+        history = _history(prepared.universe.key.city, url.removeprefix("sqlite:///"), int(now.timestamp() // 60))
+        row = history.get((store.chain, store.physical_store_external_id))
+        if row and row["problem"] == "unread":
+            return True
+    source = store.source_provenance
+    if store.chain not in {"hemkop", "willys"} or store.coverage == "offers_only" or not source or not source.source_observed_at:
+        return False
+    monday, _ = collection_slots(now, frozenset({0}))
+    return source.source_observed_at < monday and now > monday + timedelta(hours=12)
+
+
 def shops(prepared, contexts, choices, shopping=ANYWHERE):
     """Markers for the shops of an area; ``contexts`` comes from the ordinary shop lookup."""
     by_id, rows = {s.store_id: s for s in prepared.stores}, []
@@ -348,6 +391,7 @@ def shops(prepared, contexts, choices, shopping=ANYWHERE):
             "latitude": place[0] if place else None, "longitude": place[1] if place else None,
             "address": place[2] if place else store.address, "campaigns": len(with_recipes) + len(others),
             "with_recipes": len(with_recipes), "valid_to": ends[0][0] if ends else None,
+            "campaigns_unread": _campaigns_unread(prepared, store),
             "offers_only": store.coverage == "offers_only", "ordinary_prices": ordinary[store.store_id],
         })
     return rows

@@ -64,6 +64,10 @@ def confirmed_empty_response(captures, store):
                     and g["offerAmount"] == 0 for g in groups))
 
 
+# The offer has a public field nobody has reviewed: it may be a purchase condition.
+UNREVIEWED_FIELD = "unreviewed_public_offer_field"
+
+
 def sanitized_response(payload):
     if isinstance(payload, dict) and not payload:
         return {}
@@ -248,6 +252,8 @@ def parse_structured(envelope, *, store, document, reference):
             stepped = any(v.get("steps") is not None for v in (parent_price, p))
             if stepped:
                 blockers.append("tiered_price_steps_requires_review")
+            if any(v.get("unreviewedFields") for v in (parent, row)):
+                blockers.append(UNREVIEWED_FIELD)
             if any(v["content"].get("dealOfferRulesText") for v in (parent, row)):
                 blockers.append("additional_purchase_rules_requires_review")
             def terms(price):

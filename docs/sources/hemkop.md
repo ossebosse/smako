@@ -767,3 +767,12 @@ en kategori, efter fyra lyckade sidor, som en utmaning.
 Butiksegen gräns: Skarpnäck (`4162`, orten heter Sköndal hos Hemköp) har
 minimigränsen 7 000 unika varor efter två exakta genomgångar 2026-12-20/21
 (7 818 och 7 831; alla 20 kategorier och 95–96 sidor stämde).
+
+## Okända fält i butikserbjudanden stoppar bara sitt erbjudande (2026-12-23)
+
+Som för Coop (se coop.md): ett ogranskat fält i en rad eller dess kampanj håller
+bara den raden utanför priserna (`physical_offers.unreviewed`). Jämförelsen med
+föregående hämtning släpper därför igenom nya radfält. Ändrad form på svaret stoppar
+butiken som förut. Hålls alla erbjudanden tillbaka behålls de senaste godkända.
+Problem noteras per butik (`offer_problems.note`) och visas i /admin och på kartan.
+Hela sortimentets spärr är oförändrad.

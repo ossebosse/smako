@@ -143,6 +143,40 @@ def approved_reference(database, identity, *, root, outcome):
             "observed_at": outcome["observed_at"], "windows": outcome.get("windows", [])}
 
 
+def offer_counts(parsed):
+    """{"read": offers on the page, "used": offers with at least one item that passed every rule}"""
+    groups = {}
+    for product in parsed.get("products", []):
+        fields = product.get("source_fields", {})
+        group = fields.get("source_group_id")
+        groups[group] = groups.get(group, False) or not fields.get("purchase_blockers")
+    return {"read": len(groups), "used": sum(groups.values())}
+
+
+def unreviewed_fields(parsed):
+    """[{"field", "value", "offers"}] for the public fields nobody has reviewed yet."""
+    seen = {}
+    for product in parsed.get("products", []):
+        for offer in product.get("offers", []):
+            payload = offer.get("source_payload") or {}
+            for item in (payload.get("source_record") or {}).get("unreviewedFields") or ():
+                key = (item["field"], json.dumps(item["value"]))
+                seen.setdefault(key, set()).add(payload.get("group_offer_id"))
+    return [{"field": f, "value": json.loads(v), "offers": len(o)} for (f, v), o in sorted(seen.items())]
+
+
+def note_problems(selection, outcomes, *, previous=None):
+    """Set ``problem`` on each fetched shop (offer_problems.note)."""
+    from grocery_data.app.services.offer_problems import note
+
+    old = {r["store_id"]: r for r in (previous or {}).get("stores", [])}
+    for row in selection["stores"]:
+        if row["store_id"] in outcomes and row.get("selected"):
+            outcome = outcomes[row["store_id"]]
+            note(row, outcome.get("offer_counts"), outcome.get("unreviewed_fields"),
+                 usual=old.get(row["store_id"], {}).get("usual_offers"))
+
+
 async def run_offer_job(*, environment=None, now=None):
     """Called once by daily-refresh under its existing parent/operation lock."""
     from grocery_data.app.connectors.coop.municipality_inventory import discover
@@ -203,11 +237,15 @@ async def run_offer_job(*, environment=None, now=None):
                 identity = row["store_id"]
                 parsed = read(attempt / "structured/sources" / (identity + "-extracted.json"))
                 windows = [{k: o.get(k) for k in ("valid_from", "valid_to")} for p in parsed.get("products", []) for o in p["offers"]]
-                outcomes[identity] = {**row, "windows": windows, "source_version": row.get("source_hash")}
+                outcomes[identity] = {**row, "windows": windows, "source_version": row.get("source_hash"),
+                                      "offer_counts": offer_counts(parsed), "unreviewed_fields": unreviewed_fields(parsed)}
                 # Cards without the service behind them say nothing about the campaigns.
                 # Coop changed address on 2026-12-09 and every shop was read as empty.
                 unread = any("structured_campaign_variant_evidence_missing" in d["blockers"]
                              for d in row.get("qualification", {}).get("decisions", []))
+                # Every offer held back by a new field: not proof that the campaigns ended.
+                unread = unread or bool(outcomes[identity]["unreviewed_fields"]
+                                        and not outcomes[identity]["offer_counts"]["used"])
                 if not unread and (row["status"] == "rejected" or row["status"] == "partial_candidate" and not parsed.get("products")) and parsed and not parsed.get("failures") and not row["qualification"]["shared_blockers"]:
                     # Successful authoritative response, no qualified current rows:
                     # old offers were withdrawn/replaced, not a transport failure.
@@ -236,8 +274,10 @@ async def run_offer_job(*, environment=None, now=None):
                 references[identity] = refs
         except Exception as exc:  # noqa: BLE001
             outcomes[identity] = {"status": "failed", "error_type": type(exc).__name__}
+    selection = update_selection(inventory, outcomes, previous=selection, now=now)
+    note_problems(selection, outcomes, previous=state.get("selection"))
     state.update(schema_version="coop-municipal-source-v1", municipality_code=config["municipality_code"],
-                 inventory=inventory, selection=update_selection(inventory, outcomes, previous=selection, now=now),
+                 inventory=inventory, selection=selection,
                  last_attempt_at=now.isoformat(), last_outcomes=outcomes)
     prior = {k: v for k, v in state.get("approved", {}).items() if k not in changed_sources}
     # Removed/unknown stores cannot survive as approved municipal sources.
