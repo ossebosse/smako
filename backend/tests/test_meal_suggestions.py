@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from types import SimpleNamespace
 
 import pytest
@@ -9,6 +10,7 @@ from app.models.personal import PantryItem
 from app.models.recipe import RecipeIngredient
 from app.services import campaign_recipes, meal_suggestions, recipe_costs, store_map
 from app.services.meal_suggestions import Week
+from app.services.planning_rules import DEFAULTS
 
 from backend.tests.test_personal_planning_v2 import key_for, prepared, product
 
@@ -127,6 +129,26 @@ def test_no_more_shops_than_the_plan_may_use(area):
     assert added(area, week=week, shopping=store_map.Shopping(max_stores=2))[0]["Laxpasta"] == 50
 
 
+def test_a_dish_is_bought_in_the_same_shops_as_the_chosen_ones(area):
+    """Beta trial 2026-12-23: each dish alone fitted in two shops, the whole week in none."""
+    one = store_map.Shopping(max_stores=1)
+    # Alone the salmon is bought at Coop; the chosen dish needs pasta, which only ICA sells.
+    assert added(area, week=Week(recipes=(DISHES[0],)), shopping=one)[0] == {
+        "Laxpasta": 80, "Linsgryta": 25, "Pasta med linser": 25}
+    assert added(area, week=Week(recipes=(DISHES[0],)), shopping=store_map.Shopping(max_stores=2))[0]["Laxpasta"] == 50
+
+
+def test_the_empty_meals_are_filled_from_shops_the_plan_may_use_together(area, monkeypatch):
+    seen = []
+    real = meal_suggestions._cheapest
+    monkeypatch.setattr(meal_suggestions, "_cheapest", lambda adding, *a: seen.append(adding.only) or real(adding, *a))
+    prices, _ = added(area, fill=True, count=4, shopping=store_map.Shopping(max_stores=1))
+    assert prices == {"Gräddpasta": 30, "Laxpasta": 90, "Linsgryta": 45, "Pasta med linser": 35}
+    assert seen and all(len(shops) == 1 for shops in seen)
+    prices, _ = added(area, fill=True, count=4, shopping=store_map.Shopping(max_stores=2))
+    assert prices["Laxpasta"] == 60
+
+
 def test_another_shop_has_to_save_ten_kronor(area, monkeypatch):
     monkeypatch.setattr("app.services.personal_planner.extra_store_saving", lambda: 31.0)
     assert added(area, week=Week(recipes=(DISHES[0],), store_ids=("ica",)))[0]["Laxpasta"] == 80
@@ -175,6 +197,106 @@ def test_the_places_of_the_mix(kinds, count, expected):
 
 # ---- Through the API --------------------------------------------------------
 
+# ---- Filling a week and the person's other choices (owner decision 2026-12-23)
+@pytest.mark.parametrize(("have", "count", "diet", "distribution", "expected"), [
+    ({}, 1, "mixed", {}, {"meat": 1}),
+    ({}, 3, "mixed", {}, {"meat": 1, "vegetarian": 1, "fish": 1}),
+    ({}, 7, "mixed", {}, {"meat": 2, "chicken": 1, "fish": 1, "vegetarian": 3}),
+    ({"chicken": 2}, 2, "mixed", {}, {"fish": 1, "vegetarian": 1}),
+    ({}, 4, "pescetarian", {}, {"fish": 2, "vegetarian": 2}),
+    ({}, 3, "meat", {}, {"meat": 2, "chicken": 1}),
+    ({}, 3, "vegan", {}, {"vegetarian": 3}),
+    ({"fish": 1}, 3, "mixed", {"fish": 2, "meat": 0}, {"fish": 1, "vegetarian": 2}),
+])
+def test_the_empty_meals_follow_the_rules_for_a_week(have, count, diet, distribution, expected):
+    places, _must, _free = meal_suggestions._week_places(Counter(have), count, diet, distribution, DEFAULTS)
+    assert {k: n for k, n in places.items() if n} == expected
+
+
+def test_a_liked_food_gets_a_place(area, monkeypatch):
+    meal_suggestions._naming.cache_clear()
+    monkeypatch.setattr("app.services.personal_policy.recipe_names", lambda t, r: any(t in i.name for i in r.ingredients))
+    found = meal_suggestions.suggest(area, store_map.MapChoices(), count=1, popularity_floor=1, mixed=False,
+                                     likes=["linser", "hummer"])
+    assert found["likes"] == [{"term": "linser", "status": "included"}, {"term": "hummer", "status": "not_available"}]
+    assert found["suggestions"][0]["likes"] == ["linser"]
+    # The dearest dish of all, but a liked one.
+    found = meal_suggestions.suggest(area, store_map.MapChoices(), count=1, popularity_floor=1, mixed=False, likes=["lax"])
+    assert [s["name"] for s in found["suggestions"]] == ["Laxpasta"]
+    meal_suggestions._naming.cache_clear()
+
+
+def test_a_like_that_would_break_the_weeks_rules_is_told(area, monkeypatch):
+    monkeypatch.setattr(meal_suggestions, "_kind", lambda r: "fish" if r.name == "Laxpasta" else "vegetarian")
+    meal_suggestions._naming.cache_clear()
+    monkeypatch.setattr("app.services.personal_policy.recipe_names", lambda t, r: any(t in i.name for i in r.ingredients))
+    found = meal_suggestions.suggest(area, store_map.MapChoices(), count=1, popularity_floor=1, fill=True,
+                                     distribution={"vegetarian": 1}, likes=["lax"])
+    assert found["likes"] == [{"term": "lax", "status": "not_included"}]
+    assert [s["name"] for s in found["suggestions"]] != ["Laxpasta"]
+    meal_suggestions._naming.cache_clear()
+
+
+def test_liked_chicken_may_take_the_meat_place_unless_the_person_has_shared_out_the_week(area, monkeypatch):
+    monkeypatch.setattr(meal_suggestions, "_kind", lambda r: "chicken" if r.name == "Laxpasta" else "meat")
+    meal_suggestions._naming.cache_clear()
+    monkeypatch.setattr("app.services.personal_policy.recipe_names", lambda t, r: any(t in i.name for i in r.ingredients))
+    def fill(distribution):
+        return meal_suggestions.suggest(area, store_map.MapChoices(), count=1, popularity_floor=1, fill=True,
+                                        distribution=distribution, likes=["lax"])
+    assert [s["name"] for s in fill({})["suggestions"]] == ["Laxpasta"]
+    assert fill({"meat": 1})["likes"] == [{"term": "lax", "status": "not_included"}]
+    meal_suggestions._naming.cache_clear()
+
+
+@pytest.mark.parametrize(("share", "expected"), [
+    (0.0, (30.0, 30.0)), (0.25, (35.0, 35.0)), (0.5, (40.0, 40.0)), (1.0, None)])
+def test_the_organic_share_is_reached_as_cheaply_as_possible(share, expected):
+    plain, organic = [(10.0, 10.0), (15.0, 15.0), (5.0, 5.0)], [(15.0, 15.0), (25.0, 25.0), None]
+    assert meal_suggestions._with_share(plain, organic, share) == expected
+
+
+def test_a_dish_without_organic_goods_is_not_suggested(area, monkeypatch):
+    monkeypatch.setattr(store_map, "product_facts",
+                        lambda _p: lambda product: SimpleNamespace(organic=product.name in {"Linser ICA", "Pasta ICA"}))
+    prices, _ = added(area, organic_percent=100)
+    assert prices == {"Pasta med linser": 35.0}
+
+
+def test_dishes_outside_the_nutrition_limits_are_left_out(area, monkeypatch):
+    from app.models.personal import PortionLimits
+
+    protein = {"grädde": 2, "pasta": 12, "lax": 20, "linser": 24}  # Per 100.
+
+    class Planner:
+        def __init__(self, *_args, **_kwargs):
+            self.nutrition_cache = {}
+
+        def _nutrition_recipe_key(self, recipe, name, requested):
+            return name
+
+        def nutrition_evidence(self, product, name, unit, requested, recipe):
+            if product.name == "Lax Coop":
+                return None  # The cheapest one declares nothing: the next one counts.
+            return SimpleNamespace(nutrition_unit=unit, nutrition_basis="100", nutrition_preparation="as_sold",
+                                   nutrition={"protein_g": protein[name]})
+
+    monkeypatch.setattr("app.services.personal_planner.PersonalPlanner", Planner)
+    monkeypatch.setattr("app.services.nutrition_prewarm.plain_request", lambda _p: None)
+    prices, rows = added(area, limits=PortionLimits(min_protein_g=24))
+    assert set(prices) == {"Laxpasta", "Linsgryta", "Pasta med linser"}
+    assert {r["name"]: r["nutrition"]["protein_g"] for r in rows} == {
+        "Laxpasta": 42.0, "Linsgryta": 25.0, "Pasta med linser": 24.0}
+    assert set(added(area, limits=PortionLimits(min_protein_g=24.5, max_protein_g=30))[0]) == {"Linsgryta"}
+    assert prices["Laxpasta"] == 90  # The undeclared salmon at Coop is not one the plan buys.
+    # The first reading of a city takes most of a minute: the page is told to ask again.
+    from app.services import suggestion_nutrition
+
+    monkeypatch.setattr(suggestion_nutrition.Evidence, "ready", lambda _self: False)
+    assert meal_suggestions.suggest(area, store_map.MapChoices(), limits=PortionLimits(min_protein_g=24)) == {
+        "ready": False, "suggestions": []}
+
+
 from backend.tests.test_store_map import (  # noqa: F401 -- the fixture is used by name
     api,
     milk_dinner,
@@ -211,3 +333,29 @@ def test_the_api_uses_the_plan_its_shops_and_the_free_pantry(api, monkeypatch): 
 
 def test_the_api_refuses_a_recipe_that_is_gone(api):  # noqa: F811
     assert api.post("/api/personal/suggestions", json={"postal_code": "22350", "recipe_ids": ["gone"]}).status_code == 422
+
+
+def test_the_api_fills_beside_the_plan_and_adds_several_at_once(api, monkeypatch):  # noqa: F811
+    """One calculation for all the new meals; a swapped meal is not part of the week."""
+    asked = {}
+    monkeypatch.setattr("app.services.meal_suggestions.suggest",
+                        lambda prepared, choices, **kw: asked.update(kw) or {"ready": True, "suggestions": []})
+    made = api.post("/api/plans", json=milk_dinner().model_dump(mode="json"))
+    assert made.status_code == 201, made.text
+    made = made.json()
+    slot = made["plan"]["personal"]["slots"][0]
+    body = {"postal_code": "22350", "plan_id": made["plan_id"], "swap_slot": slot["id"], "fill": True, "count": 2,
+            "likes": ["lax"], "limits": {"min_protein_g": 20}, "organic_percent": 25, "use_pantry": False,
+            "distribution": {"fish": 1}, "varied": True, "popularity_floor": 2}
+    assert api.post("/api/personal/suggestions", json=body).status_code == 200
+    assert asked["week"].recipes == asked["week"].dinners == () and asked["pantry"] == []
+    assert (asked["fill"], asked["likes"], asked["limits"].min_protein_g, asked["organic_percent"]) == (True, ["lax"], 20, 25)
+    assert (asked["distribution"], asked["varied"], asked["popularity_floor"]) == ({"fish": 1}, True, 2)
+    change = {"revision": made["revision"], "pantry_revision": api.get("/api/personal/state").json()["revision"], "action": "add_recipes"}
+    path = f"/api/personal/plans/{made['plan_id']}/change"
+    assert api.post(path, json=change).status_code == 422  # Nothing to add.
+    done = api.post(path, json={**change, "added": [{"recipe": slot["recipe"], "meal_type": k} for k in ("breakfast", "snack")]})
+    assert done.status_code == 200, done.text
+    saved = done.json()["saved"]
+    assert saved["revision"] == made["revision"] + 1  # Worked out once.
+    assert [s["meal_type"] for s in saved["plan"]["personal"]["slots"]] == ["dinner", "breakfast", "snack"]

@@ -3,7 +3,14 @@ from datetime import UTC, datetime
 
 import pytest
 
-from grocery_data.app.connectors.hemkop.physical_offers import PARSER, POLICY, URL, page_rows, parse
+from grocery_data.app.connectors.hemkop.physical_offers import (
+    PARSER,
+    POLICY,
+    URL,
+    page_rows,
+    parse,
+    unreviewed,
+)
 from grocery_data.app.domain import RawBatch, RawFetch, SourceStore
 from grocery_data.app.services.offer_rows import qualify_rows
 
@@ -61,11 +68,24 @@ def test_unproven_variants_and_unsupported_conditions_stay_quarantined(change):
     assert parsed.failures[0].parser_version == PARSER
 
 
-def test_new_business_field_blocks_the_document_not_just_one_row():
-    doc, store = source(); payload = doc.json_payload()
-    payload['results'][0]['potentialPromotions'][0]['newPurchaseRestriction'] = 'unknown'
-    with pytest.raises(ValueError, match='schema changed'):
-        page_rows(doc.model_copy(update={'payload':json.dumps(payload).encode()}), store.external_id)
+@pytest.mark.parametrize('where', ['row', 'promotion'])
+def test_an_unreviewed_field_holds_back_only_its_own_offer(where):
+    """Owner decision 2026-12-22; it used to stop every campaign in the shop."""
+    doc, store = source()
+    payload = doc.json_payload()
+    other = json.loads(json.dumps(payload['results'][0]))
+    other['potentialPromotions'][0].update(code='other', mainProductCode='other_ST', productCodes=['other_ST'])
+    payload['results'].append(other)
+    payload['pagination']['totalNumberOfResults'] = 2
+    first = payload['results'][0]
+    (first if where == 'row' else first['potentialPromotions'][0])['newPurchaseRestriction'] = 'unknown'
+    doc = doc.model_copy(update={'payload': json.dumps(payload).encode()})
+    parsed = parse(RawBatch(chain='hemkop', documents=(doc,)), ['fixture'], store)
+    approved, evidence = qualify_rows(parsed, store=store, observed_at=doc.fetched_at)
+    assert [p.external_product_id for p in approved.products] == ['other:other_ST'] and not evidence['shared_blockers']
+    assert unreviewed(first) == [{'field': where + '.newPurchaseRestriction', 'value': 'unknown'}]
+    assert not unreviewed(other)
+
 
 
 def test_actual_saved_dalby_edition_is_replayed_without_image_identity_or_ordinary_price():

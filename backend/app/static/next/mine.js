@@ -14,11 +14,11 @@
   const auth = { mode: "login", code: null, offer: null, note: "" };
 
   // After sign-in the browser is another owner on the server: the plan made as
-  // a guest cannot be changed from the account unless it is moved there.
+  // a guest cannot be changed from the account unless it is moved there. A plan
+  // the account already owns (the sign-in had run out) stays.
   async function entered() {
-    const plan = S.plan;
-    N.forgetPlan();
-    await N.loadState();
+    const mine = (await N.loadState()).plan_known === true, plan = mine ? null : S.plan;
+    if (!mine) N.forgetPlan();
     let preview = null;
     try { preview = await api("/api/account/guest-migration-preview"); } catch (_) { /* nothing to offer */ }
     if (preview?.can_move) auth.offer = { preview, plan };

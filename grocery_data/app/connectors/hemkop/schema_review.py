@@ -84,6 +84,9 @@ _OFFER_NULLABLE = {
 }
 
 
+_OFFER_FIELD = re.compile(_OFFER_PREFIX + r"\.(?:potentialPromotions\[\]\.([A-Za-z0-9_]+)|([A-Za-z0-9_]+))(?:[.\[].*)?\Z")
+
+
 def reviewed_hemkop_physical_offer_type_change(change: SchemaTypeChange) -> bool:
     before, after = set(change.old_types), set(change.new_types)
     for pattern, allowed in _OFFER_NULLABLE.items():
@@ -100,10 +103,22 @@ def reviewed_hemkop_physical_offer_schema_diff(diff: SchemaDiff, *, schemas=None
         SchemaDiff(added=diff.added, removed=diff.removed, type_changed=()),
         schemas=schemas, picking_contract=True,
     )
+    from .physical_offers import PROMOTION_FIELDS, ROW_FIELDS
+
     def store_flag(path):
         return _PICKING.fullmatch(path) is not None
+
+    def held_back(path):
+        """A new field of a row or its campaign: physical_offers.parse holds back that row alone."""
+        found = _OFFER_FIELD.match(path)
+        if not found:
+            return False
+        promotion, row = found.groups()
+        return promotion not in PROMOTION_FIELDS if promotion else row not in ROW_FIELDS
     return SchemaDiff(
-        added=tuple(path for path in diff.added if path in picking.added or not store_flag(path)),
-        removed=tuple(path for path in diff.removed if path in picking.removed or not store_flag(path)),
+        added=tuple(path for path in diff.added
+                    if (path in picking.added or not store_flag(path)) and not held_back(path)),
+        removed=tuple(path for path in diff.removed
+                      if (path in picking.removed or not store_flag(path)) and not held_back(path)),
         type_changed=tuple(c for c in diff.type_changed if not reviewed_hemkop_physical_offer_type_change(c)),
     )

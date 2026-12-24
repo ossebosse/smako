@@ -25,6 +25,7 @@ from grocery_data.app.domain import (
     SourceProduct,
 )
 from grocery_data.app.domain.purchase_terms import PurchaseTerms
+from grocery_data.app.domain.unreviewed_fields import unknown
 
 POLICY = 'hemkop-physical-singleton-offers-v1'
 PARSER = 'hemkop-physical-offers-v2'
@@ -51,12 +52,16 @@ def page_rows(document, store_id):
                                   requested_size=int(document.query['size']), require_product_identity=False,
                                   empty_list_terminal=True)
     for row in page.results:
-        if set(row) - ROW_FIELDS:
-            raise ValueError('Hemkop physical row schema changed: ' + ','.join(sorted(set(row) - ROW_FIELDS)))
         promotions = row.get('potentialPromotions')
-        if not isinstance(promotions, list) or any(not isinstance(p, dict) or set(p) - PROMOTION_FIELDS for p in promotions):
+        if not isinstance(promotions, list) or any(not isinstance(p, dict) for p in promotions):
             raise ValueError('Hemkop physical campaign promotion schema changed')
     return page
+
+
+def unreviewed(row):
+    """The row's fields that nobody has reviewed; such a row is held back, never the whole shop."""
+    return [*unknown(row, ROW_FIELDS, 'row'),
+            *(u for p in row['potentialPromotions'] for u in unknown(p, PROMOTION_FIELDS, 'promotion'))]
 
 
 async def fetch(client, store):
@@ -85,6 +90,8 @@ def parse(raw, references, store):
         for index, row in enumerate(page.results):
             ref = f'{reference}#result={index}'
             try:
+                if new := unreviewed(row):
+                    raise ValueError('unreviewed_public_offer_field:' + ','.join(u['field'] for u in new))
                 promotions = row['potentialPromotions']
                 if len(promotions) != 1:
                     raise ValueError('multiple_or_missing_campaigns')

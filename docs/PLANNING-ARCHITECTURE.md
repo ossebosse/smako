@@ -764,8 +764,34 @@ efter det som blir över i förpackningar de valda recepten redan kräver.
 - Mätt på betans priser: 1,2–2,6 s i Lund, 2,1–2,9 s i Malmö, 2,4 GB med båda.
 
 API: `POST /api/personal/suggestions`. Sida: Matplan i Alternativ C.
-Inte byggt än: jämförelse med planens exakta pris, egna recept vars ingredienser
-inte finns i biblioteket, näringsgränser, ekologisk andel och fiskregeln.
+Inte byggt än: egna recept vars ingredienser inte finns i biblioteket.
+
+### Fyll veckan med förslag (ägarbeslut 2026-12-23)
+
+I Alternativ C väljer personen rätterna och Smako fyller bara i. "Skapa matplan"
+är ersatt av "Fyll veckan med N förslag": förslagen läggs i de tomma måltiderna,
+kan bytas ett i taget och räknas först när personen trycker "Räkna ut inköpen".
+Recept som läggs till i en färdig plan väntar på samma sätt och räknas en gång
+(`add_recipes`). Alternativ A och B är oförändrade, liksom den gamla sökningen.
+
+- `fill` delar platserna efter personens egen fördelning, annars efter reglerna i
+  `planning_rules.py`. Kött och kyckling är ett slag i reglerna.
+- Gillar extra: varje sådan mat får en middag när reglerna medger det. Sidan
+  säger till när den inte fick plats eller inte passar valen.
+- Näringsgränser (`suggestion_nutrition.py`): den billigaste varan med
+  näringsdeklaration räknas. Rätter där en vara saknar uppgift visas inte.
+- Ekologisk andel: varje rätt räknas med minst den andelen ekologiskt i kronor.
+- Alla rätter väljs för samma få butiker. Varje rätt i sina egna billigaste butiker
+  gav veckor som inte gick att köpa i två butiker (prov på betans priser 2026-12-23).
+- En vecka där alla måltider redan är valda räknas som den är: reglerna för variation
+  (rättform, råvara, matkök) gäller bara det Smako väljer. Kost, allergier, gränser och
+  samma rätt två gånger prövas som förut.
+- Första läsningen av näringsuppgifter per prislista tar ungefär 1 min i Lund och
+  2 min i Malmö. Den görs i bakgrunden, och sidan frågar igen (`ready: false`).
+- Mätt: förslag 2–3 s i Lund och 5–6 s i Malmö (3–10 s med näringsgränser),
+  inköpen för 3–7 middagar 8–16 s.
+- Förslagen använder recepten i grundstorlek. Med snäva näringsgränser kan den
+  gamla sökningen därför hitta fler rätter.
 
 ### Prisuppdateringen går först (2026-12-05)
 
