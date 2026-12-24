@@ -576,7 +576,7 @@
       const count = own.length + extra; if (!count) continue;
       for (let i = 0; i < count; i++) { const slot = { id: uuid().replace(/-/g, ""), day: i + 1, meal_type: m.meal_type, recipe: own[i] ? await pickedRecipe(own[i], m.servings) : null }; slots.push(slot); if (own[i]?.pick) personal.push({ ...own[i].pick, slot_id: slot.id }); }
       // The person has picked the dishes, so the week's counts and limits do not choose for them.
-      Object.assign(m, { count, distribution: {}, max_same_base_meals: null, recipe_choices: m.recipe_choices || (m.meal_type === "dinner" ? dinnerChoices(saved.settings) : null) });
+      Object.assign(m, { count, distribution: {}, max_same_base_meals: null, recipe_choices: m.recipe_choices || (m.meal_type === "dinner" ? dinnerChoices(saved.settings) : {}) });
     }
     const meals = rows.filter(m => slots.some(s => s.meal_type === m.meal_type)), request = baseRequest(meals);
     Object.assign(request.personal, { slots, ...(personal.length ? { store_picks: personal } : {}) });
@@ -590,13 +590,51 @@
       keep(result.saved); if (result.state) S.state = result.state;
     }
   });
+  // All of them at once, so the purchases are worked out one time (owner decision 2026-12-23).
   const addPicks = (picks, done) => run("Lägger till recepten och räknar om inköpen", async () => {
-    for (const [i, pick] of [...picks].entries()) {
-      const recipe = await pickedRecipe(pick, planServings(pick.meal_type));
-      const result = await job(`/api/personal/plans/${encodeURIComponent(S.plan.plan_id)}/change`, { revision: S.plan.revision, pantry_revision: S.state.revision, action: "add_recipe", recipe, meal_type: pick.meal_type, ...(pick.pick ? { store_pick: pick.pick } : {}) }, picks.length > 1 ? `Lägger till recept ${i + 1} av ${picks.length}` : "Lägger till receptet och räknar om inköpen");
-      keep(result.saved); if (result.state) S.state = result.state; done(pick.key);
-    }
+    const waiting = [...picks], added = [];
+    for (const pick of waiting) added.push({ recipe: await pickedRecipe(pick, planServings(pick.meal_type)), meal_type: pick.meal_type, ...(pick.pick ? { store_pick: pick.pick } : {}) });
+    const result = await job(`/api/personal/plans/${encodeURIComponent(S.plan.plan_id)}/change`, { revision: S.plan.revision, pantry_revision: S.state.revision, action: "add_recipes", added }, waiting.length > 1 ? "Lägger till recepten och räknar om inköpen" : "Lägger till receptet och räknar om inköpen");
+    keep(result.saved); if (result.state) S.state = result.state; for (const pick of waiting) done(pick.key);
   });
+  // ---- Suggestions (services/meal_suggestions.py) ------------------------------
+  // Everything the person has chosen that decides which dishes fit, for one kind of meal.
+  // ``planned``: beside the plan there is, with its portions, instead of a new week.
+  function suggestionChoices(type = "dinner", planned = false) {
+    const s = saved.settings, dinner = type === "dinner";
+    return { postal_code: areaCode(), choices: { ...mapChoices(), diet: mealDiet(type) }, shopping: mapShopping(), servings: planned ? planServings(type) : Math.max(1, Math.min(meal(type).servings, limit("servings", 8))), ...(planned ? { plan_id: S.plan.plan_id } : {}), meal_type: type, at_home: staplesAtHome(),
+      limits: cleanLimits(type), organic_percent: Number(s.organic) || 0, use_pantry: s.usePantry, popularity_floor: POPULARITY_FLOORS[s.popularity] ?? 3, ...(dinner ? { likes: s.likes } : { mixed: false }) };
+  }
+  const suggestionWeek = picks => ({ recipe_ids: picks.map(p => p.recipe_id).filter(Boolean), recipes: picks.filter(p => !p.recipe_id && p.recipe).map(p => p.recipe) });
+  async function suggestMeals(body, wait) {
+    for (let tries = 0; ; tries++) {
+      const data = await api("/api/personal/suggestions", body); if (data.ready) return data;
+      if (tries > 30) throw new Error("Priserna är inte klara än. Försök igen om en stund.");
+      wait?.(); await new Promise(resolve => setTimeout(resolve, 8000));
+    }
+  }
+  // The empty meals: how many more of each kind the person has asked for than are chosen.
+  function emptyMeals(picks) {
+    let left = limit("recipes", 21) - picks.length;
+    return mealRows().map(m => { const n = Math.max(0, Math.min(left, m.count - picks.filter(p => p.meal_type === m.meal_type).length)); left -= n; return [m.meal_type, n]; }).filter(([, n]) => n > 0);
+  }
+  // Dishes for the empty meals: { rows, missing, likes }. Nothing is bought or saved.
+  async function fillMeals(picks, wait) {
+    const problem = mealsProblem(); if (problem) throw new Error(problem);
+    const rows = [], likes = []; let missing = 0;
+    for (const [type, count] of emptyMeals(picks)) {
+      const data = await suggestMeals({ ...suggestionChoices(type), ...suggestionWeek(picks.concat(rows)), count, fill: true, distribution: cleanDistribution(type), varied: saved.settings.variety === "normal" }, wait);
+      rows.push(...data.suggestions.map(r => ({ ...r, meal_type: type }))); missing += count - data.suggestions.length;
+      likes.push(...(data.likes || []).filter(l => l.status !== "included"));
+    }
+    return { rows, missing, likes };
+  }
+  // Another dish for one chosen meal, beside the others.
+  async function anotherMeal(pick, picks, planned = false) {
+    const others = picks.filter(p => p !== pick), tried = [...(pick.tried || []), pick.base].filter(Boolean);
+    const data = await suggestMeals({ ...suggestionChoices(pick.meal_type, planned), ...suggestionWeek(others), count: 1, fill: true, distribution: cleanDistribution(pick.meal_type), varied: saved.settings.variety === "normal", skip: tried });
+    return data.suggestions[0] ? { ...data.suggestions[0], meal_type: pick.meal_type, tried } : null;
+  }
   const replaceRecipe = slotId => change("Byter recept och räknar om inköpen", "replace", { slot_id: slotId });
   const removeRecipe = slotId => change("Tar bort receptet och räknar om inköpen", "remove", { slot_id: slotId });
   const updateListInPlan = () => change("Räknar om inköpslistan", "extras", { extras: S.items });
@@ -963,10 +1001,11 @@
     const box = el("div"); box.append(row, status); return box;
   }
   // extra(slot): more on the card from another interface (Alternativ C: its campaign items).
-  function recipeCard(slot, { actions = true, extra = null } = {}) {
+  function recipeCard(slot, { actions = true, extra = null, swap = null } = {}) {
+    const another = () => swap ? swap(slot) : replaceRecipe(slot.id);
     const card = el("article", null, "recipe"), recipe = slot.recipe;
     card.append(el("p", `Dag ${slot.day} · ${MEALS[slot.meal_type] || "Måltid"}`, "eyebrow"), el("h3", recipe?.name || "Tom måltid"));
-    if (!recipe) { if (actions) card.append(button("Föreslå ett recept", () => replaceRecipe(slot.id), "btn"), button("Recept från en länk", () => linkRecipe(slot.id), "btn quiet")); return card; }
+    if (!recipe) { if (actions) card.append(button("Föreslå ett recept", another, "btn"), button("Recept från en länk", () => linkRecipe(slot.id), "btn quiet")); return card; }
     const minutes = recipe.design?.active_minutes ?? recipe.design?.time?.active_minutes;
     card.append(el("p", [plural(recipe.servings, "portion", "portioner"), plural(recipe.ingredients.length, "ingrediens", "ingredienser"), minutes ? `${minutes} min` : null].filter(Boolean).join(" · "), "meta"));
     const facts = nutritionText(slot.id); if (facts) card.append(el("p", facts, "meta nutrition-facts"));
@@ -984,7 +1023,7 @@
     const ingredients = el("ul", null, "ingredients"); for (const i of recipe.ingredients) ingredients.append(el("li", `${number(i.quantity)} ${i.unit} ${i.name}`));
     const steps = el("ol", null, "steps"); for (const step of recipe.instructions || []) steps.append(el("li", FORMS.reduce((text, [from, to]) => text.replace(from, to), plainStep(step, recipe))));
     more.append(el("h4", "Ingredienser"), ingredients, el("h4", "Gör så här"), steps); card.append(more);
-    if (actions) { const row = el("div", null, "recipe-actions"); row.append(button("Byt recept", () => replaceRecipe(slot.id), "btn"), button("Recept från en länk", () => linkRecipe(slot.id), "btn quiet"), button("Ta bort", () => removeRecipe(slot.id), "btn quiet")); card.append(row); }
+    if (actions) { const row = el("div", null, "recipe-actions"); row.append(button("Byt recept", another, "btn"), button("Recept från en länk", () => linkRecipe(slot.id), "btn quiet"), button("Ta bort", () => removeRecipe(slot.id), "btn quiet")); card.append(row); }
     return card;
   }
   // Owner request 2026-11-27: search Smako's recipes and put one in the plan or its ingredients in the shopping list.
@@ -1381,7 +1420,7 @@
   setInterval(() => { if (S.busy) emit(); }, 1000);
 
   window.SmakoNext = { el, button, money, number, amount, S, saved, persist, on, emit, start, lookup, placeText, postcodeBox, storePicker, itemsEditor, settings, moreChoices, settingsSummary, recipesView, recipeSearch, linkRecipe, storesView, areaCode, usedView, atHomeView, busyView, showBusy, errorView,
-    mapChoices, mapShopping, staplesAtHome, foodText, foodView, foodNote, planServings, plannedMeals, createFromPicks, addPicks,
+    mapChoices, mapShopping, staplesAtHome, foodText, foodView, foodNote, planServings, plannedMeals, createFromPicks, addPicks, suggestionChoices, suggestionWeek, suggestMeals, emptyMeals, fillMeals, anotherMeal,
     calculateList, createPlan, updateListInPlan, forgetPlan, startOver, isLostPlan, fail, planHasRecipes, itemsChanged, basket, totalText, guest, set,
     // Used by c.js (the map and the plan together).
     chooseStores, onOffer, offerNote,
