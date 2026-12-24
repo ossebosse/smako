@@ -18,8 +18,6 @@ import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from datetime import UTC, datetime
-
-from grocery_data.app.services.freshness import price_max_age, price_max_age_hours
 from pathlib import Path
 from time import monotonic
 from typing import Any
@@ -31,6 +29,7 @@ from grocery_data.app.services.coop_refresh_configuration import (
     assess_coop_refresh_configuration,
 )
 from grocery_data.app.services.durable_files import atomic_write_bytes
+from grocery_data.app.services.freshness import price_max_age, price_max_age_hours
 from grocery_data.app.services.manual_refresh_operations import (
     REFRESH_PARENT_LOCK_NONCE_ENV,
     RefreshAlreadyRunningError,
@@ -455,7 +454,6 @@ def demand_refresh_plan(*, now: datetime, environment=None) -> dict:
     """
     import hashlib
     import sqlite3
-    from datetime import timedelta
 
     from grocery_data.app.services.campaign_refresh_policy import (
         base_fetch_due,
@@ -575,8 +573,9 @@ def demand_refresh_plan(*, now: datetime, environment=None) -> dict:
         # The relay owns its durable observation and registered trigger. A
         # campaign tick cannot advance that independent collection schedule.
         relay_source = key == 'willys' and env.get('WILLYS_COLLECTION_LOCATION') == 'LOCAL_RELAY'
+        # Primat has a daily row quota that the ICA catalogue job uses; it keeps its nights.
         due = base_fetch_due(None if source.get('missing') else observed,
-            now=now, campaign_at=None if relay_source else campaign_at, environment=env)
+            now=now, campaign_at=None if relay_source else campaign_at, environment=env, catch_up=key != 'primat')
         retry = state.get('source_retries', {}).get(key)
         if source.get('contexts'):
             context_times = []
@@ -584,8 +583,8 @@ def demand_refresh_plan(*, now: datetime, environment=None) -> dict:
             for identity, context in source['contexts'].items():
                 stamp = context['observed_at']
                 context_due = base_fetch_due(datetime.fromisoformat(stamp), now=now,
-                    campaign_at=campaign_at, environment=env) if stamp else base_fetch_due(
-                        None, now=now, environment=env)
+                    campaign_at=campaign_at, environment=env, catch_up=True) if stamp else base_fetch_due(
+                        None, now=now, environment=env, catch_up=True)
                 context_retry = state.get('source_context_retries', {}).get(key, {}).get(identity)
                 if context_retry and context_retry['snapshots'] == context['snapshots']:
                     context_due = max(context_due, datetime.fromisoformat(context_retry['retry_at']))
@@ -803,13 +802,13 @@ def _run_demand_locked(lock, *, started_at):
     for key in plan['due_sources']:
         old, new = plan['sources'][key], after['sources'][key]
         if old.get('contexts'):
-            _record_context_retries(state, key, old, new, ended)
+            _record_context_retries(state, key, old, new, ended, since=started_at)
             retries.pop(key, None)
             continue
         if old['snapshots'] == new['snapshots']:
             failures = retries.get(key, {}).get('failures', 0) + 1
             retries[key] = {'snapshots': new['snapshots'], 'failures': failures,
-                'retry_at': (ended + timedelta(minutes=min(360, 15 * 2 ** min(failures-1,5)))).isoformat()}
+                'retry_at': _source_retry_at(ended, failures, _refused(key, started_at)).isoformat()}
         else:
             retries.pop(key, None)
     if code in {0, 2}:
@@ -829,10 +828,35 @@ def _run_demand_locked(lock, *, started_at):
     return code
 
 
-def _record_context_retries(state, chain, before, after, ended):
-    """A successful peer must not reset another store's durable failure backoff."""
+def _source_retry_at(ended, failures, refused):
     from datetime import timedelta
 
+    from grocery_data.app.services.campaign_refresh_policy import failure_retry_at, twice_weekly
+
+    if twice_weekly():
+        return failure_retry_at(ended, failures, blocked=refused)
+    return ended + timedelta(minutes=min(360, 15 * 2 ** min(failures - 1, 5)))
+
+
+def _refused(chain, since, store_id=None):
+    """Whether the source answered with an access challenge or a rate limit in this run."""
+    import sqlite3
+
+    if since is None or not os.getenv('GROCERY_DATABASE_URL'):
+        return False
+    database = Path(make_url(os.environ['GROCERY_DATABASE_URL']).database)
+    try:
+        with sqlite3.connect(f'file:{database.as_posix()}?mode=ro', uri=True) as db:
+            rows = db.execute("""SELECT scope FROM collector_runs WHERE chain=? AND started_at>=?
+                AND (error_summary LIKE '%AccessChallenge%' OR error_summary LIKE '%RateLimit%')""",
+                (chain, since.isoformat())).fetchall()
+    except sqlite3.Error:
+        return False
+    return any(store_id is None or f'"{store_id}"' in str(scope) for (scope,) in rows)
+
+
+def _record_context_retries(state, chain, before, after, ended, *, since=None):
+    """A successful peer must not reset another store's durable failure backoff."""
     retries = state.setdefault('source_context_retries', {}).setdefault(chain, {})
     for identity in before['due_store_ids']:
         old = before['contexts'][identity]
@@ -842,7 +866,7 @@ def _record_context_retries(state, chain, before, after, ended):
             continue
         failures = retries.get(identity, {}).get('failures', 0) + 1
         retries[identity] = {'snapshots': new['snapshots'], 'failures': failures,
-            'retry_at': (ended + timedelta(minutes=min(360, 15 * 2 ** min(failures - 1, 5)))).isoformat()}
+            'retry_at': _source_retry_at(ended, failures, _refused(chain, since, identity)).isoformat()}
 
 
 def main() -> int:

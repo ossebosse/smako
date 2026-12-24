@@ -14,6 +14,16 @@ inte nya prishämtningar. Ett jobb som redan har startat får avslutas normalt.
 Om en källa inte kan hämtas under fönstret behålls kvalificerad LKG; nästa
 ordinarie hämtningsfönster visas utan att gamla källtider förnyas.
 
+Misslyckade butiker försöks igen snarast (ägarbeslut 2026-12-22), när som helst
+på dygnet: efter 15, 30, 60, 120 och 240 minuter, sedan en gång per natt
+(`failure_retry_at`). En butik vars hela sortiment missade sin hämtningsnatt är
+genast på tur (`base_fetch_due(catch_up=True)`). Svarar källan med spärr eller för
+många anrop väntar den till natten. Primat behåller sina nätter på grund av
+radkvoten. Willys-reläet följer samma väntetider (`retry_at` i
+`municipal-schedule.json`) och startas varje timme av en egen Windowsuppgift som
+inte väcker datorn (`set_price_collection_schedule.ps1 -RetryTaskName`). Detta
+ersätter regeln om högst tre timmar efter hämtningsnattens start.
+
 Morgonkontrollen hämtade inte alltid (rättat 2026-12-22): Coop, Willys reklamblad,
 Lidl och City Gross planerades varje morgon, men jobbet läste butikens sparade
 tid i stället för planens. Var den måndag eller torsdag hämtades ingenting, och
