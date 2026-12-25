@@ -346,8 +346,14 @@ def _run_locked(
         exit_code = completed.returncode
         if completed.returncode in {0, 2}:
             promoted_manifest = artifact_store.active_manifest_bytes(city)
+            # Nothing new on disk: do not make the app load the same file again.
+            loaded = (
+                _confirm_loaded_runtime(_active_disk_universe_id(artifact_store, city=city))
+                if previous_manifest is not None and promoted_manifest == previous_manifest
+                else None
+            )
             try:
-                status["runtime_reload"] = _reload_runtime()
+                status["runtime_reload"] = loaded or _reload_runtime()
             except RuntimeReloadUnavailable as exc:
                 # Disk activation is valid and may be the only way a crash-looping
                 # app can recover on restart. Do not restore the older pointer.
@@ -663,6 +669,41 @@ def demand_refresh_plan(*, now: datetime, environment=None) -> dict:
         'checked_at': now.isoformat(), 'external_price_requests': 0}
 
 
+PUBLISHED_FINGERPRINT_ENV = 'PUBLISHED_SOURCE_FINGERPRINT'
+
+
+def _publication_basis(now):
+    """What besides the sources decides a price list: the code and the Swedish date."""
+    from grocery_data.app.services.campaign_refresh_policy import STOCKHOLM
+
+    return [os.getenv('BUILD_ID', ''), now.astimezone(STOCKHOLM).date().isoformat()]
+
+
+def _reusable_fingerprint(plan, state, now):
+    """The published fingerprint, when a fetch without news may keep the price list.
+
+    A failed shop is retried several times a day; each retry rebuilt the same list
+    (Malmö 66 minutes on 2026-12-25). Only campaign fetches qualify: a due base
+    source, a campaign changing state, a new day or new code always builds.
+    """
+    basis = _publication_basis(now)
+    if (plan.get('bootstrap') or plan.get('due_sources') or state.get('pending_runtime') or not basis[0]
+            or {'source_promotion_pending_publication', 'campaign_transition'} & set(plan.get('reasons', []))
+            or state.get('published_basis') != basis
+            or not state.get('published_sources')
+            or state['published_sources'] != plan.get('source_fingerprint')):
+        return None
+    return state['published_sources']
+
+
+def sources_unchanged_since_publication(*, now=None):
+    """Asked by the refresh process after its fetches, just before it would build."""
+    published = os.getenv(PUBLISHED_FINGERPRINT_ENV)
+    if not published:
+        return False
+    return demand_refresh_plan(now=now or datetime.now(UTC))['source_fingerprint'] == published
+
+
 def _runtime_publication_only(plan):
     """Separate a lost municipal receipt from actual collection/build work."""
     reasons = {
@@ -780,6 +821,8 @@ def _run_demand_locked(lock, *, started_at):
             (source['contexts'][identity].get('observed_at') or '', identity))
         source['due_store_ids'] = selected
         overrides['MUNICIPAL_HEMKOP_DUE_STORE_IDS'] = ','.join(selected)
+    # Always set, so a value left in the environment can never skip a build.
+    overrides[PUBLISHED_FINGERPRINT_ENV] = _reusable_fingerprint(plan, state, started_at) or ''
     previous = {key: os.environ.get(key) for key in overrides}
     run_status = {}
     def capture_status(value):
@@ -812,7 +855,9 @@ def _run_demand_locked(lock, *, started_at):
         else:
             retries.pop(key, None)
     if code in {0, 2}:
-        state.update(last_success_at=ended.isoformat(), published_sources=after['source_fingerprint'], failures=0)
+        # The day the run began: a list built across midnight is rebuilt for the new day.
+        state.update(last_success_at=ended.isoformat(), published_sources=after['source_fingerprint'], failures=0,
+                     published_basis=_publication_basis(started_at))
         state.pop('retry_at', None)
         active = _artifact_store().read_active(os.environ['REFRESH_CITY'])
         loaded = run_status.get('runtime_reload', {}).get('new_price_universe_id')

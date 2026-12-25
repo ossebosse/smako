@@ -344,6 +344,10 @@ class FederatedGroceryPriceProvider(GroceryPriceProvider):
         self._offer_contexts: dict[str, _ResolvedContext] = {}
         self._diagnostics: dict[Chain, SourceResolutionDiagnostics] = {}
         self._context_diagnostics: list[SourceResolutionDiagnostics] = []
+        # Prepared answers of catalogues that ignore the query (2026-12-25): the
+        # price build copied and rewrote the whole ICA catalogue for each of its
+        # about 90 searches. Products are immutable, so one answer is shared.
+        self._whole_catalogs: dict[tuple[int, tuple[str, ...]], tuple] = {}
         self._memberships = (
             {Chain(str(chain).casefold()): bool(enabled) for chain, enabled in memberships.items()}
             if memberships is not None
@@ -537,6 +541,7 @@ class FederatedGroceryPriceProvider(GroceryPriceProvider):
         )
 
     async def find_stores(self, postal_code: str) -> list[Store]:
+        self._whole_catalogs.clear()
         self._contexts.clear()
         self._diagnostics.clear()
         self._context_diagnostics.clear()
@@ -905,6 +910,29 @@ class FederatedGroceryPriceProvider(GroceryPriceProvider):
             }
         )
 
+    def _record_search(
+        self,
+        contexts: Sequence[_ResolvedContext],
+        stats: Mapping[str, Sequence[int]],
+        unmapped: int,
+    ) -> None:
+        for context in contexts:
+            considered, accepted, stale = stats[context.eligible.store.store_id]
+            self._record_products(
+                context,
+                considered=considered,
+                returned=accepted,
+                rejected=considered - accepted,
+                stale=stale,
+            )
+        if unmapped:
+            self._record_products(
+                contexts[0],
+                considered=unmapped,
+                returned=0,
+                rejected=unmapped,
+            )
+
     def _resolved(self, store_id: str) -> _ResolvedContext:
         try:
             return self._contexts[store_id]
@@ -929,6 +957,16 @@ class FederatedGroceryPriceProvider(GroceryPriceProvider):
         for binding, contexts in grouped.values():
             native_ids = [context.eligible.store.store_id for context in contexts]
             by_native = {context.eligible.store.store_id: context for context in contexts}
+            whole_key = (
+                (id(binding), tuple(native_ids))
+                if getattr(binding.provider, "search_ignores_query", False)
+                else None
+            )
+            if whole_key is not None and whole_key in self._whole_catalogs:
+                accepted_rows, stats, unmapped = self._whole_catalogs[whole_key]
+                products.extend(accepted_rows)
+                self._record_search(contexts, stats, unmapped)
+                continue
             try:
                 raw = await binding.provider.search_products(query, native_ids)
             except PriceProviderError as exc:
@@ -943,6 +981,7 @@ class FederatedGroceryPriceProvider(GroceryPriceProvider):
                 continue
             stats: dict[str, list[int]] = {native_id: [0, 0, 0] for native_id in by_native}
             unmapped = 0
+            accepted_rows: list[Product] = []
             for product in raw:
                 context = by_native.get(product.store_id)
                 if context is None:
@@ -954,29 +993,19 @@ class FederatedGroceryPriceProvider(GroceryPriceProvider):
                 if rewritten is None:
                     row_stats[2] += 1
                     continue
-                products.append(rewritten)
+                accepted_rows.append(rewritten)
                 row_stats[1] += 1
-            for context in contexts:
-                considered, accepted, stale = stats[context.eligible.store.store_id]
-                self._record_products(
-                    context,
-                    considered=considered,
-                    returned=accepted,
-                    rejected=considered - accepted,
-                    stale=stale,
-                )
-            if unmapped:
-                self._record_products(
-                    contexts[0],
-                    considered=unmapped,
-                    returned=0,
-                    rejected=unmapped,
-                )
+            products.extend(accepted_rows)
+            if whole_key is not None:
+                self._whole_catalogs[whole_key] = (accepted_rows, stats, unmapped)
+            self._record_search(contexts, stats, unmapped)
         if failures == len(grouped) and not products:
             raise PriceProviderError("Alla valda federerade produktkällor misslyckades")
         return self._deduplicate(products)
 
     async def get_store_products(self, store_id: str) -> list[Product]:
+        # The build reads the stores after its searches; free the shared answer.
+        self._whole_catalogs.clear()
         resolved = self._resolved(store_id)
         try:
             raw = await resolved.eligible.binding.provider.get_store_products(

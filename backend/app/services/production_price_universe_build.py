@@ -103,6 +103,7 @@ class _FrozenExternalCacheProvider(GroceryPriceProvider):
     """Read-only provider over one validated credential-free cache bundle."""
 
     source_name = "primat-frozen"
+    search_ignores_query = True
     attribution_text = "Fryst credential-free licensierad kandidatyta"
 
     def __init__(

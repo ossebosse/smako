@@ -1004,3 +1004,37 @@ async def test_provenance_survives_candidate_optimizer_and_global_two_store_opti
             assert item.source_provenance.chain in {"hemkop", "ica"}
             assert item.source_provenance.store_id == item.store_id
             assert item.source_provenance.source_snapshot_id
+
+
+@pytest.mark.asyncio
+async def test_catalog_that_ignores_the_query_is_prepared_once_with_unchanged_answers() -> None:
+    def build(ignores_query: bool):
+        class WholeCatalog(StubProvider):
+            search_ignores_query = ignores_query
+
+            async def search_products(self, query, store_ids):
+                self.search_calls += 1
+                return [row for row in self.products if row.store_id in store_ids]
+
+        stores = [_store(Chain.ICA, native, provider="primat", name=f"ICA {native}")
+                  for native in ("1", "2")]
+        products = [_product(Chain.ICA, native, food, price, provider="primat")
+                    for native in ("1", "2") for food, price in (("ris", 20), ("pasta", 15))]
+        source = WholeCatalog(stores, products)
+        return source, FederatedGroceryPriceProvider([_binding(PRIMAT_CATALOG, source, Chain.ICA)])
+
+    answers = {}
+    for ignores_query in (False, True):
+        source, provider = build(ignores_query)
+        ids = [store.store_id for store in await provider.find_stores("21120")]
+        answers[ignores_query] = [
+            await provider.search_products("ris", ids),
+            await provider.search_products("pasta", ids),
+            await provider.search_products("ris", ids[:1]),
+            await provider.get_store_products(ids[0]),
+            provider.diagnostics,
+        ]
+        assert source.search_calls == (2 if ignores_query else 3)
+        assert not provider._whole_catalogs  # freed before the stores are read
+    assert answers[True] == answers[False]
+    assert len(answers[True][0]) == 4

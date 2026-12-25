@@ -22,6 +22,10 @@ def _same_price(left: float, right: float) -> bool:
 class GroceryPriceProvider(ABC):
     """Replaceable asynchronous boundary for grocery price sources."""
 
+    # True only for a closed local catalogue that answers every search with all
+    # its products for the asked stores, so one prepared answer fits every query.
+    search_ignores_query = False
+
     def __init__(self, use_member_prices: bool = False) -> None:
         self.use_member_prices = use_member_prices
 

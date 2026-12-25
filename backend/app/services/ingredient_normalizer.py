@@ -195,7 +195,7 @@ def _search_text(value: str) -> str:
     return _uncached_search_text(value)
 
 
-@pure_memo(8192)
+@pure_memo(65536)  # above a municipality's distinct product names
 def _cached_search_text(value: str) -> str:
     return _uncached_search_text(value)
 
