@@ -321,10 +321,24 @@ def _kind(recipe):
     return "fish" if category == "shellfish" else category if category in MIX else "vegetarian"
 
 
+def _only_seasoned(recipe):
+    """Fish sauce, anchovies or the like, but no fish or shellfish to eat.
+
+    The planner counts it as a fish dinner (it is not vegetarian), but nobody who asks for
+    fish means an omelette with fish sauce (found on beta 2026-12-25).
+    """
+    from app.services.diet_policy import FINFISH_INGREDIENTS, FISH_SEASONINGS, SHELLFISH_INGREDIENTS
+    from app.services.ingredient_normalizer import canonicalize_ingredient_name
+
+    names = {canonicalize_ingredient_name(i.canonical_name or i.name) for i in recipe.ingredients}
+    return bool(names & FISH_SEASONINGS) and not names & (FINFISH_INGREDIENTS | SHELLFISH_INGREDIENTS)
+
+
 @lru_cache(maxsize=2)
 def _kinds(_library):
-    """The kind of every library dish; worked out once per library."""
-    return tuple(_kind(recipe) for recipe in campaign_recipes.library())
+    """The kind of every library dish, "seasoned" for fish only as a seasoning; worked out once per library."""
+    return tuple("seasoned" if (kind := _kind(recipe)) == "fish" and _only_seasoned(recipe) else kind
+                 for recipe in campaign_recipes.library())
 
 
 @lru_cache(maxsize=256)
@@ -493,7 +507,7 @@ def suggest(prepared, choices, *, week=None, servings=2, shopping=None, pantry=(
 
     links = campaign_recipes.current(prepared)
     if links is None:
-        return {"ready": False, "suggestions": []}
+        return {"ready": False, "progress": campaign_recipes.progress(prepared), "suggestions": []}
     rules = load()
     if popularity_floor is None:
         popularity_floor = rules.popularity_floor
@@ -521,6 +535,8 @@ def suggest(prepared, choices, *, week=None, servings=2, shopping=None, pantry=(
     for index in suitable:
         if protein and kinds[index] != protein:
             continue
+        if fill and kinds and kinds[index] == "seasoned":
+            continue  # It fits neither the week's fish dinner nor its vegetarian one.
         recipe = library[index]
         base = recipe.design.base_id
         liked = popularity(base) or 3
@@ -545,7 +561,8 @@ def suggest(prepared, choices, *, week=None, servings=2, shopping=None, pantry=(
     by_kind = dinner and not protein and (mixed or fill)
     groups, must = {}, Counter()
     for row in waiting:
-        groups.setdefault(kinds[row[3]] if by_kind else "all", []).append(row)
+        kind = kinds[row[3]] if by_kind else "all"
+        groups.setdefault("vegetarian" if kind == "seasoned" else kind, []).append(row)  # Among the rest.
     places = {"all": count}
     if by_kind:
         available = {k: len({w[2] for w in rows}) for k, rows in groups.items()}

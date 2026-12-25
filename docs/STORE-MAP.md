@@ -90,8 +90,15 @@ fortfarande förvalt.
   ingredienser, tid och måltid. Ekologiskt styr bara rutans förslag. Andelen för
   hela inköpslistan ligger under rutorna.
 - Recept från kartan låser hela inköpslistan till de butiker de valdes i.
-  Personen kan öppna för sina andra butiker. Har butikerna bara kampanjpriser
-  måste personen göra det innan listan kan räknas ut.
+  Har Smako bara kampanjpriser från dem alla säger Matplan det och föreslår att
+  resten köps billigast i personens valda butiker. Det räknas först när personen
+  tryckt på knappen, och svaret gäller just de kartbutikerna. Går listan inte att
+  köpa i kartbutikerna kan personen ta med sina valda butiker (ägaren 2026-12-25).
+- "Fisk och skaldjur" ger rätter med fisk eller skaldjur i. Rätter med bara
+  fisksås, sardeller eller räkpasta räknas som smaksatta och visas bland de övriga
+  förslagen. Planens egna regler för fiskmiddagar är oförändrade.
+- Medan priserna räknas fram svarar `/api/personal/suggestions` med `progress` i
+  procent när arbetet pågår, annars `null`.
 - Vad äter ni?, Allergier, Ät inte, Gillar extra och Vilka rätter? finns under
   Konto och kräver inloggning. "Mina matval" på kartan leder dit. En gäst som
   valt något tidigare behåller valen, ser dem och kan ta bort dem.

@@ -40,7 +40,22 @@
   const mode = { perMeal: false };
   const S = { location: null, storeIds: saved.storeIds || [], state: null, items: [], plan: saved.plan || null, busy: null, error: "", notice: "" };
   const listeners = new Set();
-  const emit = () => { for (const fn of [...listeners]) fn(S); };
+  // What is typed while the page is still loading outlives the redraw when it is loaded (found on beta 2026-12-25).
+  function keepTyped(draw) {
+    const fields = () => [...document.querySelectorAll("input,textarea")].filter(n => !["checkbox", "radio", "file"].includes(n.type));
+    const nameOf = n => n.getAttribute("aria-label") || n.closest("label")?.textContent || n.placeholder || n.name;
+    const before = fields().filter(n => n.value !== n.defaultValue || n === document.activeElement)
+      .map(n => ({ node: n, name: nameOf(n), value: n.value, typed: n.value !== n.defaultValue, focus: n === document.activeElement, at: n.selectionStart }));
+    draw();
+    for (const old of before) {
+      const now = old.name && !old.node.isConnected && fields().find(n => nameOf(n) === old.name); if (!now) continue;
+      if (old.typed && now.value !== old.value) { now.value = old.value; now.dispatchEvent(new Event("input", { bubbles: true })); }
+      if (old.focus) { now.focus(); if (old.at != null) now.setSelectionRange(old.at, old.at); }
+    }
+  }
+  let starting = true;
+  const tell = () => { for (const fn of [...listeners]) fn(S); };
+  const emit = () => starting ? keepTyped(tell) : tell();
   const on = fn => { listeners.add(fn); return () => listeners.delete(fn); };
   // The plan in this browser belongs to somebody the server no longer sees: the sign-in ran out, or
   // the browser is another guest. Found when the page opens, or by the first change that fails.
@@ -712,7 +727,7 @@
     if (!confirm("Ta bort matplanen och börja om? Dina egna varor och ditt skafferi är kvar.")) return false;
     // The plan goes at once: waiting for the server left "Din vecka" on Hem and the map (owner report 2026-12-25).
     const plan = S.plan;
-    clearError(); saved.mapPicks = []; saved.week = []; delete saved.wish; forgetPlan();
+    clearError(); saved.mapPicks = []; saved.week = []; delete saved.wish; delete saved.moreStores; forgetPlan();
     // Draw Matplan from the start, also when it is the page that is open.
     if (location.hash === "#mat") window.dispatchEvent(new HashChangeEvent("hashchange")); else location.hash = "#mat";
     await releasePlan(plan); await refreshState(); emit();
@@ -1487,7 +1502,7 @@
     if (S.plan?.request?.personal?.extras && !S.items.length && !S.state?.shopping_initialized) S.items = structuredClone(S.plan.request.personal.extras);
     if (saved.postcode) { try { await lookup(saved.postcode); } catch (_) { /* asked for again where it is needed */ } }
     if (S.state?.plan_known === false) settleLostPlan();
-    emit();
+    emit(); starting = false;
   }
   setInterval(() => { if (S.busy) emit(); }, 1000);
 
@@ -1500,7 +1515,7 @@
     window.dispatchEvent(new HashChangeEvent("hashchange")); emit();
   });
 
-  window.SmakoNext = { el, button, money, number, amount, S, saved, persist, on, emit, start, lookup, placeText, postcodeBox, storePicker, itemsEditor, settings, moreChoices, settingsSummary, recipesView, recipeSearch, linkRecipe, storesView, areaCode, usedView, atHomeView, busyView, showBusy, errorView,
+  window.SmakoNext = { el, button, money, number, amount, S, saved, persist, on, emit, start, keepTyped, lookup, placeText, postcodeBox, storePicker, itemsEditor, settings, moreChoices, settingsSummary, recipesView, recipeSearch, linkRecipe, storesView, areaCode, usedView, atHomeView, busyView, showBusy, errorView,
     mapChoices, mapShopping, staplesAtHome, foodText, foodView, foodNote, planServings, plannedMeals, createFromPicks, addPicks, suggestionChoices, suggestionWeek, suggestMeals, emptyMeals, fillMeals, anotherMeal,
     calculateList, createPlan, updateListInPlan, forgetPlan, startOver, isLostPlan, fail, planHasRecipes, itemsChanged, basket, totalText, guest, set,
     // Used by c.js (the map and the plan together).

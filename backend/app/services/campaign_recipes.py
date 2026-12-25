@@ -30,6 +30,7 @@ _lock = threading.Lock()
 _library_lock = threading.Lock()
 _links: dict[int, Links] = {}
 _building: set[int] = set()
+_progress: dict[int, int] = {}  # Per cent done of the work going on now.
 _retry_at: dict[int, float] = {}  # After a failure; every visit to the map would otherwise start over.
 RETRY_SECONDS = 600
 
@@ -115,6 +116,11 @@ def current(prepared):
     return found if found is not None and found.universe_id == prepared.universe.universe_id else None
 
 
+def progress(prepared):
+    """How many per cent of the prices are worked out, or None when that is not known."""
+    return _progress.get(id(prepared))
+
+
 def build(prepared, settings, *, pause=_PAUSE):
     from app.models.personal import TasteProfile
     from app.services.ingredient_preparations import input_quantity, method_for
@@ -150,7 +156,8 @@ def build(prepared, settings, *, pause=_PAUSE):
             time.sleep(pause)
     needs, products = [], {}
     taste = TasteProfile()
-    for key, (recipe, quantity, recipes) in demands.items():
+    for done, (key, (recipe, quantity, recipes)) in enumerate(demands.items()):
+        _progress[id(prepared)] = done * 100 // len(demands)
         name, unit, _, aside = key
         try:
             found = planner.resolve(name, quantity, unit, profile=taste, recipe=recipe)
@@ -242,6 +249,7 @@ def load_or_build(prepared, settings):
     finally:
         with _lock:
             _building.discard(id(prepared))
+            _progress.pop(id(prepared), None)
 
 
 def prepare(prepared, settings):

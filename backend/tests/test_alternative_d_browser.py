@@ -158,7 +158,7 @@ def test_the_wishes_steer_the_suggestions_of_the_slot(d):
     shot("wish", full_page=False)
     wish.get_by_role("button", name="Visa förslag").click()
     sheet = page.get_by_role("dialog", name="Välj recept")
-    expect(sheet).to_contain_text("Middag · fisk och skaldjur · italienskt · snabbt · få ingredienser · 25 % ekologiskt")
+    expect(sheet).to_contain_text("Visa förslag för middagar · fisk och skaldjur · italienskt · snabbt · få ingredienser · 25 % ekologiskt")
     expect(sheet.locator(".suggest")).to_have_count(3)
     asked = sent(fake, "personal/suggestions")[-1]
     assert (asked["protein"], asked["organic_percent"], asked["mixed"]) == ("fish", 25, False)
@@ -167,7 +167,7 @@ def test_the_wishes_steer_the_suggestions_of_the_slot(d):
     wish.get_by_text("Vegetariskt", exact=True).click()
     wish.get_by_text("Frukost", exact=True).click()
     wish.get_by_role("button", name="Klar").last.click()
-    expect(sheet).to_contain_text("Frukost · vegetariskt")
+    expect(sheet).to_contain_text("Visa förslag för frukostar · vegetariskt")
     expect(sheet.locator(".suggest")).to_have_count(3)
     asked = sent(fake, "personal/suggestions")[-1]
     assert (asked["choices"]["diet"], asked["meal_type"], "protein" in asked) == ("vegetarian", "breakfast", False)
@@ -175,7 +175,7 @@ def test_the_wishes_steer_the_suggestions_of_the_slot(d):
     expect(page.locator("article.slot")).to_contain_text("Frukost")
     # The next slot starts from the standard, and the organic share of the whole list is its own choice.
     page.locator(".slot-empty").get_by_role("button", name="Välj recept").click()
-    expect(page.locator(".wish-row span")).to_have_text("Middag")
+    expect(page.locator(".wish-row span")).to_have_text("Visa förslag för middagar")
     page.get_by_role("dialog").get_by_role("button", name="Stäng").click()
     work_out(page)
     assert sent(fake, "plans")[0]["personal"]["organic_percent"] == 0
@@ -207,9 +207,9 @@ def test_recipes_from_two_shops_on_the_map_are_bought_in_those_shops(d):
     start(page)
     from_map(page)
     expect(page.locator("article.slot")).to_contain_text("Laxfilé köps på Testbutiken Lund")
-    expect(page.locator(".shops-note")).to_contain_text("Hela inköpslistan räknas i Testbutiken Lund.")
+    expect(page.locator(".shops-note")).to_contain_text("Allt köps på Testbutiken Lund, där du valde recepten.")
     from_map(page, "Butiken vid torget", "Laxsoppa")
-    expect(page.locator(".shops-note")).to_contain_text("Hela inköpslistan räknas i Testbutiken Lund och Butiken vid torget.")
+    expect(page.locator(".shops-note")).to_contain_text("Allt köps på Testbutiken Lund och Butiken vid torget, där du valde recepten.")
     shot("two-shops")
     work_out(page)
     plan = sent(fake, "plans")[-1]
@@ -218,20 +218,42 @@ def test_recipes_from_two_shops_on_the_map_are_bought_in_those_shops(d):
     page.locator("article.slot").last.get_by_role("button", name=re.compile("^Ta bort")).click()
     work_out(page)
     assert sent(fake, "plans")[-1]["allowed_store_ids"] == ["s1"]
-    page.get_by_role("button", name="Räkna även med mina andra butiker").click()
-    work_out(page)
-    assert sent(fake, "plans")[-1]["allowed_store_ids"] == ["s1", "s2"] and "store_cap" not in sent(fake, "plans")[-1]
+    # Nothing to decide as long as the shops can sell it all.
+    expect(page.locator(".shops-note").get_by_role("button")).to_have_count(0)
 
 
 def test_shops_with_only_campaign_prices_ask_for_the_others_first(d):
+    page, fake, shot = d
+    fake.offers_only = True
+    start(page)
+    from_map(page)
+    note = page.locator(".shops-note")
+    expect(note).to_contain_text("Smako har inte de vanliga priserna från Testbutiken Lund, bara kampanjerna.")
+    expect(note).to_contain_text("resten där det är billigast i butikerna du har valt")
+    shot("offers-only")
+    page.locator(".sticky").get_by_role("button", name="Köp resten billigast i mina butiker").click()
+    expect(page.locator(".sticky").get_by_role("button", name="Till handlingslistan")).to_be_visible()
+    assert sent(fake, "plans")[0]["allowed_store_ids"] == ["s1", "s2"] and "store_cap" not in sent(fake, "plans")[0]
+    expect(note).to_contain_text("Kampanjvarorna köps på Testbutiken Lund. Resten köps där det är billigast i butikerna du har valt.")
+    # The answer was for that shop. One that can sell everything needs no other.
+    fake.offers_only = False
+    page.locator("article.slot").get_by_role("button", name=re.compile("^Ta bort")).click()
+    page.reload()
+    from_map(page, "Butiken vid torget", "Laxsoppa")
+    work_out(page)
+    assert sent(fake, "plans")[-1]["allowed_store_ids"] == ["s2"]
+
+
+def test_a_shop_without_ordinary_prices_needs_another_shop_that_has_them(d):
     page, fake, _shot = d
     fake.offers_only = True
     start(page)
     from_map(page)
-    expect(page.locator(".shops-note")).to_contain_text("Smako har bara kampanjpriser från Testbutiken Lund.")
-    page.locator(".sticky").get_by_role("button", name="Räkna även med mina andra butiker").click()
-    expect(page.locator(".sticky").get_by_role("button", name="Till handlingslistan")).to_be_visible()
-    assert sent(fake, "plans")[0]["allowed_store_ids"] == ["s1", "s2"]
+    page.evaluate("SmakoNext.S.storeIds = ['s1']; SmakoNext.emit()")
+    expect(page.locator(".shops-note")).to_contain_text("Välj en butik till")
+    page.locator(".sticky").get_by_role("button", name="Välj en butik till").click()
+    expect(page.get_by_role("dialog", name="Var handlar du?")).to_be_visible()
+    assert not sent(fake, "plans")
 
 
 def test_a_failed_list_offers_the_other_shops(d):
@@ -241,8 +263,90 @@ def test_a_failed_list_offers_the_other_shops(d):
     fake.plan_error = "Butikerna saknar ris."
     page.locator(".sticky").get_by_role("button", name="Räkna ut inköpen").click()
     expect(page.get_by_role("alert")).to_contain_text("Butikerna saknar ris.")
-    expect(page.locator(".shops-note")).to_contain_text("Prova att räkna med dina andra butiker också.")
+    expect(page.locator(".shops-note")).to_contain_text("Det kan saknas någon vara där.")
     expect(page.locator("article.slot")).to_have_count(1)
+    fake.plan_error = None
+    page.get_by_role("button", name="Ta med mina valda butiker").click()
+    expect(page.locator(".sticky").get_by_role("button", name="Till handlingslistan")).to_be_visible()
+    assert sent(fake, "plans")[-1]["allowed_store_ids"] == ["s1", "s2"] and "store_cap" not in sent(fake, "plans")[-1]
+    page.get_by_role("button", name="Köp allt på Testbutiken Lund i stället").click()
+    work_out(page)
+    assert sent(fake, "plans")[-1]["allowed_store_ids"] == ["s1"]
+
+
+def test_the_page_behind_an_open_sheet_does_not_scroll(d):
+    """Owner report 2026-12-25."""
+    page, _fake, _shot = d
+    start(page)
+    page.evaluate("document.querySelector('main').style.minHeight = '3000px'")
+    page.locator(".slot-empty").get_by_role("button", name="Välj recept").click()
+    expect(page.get_by_role("dialog").locator(".suggest")).to_have_count(3)
+    before = page.evaluate("scrollY")
+    for y in (20, 700):  # Beside the sheet, and on it past its end.
+        page.mouse.move(195, y)
+        for _ in range(4):
+            page.mouse.wheel(0, 900)
+    page.wait_for_timeout(300)
+    assert page.evaluate("scrollY") == before
+    page.keyboard.press("Escape")
+    expect(page.get_by_role("dialog")).to_have_count(0)
+    page.mouse.wheel(0, 900)
+    page.wait_for_function("before => scrollY > before", arg=before)
+
+
+def test_without_a_postcode_the_suggestions_lead_to_where_it_is_given(d):
+    page, _fake, shot = d
+    go(page, "mat")
+    page.locator(".slot-empty").get_by_role("button", name="Välj recept").click()
+    sheet = page.get_by_role("dialog", name="Välj recept")
+    expect(sheet).to_contain_text("Ange ditt postnummer först, så visar Smako förslag med pris.")
+    shot("no-postcode", full_page=False)
+    sheet.get_by_role("button", name="Ange ditt postnummer").click()
+    place = page.get_by_role("dialog", name="Var handlar du?")
+    place.get_by_label("Ditt postnummer").fill("22350")
+    place.get_by_role("button", name="Hitta butiker").click()
+    expect(place.get_by_text(re.compile("butiker inom"))).to_be_visible()
+    place.get_by_role("button", name="Klar").click()
+    expect(sheet.locator(".suggest")).to_have_count(3)
+
+
+def test_loading_suggestions_is_easy_to_see(d):
+    page, fake, shot = d
+    start(page)
+    known, told = fake.answer, [{"ready": False, "progress": 42, "suggestions": []}]
+    fake.answer = lambda method, path, query, body: (200, told.pop()) if path == "personal/suggestions" and told else known(method, path, query, body)
+    page.locator(".slot-empty").get_by_role("button", name="Välj recept").click()
+    loading = page.get_by_role("dialog").locator(".loading")
+    expect(loading).to_contain_text("42 %")
+    assert loading.locator("em").evaluate("e => getComputedStyle(e).fontStyle") == "italic"
+    shot("loading", full_page=False)
+    expect(page.get_by_role("dialog").locator(".suggest")).to_have_count(3, timeout=10000)
+    expect(loading).to_have_count(0)
+
+
+@pytest.mark.parametrize("version", ["a", "b", "c", "d"])
+def test_text_typed_while_the_page_loads_is_kept(d, version):
+    """Found on beta 2026-12-25: a postcode typed before the account had loaded was wiped."""
+    page, _fake, _shot = d
+    held = []
+    page.route("**/api/personal/state*", lambda route: held.append(route))
+    page.goto(re.sub(r"/ui/d.*", f"/ui/{version}", page.url))
+    if version == "b":
+        page.get_by_role("button", name=re.compile("^Planera mat och handla")).click()
+    else:
+        go(page, "mat")
+    field = page.get_by_label("Ditt postnummer").first
+    field.click()
+    field.press_sequentially("223")
+    page.wait_for_timeout(100)
+    page.unroute("**/api/personal/state*")
+    assert held
+    for route in held:
+        route.fallback()
+    page.wait_for_function("SmakoNext.S.state")
+    page.wait_for_timeout(300)
+    page.keyboard.type("50")
+    expect(page.get_by_label("Ditt postnummer").first).to_have_value("22350")
 
 
 def test_starting_over_clears_the_week_everywhere_at_once(d):

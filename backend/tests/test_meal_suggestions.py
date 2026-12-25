@@ -172,7 +172,12 @@ def test_the_same_main_ingredient_twice_gives_way(area):
 
 def test_nothing_is_guessed_before_the_prices_are_ready(area):
     campaign_recipes._links.pop(id(area))
-    assert meal_suggestions.suggest(area, store_map.MapChoices()) == {"ready": False, "suggestions": []}
+    assert meal_suggestions.suggest(area, store_map.MapChoices()) == {"ready": False, "progress": None, "suggestions": []}
+    campaign_recipes._progress[id(area)] = 42
+    try:
+        assert meal_suggestions.suggest(area, store_map.MapChoices())["progress"] == 42
+    finally:
+        campaign_recipes._progress.pop(id(area))
 
 
 def test_the_list_mixes_fish_meat_chicken_and_vegetarian(area, monkeypatch):
@@ -189,6 +194,21 @@ def test_one_kind_of_dish_can_be_asked_for(area, monkeypatch):
     meal_suggestions._kinds.cache_clear()
     assert list(added(area, protein="fish", mixed=True)[0]) == ["Laxpasta"]
     assert added(area, protein="chicken", mixed=True)[0] == {}
+
+
+def test_a_dish_with_only_fish_sauce_is_not_fish(area, monkeypatch):
+    """Found on beta 2026-12-25: a Thai omelette was suggested as "Fisk och skaldjur"."""
+    seasoned = dish("Thaiomelett", "pasta", grädde=250, pasta=200)
+    seasoned.ingredients.append(RecipeIngredient(name="fisksås", quantity=15, unit="ml", role="flavour"))
+    monkeypatch.setattr(meal_suggestions, "_kind", lambda r: "fish" if r.name in {"Laxpasta", "Thaiomelett"} else "vegetarian")
+    dishes = (seasoned, *DISHES[1:])
+    monkeypatch.setattr(campaign_recipes, "library", lambda: dishes)
+    meal_suggestions._kinds.cache_clear()
+    store_map._suitable.cache_clear()
+    assert meal_suggestions._kinds(id(dishes)) == ("seasoned", "fish", "vegetarian", "vegetarian")
+    assert list(added(area, protein="fish")[0]) == ["Laxpasta"]
+    assert "Thaiomelett" in added(area, mixed=True)[0]  # Still there without a wish.
+    assert "Thaiomelett" not in added(area, fill=True, count=3)[0]
 
 
 def test_the_wishes_for_a_meal_apply_to_breakfasts_too(area):
@@ -324,7 +344,7 @@ from backend.tests.test_store_map import (  # noqa: F401 -- the fixture is used 
 
 def test_the_api_says_when_the_prices_are_not_ready(api):  # noqa: F811
     found = api.post("/api/personal/suggestions", json={"postal_code": "223 50"})
-    assert (found.status_code, found.json()) == (200, {"ready": False, "suggestions": []})
+    assert (found.status_code, found.json()) == (200, {"ready": False, "progress": None, "suggestions": []})
     assert found.headers["cache-control"] == "private, no-store"
     assert api.post("/api/personal/suggestions", json={"postal_code": "11122"}).status_code == 404
 

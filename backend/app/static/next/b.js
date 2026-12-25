@@ -90,6 +90,6 @@
   }
   window.addEventListener("hashchange", render);
   N.on(() => N.showBusy(busy));
-  N.start().then(render);
+  N.start().then(() => N.keepTyped(render));
   render();
 })();
