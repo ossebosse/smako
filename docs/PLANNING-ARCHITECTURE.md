@@ -763,7 +763,8 @@ efter det som blir över i förpackningar de valda recepten redan kräver.
   rätter lämnar sin plats till de andra. `mixed=False` ger bara de billigaste.
 - Mätt på betans priser: 1,2–2,6 s i Lund, 2,1–2,9 s i Malmö, 2,4 GB med båda.
 
-API: `POST /api/personal/suggestions`. Sida: Matplan i Alternativ C.
+API: `POST /api/personal/suggestions`. Sida: Matplan i Alternativ C och D. D skickar
+`protein` (en sorts rätt) och `every_meal` (matkök och gränser även för frukost och mellanmål).
 Inte byggt än: egna recept vars ingredienser inte finns i biblioteket.
 
 ### Fyll veckan med förslag (ägarbeslut 2026-12-23)

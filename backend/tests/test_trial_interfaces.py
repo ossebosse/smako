@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 STATIC = Path(__file__).resolve().parents[1] / "app" / "static"
 
 
-@pytest.mark.parametrize("name", ["a", "b", "c"])
+@pytest.mark.parametrize("name", ["a", "b", "c", "d"])
 def test_trial_interface_page_loads_only_same_origin_files(name):
     response = TestClient(app).get(f"/ui/{name}")
     assert response.status_code == 200 and response.headers["cache-control"] == "no-cache"
@@ -23,12 +23,12 @@ def test_trial_interface_page_loads_only_same_origin_files(name):
 
 
 def test_unknown_trial_interface_is_not_found():
-    assert TestClient(app).get("/ui/d").status_code == 404
+    assert TestClient(app).get("/ui/e").status_code == 404
 
 
 def test_admin_offers_the_interfaces_and_personal_reads_the_choice():
     admin = (STATIC / "admin.html").read_text(encoding="utf-8")
-    assert [*re.findall(r'data-interface="([a-z]+)"', admin)] == ["standard", "a", "b", "c"]
+    assert [*re.findall(r'data-interface="([a-z]+)"', admin)] == ["standard", "a", "b", "c", "d"]
     script = (STATIC / "admin.js").read_text(encoding="utf-8")
     choice = (STATIC / "next" / "choice.js").read_text(encoding="utf-8")
     assert '"smako.ui"' in script and '"smako.ui"' in choice

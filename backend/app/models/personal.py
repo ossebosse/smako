@@ -399,11 +399,17 @@ class FoodChoices(PrivateModel):
     cooking: Literal["quick", "everyday", "more", "free"] = "free"
     exclusions: list[str] = Field(default_factory=list, max_length=30)
     allergies: list[str] = Field(default_factory=list, max_length=30)
+    # Kept on the account since Alternativ D (owner request 2026-12-25). None: the page that
+    # saves does not know them, and what was saved before stays.
+    likes: list[str] | None = Field(default=None, max_length=30, exclude_if=lambda v: v is None)
+    popularity: Literal["popular", "some", "all"] | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @model_validator(mode="after")
     def clean(self):
-        profile = TasteProfile(exclusions=self.exclusions, allergies=self.allergies)
+        profile = TasteProfile(exclusions=self.exclusions, allergies=self.allergies, likes=self.likes or [])
         self.exclusions, self.allergies = profile.exclusions, profile.allergies
+        if self.likes is not None:
+            self.likes = profile.likes
         return self
 
 

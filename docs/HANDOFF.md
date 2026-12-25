@@ -1,3 +1,9 @@
+# 2026-12-25: Alternativ D, en ruta per måltid (inte aktiverat)
+
+Branch `ui-d`. Beskrivning: [STORE-MAP.md](STORE-MAP.md), avsnittet Alternativ D.
+Branchen rättar också Sortera på kartan och "Börja om" i alla alternativ. Kvar:
+ägarens granskning, sammanslagning till `main` och aktivering på beta.
+
 # 2026-12-18: ICA:s kampanjer ger ordinarie priser (aktiverat)
 
 Se [journalen](releases/ica-ordinary-20261218/ACTIVATED.md). App och

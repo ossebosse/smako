@@ -183,6 +183,25 @@ def test_the_list_mixes_fish_meat_chicken_and_vegetarian(area, monkeypatch):
     assert list(added(area, count=3, mixed=True)[0]) == ["Gräddpasta", "Linsgryta", "Laxpasta"]
 
 
+def test_one_kind_of_dish_can_be_asked_for(area, monkeypatch):
+    """Alternativ D: the person has said that this meal is to be fish."""
+    monkeypatch.setattr(meal_suggestions, "_kind", lambda r: "fish" if r.name == "Laxpasta" else "vegetarian")
+    meal_suggestions._kinds.cache_clear()
+    assert list(added(area, protein="fish", mixed=True)[0]) == ["Laxpasta"]
+    assert added(area, protein="chicken", mixed=True)[0] == {}
+
+
+def test_the_wishes_for_a_meal_apply_to_breakfasts_too(area):
+    """The kitchens are otherwise a choice for dinners only."""
+    DISHES[2].design.meal_types = ["breakfast"]
+    try:
+        for every_meal, found in ((False, ["Linsgryta"]), (True, [])):
+            choices = store_map.MapChoices(cuisines=["thai"], every_meal=every_meal)
+            assert list(added(area, choices=choices, meal_type="breakfast")[0]) == found
+    finally:
+        DISHES[2].design.meal_types = ["dinner"]
+
+
 @pytest.mark.parametrize(("kinds", "count", "expected"), [
     ({"fish": 9, "meat": 9, "chicken": 9, "vegetarian": 9}, 6, (1, 1, 1, 3)),
     ({"fish": 9, "meat": 9, "chicken": 9, "vegetarian": 90}, 12, (2, 2, 2, 6)),
