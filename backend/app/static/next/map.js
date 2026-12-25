@@ -14,29 +14,32 @@
   const libraryId = recipe => recipe?.design ? `${recipe.design.base_id}:${recipe.design.version}:${recipe.design.variant_id}` : null;
 
   // ---- Chosen recipes ------------------------------------------------------
-  const picks = () => saved.mapPicks || (saved.mapPicks = []);
+  // Alternativ D keeps the whole week in its own list, and says itself when recipes wait.
+  const list = { key: "mapPicks", added: null, waiting: null };
+  const useList = options => Object.assign(list, options);
+  const picks = () => saved[list.key] || (saved[list.key] = []);
   const savePicks = () => { persist(); emit(); };
   const pickKey = row => row.recipe_id || row.url;
   const isPicked = row => picks().some(p => p.key === pickKey(row));
   // A chosen recipe and the campaign item it was chosen for.
   const pickOf = (row, offer, shop, recipe = null) => ({ key: pickKey(row), name: row.name, meal_type: row.meal_type || "dinner", recipe_id: row.recipe_id || null, recipe,
-    store: shop.name, item: offer.name,
+    store: shop.name, store_id: shop.store_id, offers_only: Boolean(shop.offers_only), item: offer.name,
     pick: offer.product_key ? { slot_id: "new", store_id: shop.store_id, store_name: shop.name.slice(0, 160), product_key: offer.product_key, name: offer.name.slice(0, 240), ...(row.ingredient ? { ingredient: row.ingredient } : {}) } : null });
   function addPick(row, offer, shop, recipe = null) {
     const limits = N.guest(), cap = limits?.recipes || 21;
     if (picks().length >= cap) throw new Error(limits ? `Som gäst väljer du högst ${cap} recept. Med ett konto får du fler.` : `Du kan välja högst ${cap} recept.`);
-    picks().push(pickOf(row, offer, shop, recipe));
+    const pick = pickOf(row, offer, shop, recipe); list.added?.(pick); picks().push(pick);
     savePicks(); snack();
   }
   // A suggestion chosen before there is a plan waits with the recipes from the map.
   const suggested = row => ({ key: pickKey(row), name: row.name, meal_type: row.meal_type || "dinner", recipe_id: row.recipe_id, recipe: null, base: row.base_id, about: row.about || "", ...(row.tried ? { tried: row.tried } : {}) });
   function addRow(row) { if (!picks().some(p => p.key === pickKey(row))) { picks().push(suggested(row)); savePicks(); } }
-  function swapPick(key, row) { saved.mapPicks = picks().map(p => p.key === key ? suggested(row) : p); savePicks(); }
-  function removePick(key) { saved.mapPicks = picks().filter(p => p.key !== key); savePicks(); snack(); }
+  function swapPick(key, row) { saved[list.key] = picks().map(p => p.key === key ? suggested(row) : p); savePicks(); }
+  function removePick(key) { saved[list.key] = picks().filter(p => p.key !== key); savePicks(); snack(); }
   let snackBar = null;
   function snack() {
     snackBar?.remove(); snackBar = null;
-    if (!picks().length || location.hash !== "#karta") return;
+    if (!picks().length || !/^#karta(\/|$)/.test(location.hash) || list.waiting?.() === false) return;
     snackBar = el("div", null, "snack", { role: "status" });
     snackBar.append(el("span", `${picks().length} recept ${picks().length === 1 ? "valt" : "valda"}`), button("Visa matplan", () => { closeSheets(); location.hash = "#mat"; }, "snack-go"));
     ([...sheets].at(-1) || document.body).append(snackBar); // In the sheet on top, or it cannot be pressed.
@@ -92,20 +95,25 @@
     let data;
     const load = async () => { data = await api("/api/store-map/recipes", request({ store_id: offer.store_id, product_id: offer.product_id, servings: N.planServings(), at_home: N.staplesAtHome(), sort: saved.mapSort === "price" ? "price" : "fit" }, shop)); };
     const SORTS = [["fit", "Passar varan bäst"], ["price", "Billigast per portion"]];
-    // The heading with a sort button; the choices show when it is pressed and close again when one is made.
+    // The heading with a sort button that opens a list (owner report 2026-12-25: the choices were buttons).
     const sorting = () => {
       const box = el("div", null, "sort-head"), now = saved.mapSort === "price" ? "price" : "fit";
-      const row = el("div", null, "chips", { id: "map-sort", role: "radiogroup", "aria-label": "Sortera recepten" }); row.hidden = true;
-      const toggle = button(now === "price" ? "Sortera: billigast" : "Sortera", () => {
-        row.hidden = !row.hidden; toggle.setAttribute("aria-expanded", String(!row.hidden));
-        if (!row.hidden) row.querySelector('[aria-checked="true"]').focus();
-      }, "btn small sort", { "aria-expanded": "false", "aria-controls": "map-sort" });
+      const row = el("div", null, "sort-list", { id: "map-sort", role: "menu", "aria-label": "Sortera recepten" }), menu = el("div", null, "sort-menu"); row.hidden = true;
+      const show = open => { row.hidden = !open; toggle.setAttribute("aria-expanded", String(open)); if (open) row.querySelector('[aria-checked="true"]').focus(); };
+      const toggle = button(now === "price" ? "Sortera: billigast" : "Sortera", () => show(row.hidden), "btn small sort", { "aria-expanded": "false", "aria-haspopup": "menu", "aria-controls": "map-sort" });
+      menu.addEventListener("focusout", event => { if (!row.hidden && !menu.contains(event.relatedTarget)) show(false); });
+      menu.addEventListener("keydown", event => {
+        if (row.hidden) return;
+        const items = [...row.children], at = items.indexOf(document.activeElement);
+        if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); show(false); toggle.focus(); }
+        else if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); items[(at + (event.key === "ArrowDown" ? 1 : items.length - 1)) % items.length].focus(); }
+      });
       for (const [value, label] of SORTS) row.append(button(label, async () => {
-        if (value === now) { toggle.click(); toggle.focus(); return; }
+        if (value === now) { show(false); toggle.focus(); return; }
         saved.mapSort = value; persist();
         try { await load(); draw(); list.querySelector(".sort")?.focus(); } catch (error) { saved.mapSort = now; persist(); status.textContent = error.message; }
-      }, "chip", { role: "radio", "aria-checked": String(value === now) }));
-      box.append(el("h3", "Smakos recept"), toggle, row); return box;
+      }, "sort-item", { role: "menuitemradio", "aria-checked": String(value === now) }));
+      menu.append(toggle, row); box.append(el("h3", "Smakos recept"), menu); return box;
     };
     const about = v => `ca ${number(Math.max(1, Math.round(v)))} kr`;
     // A recipe from another site can have ingredients without a price: then the sum is the least it costs.
@@ -495,5 +503,5 @@
     for (const r of rows) { const p = el("div", null, "pick"), t = el("div"); t.append(el("strong", r.name), el("p", text(r), "meta")); p.append(t); box.append(p); }
     return box;
   }
-  N.storeMap = { screen, picksPanel, pickNotes, picks, addRow, swapPick, removePick, libraryId, pickOf, closeSheets, miniMap, logo };
+  N.storeMap = { useList, screen, picksPanel, pickNotes, picks, addRow, swapPick, removePick, libraryId, pickOf, closeSheets, miniMap, logo };
 })();

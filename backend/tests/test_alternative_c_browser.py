@@ -6,14 +6,14 @@ import json
 import os
 import re
 from functools import partial
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from http.server import SimpleHTTPRequestHandler
 from pathlib import Path
 from threading import Thread
 from urllib.parse import parse_qs
 
 import pytest
 from playwright.sync_api import expect, sync_playwright
-from tests.test_trial_interfaces_browser import STATIC, Fake
+from tests.test_trial_interfaces_browser import STATIC, Fake, Server
 
 SALMON = {"name": "Ugnsbakad lax", "servings": 2, "instructions": ["Baka laxen."], "ingredients": [{"name": "lax", "quantity": 300, "unit": "g"}]}
 
@@ -106,7 +106,7 @@ def c():
             self.path = re.sub(r"^/ui/([abc]).*", r"/next/\1.html", self.path).replace("/static/", "/")
             return super().do_GET()
 
-    server = ThreadingHTTPServer(("127.0.0.1", 0), partial(Handler, directory=str(STATIC)))
+    server = Server(("127.0.0.1", 0), partial(Handler, directory=str(STATIC)))
     Thread(target=server.serve_forever, daemon=True).start()
     fake, errors = WeekFake(), []
     with sync_playwright() as pw:
@@ -294,7 +294,8 @@ def test_a_plan_can_be_started_over_and_gives_back_the_pantry(c):
     page.get_by_role("button", name="Börja om").click()
     expect(page.get_by_role("heading", name="Din matplan", exact=True)).to_be_visible()
     page.once("dialog", lambda d: d.accept())
-    page.get_by_role("button", name="Börja om").click()
+    with page.expect_response("**/change"):  # The page is empty at once; the pantry is given back after that.
+        page.get_by_role("button", name="Börja om").click()
     expect(page.get_by_role("heading", name="Planera veckans mat")).to_be_visible()
     assert any(path.endswith("/change") and body["action"] == "release" for _, path, body in fake.calls if body)
     page.reload()

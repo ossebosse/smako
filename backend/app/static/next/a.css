@@ -204,8 +204,13 @@
 .ui-a .map-recipe h4{margin:0;text-transform:none;letter-spacing:0;color:var(--ink);font:600 1rem/1.3 var(--font)}
 .ui-a .sort-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--s2) var(--s3)}
 .ui-a .sort-head h3{margin:0}
-.ui-a .sort-head .chips{flex-basis:100%}
-.ui-a .sort-head .chips[hidden]{display:none}
+.ui-a .sort-menu{position:relative}
+.ui-a .sort-list{position:absolute;right:0;top:calc(100% + 4px);z-index:5;min-width:15rem;padding:var(--s1) 0;border-radius:var(--r-md);background:var(--raised);box-shadow:var(--shadow-2);border:1px solid var(--line)}
+.ui-a .sort-list[hidden]{display:none}
+.ui-a .sort-item{position:relative;display:block;width:100%;min-height:var(--tap);padding:0 var(--s4) 0 var(--s10);border:0;background:none;color:var(--ink);font:var(--t-body);text-align:left;cursor:pointer}
+.ui-a .sort-item:hover{background:var(--surface)}
+.ui-a .sort-item[aria-checked=true]{font-weight:600}
+.ui-a .sort-item[aria-checked=true]::before{content:"";position:absolute;left:var(--s4);top:50%;width:1rem;height:1rem;margin-top:-.5rem;background:var(--brand);-webkit-mask:var(--check) center/contain no-repeat;mask:var(--check) center/contain no-repeat}
 .ui-a .sort::after{content:"▾";content:"▾" / "";margin-left:6px}
 .ui-a .sort[aria-expanded="true"]::after{content:"▴";content:"▴" / ""}
 .ui-a .recipe-price{display:grid;gap:2px;margin-top:var(--s1,4px)}

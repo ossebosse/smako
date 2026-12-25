@@ -211,7 +211,8 @@ class PersonalStore:
         with self.plans._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             state = read_state(connection, owner)
-            state["food_choices"] = choices.model_dump()
+            before = state.get("food_choices") or {}
+            state["food_choices"] = {**{k: before[k] for k in ("likes", "popularity") if k in before}, **choices.model_dump()}
             return write_state(connection, owner, state, revision)
 
     def update_shopping(self, owner, revision, items):

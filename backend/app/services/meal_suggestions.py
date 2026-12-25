@@ -479,11 +479,12 @@ def _cheapest(adding, waiting, count, variety, used):
 
 def suggest(prepared, choices, *, week=None, servings=2, shopping=None, pantry=(), at_home=(),
             meal_type="dinner", disliked=(), skip=(), count=6, popularity_floor=None, mixed=True,
-            fill=False, distribution=None, likes=(), limits=None, organic_percent=0, varied=False, settings=None):
+            fill=False, protein=None, distribution=None, likes=(), limits=None, organic_percent=0, varied=False, settings=None):
     """``count`` dishes to choose between, or ``ready: False`` while the prices are being worked out.
 
     ``mixed`` shows the cheapest of each kind (MIX); without it the cheapest dishes of all.
     ``fill`` chooses dishes for ``count`` empty meals of the week instead, by the week's own rules.
+    ``protein`` keeps one kind of dish, of any meal type.
     """
     from app.services import store_map
     from app.services.planning_rules import load
@@ -516,8 +517,10 @@ def suggest(prepared, choices, *, week=None, servings=2, shopping=None, pantry=(
                     organic=organic, share=organic_percent / 100, nutrition=nutrition)
     taken = {r.design.base_id for r in week.recipes if getattr(r, "design", None)} | set(disliked) | set(skip)
     suitable, library = store_map.suitable_recipes(choices), campaign_recipes.library()
-    waiting = []
+    waiting, kinds = [], _kinds(id(library)) if dinner or protein else None
     for index in suitable:
+        if protein and kinds[index] != protein:
+            continue
         recipe = library[index]
         base = recipe.design.base_id
         liked = popularity(base) or 3
@@ -539,8 +542,8 @@ def suggest(prepared, choices, *, week=None, servings=2, shopping=None, pantry=(
             factor = 1 + LESS_POPULAR * (5 - liked)
             waiting.append((least * factor, factor, base, index, wanted, rows))
     waiting.sort(key=lambda w: w[:1] + w[2:4])
-    by_kind = dinner and (mixed or fill)
-    groups, kinds, must = {}, _kinds(id(library)) if by_kind else None, Counter()
+    by_kind = dinner and not protein and (mixed or fill)
+    groups, must = {}, Counter()
     for row in waiting:
         groups.setdefault(kinds[row[3]] if by_kind else "all", []).append(row)
     places = {"all": count}

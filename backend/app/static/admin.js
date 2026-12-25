@@ -109,7 +109,7 @@
   for(const id of ["search","chain","attention"]) $(id).addEventListener("input",renderStores);
   // Which interface this browser opens. Alternativ A is the default (owner decision 2026-11-20);
   // another choice is kept in this browser only, and next/choice.js reads it on /personal.
-  const interfaceNames={standard:"Klassisk",a:"Alternativ A",b:"Alternativ B",c:"Alternativ C"};
+  const interfaceNames={standard:"Klassisk",a:"Alternativ A",b:"Alternativ B",c:"Alternativ C",d:"Alternativ D"};
   function showInterface(){
     let chosen="a";try{const stored=localStorage.getItem("smako.ui");if(interfaceNames[stored])chosen=stored;}catch(_){$("interface-status").textContent="Webbläsaren sparar inte valet. Öppna /ui/b eller /personal?ui=standard direkt.";}
     document.querySelectorAll("[data-interface]").forEach(b=>b.setAttribute("aria-checked",String(b.dataset.interface===chosen)));

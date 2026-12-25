@@ -96,7 +96,7 @@
         if (auth.note) box.append(el("p", auth.note, "hint"));
         if (onPantry) box.append(button(pantry ? `Öppna skafferiet (${pantry} ${pantry === 1 ? "vara" : "varor"})` : "Öppna skafferiet", onPantry, "btn primary cta"));
         box.append(pointsView());
-        box.append(settingsView());
+        box.append(...(N.mode.perMeal ? [] : [settingsView()]));
         box.append(button("Logga ut", act(status, signOut), "btn"), status);
         return;
       }
