@@ -5,8 +5,8 @@ lagras och hämtas. Den ändrar inte vad användaren kan välja.
 
 ## Kort svar
 
-Dagens lösning bygger en komplett prislista per kommun. Den räcker troligen till
-Stockholms kommun men inte till 20 kommuner. Förslaget är att spara varje vara en
+Dagens lösning bygger en komplett prislista per kommun. Hela Stockholms kommun ryms
+inte på dagens server förrän appen använder mindre minne. Förslaget är att spara varje vara en
 gång för hela landet, spara priser per butik och bara läsa in användarens butiker.
 
 Största enskilda beslutet är Primat: med dagens kvot är ICA omöjligt i 20 kommuner,
@@ -25,6 +25,7 @@ Mätt 2026-12-25 om inget annat står.
 | Varav prislistor, varufakta och kampanjrecept (mätt 22 dec) | 1,9 GB |
 | Bygge av Lund, bara själva bygget | 17 min, 8,5 min med nya koden (ej släppt) |
 | ICA:s sparade nattkopior för två kommuner | 56 GB, av 155 GB ledigt |
+| Provbygge av Stockholm: 6 Coop, 5 Hemköp, 120 000 rader | 2,1 GB minne, 13 min på utvecklingsdatorn |
 | ICA-varor som har samma pris i alla hämtade butiker | 22 % |
 
 Slutsatser:
@@ -57,17 +58,19 @@ dagens prislista per kommun. Två system ska inte leva sida vid sida efter bytet
 
 ## ICA och Primat
 
-Vi har 20 000 rader per dygn. En ICA-butik med fullt sortiment har 5 000–21 000
-rader. Med 300 ICA-butiker (gissning) och 5 000 rader var tar ett varv 80 dagar.
+Vi har 20 000 rader per dygn, varav jobbet använder 19 000. De fem färdighämtade
+ICA-butikerna har 12 600–21 200 rader var, i snitt 17 400. Primat ger fullt sortiment
+för bara en del av ICA-butikerna; i Stockholm hämtas 15 av minst 46. Med 100 fulla
+ICA-butiker i 20 kommuner (gissning) tar ett varv ca 90 dagar.
 
 Primats publicerade nivåer, exklusive moms ([primat.nu/data](https://primat.nu/data),
 läst 2026-12-25):
 
-| Nivå | Pris per månad | Rader per dygn | Varv för 300 ICA-butiker |
+| Nivå | Pris per månad | Rader per dygn | Varv för 100 fulla ICA-butiker |
 |---|---|---|---|
-| Vår nuvarande | 0 kr | 20 000 | ca 80 dagar |
-| Basic | 249 kr | 100 000 | ca 15 dagar |
-| Plus | 799 kr | 300 000 | ca 5 dagar |
+| Vår nuvarande | 0 kr | 20 000 | ca 90 dagar |
+| Basic | 249 kr | 100 000 | ca 18 dagar |
+| Plus | 799 kr | 300 000 | ca 6 dagar |
 | Pro | 1 999 kr | 1 000 000 | ca 2 dagar, eller synk av hela databasen |
 
 Pro innehåller en synk av alla butiker och därefter bara ändringar. Den räknas inte
@@ -78,13 +81,31 @@ Att reda ut innan köp:
 
 - **Vår nuvarande kvot.** Nya gratiskonton får bara 2 000 rader. Fråga om vi får
   tillbaka 20 000 om vi provar en betald nivå och sedan säger upp den.
-- **Hur många ICA-butiker som har fullt sortiment.** Det står inte på sidorna.
+- **Hur många ICA-butiker som har fullt sortiment i de 20 kommunerna.** Det står inte
+  på sidorna och avgör både kvot och kostnad.
 - **Villkoren.** Kommersiell användning är tillåten, men data får inte spridas som ett
   eget pris-API. Fråga om appens egna anrop är i sin ordning.
 - **Kvaliteten.** Jämför med våra egna priser i Lund och Malmö innan något byts.
 
 Vår egen hämtning behålls som reserv tills jämförelsen är godkänd. Att bli beroende
 av en enda leverantör är en risk även därefter.
+
+## Ryms Stockholm i dag?
+
+Nej, inte hela. Uppskattat från Lund, Malmö och provbygget (ca 16 kB per rad):
+
+| | Rader | Minne vid bygget | Extra minne i appen |
+|---|---|---|---|
+| Provet: 6 Coop och 5 Hemköp | 120 000 | 2,1 GB (mätt) | ca 1 GB |
+| Hela: även 15 fulla ICA och 5–10 Willys | ca 320 000–370 000 | ca 5,5–6,5 GB | ca 3–4 GB |
+
+Servern har ca 4 GB ledigt. Tre vägar framåt:
+
+1. **Ta bort gamla sökningen och uppvärmningen först.** Det frigör minst 2 GB, troligen
+   mer. Det kräver att Alternativ C är godkänt. Hela Stockholm kan rymmas efter det, men
+   det måste mätas.
+2. **Börja med Coop och Hemköp.** De ryms, men marginalen är liten.
+3. **Större server tillfälligt.** Snabbast, men kostar varje månad.
 
 ## Steg
 
@@ -103,8 +124,8 @@ Varje steg går att släppa för sig. Nästa börjar när kravet är uppfyllt.
 Steg 1 och 2 kan göras samtidigt. Steg 4 väntar också på att Alternativ C är provat
 och godkänt, eftersom den gamla sökningen tas bort där.
 
-Visar provet i steg 0 att Stockholm inte ryms går steg 2–4 före. Då släpps Stockholm
-först med de butiker som ryms, eller efter en tillfälligt större server.
+Hela Stockholm ryms inte ännu. Borttagningen av den gamla sökningen flyttas därför
+från steg 4 till före steg 0. Räcker det inte går steg 2–4 före hela Stockholm.
 
 ## Så byter vi utan risk
 
@@ -122,7 +143,8 @@ först med de butiker som ryms, eller efter en tillfälligt större server.
 
 ## Beslut som behövs
 
-1. **Är inriktningen rätt?** Rekommendation: ja, med Stockholms kommun först.
+1. **Är inriktningen rätt?** Rekommendation: ja. Godkänn Alternativ C så att den
+   gamla sökningen kan tas bort, sedan Stockholms kommun, sedan ombyggnaden.
 2. **Primat.** Rekommendation: ställ frågorna ovan nu. Välj Basic om Stockholm ska
    bli klart snabbare. Välj Pro först när jämförelsen är godkänd.
 3. **Vilka kommuner efter Stockholm?** Rekommendation: resten av länet före andra
