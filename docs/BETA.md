@@ -1,3 +1,8 @@
+# 2026-12-25 kväll: Rättningar i Alternativ D efter ägarens test
+
+Main `5e894a8`, app `app-5e894a82b6ac-13652d18`, aktiverad 21:52 UTC.
+[Aktiveringsjournal](releases/main-20261225b/ACTIVATED.md).
+
 # 2026-12-25: Alternativ D, en ruta per måltid
 
 Main `7909fe8`, app `app-7909fe8f9fa2-ced6e11d`, aktiverad 13:50 UTC.
