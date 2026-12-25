@@ -141,6 +141,6 @@
   }
   window.addEventListener("hashchange", render);
   N.on(chrome);
-  N.start().then(() => { render(); chrome(); });
+  N.start().then(() => N.keepTyped(() => { render(); chrome(); }));
   render(); chrome();
 })();

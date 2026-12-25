@@ -175,14 +175,20 @@
     added: pick => { pick.wish = { ...wishOf(null), meal: pick.meal_type }; delete saved.wish; } });
 
   // Owner decision 2026-12-25: with recipes from the map, everything is bought in the shops they were chosen in.
+  // Where Smako has no ordinary prices there, the rest is bought cheapest in the person's own shops, once they say so.
+  const contextOf = id => (S.location?.contexts || []).find(c => c.context_id === id);
   function mapShops() {
-    const known = new Set((S.location?.contexts || []).map(c => c.context_id)), shops = [];
-    for (const p of picks()) if (p.store_id && known.has(p.store_id) && !shops.some(s => s.id === p.store_id)) shops.push({ id: p.store_id, name: p.store, offersOnly: Boolean(p.offers_only) });
+    const shops = [];
+    for (const p of picks()) if (p.store_id && contextOf(p.store_id) && !shops.some(s => s.id === p.store_id)) shops.push({ id: p.store_id, name: p.store, offersOnly: Boolean(p.offers_only || contextOf(p.store_id).offers_only) });
     return shops;
   }
-  // Shops Smako only has campaign prices for cannot sell a whole list.
-  const needsMore = () => { const shops = mapShops(); return shops.length > 0 && !saved.moreStores && shops.every(s => s.offersOnly); };
-  const onlyShops = () => { const shops = mapShops(); return shops.length && !saved.moreStores && !needsMore() ? shops.map(s => s.id) : null; };
+  const shopsKey = () => mapShops().map(s => s.id).sort().join(" ");
+  // The person has said yes to their own shops too; the answer is for just these shops from the map.
+  const withMine = () => Boolean(saved.moreStores) && saved.moreStores === shopsKey();
+  const needsMore = () => { const shops = mapShops(); return shops.length > 0 && !withMine() && shops.every(s => s.offersOnly); };
+  const onlyShops = () => { const shops = mapShops(); return shops.length && !withMine() && !needsMore() ? shops.map(s => s.id) : null; };
+  // Is there a chosen shop that can sell the rest?
+  const canFill = () => { const partial = mapShops().filter(s => s.offersOnly).map(s => s.id); return S.storeIds.some(id => !partial.includes(id) && !contextOf(id)?.offers_only); };
   const names = shops => shops.length > 1 ? `${shops.slice(0, -1).map(s => s.name).join(", ")} och ${shops.at(-1).name}` : shops[0]?.name || "";
 
   // What the purchases were worked out for. Another answer now means that they have to be worked out again.
@@ -205,15 +211,22 @@
     if (ok) { saved.weekPlan = S.plan.plan_id; saved.weekDone = weekKey(); N.persist(); }
     render(); return ok;
   }
-  const withMore = () => { saved.moreStores = true; failed = false; store(); void workOut(); };
+  const withMore = () => { saved.moreStores = shopsKey(); failed = false; store(); void workOut(); };
   function shopsNote() {
     const shops = mapShops(); if (!shops.length) return null;
-    const box = el("section", null, "panel shops-note"), only = !saved.moreStores;
+    const box = el("section", null, "panel shops-note"), partial = shops.filter(s => s.offersOnly), whole = shops.filter(s => !s.offersOnly);
+    const say = (text, cls = "meta", attrs) => box.append(el("p", text, cls, attrs)), change = () => box.append(button("Ändra mina butiker", openPlace, "btn small"));
     box.append(el("h2", "Butiker från kartan"));
-    if (needsMore()) box.append(el("p", `Smako har bara kampanjpriser från ${names(shops)}. Resten av varorna behöver köpas i en annan butik.`, "meta"));
-    else box.append(el("p", only ? `Hela inköpslistan räknas i ${names(shops)}.` : `Smako räknar med ${names(shops)} och de andra butikerna du har valt.`, "meta"));
-    if (failed && only) box.append(el("p", "Butikerna kan sakna någon vara. Prova att räkna med dina andra butiker också.", "hint warn", { role: "status" }));
-    box.append(button(only ? "Räkna även med mina andra butiker" : `Räkna bara med ${shops.length === 1 ? "den butiken" : "de butikerna"}`, () => { saved.moreStores = only; failed = false; store(); }, "btn small"));
+    if (needsMore()) {
+      say(`Smako har inte de vanliga priserna från ${names(shops)}, bara kampanjerna.`);
+      say(canFill() ? "Förslag: köp kampanjvarorna där och resten där det är billigast i butikerna du har valt." : "Butikerna du har valt har också bara kampanjpriser i Smako. Välj en butik till, så kan resten köpas där."); change();
+    } else if (withMine() && !whole.length) { say(`Kampanjvarorna köps på ${names(shops)}. Resten köps där det är billigast i butikerna du har valt.`); change(); }
+    else if (withMine()) { say(`Smako väljer det billigaste på ${names(shops)} och i butikerna du har valt.`); box.append(button(`Köp allt på ${names(shops)} i stället`, () => { delete saved.moreStores; failed = false; store(); }, "btn small")); }
+    else say(partial.length ? `Smako har bara kampanjpriser från ${names(partial)}. Resten köps på ${names(whole)}.` : `Allt köps på ${names(shops)}, där du valde recepten.`);
+    if (failed && onlyShops()) {
+      say("Det kan saknas någon vara där. Smako kan ta med butikerna du har valt och välja det billigaste i alla.", "hint warn", { role: "status" });
+      box.append(button("Ta med mina valda butiker", withMore, "btn small"));
+    }
     return box;
   }
 
@@ -224,8 +237,8 @@
     return N.slotProteins().includes(w.protein) ? w : { ...w, protein: "any" };
   }
   const organicOf = w => Number(w.organic ?? saved.settings.organic) || 0;
-  function wishText(w) {
-    const parts = [MEALS[w.meal]];
+  function wishText(w, first = MEALS[w.meal]) {
+    const parts = [first];
     if (w.protein !== "any") parts.push(N.pickedLabel(PROTEINS, w.protein).toLowerCase());
     if (w.cuisines.length) parts.push(N.CUISINES.filter(([v]) => w.cuisines.includes(v)).map(([, l]) => l.toLocaleLowerCase("sv")).join(", "));
     if (w.cooking !== "free") parts.push(N.pickedLabel(N.COOK, w.cooking).toLowerCase());
@@ -233,6 +246,7 @@
     if (organicOf(w)) parts.push(`${organicOf(w)} % ekologiskt`);
     return parts.join(" · ");
   }
+  const askText = w => wishText(w, `Visa förslag för ${N.MEAL_TYPES.find(([t]) => t === w.meal)[3]}`);
   function put(pick, target) {
     const at = target ? picks().indexOf(target) : -1;
     pick.wish = { ...wishOf(target), meal: pick.meal_type };
@@ -275,7 +289,7 @@
   const nutritionOf = row => row.nutrition ? `Per portion, uppskattat: ${NUTRITION.filter(([k]) => row.nutrition[k] != null).map(([k, unit]) => `${Math.round(row.nutrition[k])} ${unit}`).join(" · ")}` : "";
   // "Välj recept": a link of one's own, or a suggestion that fits the wishes. ``target``: a filled slot whose recipe is swapped.
   function openPick(target = null) {
-    const { box, body } = sheet(target ? "Byt recept" : "Välj recept", "suggestions pick-sheet");
+    const { box, body, off } = sheet(target ? "Byt recept" : "Välj recept", "suggestions pick-sheet");
     const others = () => picks().filter(p => p !== target);
     const form = el("form", null, "paste"), field = el("label", "Klistra in en receptlänk", "field"), url = el("input", null, null, { type: "url", inputmode: "url", maxlength: "2000", placeholder: "https://www.ica.se/recept/…", autocomplete: "off" }), told = el("p", null, "hint", { role: "status" });
     field.append(url); form.append(field, el("button", "Hämta", "btn", { type: "submit" }), told); form.noValidate = true;
@@ -290,7 +304,13 @@
     });
     const wishes = el("div", null, "wish-row"), list = el("div", null, "suggest-list"), note = el("p", null, "hint", { role: "status" });
     const map = el("p", null, "hint"); map.append("Du kan också välja recept till kampanjvaror på ", link("kartan", "#karta"), ".");
-    let seen = [], shown = [], turn = 0;
+    let seen = [], shown = [], turn = 0, homeless = false;
+    // Loading is easy to see: in italics with a moving bar, and how far it is when the server knows.
+    const loading = (text, percent = null) => {
+      const bar = el("span", null, percent == null ? "load-bar" : "load-bar known", { "aria-hidden": "true" }), fill = el("i"); if (percent != null) fill.style.width = `${percent}%`; bar.append(fill);
+      note.className = "loading"; note.replaceChildren(el("em", percent == null ? text : `${text} ${percent} % klart.`), bar); more.hidden = true;
+    };
+    const tellNote = (...parts) => { note.className = "hint"; note.replaceChildren(...parts); };
     const more = button("Visa andra förslag", () => { seen = [...seen, ...shown].slice(-200); void load(); }, "btn small"); more.hidden = true;
     const card = row => {
       const c = el("article", null, "suggest"), t = el("div"), home = row.from_pantry.map(i => i.name), facts = nutritionOf(row);
@@ -298,17 +318,19 @@
       if (home.length) t.append(el("p", `Använder ${home.join(", ")} från skafferiet`, "fits"));
       c.append(t, button("Välj", () => { put({ key: row.recipe_id, name: row.name, meal_type: wishOf(target).meal, recipe_id: row.recipe_id, recipe: null, base: row.base_id, about: about(row) }, target); box.close(); }, "btn small primary", { "aria-label": `Välj ${row.name}` })); return c;
     };
-    async function load() {
-      const mine = ++turn; note.textContent = "Letar rätter som passar."; let data;
+    async function load(fresh = true) {
+      const mine = ++turn; if (fresh) loading("Smako letar rätter som passar …"); let data;
       try { data = await api("/api/personal/suggestions", { ...N.slotChoices(wishOf(target), others(), onlyShops()), skip: [...seen, ...(target?.base ? [target.base] : [])] }); }
-      catch (error) { if (mine === turn) note.textContent = error.message; return; }
+      catch (error) { if (mine === turn) tellNote(error.message); return; }
       if (mine !== turn || !list.isConnected) return;
-      if (!data.ready) { note.textContent = "Smako räknar fram priserna. Det tar någon minut."; setTimeout(() => { if (mine === turn && list.isConnected) void load(); }, 8000); return; }
-      if (!data.suggestions.length) { more.hidden = true; if (!seen.length) list.replaceChildren(); note.textContent = seen.length ? "Det finns inga fler förslag." : "Inga rätter passar just nu. Ändra vad du är sugen på eller välj fler butiker."; return; }
-      note.textContent = ""; shown = data.suggestions.map(s => s.base_id); list.replaceChildren(...data.suggestions.map(card)); more.hidden = false;
+      if (!data.ready) { loading(data.progress == null ? "Smako räknar fram priserna. Det tar någon minut …" : "Smako räknar fram priserna. Det tar någon minut.", data.progress ?? null); setTimeout(() => { if (mine === turn && list.isConnected) void load(false); }, 4000); return; }
+      if (!data.suggestions.length) { more.hidden = true; if (!seen.length) list.replaceChildren(); tellNote(seen.length ? "Det finns inga fler förslag." : "Inga rätter passar just nu. Ändra vad du är sugen på eller välj fler butiker."); return; }
+      tellNote(); shown = data.suggestions.map(s => s.base_id); list.replaceChildren(...data.suggestions.map(card)); more.hidden = false;
     }
-    const again = () => { wishes.replaceChildren(el("span", wishText(wishOf(target))), button("Ändra", () => openWish(target, again), "btn small", { "aria-label": "Ändra vad du är sugen på" })); seen = []; shown = []; if (S.location) void load(); else note.textContent = "Ange ditt postnummer i matplanen först, så visar Smako förslag med pris."; };
-    body.append(form, el("h3", "Förslag"), wishes, el("p", "Priset är ungefär vad rätten lägger till bredvid veckans andra recept.", "meta"), list, note, more, map); again();
+    const again = () => { wishes.replaceChildren(el("span", askText(wishOf(target))), button("Ändra", () => openWish(target, again), "btn small", { "aria-label": "Ändra vad du är sugen på" })); seen = []; shown = []; list.replaceChildren(); homeless = !S.location;
+      if (homeless) tellNote(button("Ange ditt postnummer", openPlace, "link"), " först, så visar Smako förslag med pris."); else void load(); };
+    off.push(N.on(() => { if (homeless && S.location) again(); }));
+    body.append(form, el("h3", "Förslag"), wishes, list, note, more, map); again();
   }
   function emptySlot() {
     const card = el("article", null, "slot-empty", { "aria-label": "Tom ruta i matplanen" }), text = el("p", null, "slot-text"), acts = el("div", null, "slot-acts"), w = wishOf(null);
@@ -360,7 +382,7 @@
       stepper.append(button("−", () => to(n - 1), "step", { "aria-label": `Färre portioner till ${MEALS[t].toLowerCase()}`, disabled: n <= 1 }), el("span", String(n), "step-value"), button("+", () => to(n + 1), "step", { "aria-label": `Fler portioner till ${MEALS[t].toLowerCase()}`, disabled: n >= max }));
       row.append(el("span", MEALS[t]), stepper); return row; }) };
     const limits = { title: "Näringsvärden", still: true, summary: () => N.nutritionSummary(types), build: () => [N.nutritionView(types)] };
-    const stores = { ...groups.stores, summary: () => shops.length ? `${names(shops)}${saved.moreStores ? " med flera" : ""}` : groups.stores.summary(), build: () => [...(shops.length && !saved.moreStores ? [el("p", `Du har valt recept från kartan, så listan räknas i ${names(shops)}. Antalet nedan gäller när andra butiker får vara med.`, "hint")] : []), ...groups.stores.build(), button("Välj butiker på kartan", openPlace, "btn small")] };
+    const stores = { ...groups.stores, summary: () => shops.length ? `${names(shops)}${onlyShops() ? "" : " med flera"}` : groups.stores.summary(), build: () => [...(onlyShops() ? [el("p", `Du har valt recept från kartan, så allt köps på ${names(shops)}. Antalet nedan gäller när du handlar i dina valda butiker.`, "hint")] : []), ...groups.stores.build(), button("Välj butiker på kartan", openPlace, "btn small")] };
     const pantry = { ...groups.pantry, build: () => [...groups.pantry.build(), N.staplesChoice()] };
     return [portions, limits, stores, groups.organic, groups.surplus, pantry];
   }
@@ -376,7 +398,7 @@
     if (!S.location) return placeFirst();
     if (!picks().length) return button("Välj ett recept först", () => {}, "btn primary cta", { disabled: true });
     if (upToDate()) return button("Till handlingslistan", () => go("#handla"), "btn primary cta");
-    if (needsMore()) return button("Räkna även med mina andra butiker", withMore, "btn primary cta");
+    if (needsMore()) return canFill() ? button("Köp resten billigast i mina butiker", withMore, "btn primary cta") : button("Välj en butik till", openPlace, "btn primary cta");
     return button(N.planHasRecipes() ? "Räkna om inköpen" : "Räkna ut inköpen", () => void workOut(), "btn primary cta");
   }
 
@@ -443,7 +465,7 @@
       const own = live(el("section", null, "panel"), () => [el("h2", "Egna varor"), el("p", S.items.length ? `${plural(S.items.length, "egen vara", "egna varor")} räknas ihop med recepten.` : "Behöver du något mer än maten? Lägg till det i inköpslistan, så räknas allt ihop.", "meta"), link(S.items.length ? "Ändra egna varor" : "Lägg till egna varor", "#lista")]);
       const restart = live(el("div", null, "links"), () => picks().length || S.plan ? button("Börja om", () => void N.startOver(), "btn small quiet") : null);
       void N.loadRatings(planSlots().map(s => s.recipe.design?.base_id));
-      return [live(el("div"), () => steps(upToDate() ? 2 : 1)), head, live(el("div"), () => S.location ? null : placeRowBox()), keyed(el("div"), slotsKey, slotsView), live(el("div"), shopsNote), all, live(el("div"), () => upToDate() ? N.usedView() : null),
+      return [live(el("div"), () => steps(upToDate() ? 2 : 1)), head, live(el("div"), () => S.location ? null : placeRowBox()), live(el("div"), () => needsMore() ? shopsNote() : null), keyed(el("div"), slotsKey, slotsView), live(el("div"), () => needsMore() ? null : shopsNote()), all, live(el("div"), () => upToDate() ? N.usedView() : null),
         keyed(el("div"), () => `${planKey()}${upToDate()}`, () => upToDate() ? weekMap() : null), own, restart, sticky(live(el("div"), nextStep))];
     },
     handla() {
@@ -504,7 +526,7 @@
   placeButton.addEventListener("click", openPlace);
   window.addEventListener("hashchange", render);
   N.on(chrome);
-  N.start().then(() => { adopt(); render(); chrome(); });
+  N.start().then(() => N.keepTyped(() => { adopt(); render(); chrome(); }));
   adopt();
   render(); chrome();
 })();
