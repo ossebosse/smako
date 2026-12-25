@@ -1,3 +1,9 @@
+# 2026-12-25: Alternativ D, en ruta per måltid
+
+Main `7909fe8`, app `app-7909fe8f9fa2-ced6e11d`, aktiverad 13:50 UTC.
+Alternativ D väljs i /admin; A är förvalt.
+[Aktiveringsjournal](releases/main-20261225/ACTIVATED.md).
+
 # 2026-12-20: Laddningssidan kan avbrytas, procenten följer stegen
 
 Main `c195a22`, app `app-c195a22d5bd9-e060e1fd`, aktiverad 09:17 UTC.
