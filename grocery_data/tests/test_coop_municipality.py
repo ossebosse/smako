@@ -113,6 +113,16 @@ def test_map_integer_string_account_fix_does_not_relax_identity():
     assert not same_official_identity(store,fresh.model_copy(update={'source_fields':{'ledger_account_number':999}}))
 
 
+def test_the_shop_pages_number_without_its_leading_zero_is_the_same_shop():
+    """2026-12-26: 60 of Stockholm's 63 shops failed; the map says 016172 and the shop page 16172."""
+    coop, _, sources=inputs();store=make_store(coop[0],sources[0])
+    def numbered(value):return store.model_copy(update={'source_fields':{**store.source_fields,'ledger_account_number':value}})
+    assert same_official_identity(numbered('016172'),numbered(16172))
+    assert not same_official_identity(numbered('016172'),numbered(16173))
+    assert not same_official_identity(numbered('016172'),numbered('16172'))
+    assert not same_official_identity(numbered('16172'),numbered(16172))
+
+
 def test_real_stora_age_conditions_stay_in_quarantine_not_global_failure():
     from grocery_data.app.connectors.coop import CoopParser
     from grocery_data.app.domain import RawBatch, SourceStore

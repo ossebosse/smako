@@ -22,11 +22,12 @@ from grocery_data.app.storage import create_database_engine, create_schema, crea
 
 
 def same_official_identity(prior, fresh):
-    """Public map uses strings; StorePageType uses integer account numbers."""
+    """Public map uses six-digit strings; StorePageType uses integers, so 016172 is 16172 there."""
     left = prior.source_fields.get("ledger_account_number")
     right = fresh.source_fields.get("ledger_account_number")
     return (prior.chain == fresh.chain and prior.external_id == fresh.external_id
-            and left is not None and right is not None and str(left) == str(right))
+            and left is not None and right is not None
+            and (str(right).zfill(6) if type(right) is int else str(right)) == str(left))
 
 
 async def collect(inventory, store_ids, output):
@@ -73,6 +74,8 @@ async def collect(inventory, store_ids, output):
                         "latitude": fresh.latitude or prior.latitude,
                         "longitude": fresh.longitude or prior.longitude,
                         "source_fields": {**prior.source_fields, **fresh.source_fields,
+                            # The campaign service is addressed with the leading zero.
+                            "ledger_account_number": prior.source_fields["ledger_account_number"],
                             "retained_address_reference": prior.raw_reference if not fresh.address else None}})
                     row["stage"] = "public_offer_fetch"
                     batch = await connector.fetch_offers(store)

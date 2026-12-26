@@ -99,6 +99,10 @@ def sanitized_response(payload):
         code = row.get("nutritionCode")
         if code not in (None, [], *_NUTRITION_CODES):
             unreviewed.append({"field": "offer.nutritionCode", "value": shape(row.pop("nutritionCode"))})
+        # On 2026-12-26 one cheese without this field hid 87 offers in each of three Göteborg shops.
+        if "mediaCode" not in row:
+            row["mediaCode"] = []
+            unreviewed.append({"field": "offer.mediaCode", "value": "missing"})
         for field in ("dealRole", "mediaCode"):
             if not isinstance(row[field], list) or not all(isinstance(v, str) for v in row[field]):
                 raise ValueError(f"offer.{field} requires schema review")

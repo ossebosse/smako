@@ -22,7 +22,9 @@ from grocery_data.app.services import collection_queue as cq
 
 # Words the source jobs use when a shop's site has refused us.
 REFUSED = ("access_stop", "accesschallenge", "access_challenge", "ratelimitstop", "blocked", "forbidden")
-GOOD = {"success", "approved", "confirmed_no_qualified_rows", "partial_text_candidate", "partial_offers_retained_full_lkg"}
+# X:-tra shops without a current flyer; the edition's own reason still tells a real refusal.
+NOT_REFUSED = {"blocked_publication", "blocked_or_incomplete_publications"}
+GOOD = {"success", "approved", "partial_candidate", "confirmed_no_qualified_rows", "partial_text_candidate", "partial_offers_retained_full_lkg"}
 
 
 def live_codes() -> set[str]:
@@ -37,16 +39,19 @@ def refused(value) -> bool:
         return any(refused(row) for row in value.values())
     if isinstance(value, list | tuple):
         return any(refused(row) for row in value)
-    return isinstance(value, str) and any(word in value.casefold() for word in REFUSED)
+    return isinstance(value, str) and value not in NOT_REFUSED and any(word in value.casefold() for word in REFUSED)
 
 
 def judge(result: dict) -> dict:
-    """ok when the store list was read and at least one shop answered (or there are no shops)."""
+    """ok when the store list was read and at least half the shops answered (or there are no shops).
+
+    Otherwise the municipality is tried again soon; the source job then asks only the shops that failed.
+    """
     status = str(result.get("status", ""))
     outcomes = result.get("outcomes") or {}
     rows = [str(row.get("status", "")) for row in outcomes.values() if isinstance(row, dict)]
     good = sum(row in GOOD for row in rows)
-    bad = status == "disabled" or "failed" in status or bool(rows) and not good
+    bad = status == "disabled" or "failed" in status or good * 2 < len(rows)
     summary = {"job_status": status, "shops": len(rows), "shops_ok": good,
                "shop_errors": sorted({str(row.get("error_type") or row.get("reason") or row.get("status") or "")[:80] for row in outcomes.values()
                                       if isinstance(row, dict) and row.get("status") not in GOOD} - {""})}
