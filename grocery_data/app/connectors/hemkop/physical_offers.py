@@ -7,7 +7,7 @@ campaign choice. Supported count, membership and cap facts use PurchaseTerms;
 all unsupported conditions remain review evidence.
 """
 import re
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 from grocery_data.app.connectors.hemkop.connector import HemkopConnector
@@ -143,8 +143,9 @@ def parse(raw, references, store):
                     quantity, unit = Decimal(pieces[1]), 'st'
                 else:
                     raise ValueError('fixed_package_not_proven')
-                start, end = (datetime.strptime(p[k], '%d/%m-%Y').replace(tzinfo=UTC).date() for k in ['startDate', 'endDate'])
-                if (datetime.fromtimestamp(p['validUntil'] / 1000, tz=UTC).date() != end
+                start, end = campaign_dates(p)
+                if (start is None or end is None or start > end
+                        or datetime.fromtimestamp(p['validUntil'] / 1000, tz=UTC).date() != end
                         or not p.get('code') or not isinstance(p.get('price'), (int, float))):
                     raise ValueError('campaign_price_or_dates_conflict')
                 key = f"{p['code']}:group" if open_group else f"{p['code']}:{identity}"
@@ -178,6 +179,30 @@ def parse(raw, references, store):
                     error_message='Hemkop physical row requires review:' + str(exc), parser_version=PARSER,
                     sample={'name': row.get('name')}))
     return ProductParseResult(products=products, failures=failures)
+
+
+def _calendar_date(written: date) -> date:
+    """The day meant when the year written is that of the week (Sunday to Saturday, as in
+    the USA) holding 1 January: 27/12-2027 for 27 December 2026. Other dates are unchanged."""
+    if written.month != 12 or written.day < 26:
+        return written
+    meant = written.replace(year=written.year - 1)
+    saturday = meant + timedelta(days=(5 - meant.weekday()) % 7)
+    return meant if saturday.year == written.year else written
+
+
+def campaign_dates(promotion: dict) -> tuple[date | None, date | None]:
+    """First and last day. Around New Year Hemköp writes next year on the last days of
+    December; the year is changed only when the row's own ``validUntil`` (the end) or its
+    end (the start) shows it. Anything else stays as written, for the caller to refuse."""
+    start, end = (datetime.strptime(v, '%d/%m-%Y').replace(tzinfo=UTC).date() if (v := promotion.get(k)) else None
+                  for k in ['startDate', 'endDate'])
+    until = promotion.get('validUntil')
+    if end and until and _calendar_date(end) == datetime.fromtimestamp(until / 1000, tz=UTC).date():
+        end = _calendar_date(end)
+    if start and end and start > end >= _calendar_date(start):
+        start = _calendar_date(start)
+    return start, end
 
 
 class RetainedPhysicalOffers(HemkopConnector):

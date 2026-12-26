@@ -126,3 +126,33 @@ def test_synthetic_new_edition_with_reused_campaign_id_needs_new_approval():
     assert old.products[0].source_fields['source_sha256'] != new.products[0].source_fields['source_sha256']
     assert old.products[0].offers[0].price == 20 and new.products[0].offers[0].price == 25
     assert new.products[0].fetched_at == changed.fetched_at
+
+
+def _dated(start, end, until):
+    doc, store = source()
+    payload = json.loads(doc.payload)
+    payload['results'][0]['potentialPromotions'][0].update(startDate=start, endDate=end,
+        validUntil=int(datetime(*until, 22, 59, 59, tzinfo=UTC).timestamp() * 1000))
+    doc = doc.model_copy(update={'payload': json.dumps(payload).encode()})
+    return parse(RawBatch(chain='hemkop', documents=(doc,)), ['fixture-source'], store)
+
+
+@pytest.mark.parametrize('start,end,until,days', [
+    ('21/12-2026', '27/12-2027', (2026, 12, 27), ('2026-12-21', '2026-12-27')),  # As sent 2026-12-26.
+    ('25/12-2026', '31/12-2027', (2026, 12, 31), ('2026-12-25', '2026-12-31')),
+    ('28/12-2027', '03/01-2027', (2027, 1, 3), ('2026-12-28', '2027-01-03')),
+    ('28/12-2027', '31/12-2027', (2026, 12, 31), ('2026-12-28', '2026-12-31')),
+    ('28/12-2026', '03/01-2027', (2027, 1, 3), ('2026-12-28', '2027-01-03'))])
+def test_the_year_of_the_new_year_week_is_read_as_the_calendar_year(start, end, until, days):
+    offer = _dated(start, end, until).products[0].offers[0]
+    assert (offer.valid_from.isoformat(), offer.valid_to.isoformat()) == days
+
+
+@pytest.mark.parametrize('start,end,until', [
+    ('21/12-2026', '27/12-2027', (2026, 12, 28)),  # The row's own end time says another day.
+    ('14/12-2026', '20/12-2027', (2026, 12, 20)),  # Not the week of New Year.
+    ('21/12-2026', '26/12-2027', (2026, 12, 26)),
+    ('05/10-2027', '11/10-2026', (2026, 10, 11))])
+def test_other_date_conflicts_are_still_refused(start, end, until):
+    parsed = _dated(start, end, until)
+    assert not parsed.products and 'campaign_price_or_dates_conflict' in parsed.failures[0].error_message
