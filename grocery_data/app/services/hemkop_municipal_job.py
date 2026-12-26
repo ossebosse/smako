@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import sqlite3
+from collections import Counter
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
@@ -238,6 +239,11 @@ async def run_source_job(*, city=None, environment=None, now=None):
                 new_fields = _new_fields(rows)
                 if new_fields and not result.promoted:
                     raise ValueError('every offer waits for review of a new field')  # Keeps the last good offers.
+                if rows and not result.promoted:
+                    # The shop has offers and none could be used: tried again soon, and said (2026-12-26).
+                    blockers = Counter([b for d in (evidence or {}).get('decisions', []) for b in d['blockers']]
+                        + [str(f.get('error_message') or f.get('error_code'))[:90] for f in (evidence or {}).get('local_failures', [])])
+                    raise ValueError('no offer could be used: ' + ', '.join(f'{k} {n}' for k, n in blockers.most_common(3)))
                 windows = [{k: v.isoformat() if v else None for k, v in zip(('valid_from', 'valid_to'), campaign_dates(p), strict=True)}
                     for d in batch.documents for r in d.json_payload().get('results') or [] for p in r.get('potentialPromotions', [])]
                 observed = min(d.fetched_at for d in batch.documents).isoformat()

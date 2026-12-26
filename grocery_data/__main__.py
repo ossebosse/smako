@@ -1287,6 +1287,14 @@ async def _run_collect_all(args: argparse.Namespace) -> tuple[dict[str, object],
                     audit = collection_policy_audit(connector)
                     if audit is None or tuple(audit.store_allowlist) != (target.store_external_id,):
                         raise ValueError("Hemköp daily context connector is not exactly scoped")
+                    if os.getenv("MUNICIPAL_QUEUE_LANE"):  # Never for a live municipality.
+                        from grocery_data.app.services.measured_catalog_minimum import (
+                            measured_minimum,
+                        )
+
+                        connector.minimum_full_catalog_products = measured_minimum(
+                            factory, chain=Chain.HEMKOP.value, scope_key=target.scope_key,
+                            store_id=target.store_external_id, default=connector.minimum_full_catalog_products)
                     result = await GroceryCollector(factory, raw_store).collect_area(
                         connector,
                         GeographicArea(city=target.city),

@@ -24,7 +24,7 @@ Listan med de 40 kommunerna kommer från SCB, folkmängd 30 september 2026
 
 | Kedja | Vad kön hämtar | Vad som saknas |
 |---|---|---|
-| Hemköp | Butiker, kampanjer och fullt sortiment per nätbutik | Små nätbutiker under 8 000 varor stoppas tills någon har granskat dem |
+| Hemköp | Butiker, kampanjer och fullt sortiment per nätbutik | Nätbutiker under 8 000 varor godkänns i kön när två fullständiga hämtningar visar samma storlek. Före drift läggs gränsen in i koden efter granskning |
 | Coop, X:-tra | Butiker och kampanjer. Fullt sortiment för de godkända nätbutikerna | Nya nätbutiker måste hittas och godkännas en och en |
 | City Gross, Lidl | Butiker och det kedjan publicerar per butik | – |
 | Willys | Kampanjblad | Fullt sortiment hämtas från ägarens dator |
