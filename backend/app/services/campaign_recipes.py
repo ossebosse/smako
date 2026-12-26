@@ -123,8 +123,8 @@ def progress(prepared):
 
 def build(prepared, settings, *, pause=_PAUSE):
     from app.models.personal import TasteProfile
+    from app.services.background_work import plain_request
     from app.services.ingredient_preparations import input_quantity, method_for
-    from app.services.nutrition_prewarm import plain_request
     from app.services.personal_planner import PersonalPlanner
     from app.services.personal_policy import PolicyConflict
     from app.services.recipe_costs import LARGEST_SERVINGS, Checkout
@@ -275,11 +275,11 @@ def schedule(application, settings, prepared, manager, *, delay=20.0):
         tasks = application.state.store_map_tasks = set()
 
     async def work():
-        from app.services.nutrition_prewarm import _after_source_preparation
+        from app.services.background_work import after_source_preparation
 
         with contextlib.suppress(Exception):
             await asyncio.sleep(delay)
-            await _after_source_preparation(application, delay, after_shapes=False)
+            await after_source_preparation(application, delay)
             if manager.get_active(prepared.universe.key.scope_id) is prepared:
                 await asyncio.to_thread(prepare, prepared, settings)
 

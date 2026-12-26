@@ -4,7 +4,7 @@ import os
 from types import SimpleNamespace
 
 import pytest
-from app.services import nutrition_prewarm, refresh_activity
+from app.services import background_work, refresh_activity
 from app.services import planner_processes as pp
 
 
@@ -90,13 +90,13 @@ def test_extra_workers_leave_room_for_a_running_refresh(monkeypatch):
     assert pp._slots_in_use == 0
 
 
-def test_the_warm_ups_wait_until_the_refresh_has_ended(monkeypatch):
+def test_the_background_work_waits_until_the_refresh_has_ended(monkeypatch):
     state = {"running": True}
     monkeypatch.setattr(refresh_activity, "running_now", lambda: state["running"])
 
     async def scenario():
         app = SimpleNamespace(state=SimpleNamespace())
-        waiting = asyncio.create_task(nutrition_prewarm._after_source_preparation(app, 0.01))
+        waiting = asyncio.create_task(background_work.after_source_preparation(app, 0.01))
         await asyncio.sleep(0.1)
         before = waiting.done()
         state["running"] = False
@@ -108,6 +108,6 @@ def test_the_warm_ups_wait_until_the_refresh_has_ended(monkeypatch):
 
 def test_a_refresh_that_never_ends_stops_holding_them_back(monkeypatch):
     monkeypatch.setattr(refresh_activity, "running_now", lambda: True)
-    monkeypatch.setattr(nutrition_prewarm, "REFRESH_WAIT_SECONDS", 0.05)
+    monkeypatch.setattr(background_work, "REFRESH_WAIT_SECONDS", 0.05)
     app = SimpleNamespace(state=SimpleNamespace())
-    asyncio.run(asyncio.wait_for(nutrition_prewarm._after_source_preparation(app, 0.01), 5))
+    asyncio.run(asyncio.wait_for(background_work.after_source_preparation(app, 0.01), 5))

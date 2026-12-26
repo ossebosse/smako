@@ -1163,16 +1163,6 @@ async def reload_active_price_universe(
         application.state.source_facts_prewarm = {"status": "failed", "error_type": type(exc).__name__}
         LOGGER.exception("optional source facts prewarm failed after valid universe activation")
     try:
-        from app.services.plan_shape_prewarm import schedule_shape_prewarm
-        schedule_shape_prewarm(application, settings, candidate, manager=active_manager)
-    except Exception:  # Optional warming never rejects valid prices.
-        LOGGER.exception("optional shape prewarm could not be scheduled")
-    try:
-        from app.services.nutrition_prewarm import schedule_nutrition_prewarm
-        schedule_nutrition_prewarm(application, settings, candidate, manager=active_manager)
-    except Exception:  # Optional warming never rejects valid prices.
-        LOGGER.exception("optional nutrition prewarm could not be scheduled")
-    try:
         from app.services import campaign_recipes
         campaign_recipes.schedule(application, settings, candidate, active_manager)
     except Exception:  # Optional preparation never rejects valid prices.

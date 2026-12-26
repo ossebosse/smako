@@ -33,7 +33,7 @@ started = time.perf_counter()
 step("python and imports", started)
 from app.config import Settings
 from app.services import personal_planner as pp
-from app.services.nutrition_prewarm import plain_request
+from app.services.background_work import plain_request
 from app.services.personal_source_facts import cached_retained_facts
 from app.services.plan_jobs import planning_deadline
 from app.services.price_universe_runtime import PreparedPriceUniverseArtifact

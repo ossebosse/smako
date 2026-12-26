@@ -24,7 +24,7 @@ class Evidence:
     """What the shops' products declare, for one price universe and one set of nutrients; shared by all persons."""
 
     def __init__(self, prepared, settings, links, wanted):
-        from app.services.nutrition_prewarm import plain_request
+        from app.services.background_work import plain_request
         from app.services.personal_planner import PersonalPlanner
 
         self.links, self.products, self.wanted = links, prepared.universe.products, wanted

@@ -50,8 +50,8 @@ def price(prepared, settings, draft, product, offer, choices, servings, shopping
 
     ``total`` is None when there is no sum worth showing; ``missing`` then says why.
     """
+    from app.services.background_work import plain_request
     from app.services.campaign_recipes import Links, Need
-    from app.services.nutrition_prewarm import plain_request
     from app.services.personal_planner import PersonalPlanner
     from app.services.personal_policy import PolicyConflict
 

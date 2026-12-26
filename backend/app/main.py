@@ -122,15 +122,8 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     # This fills only process-local caches against the artifact activated
     # above.  It is disabled by default, makes no provider request and its
     # per-profile failure boundary never swaps or invalidates the universe.
-    # Nutrition evidence for the planner's shared cache (step 3, 2026-11-15),
-    # only while the planner is idle; independent of the standard prewarm.
     from app.services import campaign_recipes
-    from app.services.nutrition_prewarm import schedule_nutrition_prewarm
-    from app.services.plan_shape_prewarm import schedule_shape_prewarm
     for active in GLOBAL_PREPARED_PRICE_UNIVERSES.active_universes():
-        # The choices people use, first (owner decision 2026-12-04).
-        schedule_shape_prewarm(application, settings, active)
-        schedule_nutrition_prewarm(application, settings, active)
         # Which recipes fit the campaigns on the store map.
         campaign_recipes.schedule(application, settings, active, GLOBAL_PREPARED_PRICE_UNIVERSES)
     if settings.price_universe_prewarm_enabled:
@@ -147,11 +140,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         background = getattr(application.state, 'background_plan_prewarm', None)
         if background is not None:
             await background.close()
-        from app.services.nutrition_prewarm import close_nutrition_prewarm
-        from app.services.plan_shape_prewarm import close_shape_prewarm
         await campaign_recipes.close(application)
-        await close_shape_prewarm(application)
-        await close_nutrition_prewarm(application)
         await application.state.plan_jobs.close()
         community_engine = getattr(application.state, "community_evidence_engine", None)
         if community_engine is not None:

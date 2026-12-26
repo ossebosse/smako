@@ -321,7 +321,7 @@ def test_dishes_outside_the_nutrition_limits_are_left_out(area, monkeypatch):
                                    nutrition={"protein_g": protein[name]})
 
     monkeypatch.setattr("app.services.personal_planner.PersonalPlanner", Planner)
-    monkeypatch.setattr("app.services.nutrition_prewarm.plain_request", lambda _p: None)
+    monkeypatch.setattr("app.services.background_work.plain_request", lambda _p: None)
     prices, rows = added(area, limits=PortionLimits(min_protein_g=24))
     assert set(prices) == {"Laxpasta", "Linsgryta", "Pasta med linser"}
     assert {r["name"]: r["nutrition"]["protein_g"] for r in rows} == {

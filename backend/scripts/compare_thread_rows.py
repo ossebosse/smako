@@ -14,7 +14,7 @@ from pathlib import Path
 sys.path[:0] = ["/srv/app/backend", "/srv/app"]
 from app.config import Settings
 from app.services import personal_planner as pp
-from app.services.nutrition_prewarm import plain_request
+from app.services.background_work import plain_request
 from app.services.personal_source_facts import cached_retained_facts
 from app.services.plan_jobs import planning_deadline
 from app.services.planner_shared_cache import SHARED_NUTRITION, SHARED_RESOLUTION
