@@ -37,12 +37,13 @@ def blocks(page):
 
 
 def period(text):
-    matches = re.findall(r'Priserna gäller[^\n]*?från\s+\w+\s+(\d{1,2})/(\d{1,2})\s+t\s*o\s*m\s+\w+\s+(\d{1,2})/(\d{1,2})\s+(20\d{2})', flat(text), re.IGNORECASE)
+    # Willys Hemma prints the year on both dates over New Year (2026-12-26).
+    matches = re.findall(r'Priserna gäller[^\n]*?från\s+\w+\s+(\d{1,2})/(\d{1,2})(?:\s+(20\d{2}))?\s+t\s*o\s*m\s+\w+\s+(\d{1,2})/(\d{1,2})\s+(20\d{2})', flat(text), re.IGNORECASE)
     windows = set()
-    for d, m, ed, em, y in matches:
+    for d, m, sy, ed, em, y in matches:
         end = date(int(y), int(em), int(ed))
         start = date(int(y) - ((int(m), int(d)) > (int(em), int(ed))), int(m), int(d))
-        if not 0 <= (end-start).days <= 13:
+        if not 0 <= (end-start).days <= 13 or sy and int(sy) != start.year:
             raise ValueError('document_period_outside_supported_window')
         windows.add((start.isoformat(), end.isoformat()))
     if len(windows) != 1:
@@ -138,7 +139,8 @@ def caption_fields(ad, window):
         if short[3].casefold() not in months:
             raise ValueError('short_period_month_unknown')
         month = months.index(short[3].casefold())+1
-        start, end = (date(int(window[0][:4]), month, int(short[i])).isoformat() for i in (1, 2))
+        year = int(window[0][:4]) + (month < int(window[0][5:7]))  # January in a flyer from December
+        start, end = (date(year, month, int(short[i])).isoformat() for i in (1, 2))
         if not window[0] <= start <= end <= window[1]:
             raise ValueError('short_period_outside_document')
         body = body.replace(short[0], '')
