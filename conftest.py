@@ -112,10 +112,6 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(_pytest.mark.xfail(strict=True, reason="Känt fel på main före 2026-10-16; se docs/TESTING.md"))
 
 
-# The nutrition prewarm runs a whole planner request in the background after
-# startup; tests that want it turn it on themselves.
-os.environ.setdefault("SMAKO_NUTRITION_PREWARM", "0")
-os.environ.setdefault("SMAKO_SHAPE_PREWARM", "0")  # plan_shape_prewarm, likewise
 # Tests reuse universe IDs between different synthetic universes.
 os.environ.setdefault("SMAKO_RETAINED_FACTS_TTL", "0")
 # Serial by default; tests of the worker processes turn them on themselves.

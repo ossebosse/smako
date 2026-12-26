@@ -17,7 +17,7 @@ reads the kernel's table of held locks (``/proc/locks``) and looks for the
 lock files there. Unknown means "not running", as before this module.
 
 While a refresh runs, the app holds back what it can postpone:
-- the warm-ups (nutrition_prewarm, plan_shape_prewarm) wait until it ends;
+- the background preparation (background_work) waits until it ends;
 - extra plan processes (planner_processes) count the memory the refresh may
   still take as used (``reserve_bytes``).
 People's plans still run, with fewer extra cores if memory is short.

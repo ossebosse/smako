@@ -129,12 +129,9 @@ ingrediensförteckning, så varje allergi och varje Ät inte gav ingen plan.
   `SMAKO_PLANNER_SHARED_RESOLUTION=0` stänger av. På frusen data
   2026-10-23 (Malmö): första näringsbegränsade planen 105 s lokalt, därefter
   36–42 s för nya gränser (tidigare 77–94 s).
-- **Uppvärmning.** Vid start och efter varje aktiverat prisunivers schemalägger
-  appen `nutrition_prewarm` (oberoende av den vanliga planuppvärmningen, som är
-  avstängd på beta): en vanlig planförfrågan med gränser som alltid uppfylls
-  (protein/kolhydrater/fett ≥ 0, energi ≤ 4000 kcal) för middag, frukost och
-  mellanmål. Den körs bara när planeraren är ledig (`only_if_idle`), med 45 s
-  egen tidsgräns, och sparar ingen plan. `SMAKO_NUTRITION_PREWARM=0` stänger av.
+- **Uppvärmningen är borttagen (2026-12-26).** Den körde hela planer efter varje
+  ny prislista och nådde sin tidsgräns i alla tre försök. Man väljer nu rätterna
+  själv, och förslagen läser näringsvärdena för sig (`suggestion_nutrition`).
 - **Näring alltid.** Den slutliga planen visar näring per portion även utan
   gränser, när varje ingrediens har värden (alla fyra, annars de som går).
   Det stoppar aldrig en plan och ändrar inget val. Antal portioner påverkar
@@ -581,10 +578,9 @@ och nedan.
 6. **Avslut.** Den valda veckan kontrolleras fullt (näring, allergier,
    mängder), och planen sparas och skickas tillbaka till appen.
 
-Efter en start eller ett nytt prisunderlag värmer appen upp: en vanlig
-middagsvecka och en vecka med näringskrav per område
-(`nutrition_prewarm`). Det fyller de delade cacherna så att de första
-personerna slipper göra det.
+Efter en start eller ett nytt prisunderlag förbereder appen varufakta
+(`source_facts_prewarm`) och recepten till kartan och förslagen
+(`campaign_recipes`). Inga hela planer körs i förväg sedan 2026-12-26.
 
 ### Varma planprocesser (#111, 2026-11-19)
 
