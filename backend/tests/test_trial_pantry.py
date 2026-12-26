@@ -157,7 +157,7 @@ def test_trial_interfaces_have_account_pantry_and_purchase_built_in():
     mine = (STATIC / "next" / "mine.js").read_text(encoding="utf-8")
     for needed in ('"/api/personal/pantry"', "/api/personal/pantry-use", "/api/account/", '"purchase"', '"consume"', "measured_purchase_quantities", "migrate-guest"):
         assert needed in mine, needed
-    for name in ("a", "b"):
+    for name in ("b", "c", "d"):
         html = (STATIC / "next" / f"{name}.html").read_text(encoding="utf-8")
         script = (STATIC / "next" / f"{name}.js").read_text(encoding="utf-8")
         assert html.index("/static/next/core.js") < html.index("/static/next/mine.js") < html.index(f"/static/next/{name}.js")
