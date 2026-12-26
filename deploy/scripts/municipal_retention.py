@@ -39,12 +39,19 @@ def prune_scope(root, *, protected_tokens, required_raw, now, apply=False):
                 groups.setdefault(match[1], []).append(path)
     protected = set(protected_tokens) | set(sorted(groups, reverse=True)[:2])
     cutoff = (now - timedelta(days=setting("STORAGE_SOURCE_RETENTION_DAYS", 14, 7, 365))).timestamp()
+    copies = (now - timedelta(days=setting("STORAGE_COPY_RETENTION_DAYS", 3, 2, 365))).timestamp()
     candidates = []
     for identity, paths in groups.items():
         if identity in protected:
             continue
         inspected = [(path, inventory(path)) for path in paths]
         if any(info[2] >= cutoff for _, info in inspected):
+            # The attempt itself is recent, but its database copy holds the
+            # whole history and every later attempt copied it: 14 days of
+            # them were 60 GB for Lund and Malmö (2026-12-26). The raw bodies
+            # and reports stay the full time.
+            candidates.extend((path, info) for path, info in inspected
+                              if DATABASE.search(path.name) and path.is_file() and info[2] < copies)
             continue
         # Copied source databases can still refer to an older attempt's raw
         # bodies. Protect their owner group even if the current pointer does
