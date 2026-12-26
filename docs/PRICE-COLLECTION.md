@@ -88,8 +88,15 @@ kvoten avbröt fortsätter nästa dag. Utgångna erbjudanden faller bort på sit
 eget slutdatum; erbjudanden utan slutdatum som nästa pass inte visar tas bort
 som förut. Senaste misslyckade körning sparas i katalogen och visas i
 statusfilen (`last_failed_at`, `last_failed_error`) även efter nästa lyckade.
-En hel runda tar ungefär en vecka; när den är klar tas varor bort som butiken
-inte längre har. Raderna sparas med hämtningstid i
+Butikerna läses en i taget med var sitt bokmärke (`store_rounds`, sedan
+2026-12-26). När en butik är klar tas varor bort som den inte längre har, utom om
+svaret var mindre än hälften av det den hade. Med
+`PRIMAT_ICA_CATALOG_MUNICIPALITIES=queue` läses insamlingsköns kommuner och de
+driftsatta; annars en kommalista med kommunkoder, och utan inställningen orterna i
+`PRIMAT_ICA_CATALOG_CITIES`. Butikens läge mot SCB:s kommungräns avgör kommunen, inte
+postorten (Bromma ligger i Stockholm). `PRIMAT_ICA_CATALOG_FIRST` anger butiker
+(`ica:<id>`) eller kommuner som ska bli klara först. Därefter: färdiga butiker äldre
+än 14 dagar, butiker som aldrig lästs klart, och sist den äldsta. Raderna sparas med hämtningstid i
 `<PRICE_UNIVERSE_CACHE_ROOT>/primat-ica-catalog/catalog.sqlite`; status i
 `reports/operations/primat-ica-catalog.json`. Jobbet rör inte grocery-databasen,
 prisunderlagen eller planeraren.

@@ -105,6 +105,12 @@ ICA-butikerna har 12 600–21 200 rader var, i snitt 17 400. Primat ger fullt so
 för bara en del av ICA-butikerna; i Stockholm hämtas 15 av minst 46. Med 100 fulla
 ICA-butiker i 20 kommuner (gissning) tar ett varv ca 90 dagar.
 
+**Räknat 2026-12-26 mot kommungränserna:** de 40 största kommunerna har 522 ICA-butiker
+hos Primat, varav ca 147 med fullt sortiment (Stockholm 24, Uppsala 7, Göteborg 6, Malmö 4,
+Lund 2). Övriga har bara erbjudanden där, oavsett nivå. Med 17 400 rader per butik är ett
+varv 2,5 miljoner rader: ca 130 dagar med dagens kvot, 25 med Basic, 8 med Plus och
+3 med Pro. Ägaren uppgraderar när hämtningen fungerar för alla kommuner som är med.
+
 Primats publicerade nivåer, exklusive moms ([primat.nu/data](https://primat.nu/data),
 läst 2026-12-25):
 

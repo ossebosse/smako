@@ -11,14 +11,14 @@ Each daily step:
    (neither counts against rows),
 2. on the campaign days (Monday and Thursday by default), reads the stores'
    current campaigns (``/prices?offers=1``),
-3. continues the full catalog cursor (``/prices``) over all stores together,
-   saving the cursor after every page so the next day continues where this
-   one stopped,
+3. continues the full catalog (``/prices``) one store at a time, saving the
+   store's cursor after every page so the next day continues where this one
+   stopped (see ``next_store``); a store added later disturbs no other,
 4. looks up package size once per food product (``/batch``), because catalog
    rows carry no amount or unit.
 
 Rows are kept in a local SQLite file with the time each row was fetched.
-A finished round removes rows that the round no longer returned.  Nothing here
+A finished store loses the rows its round no longer returned.  Nothing here
 touches the grocery database, the price universes or the planner.
 """
 
@@ -151,9 +151,42 @@ class CatalogStore:
             CREATE TABLE IF NOT EXISTS state(key TEXT PRIMARY KEY, value TEXT);
             CREATE TABLE IF NOT EXISTS runs(
                 started_at TEXT, finished_at TEXT, rows_used INTEGER, report_json TEXT);
+            CREATE TABLE IF NOT EXISTS store_rounds(
+                store_id TEXT PRIMARY KEY, municipality_code TEXT, cursor TEXT,
+                started_at TEXT, completed_at TEXT, rows INTEGER);
             """
         )
+        self._take_over_the_shared_round()
         self.db.commit()
+
+    def _take_over_the_shared_round(self) -> None:
+        """Until 2026-12-26 all stores shared one cursor. It is valid for each store alone."""
+
+        if self.db.execute("SELECT 1 FROM store_rounds LIMIT 1").fetchone():
+            return
+        done, started = self.get("round_completed_at"), self.get("round_started_at")
+        running = set((self.get("catalog_scope") or "").split(",")) if started else set()
+        for store_id, oldest in self.db.execute(
+            "SELECT store_id, min(fetched_at) FROM rows GROUP BY store_id"
+        ).fetchall():
+            earlier = done if done and oldest <= done else None
+            if store_id in running:
+                self.save_round(store_id, cursor=self.get("catalog_cursor"), started_at=started,
+                                completed_at=earlier)
+            elif earlier:
+                self.save_round(store_id, completed_at=earlier)
+        for key in ("catalog_scope", "catalog_cursor", "round_started_at"):
+            self.put(key, None)
+
+    def rounds(self) -> dict[str, dict[str, Any]]:
+        names = ("municipality_code", "cursor", "started_at", "completed_at", "rows")
+        return {row[0]: dict(zip(names, row[1:], strict=True)) for row in self.db.execute(
+            f"SELECT store_id, {', '.join(names)} FROM store_rounds")}
+
+    def save_round(self, store_id: str, **values: Any) -> None:
+        self.db.execute("INSERT OR IGNORE INTO store_rounds(store_id) VALUES(?)", (store_id,))
+        for name, value in values.items():
+            self.db.execute(f"UPDATE store_rounds SET {name}=? WHERE store_id=?", (value, store_id))
 
     def close(self) -> None:
         self.db.close()
@@ -275,6 +308,40 @@ def store_key(store: dict[str, Any]) -> str:
 
 Fetch = Callable[..., Awaitable[dict[str, Any]]]
 
+# A finished store waits this long before a store that has never been read goes first.
+REFRESH_AFTER = timedelta(days=14)
+# A round that returns less than this share of what the store had removes nothing.
+MIN_SHARE_TO_REMOVE = 0.5
+
+
+def next_store(
+    selected: dict[str, str], rounds: dict[str, dict[str, Any]], *, first: Sequence[str], now: datetime,
+    skip: Iterable[str] = (),
+) -> str | None:
+    """The store to read next; ``selected`` is store id -> municipality.
+
+    1. ``first``: stores or whole municipalities to finish before anything else.
+    2. Finished stores older than ``REFRESH_AFTER``: prices in use come before new ones.
+    3. Stores never finished, one already begun before the others, in the given order.
+    4. The finished store that is oldest.
+    """
+
+    skipped = set(skip)
+    order = [s for s in selected if s not in skipped]
+
+    def value(store_id: str, name: str) -> Any:
+        return rounds.get(store_id, {}).get(name)
+
+    new = sorted((s for s in order if not value(s, "completed_at")), key=lambda s: value(s, "started_at") is None)
+    for wanted in first:
+        match = next((s for s in new if wanted in (s, selected[s])), None)
+        if match:
+            return match
+    done = sorted((s for s in order if value(s, "completed_at")), key=lambda s: value(s, "completed_at"))
+    if done and now - datetime.fromisoformat(value(done[0], "completed_at")) >= REFRESH_AFTER:
+        return done[0]
+    return new[0] if new else done[0] if done else None
+
 
 @dataclass
 class StepReport:
@@ -285,11 +352,14 @@ class StepReport:
     budget_rows: int = 0
     rows_used: int = 0
     offer_rows: int = 0
+    offers_skipped: str | None = None
     catalog_rows: int = 0
     catalog_pages: int = 0
     meta_lookups: int = 0
     meta_found: int = 0
-    round_completed: bool = False
+    stores_completed: list[str] = field(default_factory=list)
+    stores_never_completed: int = 0
+    stores_with_too_few_rows: list[str] = field(default_factory=list)
     rows_removed: int = 0
     stopped: str = "budget"
     calls: int = 0
@@ -302,7 +372,9 @@ async def run_catalog_step(
     store: CatalogStore,
     fetch: Fetch,
     *,
-    cities: Sequence[str],
+    cities: Sequence[str] = (),
+    place: Callable[[list[dict[str, Any]]], dict[str, str]] | None = None,
+    first: Sequence[str] = (),
     max_rows: int,
     reserve_rows: int = 500,
     offers: bool = True,
@@ -310,7 +382,11 @@ async def run_catalog_step(
     now: Callable[[], datetime] = _now,
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
 ) -> StepReport:
-    """Fetch one day's slice. ``fetch(method, path, params=None, json=None)``."""
+    """Fetch one day's slice. ``fetch(method, path, params=None, json=None)``.
+
+    ``place`` gives each wanted store's municipality, in the order to read them.
+    Without it the stores are chosen by the city name Primat gives.
+    """
 
     started = now()
     report = StepReport(started_at=started.isoformat())
@@ -335,25 +411,24 @@ async def run_catalog_step(
 
     listing = await call("GET", "/stores")
     rows = listing if isinstance(listing, list) else listing.get("stores") or listing.get("data") or []
-    wanted = {city.casefold() for city in cities}
-    selected = sorted(
-        (
-            row
-            for row in rows
-            if isinstance(row, dict)
-            and row.get("chain") == "ica"
-            and row.get("tier") == "full"
-            and str(row.get("city") or "").casefold() in wanted
-        ),
+    full = sorted(
+        (row for row in rows if isinstance(row, dict) and row.get("chain") == "ica" and row.get("tier") == "full"),
         key=store_key,
-    )[:MAX_STORES_PER_CALL]
-    report.stores = [store_key(row) for row in selected]
-    store.save_stores(selected, started)
+    )
+    if place is not None:
+        chosen = place(full)
+    else:
+        wanted = {city.casefold() for city in cities}
+        chosen = {store_key(row): str(row["city"]) for row in full
+                  if str(row.get("city") or "").casefold() in wanted}
+    report.stores = list(chosen)
+    store.save_stores([row for row in full if store_key(row) in chosen], started)
+    for store_id, municipality in chosen.items():
+        store.save_round(store_id, municipality_code=municipality)
     store.commit()
-    if not selected:
+    if not chosen:
         report.stopped = "no_full_ica_stores"
         return report
-    native = ",".join(report.stores)
 
     def remaining() -> int:
         return budget - report.rows_used
@@ -362,7 +437,10 @@ async def run_catalog_step(
         # 1. Campaigns on the campaign days: they change more often than a
         # round takes.  Expired ones drop by their own end date in the parser.
         today = started.astimezone(_STOCKHOLM).date().isoformat()
-        if offers and offers_due(store, started, offer_days):
+        native = ",".join(sorted(report.stores))
+        if offers and len(report.stores) > MAX_STORES_PER_CALL:
+            report.offers_skipped = "too_many_stores_for_one_call"
+        elif offers and offers_due(store, started, offer_days):
             cursor = store.get("offers_cursor")
             if cursor is None:
                 store.put("offers_pass_started_at", now().isoformat())
@@ -421,36 +499,48 @@ async def run_catalog_step(
             if remaining() < page_rows:
                 break
 
-            scope = native
-            if store.get("catalog_scope") != scope:
-                # New or removed store: start a fresh round over the new scope.
-                store.put("catalog_scope", scope)
-                store.put("catalog_cursor", None)
-                store.put("round_started_at", None)
-            if store.get("round_started_at") is None:
-                store.put("round_started_at", now().isoformat())
-            params = {"stores": native, "limit": page_rows}
-            cursor = store.get("catalog_cursor")
-            if cursor:
-                params["cursor"] = cursor
+            store_id = next_store(chosen, store.rounds(), first=first, now=started, skip=report.stores_completed)
+            if store_id is None:
+                report.stopped = "all_stores_read"
+                break
+            current = store.rounds()[store_id]
+            if current["started_at"] is None:
+                current["started_at"] = now().isoformat()
+                store.save_round(store_id, started_at=current["started_at"], cursor=None)
+            params = {"stores": store_id, "limit": page_rows}
+            if current["cursor"]:
+                params["cursor"] = current["cursor"]
             page = await call("GET", "/prices", params=params)
             data = [row for row in page.get("data") or [] if isinstance(row, dict)]
             report.rows_used += len(data)
             report.catalog_rows += store.upsert_rows(data, now())
             report.catalog_pages += 1
             cursor = page.get("next_cursor") or None
-            store.put("catalog_cursor", cursor)
+            store.save_round(store_id, cursor=cursor)
             if cursor is None:
-                round_started = datetime.fromisoformat(str(store.get("round_started_at")))
-                report.rows_removed += store.drop_rows_not_seen_since(report.stores, round_started)
-                store.put("round_completed_at", now().isoformat())
-                store.put("round_started_at", None)
-                report.round_completed = True
+                _finish(store, store_id, current["started_at"], now(), report)
             store.commit()
     except QuotaExhausted:
         report.stopped = "quota_exhausted"
         store.commit()
+    rounds = store.rounds()
+    report.stores_never_completed = sum(not rounds[s]["completed_at"] for s in chosen)
     return report
+
+
+def _finish(store: CatalogStore, store_id: str, started_at: str, finished: datetime, report: StepReport) -> None:
+    """Close the store's round. Too few rows keep what the store had and count as no round."""
+
+    seen, held = store.db.execute(
+        "SELECT sum(fetched_at >= ?), count(*) FROM rows WHERE store_id=?", (started_at, store_id)
+    ).fetchone()
+    report.stores_completed.append(store_id)
+    if not seen or seen < held * MIN_SHARE_TO_REMOVE:
+        report.stores_with_too_few_rows.append(store_id)
+        store.save_round(store_id, cursor=None, started_at=None)
+        return
+    report.rows_removed += store.drop_rows_not_seen_since([store_id], datetime.fromisoformat(started_at))
+    store.save_round(store_id, cursor=None, started_at=None, completed_at=finished.isoformat(), rows=seen)
 
 
 def catalog_products(
@@ -496,9 +586,10 @@ _OFFER_FIELDS = ("offer_price", "offer_label", "offer_valid_until")
 def catalog_ready(
     store: CatalogStore, *, store_ids: Sequence[str], min_products: int, require_round: bool = True
 ) -> bool:
-    """True once a full round has finished (unless not required) and every store has usable food rows."""
+    """True once every store has finished a round (unless not required) and has usable food rows."""
 
-    if require_round and store.get("round_completed_at") is None:
+    rounds = store.rounds()
+    if require_round and not all(rounds.get(s, {}).get("completed_at") for s in store_ids):
         return False
     for store_id in store_ids:
         count = store.db.execute(
@@ -549,6 +640,7 @@ __all__ = [
     "default_catalog_path",
     "is_food_category",
     "merge_row",
+    "next_store",
     "offers_due",
     "parse_offer_days",
     "run_catalog_step",
