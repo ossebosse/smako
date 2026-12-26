@@ -143,7 +143,11 @@ async def run_source_job(*, city=None, environment=None, now=None):
     """Caller owns normal refresh lock; no catalog traversal or mandatory-policy edit."""
     from grocery_data.app.connectors.hemkop import HemkopConnector
     from grocery_data.app.connectors.hemkop.client import HemkopAccessChallenge, HemkopRateLimitStop
-    from grocery_data.app.connectors.hemkop.physical_offers import RetainedPhysicalOffers, fetch
+    from grocery_data.app.connectors.hemkop.physical_offers import (
+        RetainedPhysicalOffers,
+        campaign_dates,
+        fetch,
+    )
     from grocery_data.app.connectors.willys.municipality_inventory import build_inventory
     from grocery_data.app.domain import RawBatch
     from grocery_data.app.services.campaign_refresh_policy import campaign_schedule
@@ -234,10 +238,8 @@ async def run_source_job(*, city=None, environment=None, now=None):
                 new_fields = _new_fields(rows)
                 if new_fields and not result.promoted:
                     raise ValueError('every offer waits for review of a new field')  # Keeps the last good offers.
-                windows = [{'valid_from': p.get('startDate'), 'valid_to': p.get('endDate')}
+                windows = [{k: v.isoformat() if v else None for k, v in zip(('valid_from', 'valid_to'), campaign_dates(p), strict=True)}
                     for d in batch.documents for r in d.json_payload().get('results') or [] for p in r.get('potentialPromotions', [])]
-                windows = [{k: datetime.strptime(v, '%d/%m-%Y').replace(tzinfo=UTC).date().isoformat() if v else None
-                    for k, v in w.items()} for w in windows]
                 observed = min(d.fetched_at for d in batch.documents).isoformat()
                 outcomes[identity] = {'status': 'approved' if result.promoted else 'rows_quarantined',
                     'snapshot_id': result.snapshot_id, 'source': f'https://www.hemkop.se/erbjudanden/{identity}',
