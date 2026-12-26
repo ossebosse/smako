@@ -1,16 +1,18 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
-
 from app.services.primat_ica_catalog import (
     CatalogStore,
     QuotaExhausted,
     catalog_products,
     is_food_category,
     merge_row,
+    next_store,
     run_catalog_step,
 )
 
@@ -91,31 +93,39 @@ def test_only_full_ica_stores_in_the_cities_are_fetched(tmp_path):
     report = _step(store, fake, max_rows=19000)
     assert report.stores == ["ica:1003569", "ica:1088004"]
     prices = [params for _m, path, params in fake.calls if path == "/prices"]
-    assert all(p["stores"] == "ica:1003569,ica:1088004" for p in prices)
+    assert {p["stores"] for p in prices if not p.get("offers")} == {"ica:1003569", "ica:1088004"}
 
 
 def test_a_round_continues_across_days_within_the_budget(tmp_path):
     catalog = [_row(s, i) for i in range(500) for s in ("1088004", "1003569")]  # 1000 rows
     store = CatalogStore(tmp_path / "c.sqlite")
-    day1 = _step(store, FakePrimat(catalog), max_rows=500, reserve_rows=0, offers=False)
+    asked = []
+
+    def day():
+        fake = FakePrimat(catalog)
+        report = _step(store, fake, max_rows=500, reserve_rows=0, offers=False)
+        asked.extend(fake.batch_ids)
+        return report
+
+    day1 = day()
     assert day1.budget_rows == 500
-    assert day1.rows_used <= 500 and not day1.round_completed
-    assert store.get("catalog_cursor") is not None
+    assert day1.rows_used <= 500 and not day1.stores_completed
+    assert store.rounds()["ica:1003569"]["cursor"] is not None
+    assert store.rounds()["ica:1088004"]["started_at"] is None  # One store at a time.
     reports = [day1]
     for _ in range(10):
-        reports.append(_step(store, FakePrimat(catalog), max_rows=500, reserve_rows=0, offers=False))
-        if reports[-1].round_completed:
+        reports.append(day())
+        if not reports[-1].stores_never_completed:
             break
-    assert reports[-1].round_completed
+    assert not reports[-1].stores_never_completed
     assert store.counts()["rows_per_store"] == {"ica:1003569": 500, "ica:1088004": 500}
-    assert store.get("catalog_cursor") is None
+    assert all(r["completed_at"] and r["rows"] == 500 for r in store.rounds().values())
     # Package details trail the round and are asked once per product,
     # shared by both stores.
-    fake = FakePrimat(catalog)
     for _ in range(5):
-        _step(store, fake, max_rows=500, reserve_rows=0, offers=False)
+        day()
     assert store.counts()["meta_products"] == 500
-    assert len(fake.batch_ids) == 100
+    assert len(asked) == len(set(asked)) == 500
 
 
 def test_budget_respects_rows_already_used_today_and_the_reserve(tmp_path):
@@ -142,7 +152,7 @@ def test_finished_round_removes_products_the_store_no_longer_sells(tmp_path):
     store = CatalogStore(tmp_path / "c.sqlite")
     _step(store, FakePrimat([_row("1088004", 1), _row("1088004", 2)]), max_rows=19000)
     report = _step(store, FakePrimat([_row("1088004", 1)]), max_rows=19000)
-    assert report.round_completed and report.rows_removed == 1
+    assert "ica:1088004" in report.stores_completed and report.rows_removed == 1
     assert store.counts()["rows_per_store"] == {"ica:1088004": 1}
 
 
@@ -155,14 +165,101 @@ def test_offers_are_read_once_a_day(tmp_path):
     assert first.offer_rows == 1 and second.offer_rows == 0
 
 
-def test_a_new_store_starts_a_new_round(tmp_path):
+def test_a_new_store_leaves_the_others_where_they_were(tmp_path):
     store = CatalogStore(tmp_path / "c.sqlite")
     catalog = [_row(s, i) for i in range(400) for s in ("1088004", "1003569")]
-    only_lund = [STORES[0]]
-    _step(store, FakePrimat(catalog, stores=only_lund), max_rows=300, reserve_rows=0, offers=False)
-    assert store.get("catalog_scope") == "ica:1088004"
-    _step(store, FakePrimat(catalog), max_rows=300, reserve_rows=0, offers=False)
-    assert store.get("catalog_scope") == "ica:1003569,ica:1088004"
+    _step(store, FakePrimat(catalog, stores=[STORES[0]]), max_rows=300, reserve_rows=0, offers=False)
+    begun = store.rounds()["ica:1088004"]
+    assert begun["cursor"]
+    report = _step(store, FakePrimat(catalog), max_rows=300, reserve_rows=0, offers=False)
+    assert report.stores_completed == ["ica:1088004"]  # Finished before the new store begins.
+
+
+def test_the_shared_round_is_taken_over_without_reading_anything_again(tmp_path):
+    """Stockholm's stores were 40 % read with one cursor when the stores got their own (2026-12-26)."""
+    path = tmp_path / "c.sqlite"
+    store = CatalogStore(path)
+
+    def day(n):
+        return datetime(2026, 12, n, 6, tzinfo=UTC)
+
+    store.upsert_rows([_row("1003569", 1)], day(19))
+    store.upsert_rows([_row("1088004", i) for i in range(400)], day(23))
+    store.put("round_completed_at", day(20).isoformat())
+    store.put("round_started_at", day(22).isoformat())
+    store.put("catalog_scope", "ica:1088004")
+    store.put("catalog_cursor", "400")
+    store.commit()
+    store.close()
+    store = CatalogStore(path)
+    rounds = store.rounds()
+    assert rounds["ica:1003569"]["completed_at"] == day(20).isoformat() and not rounds["ica:1003569"]["started_at"]
+    assert rounds["ica:1088004"]["cursor"] == "400" and not rounds["ica:1088004"]["completed_at"]
+    catalog = [_row("1088004", i) for i in range(500)]
+    report = _step(store, FakePrimat(catalog, stores=[STORES[0]]), max_rows=350, reserve_rows=0, offers=False)
+    assert report.catalog_rows == 100 and report.rows_removed == 0
+    assert store.counts()["rows_per_store"]["ica:1088004"] == 500
+    assert store.rounds()["ica:1088004"]["completed_at"]
+
+
+def test_which_store_is_read_next():
+    now = datetime(2026, 12, 27, tzinfo=UTC)
+    selected = {"a": "0180", "b": "0180", "c": "1480", "d": "1280"}
+    rounds = {"b": {"started_at": now.isoformat()}, "d": {"completed_at": (now - timedelta(days=7)).isoformat()}}
+
+    def ask(first=(), skip=(), at=now):
+        return next_store(selected, rounds, first=first, now=at, skip=skip)
+
+    assert ask() == "b"  # Already begun.
+    assert ask(first=["c", "0180"]) == "c" and ask(first=["c", "0180"], skip=["c"]) == "b"
+    later = now + timedelta(days=8)
+    assert ask(first=["0180"], at=later) == "b"  # Owner: Malmö and Lund wait for Stockholm.
+    assert ask(at=later) == "d"  # Then prices in use come before new municipalities.
+    assert ask(skip=["a", "b", "c"]) == "d" and ask(skip=list(selected)) is None
+
+
+def test_a_store_that_suddenly_returns_little_keeps_what_it_had(tmp_path):
+    store = CatalogStore(tmp_path / "c.sqlite")
+    lund = [STORES[0]]
+    _step(store, FakePrimat([_row("1088004", i) for i in range(100)], stores=lund), max_rows=19000, offers=False)
+    before = store.rounds()["ica:1088004"]["completed_at"]
+    report = _step(store, FakePrimat([_row("1088004", 1)], stores=lund), max_rows=19000, offers=False)
+    assert report.stores_with_too_few_rows == ["ica:1088004"] and report.rows_removed == 0
+    assert store.counts()["rows_per_store"] == {"ica:1088004": 100}
+    assert store.rounds()["ica:1088004"]["completed_at"] == before
+
+
+def test_a_store_is_placed_by_its_position_and_not_its_postal_town(tmp_path):
+    from grocery_data.app.services import ica_full_stores
+    from grocery_data.app.services.municipality_geometry import SCB_URL
+
+    def boundary(code, west, east):
+        def part(a, b):
+            return {"properties": {"kommunkod": code}, "geometry": {"type": "Polygon", "coordinates": [
+                [[a, 59.0], [b, 59.0], [b, 60.0], [a, 60.0], [a, 59.0]]]}}
+        payload = json.dumps({"numberMatched": 2, "numberReturned": 2, "crs": {"properties": {"name": "EPSG:4326"}},
+                              "features": [part(west, west + .4), part(west + .4, east)]})
+        return {"source_url": SCB_URL + "?x", "version": "RegSO_2025", "municipality_code": code, "payload": payload,
+                "source_sha256": hashlib.sha256(payload.encode()).hexdigest()}
+
+    asked = []
+
+    async def fetch(code):
+        asked.append(code)
+        if code == "1480":
+            raise OSError("no answer")
+        return boundary(code, *{"0180": (17.0, 18.0), "0184": (18.0, 19.0)}[code])
+
+    def load(codes):
+        return asyncio.run(ica_full_stores.load_boundaries(codes, tmp_path / "b", fetch=fetch))
+
+    boundaries, missing = load(["0180", "0184", "1480"])
+    assert missing == ["1480"] and load(["0180", "0184"])[1] == [] and asked == ["0180", "0184", "1480"]
+    rows = [{"chain": "ica", "store_id": s, "city": "Bromma", "coordinates": {"longitude": x, "latitude": 59.5}}
+            for s, x in (("1", 18.5), ("2", 17.5), ("3", 18.00001), ("4", 12.0), ("5", None), ("6", 17.40001))]
+    chosen, unknown = ica_full_stores.place(rows, boundaries)
+    # ICA Aptiten (6) is beside a line inside Stockholm; store 3 is at the municipal boundary.
+    assert chosen == {"ica:2": "0180", "ica:6": "0180", "ica:1": "0184"} and unknown == ["ica:3", "ica:5"]
 
 
 def test_rate_limit_stops_the_day_and_keeps_progress(tmp_path):
@@ -170,7 +267,7 @@ def test_rate_limit_stops_the_day_and_keeps_progress(tmp_path):
     catalog = [_row("1088004", i) for i in range(1000)]
     report = _step(store, FakePrimat(catalog, fail_after=5), max_rows=19000, offers=False)
     assert report.stopped == "quota_exhausted"
-    assert store.get("catalog_cursor") is not None
+    assert store.rounds()["ica:1088004"]["cursor"] is not None
     assert sum(store.counts()["rows_per_store"].values()) > 0
 
 
@@ -225,11 +322,10 @@ def test_job_does_nothing_when_disabled(monkeypatch, value, capsys):
 
 
 def test_an_offer_missing_from_the_latest_offer_pass_is_dropped(tmp_path, monkeypatch):
-    import app.services.primat_ica_catalog as module
 
     store = CatalogStore(tmp_path / "c.sqlite")
     day = [datetime(2026, 11, 24, 6, tzinfo=UTC)]
-    clock = lambda: day[0]  # noqa: E731
+    clock = lambda: day[0]
     on_offer = [_row("1088004", 1, offer=8.0), _row("1088004", 2, offer=5.0)]
     asyncio.run(run_catalog_step(store, FakePrimat(on_offer), cities=["Lund"], max_rows=19000,
                                  sleep=_no_sleep, now=clock))

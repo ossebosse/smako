@@ -17,7 +17,6 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-
 from app.services.primat_ica_catalog import (
     CatalogStore,
     QuotaExhausted,
@@ -25,6 +24,7 @@ from app.services.primat_ica_catalog import (
     parse_offer_days,
     run_catalog_step,
 )
+
 from grocery_data.app.services.durable_files import atomic_write_bytes
 
 _ALLOWED = {("GET", "/me"), ("GET", "/stores"), ("GET", "/prices"), ("POST", "/batch")}
@@ -46,6 +46,23 @@ def _cities() -> list[str]:
 
     cities = [str(scope["city"]) for scope in refresh_scopes()]
     return cities or [os.getenv("REFRESH_CITY", "Lund")]
+
+
+def _municipalities() -> list[str]:
+    """``PRIMAT_ICA_CATALOG_MUNICIPALITIES``: codes, or ``queue`` for the collection queue's and the live ones."""
+
+    configured = os.getenv("PRIMAT_ICA_CATALOG_MUNICIPALITIES", "").strip()
+    if configured != "queue":
+        return _list(configured)
+    from grocery_data.app.services import collection_queue as cq
+    from grocery_data.collection_queue_cli import live_codes
+
+    live = live_codes()
+    return [*cq.queued_municipalities(cq.read_queue(cq.queue_root()), live), *sorted(live)]
+
+
+def _list(value: str) -> list[str]:
+    return [part.strip() for part in value.split(",") if part.strip()]
 
 
 def _client() -> tuple[httpx.AsyncClient, Any]:
@@ -94,11 +111,24 @@ async def _run() -> dict[str, Any]:
     except BaseException:
         lock.close()
         raise
+    codes, unplaced, unread = _municipalities(), [], []
     try:
+        place = None
+        if codes:
+            from grocery_data.app.services import ica_full_stores
+
+            boundaries, unread = await ica_full_stores.load_boundaries(codes, path.parent / "boundaries")
+
+            def place(rows):
+                chosen, unknown = ica_full_stores.place(rows, boundaries)
+                unplaced.extend(unknown)
+                return chosen
         report = await run_catalog_step(
             store,
             fetch,
-            cities=_cities(),
+            cities=() if codes else _cities(),
+            place=place,
+            first=_list(os.getenv("PRIMAT_ICA_CATALOG_FIRST", "")),
             max_rows=int(os.getenv("PRIMAT_ICA_CATALOG_MAX_ROWS", "19000")),
             reserve_rows=int(os.getenv("PRIMAT_ICA_CATALOG_RESERVE_ROWS", "500")),
             offers=os.getenv("PRIMAT_ICA_CATALOG_OFFERS", "true").casefold() == "true",
@@ -108,8 +138,9 @@ async def _run() -> dict[str, Any]:
             "status": "complete",
             **report.as_dict(),
             **store.counts(),
-            "round_started_at": store.get("round_started_at"),
-            "round_completed_at": store.get("round_completed_at"),
+            "rounds": store.rounds(),
+            "stores_on_a_boundary_or_without_position": unplaced,
+            "municipalities_without_boundary": unread,
             "offers_pass_completed_from": store.get("offers_pass_completed_from"),
             "last_failed_at": store.get("last_failed_at"),
             "last_failed_error": store.get("last_failed_error"),
