@@ -1,5 +1,6 @@
 import json
-from datetime import UTC, datetime
+import os
+from datetime import UTC, datetime, timedelta
 
 from backend.tests.test_storage_maintenance import old
 from deploy.scripts import municipal_retention
@@ -96,3 +97,18 @@ def test_a_recent_attempt_keeps_its_database_even_when_only_raw_files_are_needed
     result = prune_scope(tmp_path, protected_tokens=set(), required_raw={("ica", "body.json")},
                          now=NOW, apply=True)
     assert database.exists() and database.name not in result["removed"]
+
+
+def test_a_recent_attempt_loses_its_database_copy_after_three_days_but_keeps_the_rest(tmp_path):
+    paths = [attempt(tmp_path, i, flat=True) for i in range(1, 7)]
+    ages = {0: 6, 1: 4, 2: 5, 3: 2, 4: 5, 5: 5}  # days; 2 is current, 4 and 5 are the two newest
+    databases = [path.with_suffix(".sqlite") for path in paths]
+    for number, database in enumerate(databases):
+        database.write_bytes(b"a copy of the whole history")
+        when = (NOW - timedelta(days=ages[number])).timestamp()
+        for path in (database, paths[number] / "report.json", paths[number]):
+            os.utime(path, (when, when))
+    result = prune_scope(tmp_path, protected_tokens={paths[2].name}, required_raw=set(), now=NOW, apply=True)
+    assert set(result["removed"]) == {databases[0].name, databases[1].name}
+    assert all((path / "report.json").exists() for path in paths)
+    assert all(database.exists() for database in databases[2:])
