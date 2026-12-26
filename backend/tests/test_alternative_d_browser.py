@@ -324,7 +324,7 @@ def test_loading_suggestions_is_easy_to_see(d):
     expect(loading).to_have_count(0)
 
 
-@pytest.mark.parametrize("version", ["a", "b", "c", "d"])
+@pytest.mark.parametrize("version", ["b", "c", "d"])
 def test_text_typed_while_the_page_loads_is_kept(d, version):
     """Found on beta 2026-12-25: a postcode typed before the account had loaded was wiped."""
     page, _fake, _shot = d
@@ -332,7 +332,7 @@ def test_text_typed_while_the_page_loads_is_kept(d, version):
     page.route("**/api/personal/state*", lambda route: held.append(route))
     page.goto(re.sub(r"/ui/d.*", f"/ui/{version}", page.url))
     if version == "b":
-        page.get_by_role("button", name=re.compile("^Planera mat och handla")).click()
+        page.get_by_role("button", name=re.compile("^Bara handla")).click()
     else:
         go(page, "mat")
     field = page.get_by_label("Ditt postnummer").first

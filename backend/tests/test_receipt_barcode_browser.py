@@ -5,7 +5,12 @@ import re
 import pytest
 from playwright.sync_api import expect
 
-from backend.tests.test_trial_interfaces_browser import Fake, open_screen, ui  # noqa: F401  (fixture)
+from backend.tests.test_trial_interfaces_browser import (  # noqa: F401  (fixture)
+    Fake,
+    open_screen,
+    ui,
+    work_out_week,
+)
 
 GTIN = "7310865004703"
 SCANNER = """window.GroceryBarcodeScanner = {
@@ -21,7 +26,7 @@ SCANNER = """window.GroceryBarcodeScanner = {
     if (!/^\\d{8}$|^\\d{12,13}$/.test(digits)) throw new Error("Streckkoden måste vara EAN-13, EAN-8, UPC-A eller UPC-E.");
     return { normalized_gtin: digits.padStart(14, "0").slice(-13) };
   },
-};""" % GTIN
+};""".replace("%s", GTIN)
 
 
 def receipt(lines):
@@ -60,9 +65,9 @@ def open_receipt(page, fake, fails):
     page.reload()
     page.get_by_label("Ditt postnummer").fill("22350")
     page.get_by_role("button", name="Hitta butiker").click()
-    page.get_by_role("button", name="Skapa matplan").click()
+    work_out_week(page)
     expect(page.get_by_role("heading", name="Din matplan", exact=True)).to_be_visible()
-    open_screen("a", page, "konto")
+    open_screen("c", page, "konto")
     page.get_by_role("button", name="Skanna kvitto").click()
     page.locator('dialog.receipt-dialog input[accept="application/pdf"]').set_input_files(
         files=[{"name": "kvitto.pdf", "mimeType": "application/pdf", "buffer": b"%PDF-1.4"}])

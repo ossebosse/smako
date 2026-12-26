@@ -193,9 +193,9 @@ lösningar från lägre butikstak och i den nedre gränsen
   recept) gör den möjlig. Delveckor godtas så länge de
   återstående platserna kan uppfylla den. På frusen data blir veckan 144 kr
   med falukorv i stället för tre tofu- och kikärtsrätter för 134 kr.
-- **Omväxling som standard i provgränssnitten.** Med tre eller fler middagar
-  skickar `/ui/a` och `/ui/b` `max_same_main_protein_dinners: 2`
-  (`recipe_week_variation`): högst två middagar med samma huvudprotein.
+- **Omväxling som standard.** Högst två middagar med samma huvudprotein
+  när veckan har tre eller fler. Sedan 2026-12-26 väljer inget provgränssnitt
+  rätter med planeraren; reglerna i `planning_rules.py` styr förslagen i stället.
 - **"Har du hemma?"** (`personal.staples_at_home`, `app/services/staples.py`).
   Personen kan bocka för salt, svartpeppar, rapsolja, olivolja, socker,
   vetemjöl och torkade kryddor. Salt, svartpeppar och rapsolja är förbockade
@@ -769,7 +769,9 @@ I Alternativ C väljer personen rätterna och Smako fyller bara i. "Skapa matpla
 är ersatt av "Fyll veckan med N förslag": förslagen läggs i de tomma måltiderna,
 kan bytas ett i taget och räknas först när personen trycker "Räkna ut inköpen".
 Recept som läggs till i en färdig plan väntar på samma sätt och räknas en gång
-(`add_recipes`). Alternativ A och B är oförändrade, liksom den gamla sökningen.
+(`add_recipes`). Sedan 2026-12-26 är Alternativ A borta,
+Alternativ B är bara inköpslistan och Alternativ D är standard. Den gamla sökningen
+finns kvar på den klassiska sidan tills den tas bort där.
 
 - `fill` delar platserna efter personens egen fördelning, annars efter reglerna i
   `planning_rules.py`. Kött och kyckling är ett slag i reglerna.

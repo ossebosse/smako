@@ -2,7 +2,7 @@
    slots, one per meal. A recipe chosen on the map takes a slot; an empty slot offers a
    link of one's own, suggestions, and wishes for that meal. The week lives in saved.week
    until the purchases are worked out for all of it at once. What a person never or always
-   wants (allergies, Ät inte ...) is on the account. Alternativ A, B and C stay as they are. */
+   wants (allergies, Ät inte ...) is on the account. Alternativ B and C stay as they are. */
 (() => {
   "use strict";
   const N = window.SmakoNext, { el, button, money, S, saved, api } = N;

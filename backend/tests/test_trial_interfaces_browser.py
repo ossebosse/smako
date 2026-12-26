@@ -1,4 +1,4 @@
-"""Both trial interfaces in a real browser against a small stand-in for the API.
+"""Alternativ B and C in a real browser against a small stand-in for the API.
 
 Covers what the interfaces themselves do: the pantry (with the form recipes
 need), the meat choice, registering a purchase, the account, and an item that
@@ -26,6 +26,7 @@ class Server(ThreadingHTTPServer):
     request_queue_size = 128
 
 
+LIST_ONLY = "Alternativ B only makes shopping lists"
 GUEST = {"status": "SIGN_IN_AVAILABLE", "membership": "guest", "message": "Du är gäst.", "guest_limits": {"recipes": 3, "servings": 2},
          "registration_available": True, "oidc_available": False}
 MEMBER = {**GUEST, "status": "SIGNED_IN", "membership": "member", "message": "Du är medlem."}
@@ -182,6 +183,12 @@ class Fake:
                                       "servings": int(query.get("servings", 2)), "meal_type": "dinner", "cuisines": ["italian"], "vegetarian": False, "fish": False,
                                       "popularity": 5, "active_minutes": 40, "total_minutes": 90,
                                       "ingredients": [{"name": "blandfärs", "quantity": 400, "unit": "g"}, {"name": "salt", "quantity": 5, "unit": "g"}]}]}
+        if path == "personal/suggestions":
+            taken = {i.split(":")[0] for i in body["recipe_ids"]}
+            return 200, {"ready": True, "likes": [], "suggestions": [
+                {"recipe_id": f"ratt-{n}:1:a", "base_id": f"ratt-{n}", "name": f"Rätt {n}", "servings": 2, "meal_type": body["meal_type"], "fish": False, "vegetarian": False,
+                 "total_minutes": 30, "adds": {"total": 40, "portion": 20}, "from_pantry": [], "likes": []}
+                for n in range(1, 12) if f"ratt-{n}" not in taken][:body.get("count", 3)]}
         if path == "store-map/linked-recipe":
             source = {**LINK_DRAFT["source"], "total_minutes": 45}
             return 200, {"draft": {**LINK_DRAFT, "source": source, "checks": {"contains": [], "unclear": [], "check": []}},
@@ -262,14 +269,14 @@ class Fake:
         return 404, {"detail": f"Saknas i teststödet: {path}"}
 
 
-@pytest.fixture(params=["a", "b"])
+@pytest.fixture(params=["b", "c"])
 def ui(request):
     class Handler(SimpleHTTPRequestHandler):
         def log_message(self, *_):
             pass
 
         def do_GET(self):
-            self.path = re.sub(r"^/ui/([ab]).*", r"/next/\1.html", self.path).replace("/static/", "/")
+            self.path = re.sub(r"^/ui/([b-d]).*", r"/next/\1.html", self.path).replace("/static/", "/")
             return super().do_GET()
 
     server = Server(("127.0.0.1", 0), partial(Handler, directory=str(STATIC)))
@@ -308,11 +315,22 @@ def ui(request):
 
 def open_screen(name, page, screen):
     """The pantry and the account are a tab or a top link in A and buttons on the first screen in B."""
-    if name == "a":
+    if name == "c":
         page.goto(re.sub(r"#.*|$", f"#{screen}", page.url, count=1))
     else:
         page.locator("a.brand").click()
         page.get_by_role("button", name=re.compile("Skafferi" if screen == "skafferi" else "konto", re.IGNORECASE)).click()
+
+
+def work_out_week(page):
+    """The week is filled with suggestions, then the purchases are worked out once."""
+    page.get_by_role("button", name=re.compile(r"^Fyll (veckan|på) med \d+ förslag")).click()
+    page.locator(".sticky").get_by_role("button", name="Räkna ut inköpen").click()
+
+
+def filled(fake):
+    """What the page asked for when the week was filled."""
+    return [body for _, path, body in fake.calls if path == "personal/suggestions" and body.get("fill")]
 
 
 def add_potatoes(name, page):
@@ -325,27 +343,28 @@ def add_potatoes(name, page):
     expect(page.locator(".pantry .item-kind")).to_have_text("")
 
 
+def list_in_b(page):
+    page.locator("a.brand").click()
+    page.get_by_role("button", name=re.compile("Bara handla")).click()
+    page.get_by_label("Ditt postnummer").fill("22350")
+    page.get_by_role("button", name="Hitta butiker").click()
+    page.get_by_role("button", name="Nästa").click()
+
+
 def plan_meat_dinners(name, page):
-    if name == "a":
+    if name == "c":
         page.goto(re.sub(r"#.*", "#mat", page.url))
         page.get_by_label("Ditt postnummer").fill("22350")
         page.get_by_role("button", name="Hitta butiker").click()
         page.get_by_role("radio", name=re.compile("^Kött")).click()
-        page.get_by_role("button", name="Skapa matplan").click()
+        work_out_week(page)
         expect(page.get_by_role("heading", name="Din matplan", exact=True)).to_be_visible()
         page.goto(re.sub(r"#.*", "#handla", page.url))
-    else:
-        page.locator("a.brand").click()
-        page.get_by_role("button", name=re.compile("Planera mat och handla")).click()
-        page.get_by_label("Ditt postnummer").fill("22350")
-        page.get_by_role("button", name="Hitta butiker").click()
-        page.get_by_role("button", name="Nästa").click()
-        page.get_by_role("button", name="Nästa").click()
-        page.get_by_role("radio", name=re.compile("^Kött")).click()
-        expect(page.get_by_text("Skafferiet: 1 vara hemma används först.")).to_be_visible()
-        page.get_by_role("button", name="Nästa").click()
-        page.get_by_role("button", name="Skapa matplan").click()
-        expect(page.get_by_role("heading", name="Veckans recept", exact=True)).to_be_visible()
+    else:  # B works out a shopping list; the stand-in answers with the same plan.
+        list_in_b(page)
+        page.get_by_label("Lägg till vara").fill("tandborste 1 st")
+        page.get_by_role("button", name=re.compile("Tandborste · 1 st")).click()
+        page.get_by_role("button", name="Hitta billigaste butikerna").click()
         page.get_by_role("button", name="Visa handlingslistan").click()
     expect(page.get_by_role("heading", name="Handla", level=1)).to_be_visible()
 
@@ -359,7 +378,7 @@ def test_pantry_meat_choice_and_registered_purchase(ui):
 
     plan_meat_dinners(name, page)
     sent = next(body for method, path, body in fake.calls if path == "plans")
-    assert [m["diet"] for m in sent["personal"]["meals"]] == ["meat", "mixed", "mixed"]
+    assert [m["diet"] for m in sent["personal"]["meals"]] == (["meat"] if name == "c" else [])
     assert sent["personal"]["use_pantry"] is True and sent["personal"]["pantry_revision"] == fake.states["guest"]["revision"]
     expect(page.get_by_text("Från skafferiet, behöver inte köpas: potatis 600 g.")).to_be_visible()
     shot("handla")
@@ -380,14 +399,11 @@ def test_pantry_meat_choice_and_registered_purchase(ui):
 
 def test_each_meal_has_its_own_distribution_weight_and_nutrition_like_personal(ui):
     name, page, fake, shot = ui
-    if name == "a":
-        page.goto(re.sub(r"#.*|$", "#mat", page.url, count=1))
-    else:
-        page.get_by_role("button", name=re.compile("Planera mat och handla")).click()
+    if name == "b":
+        pytest.skip(LIST_ONLY)
+    page.goto(re.sub(r"#.*|$", "#mat", page.url, count=1))
     page.get_by_label("Ditt postnummer").fill("22350")
     page.get_by_role("button", name="Hitta butiker").click()
-    if name == "b":
-        page.get_by_role("button", name="Nästa").click()
     # Breakfasts appear only when added. A guest has three recipes, so one dinner makes room.
     expect(page.get_by_role("group", name="Frukost")).to_have_count(0)
     expect(page.get_by_role("button", name="Lägg till frukost")).to_be_disabled()
@@ -422,33 +438,28 @@ def test_each_meal_has_its_own_distribution_weight_and_nutrition_like_personal(u
     page.get_by_role("button", name="Klar").click()
     shot("maltider")
 
-    if name == "b":
-        page.get_by_role("button", name="Nästa").click()
-        page.get_by_role("button", name="Nästa").click()
-    page.get_by_role("button", name="Skapa matplan").click()
+    work_out_week(page)
     expect(page.get_by_text("Per portion, uppskattat: 640 kcal · 38 g protein · 52 g kolhydrater · 30 g fett")).to_be_visible()
     sent = next(body for method, path, body in fake.calls if path == "plans")
     meals = sent["personal"]["meals"]
-    assert [(m["meal_type"], m["count"], m["servings"]) for m in meals] == [("dinner", 2, 2), ("breakfast", 1, 1), ("snack", 0, 1)]
-    assert meals[0]["limits"] == {"min_protein_g": 30, "min_carbs_g": 80, "max_kcal": 700} and meals[0]["distribution"] == {"fish": 1}
-    assert meals[1]["limits"] == {} and meals[1]["distribution"] == {}
-    assert meals[2]["limits"] == {}
-    assert [m["max_same_base_meals"] for m in meals] == [2, 2, None]
+    assert [(m["meal_type"], m["count"], m["servings"]) for m in meals] == [("dinner", 2, 2), ("breakfast", 1, 1)]
+    assert meals[0]["limits"] == {"min_protein_g": 30, "min_carbs_g": 80, "max_kcal": 700}
+    # The kinds of dish steer the suggestions; the plan holds the dishes that were chosen.
+    assert [(b["meal_type"], b["count"], b["distribution"]) for b in filled(fake)] == [("dinner", 2, {"fish": 1}), ("breakfast", 1, {})]
+    assert meals[1]["limits"] == {}
     shot("naring-recept")
 
 
 def test_searches_use_the_area_of_a_typed_postcode(ui):
     """A Lund postcode other than the area's own still finds Lund's products."""
     name, page, fake, _shot = ui
-    page.goto(re.sub(r"#.*|$", "#lista" if name == "a" else "", page.url, count=1))
+    page.goto(re.sub(r"#.*|$", "#lista" if name == "c" else "", page.url, count=1))
     if name == "b":
-        page.get_by_role("button", name=re.compile("Planera mat och handla")).click()
+        page.get_by_role("button", name=re.compile("Bara handla")).click()
     page.get_by_label("Ditt postnummer").fill("22362")
     page.get_by_role("button", name="Hitta butiker").click()
     expect(page.get_by_text("Lund", exact=False).first).to_be_visible()
     if name == "b":
-        page.get_by_role("button", name="Nästa").click()
-        page.get_by_role("button", name="Nästa").click()
         page.get_by_role("button", name="Nästa").click()
     with page.expect_response(lambda r: "shopping-suggestions" in r.url) as searched:
         page.locator(".items input:visible").first.fill("kikärtor")
@@ -457,17 +468,13 @@ def test_searches_use_the_area_of_a_typed_postcode(ui):
     assert asked and {q["postal_code"] for q in asked} == {"22350"}
 def test_progress_runs_0_to_100_with_time_since_the_press_and_the_recipe_share_is_shown(ui):
     name, page, fake, shot = ui
+    if name == "b":
+        pytest.skip(LIST_ONLY)
     fake.job = [{"stage": "queued", "progress": None, "engine": None}]
-    if name == "a":
-        page.goto(re.sub(r"#.*|$", "#mat", page.url, count=1))
-    else:
-        page.get_by_role("button", name=re.compile("Planera mat och handla")).click()
+    page.goto(re.sub(r"#.*|$", "#mat", page.url, count=1))
     page.get_by_label("Ditt postnummer").fill("22350")
     page.get_by_role("button", name="Hitta butiker").click()
-    if name == "b":
-        for _ in range(3):
-            page.get_by_role("button", name="Nästa").click()
-    page.get_by_role("button", name="Skapa matplan").click()
+    work_out_week(page)
     busy = page.locator(".busy")
     expect(busy.get_by_text(re.compile(r"^0:0\d sedan du tryckte$"))).to_be_visible()
     bar = busy.get_by_role("progressbar")
@@ -489,12 +496,11 @@ def test_progress_runs_0_to_100_with_time_since_the_press_and_the_recipe_share_i
     shot("progress")
     fake.job.clear()
     expect(busy).to_be_hidden(timeout=8000)
-    if name == "a":
-        expect(page.get_by_text("Ca 42,10 kr av 63,40 kr går till recepten")).to_be_visible()
-        expect(page.get_by_role("img", name="66 procent av inköpet går till recepten")).to_be_visible()
-        page.get_by_role("button", name="Till handlingslistan").click()
-        expect(page.get_by_text("Ca 42,10 kr av 63,40 kr går till recepten")).to_be_visible()
-        shot("andel")
+    expect(page.get_by_text("Ca 42,10 kr av 63,40 kr går till recepten")).to_be_visible()
+    expect(page.get_by_role("img", name="66 procent av inköpet går till recepten")).to_be_visible()
+    page.get_by_role("button", name="Till handlingslistan").click()
+    expect(page.get_by_text("Ca 42,10 kr av 63,40 kr går till recepten")).to_be_visible()
+    shot("andel")
 
 
 def test_rice_by_name_is_not_enough_so_a_chosen_product_is_offered(ui):
@@ -541,7 +547,7 @@ def test_account_is_created_and_left_inside_the_interface(ui):
     page.get_by_role("button", name="Ja, flytta till kontot").click()
     expect(page.get_by_role("heading", name="Du är inloggad")).to_be_visible()
     expect(page.get_by_role("button", name="Öppna skafferiet (1 vara)")).to_be_visible()
-    if name == "a":
+    if name == "c":
         expect(page.locator("#account")).to_have_text("Konto")
     shot("inloggad")
     page.get_by_role("button", name="Logga ut").click()
@@ -555,7 +561,7 @@ def test_a_signed_in_member_can_choose_more_dinners_and_portions_than_a_guest(ui
     """The account status carries guest_limits for members too; they must not cap a member."""
     name, page, fake, _shot = ui
     if name == "b":
-        pytest.skip("Alternativ A is the default interface; B shares the same limits code")
+        pytest.skip(LIST_ONLY)
     fake.owner = "account"
     page.goto(re.sub(r"#.*|$", "#mat", page.url, count=1))
     page.reload()
@@ -569,7 +575,7 @@ def test_a_signed_in_member_can_choose_more_dinners_and_portions_than_a_guest(ui
     expect(dinner.get_by_role("group", name="Antal middagar")).to_contain_text("6")
     expect(dinner.get_by_role("group", name="Portioner per rätt")).to_contain_text("4")
     expect(page.get_by_text("Som gäst får du")).to_have_count(0)
-    page.get_by_role("button", name="Skapa matplan").click()
+    work_out_week(page)
     expect(page.get_by_role("heading", name="Din matplan", exact=True)).to_be_visible()
     dinner_request = next(body for method, path, body in fake.calls if path == "plans")["personal"]["meals"][0]
     assert (dinner_request["count"], dinner_request["servings"]) == (6, 4)
@@ -604,7 +610,7 @@ def test_the_shops_own_offer_codes_and_product_texts_are_not_shown(ui, text, sho
 
 def test_toothbrush_is_saved_as_not_food_the_way_the_server_sees_it(ui):
     name, page, fake, _shot = ui
-    if name == "a":
+    if name == "c":
         page.goto(re.sub(r"#.*|$", "#lista", page.url, count=1))
     else:
         page.get_by_role("button", name=re.compile("Bara handla")).click()
@@ -620,15 +626,11 @@ def test_toothbrush_is_saved_as_not_food_the_way_the_server_sees_it(ui):
 
 def test_staples_at_home_are_asked_and_not_bought(ui):
     name, page, fake, shot = ui
-    if name == "a":
-        page.goto(re.sub(r"#.*|$", "#mat", page.url, count=1))
-    else:
-        page.get_by_role("button", name=re.compile("Planera mat och handla")).click()
+    if name == "b":
+        pytest.skip(LIST_ONLY)
+    page.goto(re.sub(r"#.*|$", "#mat", page.url, count=1))
     page.get_by_label("Ditt postnummer").fill("22350")
     page.get_by_role("button", name="Hitta butiker").click()
-    if name == "b":
-        page.get_by_role("button", name="Nästa").click()
-        page.get_by_role("button", name="Nästa").click()
     home = page.get_by_role("group", name="Har du hemma?")
     # Salt, pepper and rapeseed oil are ticked from the start; olive oil is not.
     expect(home.get_by_role("button", name="Salt", exact=True)).to_have_attribute("aria-pressed", "true")
@@ -638,36 +640,25 @@ def test_staples_at_home_are_asked_and_not_bought(ui):
     expect(home.get_by_role("button", name="Torkade kryddor")).to_have_count(0)
     expect(home.get_by_role("button", name="Svartpeppar")).to_have_attribute("aria-pressed", "false")
     shot("hemma")
-    if name == "b":
-        page.get_by_role("button", name="Nästa").click()
-    page.get_by_role("button", name="Skapa matplan").click()
-    expect(page.get_by_role("heading", name="Din matplan" if name == "a" else "Veckans recept", exact=True)).to_be_visible()
+    work_out_week(page)
+    expect(page.get_by_role("heading", name="Din matplan", exact=True)).to_be_visible()
     sent = next(body for method, path, body in fake.calls if path == "plans")
     assert sent["personal"]["staples_at_home"] == ["salt", "rapsolja"]
-    # Three dinners: at most two with the same main protein.
-    assert sent["recipe_preferences"]["max_same_main_protein_dinners"] == 2
-    if name == "a":
-        page.goto(re.sub(r"#.*", "#handla", page.url))
-    else:
-        page.get_by_role("button", name="Visa handlingslistan").click()
+    page.goto(re.sub(r"#.*", "#handla", page.url))
     expect(page.get_by_text(re.compile("Har du hemma, behöver inte köpas: salt, rapsolja\\."))).to_be_visible()
 
 
 def start_plan(name, page):
-    if name == "a":
-        page.goto(re.sub(r"#.*|$", "#mat", page.url, count=1))
-    else:
-        page.get_by_role("button", name=re.compile("Planera mat och handla")).click()
+    page.goto(re.sub(r"#.*|$", "#mat", page.url, count=1))
     page.get_by_label("Ditt postnummer").fill("22350")
     page.get_by_role("button", name="Hitta butiker").click()
-    if name == "b":
-        for _ in range(3):
-            page.get_by_role("button", name="Nästa").click()
-    page.get_by_role("button", name="Skapa matplan").click()
+    work_out_week(page)
 
 
 def test_a_liked_dinner_shows_its_cost_and_a_cheaper_recipe(ui):
     name, page, fake, shot = ui
+    if name == "b":
+        pytest.skip(LIST_ONLY)
     page.evaluate("""() => { const s = JSON.parse(localStorage.getItem("smako.next.v1") || "{}");
         s.settings = { ...(s.settings || {}), likes: ["potatis", "oxfilé"] }; localStorage.setItem("smako.next.v1", JSON.stringify(s)); }""")
     page.reload()
@@ -690,6 +681,8 @@ def test_a_liked_dinner_shows_its_cost_and_a_cheaper_recipe(ui):
 
 def test_a_like_in_several_dinners_is_priced_against_the_week_without_it(ui):
     name, page, fake, shot = ui
+    if name == "b":
+        pytest.skip(LIST_ONLY)
     page.evaluate("""() => { const s = JSON.parse(localStorage.getItem("smako.next.v1") || "{}");
         s.settings = { ...(s.settings || {}), likes: ["lök"] }; localStorage.setItem("smako.next.v1", JSON.stringify(s)); }""")
     page.reload()
@@ -733,11 +726,11 @@ def test_store_list_stays_put_can_be_searched_and_hides_the_covered_online_shop(
                      + [{"context_id": "stora", "display_name": "Stora Coop Lund", "address": "Traktorvägen 2", "distance_km": 2.4,
                          "base_price_context_id": "online"},
                         {"context_id": "online", "display_name": "Coop Online Syd", "distance_km": None}])
-    if name == "a":
+    if name == "c":
         page.get_by_role("button", name=re.compile("^Var du handlar")).click()
     else:
-        page.get_by_role("button", name=re.compile("Planera mat och handla")).click()
-    scope = page.get_by_role("dialog") if name == "a" else page
+        page.get_by_role("button", name=re.compile("Bara handla")).click()
+    scope = page.get_by_role("dialog") if name == "c" else page
     scope.get_by_label("Ditt postnummer").fill("22350")
     scope.get_by_role("button", name="Hitta butiker").click()
     if name == "b":
@@ -767,7 +760,7 @@ def test_store_list_stays_put_can_be_searched_and_hides_the_covered_online_shop(
 def test_meat_distribution_shows_only_meat_kinds_and_drops_old_counts(ui):
     """Owner report 2026-11-19: Kött with 1 vegetarian and 1 fish left from Allt blocked the plan."""
     name, page, fake, shot = ui
-    if name != "a":
+    if name != "c":
         return
     page.goto(re.sub(r"#.*|$", "#mat", page.url, count=1))
     page.get_by_label("Ditt postnummer").fill("22350")
@@ -786,17 +779,17 @@ def test_meat_distribution_shows_only_meat_kinds_and_drops_old_counts(ui):
     expect(page.get_by_text("1 av 3 måltider fördelade · 2 kvar")).to_be_visible()
     page.get_by_role("button", name="Klar").click()
     shot("kott-fordelning")
-    page.get_by_role("button", name="Skapa matplan").click()
+    work_out_week(page)
     expect(page.get_by_role("heading", name="Din matplan", exact=True)).to_be_visible()
     sent = next(body for method, path, body in fake.calls if path == "plans")
-    assert sent["personal"]["meals"][0]["diet"] == "meat" and sent["personal"]["meals"][0]["distribution"] == {"chicken": 1}
+    assert sent["personal"]["meals"][0]["diet"] == "meat" and filled(fake)[0]["distribution"] == {"chicken": 1}
 
 
 def test_number_of_ingredients_is_chosen_under_more_choices_and_keeps_the_time_limit(ui):
     """Owner decision 2026-11-20: "Fler val" chooses how many ingredients; "Tid i köket" can ask for more."""
     name, page, fake, shot = ui
     if name == "b":
-        pytest.skip("Alternativ A is the default interface; B shares the same settings code")
+        pytest.skip(LIST_ONLY)
     page.goto(re.sub(r"#.*|$", "#mat", page.url, count=1))
     page.get_by_label("Ditt postnummer").fill("22350")
     page.get_by_role("button", name="Hitta butiker").click()
@@ -808,7 +801,7 @@ def test_number_of_ingredients_is_chosen_under_more_choices_and_keeps_the_time_l
     shot("ingredienser")
     page.get_by_role("button", name="Klar").click()
     expect(page.get_by_role("button", name="Antal ingredienser: Många")).to_be_visible()
-    page.get_by_role("button", name="Skapa matplan").click()
+    work_out_week(page)
     expect(page.get_by_role("heading", name="Din matplan", exact=True)).to_be_visible()
     dinner = next(body for method, path, body in fake.calls if path == "plans")["personal"]["meals"][0]["recipe_choices"]
     assert (dinner["max_active_minutes"], dinner["min_ingredients"], dinner["max_ingredients"]) == (30, 13, None)
@@ -817,59 +810,42 @@ def test_number_of_ingredients_is_chosen_under_more_choices_and_keeps_the_time_l
 def test_more_in_the_kitchen_asks_for_more_ingredients_without_a_time_limit(ui):
     name, page, fake, _shot = ui
     if name == "b":
-        pytest.skip("Alternativ A is the default interface; B shares the same settings code")
+        pytest.skip(LIST_ONLY)
     page.goto(re.sub(r"#.*|$", "#mat", page.url, count=1))
     page.get_by_label("Ditt postnummer").fill("22350")
     page.get_by_role("button", name="Hitta butiker").click()
     page.get_by_role("radio", name=re.compile("^Gärna mer")).click()
-    page.get_by_role("button", name="Skapa matplan").click()
+    work_out_week(page)
     expect(page.get_by_role("heading", name="Din matplan", exact=True)).to_be_visible()
     dinner = next(body for method, path, body in fake.calls if path == "plans")["personal"]["meals"][0]["recipe_choices"]
     assert (dinner["max_active_minutes"], dinner["min_ingredients"], dinner["max_ingredients"]) == (None, 13, None)
-
-
-def test_week_wide_ingredient_bounds_are_not_sent(ui):
-    """QA 2026-12-02: the request always carried 10-15 ingredients, even with "Spelar ingen roll"."""
-    name, page, fake, _shot = ui
-    if name == "b":
-        pytest.skip("Alternativ A is the default interface; B shares the same request code")
-    page.goto(re.sub(r"#.*|$", "#mat", page.url, count=1))
-    page.get_by_label("Ditt postnummer").fill("22350")
-    page.get_by_role("button", name="Hitta butiker").click()
-    expect(page.get_by_role("radio", name=re.compile("^Gärna mer"))).to_be_visible()
-    page.get_by_role("button", name="Skapa matplan").click()
-    expect(page.get_by_role("heading", name="Din matplan", exact=True)).to_be_visible()
-    sent = next(body for method, path, body in fake.calls if path == "plans")
-    assert (sent["recipe_preferences"]["min_ingredients"], sent["recipe_preferences"]["max_ingredients"]) == (None, None)
-    dinner = sent["personal"]["meals"][0]["recipe_choices"]
-    assert (dinner["min_ingredients"], dinner["max_ingredients"]) == (None, None)
 
 
 def test_a_failed_plan_error_stays_on_its_own_tab(ui):
     """QA 2026-12-02: the error from a failed plan followed the user to every other tab."""
     name, page, fake, _shot = ui
     if name == "b":
-        pytest.skip("Alternativ A has tabs; B shows the error on its own step")
+        pytest.skip(LIST_ONLY)
     fake.plan_error = "Vi hittar inte varor till recepten i de valda butikerna. Välj fler butiker."
     page.goto(re.sub(r"#.*|$", "#mat", page.url, count=1))
     page.get_by_label("Ditt postnummer").fill("22350")
     page.get_by_role("button", name="Hitta butiker").click()
     expect(page.get_by_role("radio", name=re.compile("^Gärna mer"))).to_be_visible()
-    page.get_by_role("button", name="Skapa matplan").click()
+    work_out_week(page)
     expect(page.get_by_role("alert")).to_contain_text("Välj fler butiker.")
-    page.locator('.tabs a[data-tab="skafferi"]').click()
+    page.locator('.tabs a[data-tab="lista"]').click()
     expect(page.get_by_text("Välj fler butiker.")).to_have_count(0)
     page.locator('.tabs a[data-tab="mat"]').click()
     expect(page.get_by_text("Välj fler butiker.")).to_have_count(0)
 
 
-def test_personal_opens_alternative_a_unless_admin_chose_classic():
+def test_personal_opens_alternative_d_unless_admin_chose_classic():
     class Handler(SimpleHTTPRequestHandler):
         def log_message(self, *_):
             pass
 
         def do_GET(self):
-            self.path = re.sub(r"^/ui/([ab]).*", r"/next/\1.html", self.path).replace("/static/", "/")
+            self.path = re.sub(r"^/ui/([b-d]).*", r"/next/\1.html", self.path).replace("/static/", "/")
             return super().do_GET()
 
     server = Server(("127.0.0.1", 0), partial(Handler, directory=str(STATIC)))
@@ -880,7 +856,10 @@ def test_personal_opens_alternative_a_unless_admin_chose_classic():
         page = browser.new_page()
         page.route("**/api/**", lambda route: route.fulfill(status=503, content_type="application/json", body="{}"))
         page.goto(f"{base}/personal.html")
-        page.wait_for_url(f"{base}/ui/a")
+        page.wait_for_url(f"{base}/ui/d")
+        page.evaluate('localStorage.setItem("smako.ui", "a")')  # Chosen before A was removed.
+        page.goto(f"{base}/personal.html")
+        page.wait_for_url(f"{base}/ui/d")
         page.evaluate('localStorage.setItem("smako.ui", "standard")')
         page.goto(f"{base}/personal.html")
         page.wait_for_timeout(300)
@@ -892,7 +871,7 @@ def test_personal_opens_alternative_a_unless_admin_chose_classic():
 def test_a_found_recipe_goes_to_the_shopping_list_or_the_plan(ui):
     """Owner request 2026-11-27: search recipes, add to the shopping list or the meal plan."""
     name, page, fake, shot = ui
-    if name == "a":
+    if name == "c":
         page.goto(re.sub(r"#.*|$", "#lista", page.url, count=1))
     else:
         page.get_by_role("button", name=re.compile("Bara handla")).click()
@@ -936,6 +915,8 @@ def wait_for_hanging_start(page, fake):
 def test_a_calculation_can_be_stopped_and_the_server_is_told(ui):
     """Owner request 2026-12-20: "Man ska kunna avbryta"."""
     name, page, fake, _shot = ui
+    if name == "b":
+        pytest.skip(LIST_ONLY)
     fake.job = [{"stage": "week_search", "progress": None, "engine": {"elapsed_seconds": 3, "limit_seconds": 58}}]
     start_plan(name, page)
     busy = page.locator(".busy")
@@ -950,6 +931,8 @@ def test_a_calculation_can_be_stopped_and_the_server_is_told(ui):
 def test_a_start_the_server_never_answers_gives_up_and_says_so(ui):
     """QA 2026-12-02: the page stayed at 0 % "Skickar till Smako" for minutes."""
     name, page, fake, _shot = ui
+    if name == "b":
+        pytest.skip(LIST_ONLY)
     fake.hang = True
     page.clock.install()
     start_plan(name, page)
@@ -968,6 +951,8 @@ def test_a_start_the_server_never_answers_gives_up_and_says_so(ui):
 
 def test_a_start_whose_answer_was_lost_is_found_by_its_request_id(ui):
     name, page, fake, _shot = ui
+    if name == "b":
+        pytest.skip(LIST_ONLY)
     fake.hang, fake.accepted = True, True
     page.clock.install()
     start_plan(name, page)
@@ -975,10 +960,7 @@ def test_a_start_whose_answer_was_lost_is_found_by_its_request_id(ui):
     page.clock.fast_forward("00:21")
     expect(page.locator(".busy")).to_be_hidden(timeout=8000)
     expect(page.get_by_text("Smako svarar inte", exact=False)).to_have_count(0)
-    if name == "a":
-        expect(page.get_by_role("heading", name="Din matplan", exact=True)).to_be_visible()
-    else:
-        expect(page.get_by_role("heading", name="Veckans recept", exact=True)).to_be_visible()
+    expect(page.get_by_role("heading", name="Din matplan", exact=True)).to_be_visible()
     for route in fake.hanging:
         route.abort()
 
@@ -987,7 +969,7 @@ def test_an_item_no_store_sells_is_said_so_and_named_after_the_count(ui):
     """QA 2026-12-02: "xyzqq 500 g" was added, then left out of the result without a word."""
     name, page, fake, _shot = ui
     add_potatoes(name, page)  # The meal plan below, as in the other tests.
-    if name == "a":
+    if name == "c":
         page.goto(re.sub(r"#.*|$", "#lista", page.url, count=1))
     else:
         page.locator("a.brand").click()
@@ -1069,7 +1051,7 @@ def open_map(page):
 def test_a_campaign_on_the_map_becomes_a_meal_bought_in_that_shop(ui):
     name, page, fake, shot = ui
     if name == "b":
-        pytest.skip("The map is part of Alternativ A.")
+        pytest.skip(LIST_ONLY)
     open_map(page)
     expect(page.get_by_text("2 butiker i Lund.")).to_be_visible()
     expect(page.get_by_text("Vi vet inte var Butiken utan plats ligger")).to_be_visible()
@@ -1115,7 +1097,7 @@ def test_a_campaign_on_the_map_becomes_a_meal_bought_in_that_shop(ui):
     item.get_by_role("button", name="Visa matplan").click()
     expect(page.get_by_text("Laxfilé köps på Testbutiken Lund")).to_be_visible()
     shot("map-picks")
-    page.get_by_role("button", name="Skapa matplan med 1 recept").click()
+    page.locator(".picks").get_by_role("button", name="Räkna ut inköpen").click()
     expect(page.get_by_role("heading", name="Din matplan", exact=True)).to_be_visible()
     sent = next(body for _, path, body in fake.calls if path == "plans")["personal"]
     [slot], [pick] = sent["slots"], sent["store_picks"]
@@ -1128,7 +1110,7 @@ def pick_salmon(page, first=True):
     if first:
         open_map(page)
     else:  # Keeps the plan saved in the browser.
-        page.locator("header.top").get_by_role("link", name="Kampanjkarta").click()
+        page.locator("nav.tabs").get_by_role("link", name="Karta").click()
     page.locator(".map-list").get_by_role("button", name=re.compile("Testbutiken Lund")).click()
     page.get_by_role("dialog", name="Testbutiken Lund").get_by_role("button", name=re.compile("Laxfilé")).click()
     item = page.get_by_role("dialog", name="Laxfilé")
@@ -1139,8 +1121,8 @@ def pick_salmon(page, first=True):
 def test_a_new_visitor_sees_the_south_and_finds_shops_by_zooming_or_by_position(ui):
     name, page, fake, shot = ui
     if name == "b":
-        pytest.skip("The map is part of Alternativ A.")
-    page.locator("header.top").get_by_role("link", name="Kampanjkarta").click()
+        pytest.skip(LIST_ONLY)
+    page.locator("nav.tabs").get_by_role("link", name="Karta").click()
     expect(page.get_by_text(re.compile("Smako har kampanjer från 1 butik i Lund. Zooma in"))).to_be_visible(timeout=15000)
     asked = next(body for _, path, body in fake.calls if path == "store-map/all")
     assert "postal_code" not in asked
@@ -1163,43 +1145,15 @@ def test_a_new_visitor_sees_the_south_and_finds_shops_by_zooming_or_by_position(
     assert store["postal_code"] == "22350"
 
 
-def test_the_map_is_at_the_top_and_the_place_is_changed_on_the_screens(ui):
-    name, page, _fake, _shot = ui
-    if name == "b":
-        pytest.skip("The map is part of Alternativ A.")
-    top = page.locator("header.top").get_by_role("link", name="Kampanjkarta")
-    top.click()
-    expect(page.get_by_role("heading", name="Kampanjer nära dig")).to_be_visible()
-    expect(top).to_have_attribute("aria-current", "page")
-    page.goto(re.sub(r"#.*|$", "#lista", page.url, count=1))
-    expect(top).not_to_have_attribute("aria-current", "page")
-    page.get_by_role("link", name="Hem").click()
-    page.get_by_role("button", name=re.compile("^Var du handlar")).click()
-    expect(page.get_by_role("dialog").get_by_label("Ditt postnummer")).to_be_visible()
-
-
-def test_filling_the_week_after_campaign_picks_uses_the_new_pantry_revision(ui):
-    name, page, fake, _shot = ui
-    if name == "b":
-        pytest.skip("The map is part of Alternativ A.")
-    fake.strict_pantry = True
-    pick_salmon(page)
-    page.get_by_role("button", name=re.compile("^Fyll på till")).click()
-    expect(page.get_by_role("heading", name="Din matplan", exact=True)).to_be_visible()
-    changes = [body for _, path, body in fake.calls if path == "personal/plans/plan-1/change"]
-    assert changes and all(body["action"] == "replace" for body in changes)
-    expect(page.get_by_text("Skafferiet ändrades")).to_have_count(0)
-
-
 def test_campaign_picks_can_start_a_new_plan_when_one_exists(ui):
     name, page, fake, _shot = ui
     if name == "b":
-        pytest.skip("The map is part of Alternativ A.")
+        pytest.skip(LIST_ONLY)
     pick_salmon(page)
-    page.get_by_role("button", name="Skapa matplan med 1 recept").click()
+    page.locator(".picks").get_by_role("button", name="Räkna ut inköpen").click()
     expect(page.get_by_role("heading", name="Din matplan", exact=True)).to_be_visible()
     pick_salmon(page, first=False)
-    expect(page.get_by_role("button", name="Lägg till i matplanen")).to_be_visible()
+    expect(page.get_by_role("button", name="Lägg till och räkna om inköpen")).to_be_visible()
     expect(page.get_by_text("En ny matplan ersätter den du har nu.")).to_be_visible()
     page.get_by_role("button", name="Skapa en ny matplan med receptet").click()
     expect(page.get_by_text("valt recept från kartan")).to_have_count(0)
@@ -1209,7 +1163,7 @@ def test_campaign_picks_can_start_a_new_plan_when_one_exists(ui):
 def test_mina_matval_follow_to_the_map_and_mark_recipes_from_other_sites(ui):
     name, page, fake, shot = ui
     if name == "b":
-        pytest.skip("Mina matval is part of Alternativ A.")
+        pytest.skip(LIST_ONLY)
     page.evaluate("localStorage.setItem('smako.next.v1', JSON.stringify({postcode: '22350'}))")
     page.goto(re.sub(r"#.*|$", "#matval", page.url, count=1))
     page.reload()
@@ -1256,7 +1210,7 @@ def test_mina_matval_follow_to_the_map_and_mark_recipes_from_other_sites(ui):
 def test_a_recipe_from_another_site_is_read_before_it_is_chosen_on_the_map(ui, read_first):
     name, page, fake, shot = ui
     if name == "b":
-        pytest.skip("The map is part of Alternativ A.")
+        pytest.skip(LIST_ONLY)
     open_map(page)
     page.locator(".map-list").get_by_role("button", name=re.compile("Testbutiken Lund")).click()
     page.get_by_role("button", name=re.compile("Laxfilé")).click()

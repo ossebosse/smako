@@ -34,8 +34,8 @@ kampanjer, en vara visar recept, och ett valt recept läggs i matplanen.
 
 ## Alternativ C: kartan och matplanen ihop (ägarens beställning 2026-12-19)
 
-En egen sida, `/ui/c`, som väljs i /admin. Alternativ A är fortfarande
-standard och är oförändrat. C är A med detta:
+En egen sida, `/ui/c`, som väljs i /admin. Alternativ A togs bort 2026-12-26
+och Alternativ D är standard. C byggde på A och har dessutom detta:
 
 - **Din vecka på kartan.** Finns en matplan för platsen visar kartan veckans
   recept, totalen och antal butiker ovanför kartan. Veckans butiker har en grön
@@ -78,8 +78,8 @@ butikerna och tipset om en billigare butik.
 
 ## Alternativ D: en ruta per måltid (ägarens beställning 2026-12-25)
 
-En egen sida, `/ui/d`, byggd på Alternativ C och vald i /admin. Alternativ A är
-fortfarande förvalt.
+En egen sida, `/ui/d`, byggd på Alternativ C. Standard sedan 2026-12-26 (ägarens
+beslut); `/ui/a` leder hit.
 
 - Matplan har en streckad tom ruta. När den fylls kommer nästa. Ett recept från
   kartan tar en ruta. Inköpen räknas ut en gång för hela veckan, när personen

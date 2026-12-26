@@ -1,5 +1,5 @@
 """Alternativ C (owner request 2026-12-19): the map and the meal plan together, on
-its own page so Alternativ A stays as it is. Runs against the same stand-in API as
+its own page. Runs against the same stand-in API as
 the other trial interfaces. Set SMAKO_UI_SHOTS to a directory to keep screenshots."""
 import copy
 import json
@@ -103,7 +103,7 @@ def c():
             pass
 
         def do_GET(self):
-            self.path = re.sub(r"^/ui/([abc]).*", r"/next/\1.html", self.path).replace("/static/", "/")
+            self.path = re.sub(r"^/ui/([b-d]).*", r"/next/\1.html", self.path).replace("/static/", "/")
             return super().do_GET()
 
     server = Server(("127.0.0.1", 0), partial(Handler, directory=str(STATIC)))
@@ -219,7 +219,7 @@ def test_handla_numbers_the_shops_and_asks_about_one_shop(c):
     assert fake.changes[-1]["max_stores"] == 2
 
 
-def test_the_place_is_chosen_on_a_map_and_alternative_a_is_unchanged(c):
+def test_the_place_is_chosen_on_a_map(c):
     page, _fake, shot = c
     page.locator("header.top").get_by_role("button", name="Var handlar du?").click()
     place = page.get_by_role("dialog", name="Var handlar du?")
@@ -231,8 +231,6 @@ def test_the_place_is_chosen_on_a_map_and_alternative_a_is_unchanged(c):
         pin = place.get_by_role("button", name="Testbutiken Lund")
         expect(pin).to_have_attribute("aria-pressed", "true")
         shot("place")
-    page.goto(re.sub(r"/ui/c.*", "/ui/a", page.url))
-    expect(page.locator("header.top").get_by_role("link", name="Kampanjkarta")).to_be_visible()
 
 
 def asked(fake):
