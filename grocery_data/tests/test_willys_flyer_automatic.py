@@ -117,6 +117,14 @@ def test_pdf_viewer_disagreement_is_page_isolated(source,monkeypatch):
 
 def test_campaign_periods_and_explicit_short_days_not_whole_week():
     assert period('Priserna gäller på Willys från måndag 28/12 t o m söndag 3/1 2027')==('2026-12-28','2027-01-03')
+    # Willys Hemma, 26 December 2026: 20 of 25 shops were refused for the first year.
+    hemma='Priserna gäller på Willys Hemma från lördag 26/12 %s t o m söndag 3/1 2027'
+    assert period(hemma%'2026')==('2026-12-26','2027-01-03')
+    with pytest.raises(ValueError):period(hemma%'2025')
+    new_year='TEST\nBRAND • 500g • Jämförpris 20:00 kr/kg • Gäller endast %s'
+    for days,wanted in (('2–3 januari',('2027-01-02','2027-01-03')),('28–30 december',('2026-12-28','2026-12-30'))):
+        ad=caption_fields({'text':new_year%days,'title':'TEST'},('2026-12-26','2027-01-03'))
+        assert (ad['valid_from'],ad['valid_to'])==wanted
     text='TEST\nBRAND • 500g • Jämförpris 20:00 kr/kg • Gäller endast 21–23 september • Max 2 köp/hushåll'
     ad=caption_fields({'text':text,'title':'TEST'},('2026-09-21','2026-09-27'))
     assert (ad['valid_from'],ad['valid_to'],ad['max_quantity'])==('2026-09-21','2026-09-23',2)
