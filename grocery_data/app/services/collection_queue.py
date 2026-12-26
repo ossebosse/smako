@@ -1,0 +1,248 @@
+"""Collect prices for municipalities that are not published yet, one queue per chain.
+
+Owner request 2026-12-26: make it possible to start collecting for the 40 largest
+municipalities. The ordinary refresh collects, builds a price list and loads it in the
+app, one municipality at a time under one lock; the server has memory for the price
+lists of a few municipalities only. This queue does the first step alone:
+
+* Every chain has its own folder with its own database, raw files, registry and locks.
+  Nothing here reads or writes the live municipalities' data, and no price list is
+  built, so neither the app's memory nor the nightly refresh is affected.
+* Chains run side by side. Within a chain one shop is fetched at a time by the same
+  connectors, with their request rates, robots rules and quality limits.
+* A shop is collected once every seven days, spread over the week. A municipality that
+  goes live moves to the ordinary refresh with its own nights.
+
+The queue is off until ``MUNICIPAL_QUEUE_ENABLED=true`` and somebody has enabled both a
+chain and a municipality in ``queue.json`` (see grocery_data/collection_queue_cli.py).
+"""
+from __future__ import annotations
+
+import json
+import os
+from datetime import UTC, datetime, time, timedelta
+from functools import lru_cache
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from sqlalchemy.engine import make_url
+
+from grocery_data.app.domain.municipality import municipality_name
+from grocery_data.app.services.area_membership import _key
+from grocery_data.app.services.durable_files import atomic_write_bytes
+
+SCHEMA = "municipal-collection-queue-v1"
+STOCKHOLM = ZoneInfo("Europe/Stockholm")
+# lane -> sources in municipal_rollout. Willys' full catalogue is fetched from the owner's
+# computer and ICA's from Primat; here they contribute their campaigns.
+LANES = {"hemkop": ("hemkop",), "coop": ("coop", "xtra"), "citygross": ("citygross",),
+         "lidl": ("lidl",), "willys_flyer": ("willys",), "ica_offers": ("ica",)}
+SOURCE_ROOTS = {"COOP_MUNICIPAL_OFFERS_ROOT": "coop-municipal", "ICA_STRUCTURED_OFFERS_ROOT": "ica-structured",
+                "HEMKOP_MUNICIPAL_ROOT": "hemkop-municipal", "LIDL_MUNICIPAL_ROOT": "lidl-municipal",
+                "CITYGROSS_MUNICIPAL_ROOT": "citygross-municipal", "WILLYS_FLYER_ROOT": "willys-flyer"}
+ROUND = timedelta(days=7)
+# The live municipalities' backup (02:47), collection (03:17) and morning offers (05:17)
+# have the shops and the server to themselves.
+QUIET_FROM, QUIET_TO = time(2, 30), time(6, 45)
+UNIT_SECONDS = {"stores": 600, "offers": 1800, "shop": 2400}
+UNIT_TIMEOUT_SECONDS = 3 * 3600
+
+
+@lru_cache(maxsize=1)
+def largest_municipalities() -> tuple[dict, ...]:
+    path = Path(__file__).parent / "fixtures/largest_municipalities_2026.json"
+    return tuple(json.loads(path.read_text(encoding="utf-8"))["municipalities"])
+
+
+def queue_root(environment=None) -> Path:
+    env = os.environ if environment is None else environment
+    if env.get("MUNICIPAL_QUEUE_ROOT"):
+        return Path(env["MUNICIPAL_QUEUE_ROOT"])
+    return Path(make_url(env["GROCERY_DATABASE_URL"]).database).parent / "municipal-queue"
+
+
+def read_json(path, default):
+    path = Path(path)
+    return json.loads(path.read_bytes()) if path.exists() else default
+
+
+def write_json(path, value):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write_bytes(path, json.dumps(value, ensure_ascii=False, sort_keys=True).encode())
+
+
+def read_queue(root) -> dict:
+    queue = read_json(Path(root) / "queue.json", {"schema": SCHEMA, "lanes": [], "municipalities": {}})
+    if queue.get("schema") != SCHEMA or set(queue["lanes"]) - set(LANES):
+        raise ValueError("unsupported municipal collection queue")
+    postals = set()
+    for code, row in queue["municipalities"].items():
+        municipality_name(code)
+        postal = row.get("postal_code")
+        if not isinstance(postal, str) or len(postal) != 5 or not postal.isdigit() or postal in postals:
+            raise ValueError("queued municipality needs its own five-digit postal code")
+        if not isinstance(row.get("enabled"), bool):
+            raise TypeError("queued municipality enabled must be boolean")
+        postals.add(postal)
+    return queue
+
+
+def queued_municipalities(queue, live_codes) -> list[str]:
+    """In the order they were ranked; a live municipality is collected by the ordinary refresh."""
+    rows = queue["municipalities"]
+    return [code for code in sorted(rows, key=lambda c: (rows[c].get("rank", 10_000), c))
+            if rows[code]["enabled"] and code not in live_codes]
+
+
+def write_lane_registry(root, lane, queue, codes) -> Path:
+    """The chain's own registry: the ordinary jobs read their municipality from it."""
+    path = Path(root) / lane / "municipal-collection-scopes.json"
+    write_json(path, {"schema": "municipal-collection-scopes-v1",
+                      "cities": {_key(municipality_name(code)): code for code in codes},
+                      "refresh_scopes": {code: {"postal_code": queue["municipalities"][code]["postal_code"], "enabled": True,
+                                                "sources": list(LANES[lane]), "required_context_ids": []} for code in codes}})
+    return path
+
+
+def lane_environment(root, lane, code, *, environment=None, shop=None) -> dict[str, str]:
+    """Every path a job can write to is inside the chain's own folder."""
+    from grocery_data.app.services.coop_refresh_configuration import (
+        COOP_VERIFIED_ONLINE_CONTEXT_IDS,
+    )
+    from grocery_data.app.services.municipal_rollout import scoped_environment
+
+    base = Path(root).resolve() / lane
+    env = dict(os.environ if environment is None else environment)
+    for name in ("REFRESH_PARENT_LOCK_NONCE", "COOP_MUNICIPAL_INVENTORY", "HEMKOP_STORE_EXTERNAL_IDS"):
+        env.pop(name, None)
+    env.update({name: str(base / folder) for name, folder in SOURCE_ROOTS.items()})
+    env.update(
+        GROCERY_DATABASE_URL="sqlite+pysqlite:///" + (base / "grocery_data.sqlite").as_posix() + "?timeout=30",
+        GROCERY_RAW_SNAPSHOT_ROOT=str(base / "raw_snapshots"),
+        PRICE_UNIVERSE_CACHE_ROOT=str(base / "price_universes"),
+        REFRESH_REPORT_DIR=str(base / "reports/refresh"),
+        MUNICIPAL_COLLECTION_SCOPE_PATH=str(base / "municipal-collection-scopes.json"),
+        # The queue decides when; the jobs' own Monday/Thursday nights belong to the live scopes.
+        PRICE_COLLECTION_CADENCE="legacy",
+        # Only webshops the owner has approved one by one are ever in this set.
+        COOP_ONLINE_CONTEXT_IDS=",".join(sorted(COOP_VERIFIED_ONLINE_CONTEXT_IDS)),
+        MUNICIPAL_QUEUE_LANE=lane,
+    )
+    scope = {"municipality_code": code, "city": municipality_name(code), "postal_code": read_queue(root)["municipalities"][code]["postal_code"],
+             "sources": list(LANES[lane]), "required_context_ids": []}
+    env = scoped_environment(scope, env)
+    env["WILLYS_FLYER_ENABLED"] = str(lane == "willys_flyer").lower()
+    if lane == "hemkop":  # One shop at a time; empty means none.
+        env["MUNICIPAL_HEMKOP_DUE_STORE_IDS"] = shop or ""
+    return env
+
+
+def online_shops(root, lane, code) -> list[str]:
+    """Shops with a full catalogue of their own, from the chain's official store list."""
+    if lane == "hemkop":
+        from grocery_data.app.services.area_membership import approved_municipal_stores
+
+        state = read_json(Path(root) / lane / "hemkop-municipal" / code / "source-state.json", {})
+        if not state.get("inventory"):
+            return []
+        return sorted(identity for identity, store in approved_municipal_stores(state["inventory"]).items()
+                      if store.online_shopping is True)
+    if lane == "coop":
+        from grocery_data.app.domain.coop_syd_base import OWN_WEBSHOP_TARGETS
+
+        return sorted(OWN_WEBSHOP_TARGETS.get(code, {}).values())
+    return []
+
+
+def units(root, lane, codes) -> list[dict]:
+    """What a round consists of: the store list and campaigns first, then each full catalogue."""
+    first = "stores" if lane == "hemkop" else "offers"
+    rows = [{"id": code, "municipality_code": code, "kind": first, "shop": None} for code in codes]
+    return rows + [{"id": f"{code}:{shop}", "municipality_code": code, "kind": "shop", "shop": shop}
+                   for code in codes for shop in online_shops(root, lane, code)]
+
+
+def due_units(rows, state, *, now) -> list[dict]:
+    """Never collected first, in the municipalities' order; then the oldest. Failures wait their turn."""
+    done = state.get("units", {})
+
+    def due_at(row):
+        unit = done.get(row["id"], {})
+        if unit.get("next_attempt_at"):
+            return datetime.fromisoformat(unit["next_attempt_at"])
+        if unit.get("last_success_at"):
+            return datetime.fromisoformat(unit["last_success_at"]) + ROUND
+        return datetime.min.replace(tzinfo=UTC)
+
+    waiting = [(due_at(row), order, row) for order, row in enumerate(rows) if due_at(row) <= now]
+    return [row for _, _, row in sorted(waiting, key=lambda item: item[:2])]
+
+
+def quiet_until(now, *, seconds=0) -> datetime | None:
+    """When a unit of this length may start if it would meet the live nights, else None."""
+    local = now.astimezone(STOCKHOLM)
+    for day in (0, 1):
+        date = local.date() + timedelta(days=day)
+        start, end = (datetime.combine(date, clock, STOCKHOLM) for clock in (QUIET_FROM, QUIET_TO))
+        if local < end and local + timedelta(seconds=seconds) > start:
+            return end.astimezone(UTC)
+    return None
+
+
+def expected_seconds(unit, state) -> int:
+    measured = state.get("units", {}).get(unit["id"], {}).get("seconds")
+    if measured:
+        return max(60, int(measured * 1.25))
+    same = [row["seconds"] for row in state.get("units", {}).values() if row.get("kind") == unit["kind"] and row.get("seconds")]
+    return int(max(same) * 1.25) if same else UNIT_SECONDS[unit["kind"]]
+
+
+def record(state, unit, *, status, started, finished, facts=None) -> dict:
+    """``status``: ok, failed or blocked. A refusal stops the whole chain for a day."""
+    from grocery_data.app.services.campaign_refresh_policy import QUICK_RETRIES
+
+    row = state.setdefault("units", {}).setdefault(unit["id"], {})
+    row.update(kind=unit["kind"], last_attempt_at=started.isoformat(), last_status=status, facts=facts or {})
+    if status == "ok":
+        row.update(last_success_at=finished.isoformat(), seconds=round((finished - started).total_seconds()), failures=0)
+        row.pop("next_attempt_at", None)
+        return state
+    row["failures"] = failures = row.get("failures", 0) + 1
+    wait = timedelta(minutes=15 * 2 ** (failures - 1)) if failures <= QUICK_RETRIES and status != "blocked" else timedelta(days=1)
+    row["next_attempt_at"] = (finished + wait).isoformat()
+    if status == "blocked":
+        state["paused_until"] = (finished + timedelta(days=1)).isoformat()
+    return state
+
+
+def folder_bytes(path) -> int:
+    path = Path(path)
+    return sum(p.stat().st_size for p in path.rglob("*") if p.is_file() and not p.is_symlink()) if path.exists() else 0
+
+
+def room_to_collect(root, lane, *, free_bytes, environment=None) -> str | None:
+    """Why the chain must wait for disk, or None. The live site's space always comes first."""
+    env = os.environ if environment is None else environment
+    floor, cap = (int(env.get(name, default)) * 1024**3 for name, default in
+                  (("MUNICIPAL_QUEUE_MIN_FREE_GB", "60"), ("MUNICIPAL_QUEUE_MAX_CHAIN_GB", "15")))
+    if free_bytes < floor:
+        return "disk_floor"
+    return "chain_folder_full" if folder_bytes(Path(root) / lane) >= cap else None
+
+
+def status_report(root, live_codes, *, now) -> dict:
+    queue = read_queue(root)
+    codes = queued_municipalities(queue, live_codes)
+    lanes = {}
+    for lane in LANES:
+        state = read_json(Path(root) / lane / "state.json", {})
+        rows, done = units(root, lane, codes), state.get("units", {})
+        good = [r for r in rows if done.get(r["id"], {}).get("last_success_at")
+                and datetime.fromisoformat(done[r["id"]]["last_success_at"]) > now - ROUND]
+        lanes[lane] = {"enabled": lane in queue["lanes"], "units": len(rows), "collected_last_7_days": len(good),
+                       "failing": sorted(r["id"] for r in rows if done.get(r["id"], {}).get("failures")),
+                       "seconds_per_round": sum(done[r["id"]].get("seconds", 0) for r in good),
+                       "paused_until": state.get("paused_until"), "waiting": state.get("waiting"),
+                       "bytes": folder_bytes(Path(root) / lane)}
+    return {"checked_at": now.isoformat(), "municipalities": codes, "live_elsewhere": sorted(set(live_codes)), "lanes": lanes}
