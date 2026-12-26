@@ -29,6 +29,13 @@ Lidl och City Gross planerades varje morgon, men jobbet läste butikens sparade
 tid i stället för planens. Var den måndag eller torsdag hämtades ingenting, och
 prislistan byggdes ändå om. Jobben hämtar nu de butiker planen anger.
 
+Ingen ny prislista utan nyheter (2026-12-25): när en omhämtad butik inte gav något
+nytt behålls den aktiva prislistan (`build_skipped_reason: sources_unchanged`), och
+appen laddar inte om samma fil. Det gäller bara samma svenska dag, samma kodversion
+och oförändrat källavtryck (`published_sources` och `published_basis` i
+`demand-refresh.json`). En förfallen baskälla, en kampanj som börjar eller slutar,
+en väntande publicering eller minsta osäkerhet bygger som förut.
+
 Baspriser bara natten mot måndag (ägarbeslut 2026-12-21): med
 `PRICE_BASE_COLLECTION_DAYS=Mon` hämtas hela sortimenten (Coop online, Hemköp,
 Willys via reläet, Primat-steget) bara natten mot måndag. Det gäller allt som

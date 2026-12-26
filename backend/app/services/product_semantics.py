@@ -1311,6 +1311,10 @@ def _frozen_corn_identity(name_text, category_text):
     return None
 
 
+# Independent of the asked ingredient, so the price build needs it once per food
+# and not again for each of its searches. Sized above a municipality's distinct
+# names: a full pass over more names than the memo holds never reuses anything.
+@pure_memo(65536)
 def _infer_primary_product_identity(
     name_text: str,
     category_text: str,
@@ -1409,7 +1413,7 @@ def _is_filled_dough_dish(text: str) -> bool:
             and not _contains_any(text, _FILLED_DOUGH_COMPONENT_WORDS))
 
 
-@pure_memo(8192)
+@pure_memo(65536)
 def _classify_prepared_form(text: str) -> str | None:
     for product_form, markers in _NORMALIZED_PREPARED_FORM_MARKERS:
         if any(marker in text for marker in markers):
@@ -2030,8 +2034,9 @@ def _infer_special_identity(
             return "cheese", "dairy", "cheese_flavoured_snack", "processed"
         if _contains_any(text, ("ostkaka", "ostpaj", "potatisgratäng")):
             return "cheese", "dairy", "processed_ready_meal", "prepared"
-        for named in cheese_tokens:
-            if named in tokens:
+        # The first cheese named decides; a set has no fixed order between runs.
+        for named in text.split():
+            if named in cheese_tokens:
                 return "cheese", "dairy", named, "cheese"
         return "cheese", "dairy", "hard_cheese", "cheese"
 

@@ -2418,6 +2418,20 @@ def _annotate_source_freshness(
     return row
 
 
+def _published_sources_unchanged(args: argparse.Namespace) -> bool:
+    """Whether the fetches of this run left the published price list's sources as they were."""
+    if getattr(args, "price_universe_candidate", None) is not None or not os.getenv(
+        "PUBLISHED_SOURCE_FINGERPRINT"
+    ):
+        return False
+    from deploy.scripts.run_daily_refresh import sources_unchanged_since_publication
+
+    try:
+        return sources_unchanged_since_publication()
+    except Exception:  # noqa: BLE001 - when in doubt, build as before
+        return False
+
+
 async def _daily_refresh_managed(args: argparse.Namespace) -> int:
     """Run the approved refresh graph once and publish one universe per city."""
 
@@ -2913,6 +2927,8 @@ async def _daily_refresh_managed(args: argparse.Namespace) -> int:
             elif not external_build_allowed[city]:
                 build_error = "required_external_cache_unavailable"
                 build_failed = True
+            elif existing_before is not None and _published_sources_unchanged(args):
+                build_skipped_reason = "sources_unchanged"
             else:
                 candidate_arg = getattr(args, "price_universe_candidate", None)
                 candidate = (

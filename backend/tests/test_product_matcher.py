@@ -340,3 +340,83 @@ def test_matcher_preserves_drained_usable_quantity_through_checkout() -> None:
     assert candidate.usable_quantity == 230
     assert candidate.quantity_confidence == QuantityConfidence.EXACT
     assert item.packages_needed == 2
+
+
+_VERDICT_NAMES = (
+    "Lime Klass 1", "Citron ca 120g", "Äpple Granny Smith ca Klass 1", "Bergis Rågbröd 500g",
+    "Kycklingfilé Fryst 1kg", "Kikärtor 380g", "Röda linser 500g", "Purjolök Klass 1",
+    "Fetaost 150g", "Paprikapulver Mild", "Vetemjöl 2kg", "Mynta i kruka", "Hundfoder 2kg",
+)
+
+
+def _verdict_ingredients() -> list[str]:
+    from app.services.economic_ingredient_selector import INGREDIENT_TAXONOMY
+    from app.services.price_universe_runtime import PRECOMPUTED_CANONICAL_REQUIREMENTS
+
+    return sorted(
+        {entry.canonical for entry in INGREDIENT_TAXONOMY}
+        | {row.canonical_name for row in PRECOMPUTED_CANONICAL_REQUIREMENTS}
+        | {"limejuice", "citronjuice", "äpple", "bröd", "röda linser", "kapris", "keso",
+           "paprikapulver", "yoghurt naturell", "salt", "jordnötssmör", "purjolök", "lagerblad"}
+    )
+
+
+def _with_provenance(row: Product) -> Product:
+    from datetime import UTC, datetime
+
+    from app.models import SourceProvenance
+
+    return row.model_copy(update={"source_provenance": SourceProvenance(
+        source_provider="own", source_channel="catalog", source_snapshot_id="s",
+        source_observed_at=datetime.now(tz=UTC), chain="ica", provider_store_id="1",
+        coverage="full_catalog")})
+
+
+def test_verdict_key_covers_every_field_read() -> None:
+    """A field the judgement reads but the key lacks would mix two foods up."""
+    from app.services import product_matcher
+
+    read: set[str] = set()
+
+    class Recorder:
+        def __init__(self, inner):
+            object.__setattr__(self, "_inner", inner)
+
+        def __getattr__(self, name):
+            read.add(name)
+            return getattr(self._inner, name)
+
+    for category in ("Frukt & Grönt", "Bröd", "Skafferi"):
+        for name in _VERDICT_NAMES:
+            row = _with_provenance(product("p", name, name.casefold(), category=category))
+            for ingredient in _verdict_ingredients():
+                product_matcher.evaluate_product_semantics(ingredient, Recorder(row))
+
+    keyed = set(product_matcher._VERDICT_FIELDS.__reduce__()[1])
+    # product_name is a fallback for plain dictionaries; Product has no such field.
+    assert read - {"product_name"} <= keyed | {"purchase_terms", "source_provenance"}
+    assert {"name", "category"} <= read
+
+
+def test_same_food_in_many_stores_is_judged_once_with_unchanged_result(monkeypatch) -> None:
+    from app.services import product_matcher
+
+    rows = [
+        _with_provenance(product(f"{store}-{index}", name, name.casefold(), store_id=store,
+                                 category=category, price=10 + index))
+        for store in ("s1", "s2", "s3")
+        for category in ("Frukt & Grönt", "Skafferi")
+        for index, name in enumerate(_VERDICT_NAMES)
+    ]
+    judge = product_matcher.evaluate_product_semantics
+    calls: list[str] = []
+    monkeypatch.setattr(product_matcher, "evaluate_product_semantics",
+                        lambda name, row: calls.append(row.product_id) or judge(name, row))
+    for name in _verdict_ingredients():
+        ingredient = NormalizedIngredient(canonical_name=name, required_quantity=300, unit="g")
+        calls.clear()
+        together = ProductMatcher().match(ingredient, rows)
+        assert len(calls) == len(rows) / 3
+        alone = [hit for row in rows for hit in ProductMatcher().match(ingredient, [row])]
+        assert sorted(together, key=lambda c: (c.store_id, c.product_id, c.category)) == sorted(
+            alone, key=lambda c: (c.store_id, c.product_id, c.category))

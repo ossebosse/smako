@@ -1503,3 +1503,10 @@ def test_metadata_only_medium_matches_are_configurable_and_rejected_by_default()
         match.product_id
         for match in ProductMatcher(allow_medium_semantic=True).match(ingredient, [metadata_only])
     ] == ["unknown"]
+
+
+def test_first_named_cheese_decides_in_every_run() -> None:
+    from app.services.product_semantics import _infer_special_identity
+
+    assert _infer_special_identity("riven ost mozzarella cheddar")[2] == "mozzarella"
+    assert _infer_special_identity("riven ost cheddar mozzarella")[2] == "cheddar"

@@ -6,6 +6,7 @@ import math
 import re
 from collections.abc import Iterable
 from difflib import SequenceMatcher
+from operator import attrgetter
 
 from app.models.ingredient import NormalizedIngredient
 from app.models.product import (
@@ -35,6 +36,24 @@ _CONFIDENCE_RANK: dict[SemanticConfidence, int] = {
     SemanticConfidence.HIGH: 3,
     SemanticConfidence.EXACT: 4,
 }
+
+
+# Everything ``evaluate_product_semantics`` reads about a product. The same food
+# in another store therefore gets the same verdict; price, offers and store are
+# not part of it. ``test_verdict_key_covers_every_field_read`` guards the list.
+_VERDICT_FIELDS = attrgetter(
+    "name", "category", "brand", "canonical_name", "canonical_food", "food_family",
+    "product_role", "product_form", "semantic_confidence", "sale_model",
+    "quantity_confidence", "package_quantity", "package_unit",
+)
+
+
+def _verdict_key(product: Product) -> tuple[object, ...]:
+    return (
+        *_VERDICT_FIELDS(product),
+        product.purchase_terms is None,
+        product.source_provenance is None,
+    )
 
 
 def _contains_phrase(text: str, phrase: str) -> bool:
@@ -178,6 +197,9 @@ class ProductMatcher:
         target = canonicalize_ingredient_name(ingredient.canonical_name)
         allowed_stores = set(store_ids) if store_ids is not None else None
         candidates: list[ProductCandidate] = []
+        # One verdict per distinct food, not per store (2026-12-25): the price
+        # build judged the same product again for every store that sells it.
+        verdicts: dict[tuple[object, ...], SemanticMatchResult] = {}
 
         for product in products:
             if product.purchase_terms and product.purchase_terms.usage in {"variant_selection_required", "blocked"}:
@@ -188,7 +210,13 @@ class ProductMatcher:
             increment_performance_counter("semantic_comparisons")
             increment_performance_counter("product_match_calculations")
 
-            semantic = self.evaluate_semantics(ingredient, product)
+            key = _verdict_key(product)
+            verdict = verdicts.get(key)
+            if verdict is None:
+                verdict = verdicts[key] = evaluate_product_semantics(
+                    ingredient.canonical_name, product
+                )
+            semantic = _explicit_offer_product(ingredient, product, verdict)
             if not semantic.compatible:
                 continue
             if (
