@@ -53,10 +53,18 @@ def test_every_path_of_a_lane_is_inside_its_own_folder(root):
             assert base in cq.Path(env[name]).resolve().parents, (lane, name)
         assert base.as_posix() in env["GROCERY_DATABASE_URL"]
         assert env["MUNICIPAL_REFRESH_SCOPE"] == "1480" and env["REFRESH_CITY"] == "Göteborg"
-    # No live path is left anywhere in what a step gets.
-    live = str(root.parent)
-    env = cq.lane_environment(root, "hemkop", "1480")
-    assert not [k for k, v in env.items() if v.startswith(live) and "municipal-queue" not in v]
+
+
+def test_no_live_path_is_left_in_what_a_step_gets(root, monkeypatch):
+    enable(root, "1480", lanes=cq.LANES)
+    live = root.parent
+    monkeypatch.setenv("WILLYS_MUNICIPAL_CONFIG", str(live / "willys-config.json"))
+    monkeypatch.setenv("LIDL_MUNICIPAL_OFFERS_ROOT", str(live / "lidl-municipal"))
+    monkeypatch.setenv("SOMETHING_ADDED_LATER", str(live / "reports/operations/new.json"))
+    for lane in cq.LANES:
+        env = cq.lane_environment(root, lane, "1480")
+        assert "WILLYS_MUNICIPAL_CONFIG" not in env and "SOMETHING_ADDED_LATER" not in env
+        assert not [k for k, v in env.items() if live.as_posix() in v.replace("\\", "/") and "municipal-queue" not in v]
 
 
 def test_a_new_coop_webshop_is_never_collected_before_it_is_approved(root):

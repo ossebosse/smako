@@ -105,6 +105,17 @@ def write_lane_registry(root, lane, queue, codes) -> Path:
     return path
 
 
+def without_live_paths(env) -> dict[str, str]:
+    """Drop every setting that points into the live site's data, also ones added later."""
+    database = Path(make_url(env["GROCERY_DATABASE_URL"]).database)
+    live = {database.parent, *(Path(env[name]) for name in ("GROCERY_RAW_SNAPSHOT_ROOT", "PRICE_UNIVERSE_CACHE_ROOT") if env.get(name))}
+    if env.get("PRICE_UNIVERSE_CACHE_ROOT"):
+        live.add(Path(env["PRICE_UNIVERSE_CACHE_ROOT"]).parent / "reports")
+    texts = {path.as_posix().casefold() for path in live}
+    return {name: value for name, value in env.items()
+            if not any(text in value.replace("\\", "/").casefold() for text in texts)}
+
+
 def lane_environment(root, lane, code, *, environment=None, shop=None) -> dict[str, str]:
     """Every path a job can write to is inside the chain's own folder."""
     from grocery_data.app.services.coop_refresh_configuration import (
@@ -113,7 +124,7 @@ def lane_environment(root, lane, code, *, environment=None, shop=None) -> dict[s
     from grocery_data.app.services.municipal_rollout import scoped_environment
 
     base = Path(root).resolve() / lane
-    env = dict(os.environ if environment is None else environment)
+    env = without_live_paths(dict(os.environ if environment is None else environment))
     for name in ("REFRESH_PARENT_LOCK_NONCE", "COOP_MUNICIPAL_INVENTORY", "HEMKOP_STORE_EXTERNAL_IDS"):
         env.pop(name, None)
     env.update({name: str(base / folder) for name, folder in SOURCE_ROOTS.items()})
