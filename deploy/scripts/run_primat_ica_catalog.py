@@ -17,7 +17,6 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-
 from app.services.primat_ica_catalog import (
     CatalogStore,
     QuotaExhausted,
@@ -25,6 +24,7 @@ from app.services.primat_ica_catalog import (
     parse_offer_days,
     run_catalog_step,
 )
+
 from grocery_data.app.services.durable_files import atomic_write_bytes
 
 _ALLOWED = {("GET", "/me"), ("GET", "/stores"), ("GET", "/prices"), ("POST", "/batch")}

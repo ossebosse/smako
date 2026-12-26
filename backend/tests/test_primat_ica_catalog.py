@@ -6,7 +6,6 @@ import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
-
 from app.services.primat_ica_catalog import (
     CatalogStore,
     QuotaExhausted,
@@ -323,11 +322,10 @@ def test_job_does_nothing_when_disabled(monkeypatch, value, capsys):
 
 
 def test_an_offer_missing_from_the_latest_offer_pass_is_dropped(tmp_path, monkeypatch):
-    import app.services.primat_ica_catalog as module
 
     store = CatalogStore(tmp_path / "c.sqlite")
     day = [datetime(2026, 11, 24, 6, tzinfo=UTC)]
-    clock = lambda: day[0]  # noqa: E731
+    clock = lambda: day[0]
     on_offer = [_row("1088004", 1, offer=8.0), _row("1088004", 2, offer=5.0)]
     asyncio.run(run_catalog_step(store, FakePrimat(on_offer), cities=["Lund"], max_rows=19000,
                                  sleep=_no_sleep, now=clock))

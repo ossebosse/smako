@@ -631,8 +631,8 @@ def merge_row(row: dict[str, Any], meta: dict[str, Any]) -> dict[str, Any]:
 
 
 __all__ = [
-    "CatalogStore",
     "FOOD_CATEGORIES",
+    "CatalogStore",
     "QuotaExhausted",
     "StepReport",
     "catalog_products",
