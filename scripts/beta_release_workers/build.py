@@ -45,20 +45,22 @@ review = CONFIG["review"]
 active = json.loads(run(["docker", "inspect", "smako-app-1"]))[0]
 assert active["Image"] == review["base_image"], "Active image changed; prepare again"
 assert review["files"] and not review["unresolved"]
+kept = [p for p, entry in review["files"].items() if entry["after"] is not None]
+removed = [p for p, entry in review["files"].items() if entry["after"] is None]
 data = base64.b64decode(CONFIG["archive"])
 assert hashlib.sha256(data).hexdigest() == CONFIG["package_sha256"]
 (evidence / "candidate.zip").write_bytes(data)
 directory = evidence / "build"
 directory.mkdir(mode=0o700)
 with zipfile.ZipFile(io.BytesIO(data)) as archive:
-    assert set(archive.namelist()) == set(review["files"]) | {"PATCH-REVIEW.json"}
+    assert set(archive.namelist()) == set(kept) | {"PATCH-REVIEW.json"}
     assert all(
         not PurePosixPath(n).is_absolute() and ".." not in PurePosixPath(n).parts
         for n in archive.namelist()
     )
     archive.extractall(directory)
-for path, entry in review["files"].items():
-    assert hashlib.sha256((directory / path).read_bytes()).hexdigest() == entry["after"]
+for path in kept:
+    assert hashlib.sha256((directory / path).read_bytes()).hexdigest() == review["files"][path]["after"]
 assert json.loads((directory / "PATCH-REVIEW.json").read_bytes()) == review
 base, tag = "smako-app-base:" + release, "smako-app:" + release
 base_config = json.loads(run(["docker", "image", "inspect", review["base_image"]]))[0]["Config"]
@@ -72,7 +74,8 @@ verifier = "import hashlib,json,sys;from pathlib import Path;m=json.loads(Path('
     "FROM "
     + base
     + " AS patched\nUSER root\nCOPY PATCH-REVIEW.json verify.py /tmp/\nRUN python /tmp/verify.py before\n"
-    + "".join("COPY --chown=app:app " + p + " /srv/app/" + p + "\n" for p in review["files"])
+    + "".join("COPY --chown=app:app " + p + " /srv/app/" + p + "\n" for p in kept)
+    + "".join("RUN rm /srv/app/" + p + "\n" for p in removed)
     + "RUN python /tmp/verify.py after\nRUN python -m compileall -q /srv/app/backend /srv/app/grocery_data\n"
     + flatten
 )
@@ -89,7 +92,7 @@ assert actual_config == expected_config, "Flattening changed runtime configurati
 before, after = hashes(review["base_image"]), hashes(image)
 changed = {p for p in set(before) | set(after) if before.get(p) != after.get(p)}
 assert changed == set(review["files"]), "Unexpected runtime changes"
-assert all(after[p] == v["after"] for p, v in review["files"].items())
+assert all(after.get(p) == v["after"] for p, v in review["files"].items())
 result = {
     "app": {
         "image": image,

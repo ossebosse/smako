@@ -299,3 +299,35 @@ def test_whole_files_stop_on_a_runtime_file_the_commit_does_not_have(release, mo
         "backend/app/example.py": "0" * 64, "backend/app/gone.py": "0" * 64}}).encode())
     with pytest.raises(ValueError, match="gone.py"):
         module.prepare(args)
+
+
+@pytest.mark.parametrize("live", ["the removed file", "something else"])
+def test_delete_removed_takes_only_the_exact_file_git_removed(release, monkeypatch, live):
+    """2026-12-26: the warm-ups are two removed modules; the running image must lose them too."""
+    import hashlib
+
+    module, args, source, git = release
+    gone = source.parent / "gone.py"
+    gone.write_bytes(b"old = 1\n")
+    git("add", ".")
+    git("commit", "-qm", "with the file")
+    args.from_commit = git("rev-parse", "HEAD")
+    gone.unlink()
+    git("add", "-A")
+    git("commit", "-qm", "without it")
+    args.commit = git("rev-parse", "HEAD")
+    args.whole_files = args.delete_removed = True
+    kept = {p: hashlib.sha256(module.blob(args.commit, p)).hexdigest() for p in git(
+        "ls-tree", "-r", "--name-only", args.commit, "--", "backend/app").splitlines()}
+    before = hashlib.sha256(b"old = 1\n" if live == "the removed file" else b"edited = 2\n").hexdigest()
+    monkeypatch.setattr(module, "remote", lambda *_: json.dumps({
+        "image": "sha256:" + "b" * 64, "files": {**kept, "backend/app/gone.py": before}}).encode())
+    if live != "the removed file":
+        with pytest.raises(ValueError, match="gone.py"):
+            module.prepare(args)
+        return
+    module.prepare(args)
+    review = json.loads((args.workdir / "review.json").read_text(encoding="utf8"))["review"]
+    assert review["files"] == {"backend/app/gone.py": {"before": before, "after": None}}
+    with zipfile.ZipFile(args.workdir / "candidate.zip") as archive:
+        assert archive.namelist() == ["PATCH-REVIEW.json"]

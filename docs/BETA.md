@@ -1070,12 +1070,14 @@ Spara aldrig full compose-miljö, cookies, privata profiler eller backupfiler i 
 tester) exakt lika med commitens filer:
 
 ```powershell
-.venv/Scripts/python.exe scripts/beta_release.py prepare --whole-files --from-commit <aktiv commit> --commit <release-commit> --workdir .local/beta-release-<namn>
+.venv/Scripts/python.exe scripts/beta_release.py prepare --whole-files [--delete-removed] --from-commit <aktiv commit> --commit <release-commit> --workdir .local/beta-release-<namn>
 ```
 
 Varje fil som skiljer ersätts med commitens bytes, och den levande hashen är
 byggets förvillkor. Beroenden och Dockerfile stoppar fortfarande, liksom en
-fil i appbilden som commiten saknar. Bygget kompilerar även `grocery_data`.
+fil i appbilden som commiten saknar. Med `--delete-removed` följer filer som Git har
+tagit bort mellan de två commiterna med, om den körande filen är exakt den borttagna.
+Bygget kompilerar även `grocery_data`.
 `build` och `activate` är oförändrade.
 
 ## Andra releasetyper

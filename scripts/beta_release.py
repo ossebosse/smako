@@ -134,8 +134,15 @@ def prepare_whole(args, before, commit):
     wanted = {p for p in git("ls-tree", "-r", "--name-only", commit, "--", *WHOLE_ROOTS).splitlines()
               if valid_path(p, whole=True) and not p.endswith((".pyc",))}
     extra = sorted(p for p in live["files"] if p not in wanted)
+    deleted = []
+    if getattr(args, "delete_removed", False):
+        # Only what Git removed between the two commits, and only while the running
+        # file is exactly the one that was removed. Anything else still stops.
+        deleted = [p for p in extra if valid_path(p, whole=True) and blob(commit, p) is None
+                   and (old := blob(before, p)) is not None and live["files"][p] == sha(old)]
+        extra = [p for p in extra if p not in deleted]
     if extra:
-        raise ValueError("Runtime files the commit does not have (deletions need a full release): "
+        raise ValueError("Runtime files the commit does not have (--delete-removed takes only files Git removed): "
                          + ", ".join(extra[:20]))
     files, hashes = {}, {}
     for path in sorted(wanted):
@@ -147,7 +154,9 @@ def prepare_whole(args, before, commit):
             continue
         files[path] = new
         hashes[path] = {"before": live["files"].get(path), "after": sha(new)}
-    if not files:
+    for path in deleted:
+        hashes[path] = {"before": live["files"][path], "after": None}
+    if not hashes:
         raise ValueError("The app image already has the commit's files")
     return live["image"], files, hashes
 
@@ -287,6 +296,7 @@ def _write_package(args, before, commit, image, files, hashes, *, grocery=(), wh
                 "status": "prepared",
                 "release": release,
                 "files": list(files),
+                "deleted": [p for p, entry in hashes.items() if entry["after"] is None],
                 "review": str(args.workdir / "review.json"),
             },
             indent=2,
@@ -398,7 +408,13 @@ def main():
         "--whole-files",
         action="store_true",
         help="Make the app image's backend/app and grocery_data exactly the commit's files "
-        "(whole files, live hashes bound); dependencies and deletions still stop",
+        "(whole files, live hashes bound); dependencies still stop, and deletions without --delete-removed",
+    )
+    prep.add_argument(
+        "--delete-removed",
+        action="store_true",
+        help="With --whole-files: also remove runtime files that Git removed between the "
+        "two commits, bound to their live hashes",
     )
     for name in ("build", "activate"):
         command = sub.add_parser(name)
