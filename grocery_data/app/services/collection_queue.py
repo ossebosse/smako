@@ -175,7 +175,11 @@ def units(root, lane, codes) -> list[dict]:
 
 
 def due_units(rows, state, *, now) -> list[dict]:
-    """Never collected first, in the municipalities' order; then the oldest. Failures wait their turn."""
+    """Store lists and campaigns before full catalogues: they are short and change daily.
+
+    Within each: never collected first, in the municipalities' order; then the oldest.
+    Failures wait their turn.
+    """
     done = state.get("units", {})
 
     def due_at(row):
@@ -186,8 +190,8 @@ def due_units(rows, state, *, now) -> list[dict]:
             return datetime.fromisoformat(unit["last_success_at"]) + ROUND
         return datetime.min.replace(tzinfo=UTC)
 
-    waiting = [(due_at(row), order, row) for order, row in enumerate(rows) if due_at(row) <= now]
-    return [row for _, _, row in sorted(waiting, key=lambda item: item[:2])]
+    waiting = [(row["kind"] == "shop", due_at(row), order, row) for order, row in enumerate(rows) if due_at(row) <= now]
+    return [row for *_, row in sorted(waiting, key=lambda item: item[:3])]
 
 
 def quiet_until(now, *, seconds=0) -> datetime | None:
