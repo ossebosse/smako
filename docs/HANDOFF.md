@@ -1,3 +1,10 @@
+# 2026-12-25: Alternativ D, en ruta per måltid (aktiverat)
+
+Se [journalen](releases/main-20261225/ACTIVATED.md) och
+[STORE-MAP.md](STORE-MAP.md), avsnittet Alternativ D. Ägarens första
+granskning och de två kända felen är åtgärdade, se
+[nästa journal](releases/main-20261225b/ACTIVATED.md).
+
 # 2026-12-18: ICA:s kampanjer ger ordinarie priser (aktiverat)
 
 Se [journalen](releases/ica-ordinary-20261218/ACTIVATED.md). App och

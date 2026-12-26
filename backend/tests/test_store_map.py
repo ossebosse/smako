@@ -303,6 +303,15 @@ def test_food_choices_are_saved_with_the_owners_state(tmp_path):
         store.update_food_choices("a" * 64, 0, choices)
 
 
+def test_likes_and_popularity_stay_when_a_page_without_them_saves(tmp_path):
+    """Alternativ D keeps them on the account (owner request 2026-12-25); A, B and C do not send them."""
+    store = PersonalStore(PlanStore(tmp_path / "p.sqlite"))
+    store.update_food_choices("a" * 64, 0, FoodChoices(likes=["Lax"], popularity="some"))
+    state = store.update_food_choices("a" * 64, 1, FoodChoices(diet="pescetarian"))
+    assert state["food_choices"] == {"diet": "pescetarian", "cooking": "free", "exclusions": [], "allergies": [], "likes": ["lax"], "popularity": "some"}
+    assert store.update_food_choices("a" * 64, 2, FoodChoices(likes=[]))["food_choices"]["likes"] == []
+
+
 # ---- Dishes that can be bought ----------------------------------------------
 
 

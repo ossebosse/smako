@@ -232,3 +232,7 @@ dialog.receipt-dialog{overflow:auto}.receipt-dialog video{width:100%;border-radi
 .link-choice{display:flex;flex-wrap:wrap;gap:.3rem;align-items:center}
 .recipe-source-link{display:inline-block;margin:.2rem 0}
 dialog.link-dialog{overflow:auto}
+
+/* The page behind an open dialog stays where it is (owner report 2026-12-25) */
+html:has(dialog:modal){overflow:hidden}
+dialog{overscroll-behavior:contain}

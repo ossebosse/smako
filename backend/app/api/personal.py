@@ -360,6 +360,8 @@ class SuggestionQuery(BaseModel):
     # Dishes for ``count`` empty meals, by the week's own rules, instead of a list to choose from.
     fill: bool = False
     distribution: dict[Protein, Annotated[int, Field(ge=0, le=7)]] = Field(default_factory=dict)
+    # Only dishes of this kind, for a meal the person has said what it should be (Alternativ D).
+    protein: Protein | None = None
     # A meal of the plan that is to be swapped: the suggestions fit the others.
     swap_slot: str | None = Field(default=None, min_length=1, max_length=64)
     likes: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(default_factory=list, max_length=30)
@@ -410,7 +412,7 @@ async def suggestions(payload: SuggestionQuery, request: Request, response: Resp
         return suggest(prepared, payload.choices, week=Week(tuple(recipes), tuple(dinners), stores), servings=payload.servings,
                        shopping=payload.shopping, pantry=pantry, at_home=payload.at_home, meal_type=payload.meal_type,
                        disliked=member_choices(plans, owner)[1], skip=skip, count=payload.count, mixed=payload.mixed,
-                       fill=payload.fill, distribution=payload.distribution, likes=payload.likes, limits=payload.limits,
+                       fill=payload.fill, protein=payload.protein, distribution=payload.distribution, likes=payload.likes, limits=payload.limits,
                        organic_percent=payload.organic_percent, varied=payload.varied,
                        popularity_floor=payload.popularity_floor, settings=settings)
 

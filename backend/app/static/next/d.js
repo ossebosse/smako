@@ -1,0 +1,532 @@
+/* Alternativ D (owner request 2026-12-25), built on Alternativ C: Matplan is a row of
+   slots, one per meal. A recipe chosen on the map takes a slot; an empty slot offers a
+   link of one's own, suggestions, and wishes for that meal. The week lives in saved.week
+   until the purchases are worked out for all of it at once. What a person never or always
+   wants (allergies, Ät inte ...) is on the account. Alternativ A, B and C stay as they are. */
+(() => {
+  "use strict";
+  const N = window.SmakoNext, { el, button, money, S, saved, api } = N;
+  N.mode.perMeal = true;
+  const main = document.getElementById("main"), busy = document.getElementById("busy"), placeButton = document.getElementById("place"), accountLink = document.getElementById("account"), dialog = document.getElementById("place-dialog");
+  let disposers = [];
+  const live = (node, build) => { const draw = () => node.replaceChildren(...[build()].flat().filter(Boolean)); draw(); disposers.push(N.on(draw)); return node; };
+  // Like live, but drawn again only when key() changes (a map is not rebuilt on every progress tick).
+  const keyed = (node, key, build) => { let last, off = null;
+    const draw = () => { const k = key(); if (k === last) return; last = k; off?.(); off = null; const made = build(); off = made?.dispose || null; node.replaceChildren(...(made?.node ? [made.node] : [])); };
+    draw(); disposers.push(N.on(draw), () => off?.()); return node; };
+  const planKey = () => JSON.stringify([S.plan?.plan_id, S.plan?.revision, saved.postcode]);
+  const go = hash => { if (location.hash === hash) render(); else location.hash = hash; };
+  const link = (text, hash, cls) => el("a", text, cls, { href: hash });
+  const plural = (n, one, many) => `${N.number(n)} ${n === 1 ? one : many}`;
+  const icon = (id, cls = "icon") => { const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"), use = document.createElementNS("http://www.w3.org/2000/svg", "use"); svg.setAttribute("class", cls); svg.setAttribute("aria-hidden", "true"); use.setAttribute("href", `#i-${id}`); svg.append(use); return svg; };
+  function sticky(...nodes) { const bar = el("div", null, "sticky"), inner = el("div"); inner.append(...nodes); bar.append(inner); return bar; }
+  const placeFirst = () => button("Välj var du handlar", openPlace, "btn primary cta");
+  const placeRowBox = () => { const p = el("section", null, "panel"); p.append(el("h2", "Var handlar du?"), N.postcodeBox()); return p; };
+  const placeRow = () => live(el("div"), () => { if (!S.location) return placeRowBox(); const row = button(null, openPlace, "row", { "aria-label": `Var du handlar: ${N.placeText()}` });
+    row.append(el("span", "Var du handlar", "row-title"), el("span", N.placeText(), "row-value"), icon("chev", "icon sm")); const box = el("section", null, "rows"); box.append(row); return box; });
+  function steps(at) { const bar = el("div", null, "flow", { role: "img", "aria-label": `Steg ${at} av 3` }); for (let i = 1; i <= 3; i++) bar.append(el("i", null, i <= at ? "on" : null)); return bar; }
+
+  // ---- The plan's shops ------------------------------------------------------------
+  // The plan's shops in its order; one shop priced by two contexts is one shop.
+  function weekShops() {
+    const b = N.basket(); if (!b) return [];
+    const shops = [];
+    for (const s of b.stores) {
+      const same = shops.find(x => x.name === s.store_name);
+      if (same) { same.ids.add(s.store_id); same.total += Number(s.subtotal); same.items += s.items.length; }
+      else shops.push({ ids: new Set([s.store_id]), name: s.store_name, total: Number(s.subtotal), items: s.items.length });
+    }
+    return shops.map((s, i) => ({ ...s, n: i + 1 }));
+  }
+  const numberOf = shop => weekShops().find(w => w.ids.has(shop.store_id) || w.name === shop.name)?.n;
+  // The area's shops with their places, from the map; kept for the visit.
+  const shopCache = new Map();
+  function areaShops() {
+    if (!saved.postcode) return Promise.resolve([]);
+    const body = { postal_code: saved.postcode, choices: N.mapChoices(), shopping: N.mapShopping() }, key = JSON.stringify(body);
+    if (!shopCache.has(key)) shopCache.set(key, api("/api/store-map", body).then(d => d.stores).catch(error => { shopCache.delete(key); throw error; }));
+    return shopCache.get(key);
+  }
+  // A small map of the week's shops, numbered in the order of the list below it.
+  function weekMap({ title = "Veckans butiker", onShop } = {}) {
+    const shops = weekShops(); if (!shops.length || !saved.postcode) return null;
+    const box = el("section", null, "panel week-map"), stage = el("div", null, "mini-map"), list = el("ol", null, "week-shops");
+    box.append(el("h2", title), stage, list);
+    for (const w of shops) {
+      const li = el("li"), name = el("span", null, "week-shop"); name.append(el("b", String(w.n), "num", { "aria-hidden": "true" }), el("span", w.name));
+      li.append(name, el("span", `${plural(w.items, "vara", "varor")} · ${money(w.total)}`, "meta")); list.append(li);
+    }
+    let mini = null, gone = false;
+    areaShops().then(async all => {
+      if (gone) return;
+      const found = all.filter(s => numberOf(s));
+      if (!found.length) { stage.remove(); return; }
+      mini = await N.storeMap.miniMap(stage, found, { numbers: new Map(found.map(s => [s.store_id, numberOf(s)])), onTap: onShop || (s => go(`#karta/${s.store_id}`)) });
+      if (gone) mini?.dispose(); else if (!mini) stage.remove();
+    }).catch(() => stage.remove());
+    const links = el("div", null, "links"); links.append(button("Visa på stora kartan", () => go("#karta"), "btn small")); box.append(links);
+    return { node: box, dispose: () => { gone = true; mini?.dispose(); mini = null; } };
+  }
+  // The campaign items a recipe buys, each with a way to its shop on the map.
+  function offerBadges(slot) {
+    const needs = S.plan?.plan?.personal?.needs || [], b = N.basket(); if (!b) return null;
+    const keys = new Set(needs.filter(n => (n.sources || []).includes(slot.id)).map(n => n.key));
+    const rows = b.stores.flatMap(s => s.items.filter(i => keys.has(i.ingredient) && N.onOffer(i)).map(i => [s, i]));
+    if (!rows.length) return null;
+    const box = el("div", null, "offer-badges");
+    for (const [store, row] of rows) {
+      const line = el("p", null, "offer-badge"); line.append(el("span", "Kampanj", "tag"), el("span", `${row.product_name} på ${store.store_name}`));
+      line.append(button("Visa på kartan", () => go(`#karta/${store.store_id}`), "link", { "aria-label": `Visa ${store.store_name} på kartan` })); box.append(line);
+    }
+    return box;
+  }
+
+
+  // ---- What a change did, and Ångra ------------------------------------------------
+  let undo = null; // { text, max_stores }
+  const totalNow = () => N.basket()?.total ?? null;
+  const change = (before, after) => before == null || after == null ? "" : Math.abs(after - before) < 0.5 ? " Totalen är densamma." : ` Totalen blir ${money(after)} (${after > before ? "+" : "−"}${money(Math.abs(after - before))}).`;
+  let undoBar = null;
+  function showUndo() {
+    undoBar?.remove(); undoBar = null; if (!undo) return;
+    undoBar = el("div", null, "snack undo", { role: "status" });
+    const text = el("span", undo.text), act = el("span", null, "snack-acts");
+    act.append(button("Ångra", async () => { const u = undo; undo = null; undoBar?.remove();
+      const before = totalNow();
+      const ok = u.max_stores != null ? await N.change("Räknar om som förut", "recalculate", { max_stores: u.max_stores }) : await N.change("Ångrar ändringen", "restore_revision", { restore_revision: u.revision });
+      if (ok) { undo = null; S.notice = ""; status(`Ändringen är ångrad.${change(before, totalNow())}`); } }, "snack-go"),
+      button("Stäng", () => { undo = null; undoBar.remove(); }, "snack-go", { "aria-label": "Stäng meddelandet" }));
+    undoBar.append(text, act); document.body.append(undoBar);
+  }
+  function status(text) { undoBar?.remove(); undoBar = el("div", null, "snack", { role: "status" }); undoBar.append(el("span", text), button("Stäng", () => undoBar.remove(), "snack-go")); document.body.append(undoBar); setTimeout(() => undoBar?.remove(), 6000); }
+  window.addEventListener("hashchange", () => { if (!undo) { undoBar?.remove(); undoBar = null; } });
+
+  // ---- "Allt i en butik?" -------------------------------------------------------
+  function oneShop() {
+    const b = N.basket(); if (!b || b.store_count < 2) return null;
+    const box = el("section", null, "panel one-shop");
+    const was = S.plan.request?.store_cap === "all_selected" ? "all" : S.plan.request?.max_stores;
+    box.append(el("h2", "Allt i en butik?"), el("p", "Smako räknar om samma recept och varor med bara en butik, så du ser vad det kostar. Du kan ångra efteråt.", "meta"),
+      button("Räkna med en butik", async () => {
+        const before = totalNow(), revision = S.plan.revision;
+        if (await N.change("Räknar om med en butik", "recalculate", { max_stores: 1 })) {
+          const shops = weekShops();
+          undo = { text: `${shops.length === 1 ? `Allt köps på ${shops[0].name}.` : `Det gick inte med en butik, så Smako använder ${shops.length}.`}${change(before, totalNow())}`, revision, max_stores: was ?? 2 };
+          showUndo();
+        }
+      }, "btn"));
+    return box;
+  }
+
+  // ---- "Var handlar du?" on a map ---------------------------------------------
+  function openPlace() {
+    const head = el("div", null, "dialog-head"); head.append(el("h2", "Var handlar du?", null, { id: "place-title" }), button("Klar", () => dialog.close(), "btn small primary"));
+    const body = el("div", null, "sheet-body"), stage = el("div", null, "mini-map picker"), hint = el("p", "Tryck på en butik på kartan för att välja den eller ta bort den.", "hint"), list = el("div");
+    let mini = null, shown = null;
+    // Choosing a shop only changes its pin; a new postcode draws the map again.
+    const mark = () => mini?.pins.forEach((e, id) => { const on = S.storeIds.includes(id); e.classList.toggle("chosen", on); e.setAttribute("aria-pressed", String(on)); });
+    const drawMap = async () => {
+      const key = saved.postcode; if (key === shown) return void mark(); shown = key;
+      mini?.dispose(); mini = null; stage.replaceChildren();
+      if (!S.location) { stage.hidden = hint.hidden = true; return; }
+      stage.hidden = hint.hidden = false;
+      try {
+        const all = await areaShops(); if (!dialog.open) return;
+        mini = await N.storeMap.miniMap(stage, all, { chosen: new Set(S.storeIds), interactive: true, locate: true, onTap: toggle });
+        if (!mini) stage.hidden = hint.hidden = true;
+      } catch (_) { stage.hidden = hint.hidden = true; }
+    };
+    const toggle = shop => {
+      const ids = new Set(S.storeIds);
+      if (ids.has(shop.store_id)) { if (ids.size === 1) return; ids.delete(shop.store_id); } else ids.add(shop.store_id);
+      saved.storeMode = "specific"; saved.storeIds = [...ids]; N.chooseStores(); N.emit();
+    };
+    const stores = N.moreChoices().find(g => g.key === "stores");
+    const draw = () => { list.replaceChildren(el("h4", "Butiker att jämföra"), N.storePicker(), ...(stores ? [(() => { const cap = el("div", null, "store-cap"); cap.append(...stores.build()); return cap; })()] : [])); void drawMap(); };
+    body.append(N.postcodeBox(), stage, hint, list);
+    draw(); const off = N.on(draw);
+    dialog.replaceChildren(head, body);
+    dialog.addEventListener("close", () => { off(); mini?.dispose(); }, { once: true }); dialog.showModal();
+  }
+
+
+  // ---- The week: saved.week holds one row per filled slot ---------------------------
+  const NO_WISH = { meal: "dinner", protein: "any", cuisines: [], organic: null, ingredients: "any", cooking: "free" };
+  const PROTEINS = [["meat", "Kött", "Nöt, fläsk, lamm och vilt"], ["chicken", "Kyckling"], ["fish", "Fisk och skaldjur"], ["vegetarian", "Vegetariskt"], ["vegan", "Veganskt"]];
+  const MEALS = Object.fromEntries(N.MEAL_TYPES);
+  const picks = () => saved.week || (saved.week = []);
+  const store = () => { N.persist(); N.emit(); };
+  const planSlots = () => N.planHasRecipes() ? S.plan.plan.personal.slots.filter(s => s.recipe) : [];
+  const slotOf = pick => pick.slot && planSlots().find(s => s.id === pick.slot);
+  // The plan is for the place the person shops in now.
+  const sameArea = () => N.planHasRecipes() && (S.plan.request?.postal_code || "") === (S.location?.area_postal_code || saved.postcode || "");
+  // A plan made in another interface, or before this one was opened: its recipes fill the slots.
+  function adopt() {
+    if (N.planHasRecipes() && saved.weekPlan !== S.plan.plan_id) {
+      const chosen = S.plan.request?.personal?.store_picks || [];
+      saved.week = planSlots().map(s => { const pick = chosen.find(p => p.slot_id === s.id) || null, id = N.storeMap.libraryId(s.recipe);
+        return { key: id || s.recipe.source?.url || s.id, name: s.recipe.name, meal_type: s.meal_type, recipe_id: id, recipe: s.recipe, base: s.recipe.design?.base_id, slot: s.id,
+          pick, store_id: pick?.store_id, store: pick?.store_name, item: pick?.name }; });
+      saved.weekPlan = S.plan.plan_id; saved.weekDone = "adopted"; N.persist();
+    } else if (!saved.week) { saved.week = structuredClone(saved.mapPicks || []); N.persist(); }
+  }
+  N.storeMap.useList({ key: "week", waiting: () => !upToDate(),
+    // A recipe from the map takes the empty slot, wishes and all; the next slot starts from the standard.
+    added: pick => { pick.wish = { ...wishOf(null), meal: pick.meal_type }; delete saved.wish; } });
+
+  // Owner decision 2026-12-25: with recipes from the map, everything is bought in the shops they were chosen in.
+  // Where Smako has no ordinary prices there, the rest is bought cheapest in the person's own shops, once they say so.
+  const contextOf = id => (S.location?.contexts || []).find(c => c.context_id === id);
+  function mapShops() {
+    const shops = [];
+    for (const p of picks()) if (p.store_id && contextOf(p.store_id) && !shops.some(s => s.id === p.store_id)) shops.push({ id: p.store_id, name: p.store, offersOnly: Boolean(p.offers_only || contextOf(p.store_id).offers_only) });
+    return shops;
+  }
+  const shopsKey = () => mapShops().map(s => s.id).sort().join(" ");
+  // The person has said yes to their own shops too; the answer is for just these shops from the map.
+  const withMine = () => Boolean(saved.moreStores) && saved.moreStores === shopsKey();
+  const needsMore = () => { const shops = mapShops(); return shops.length > 0 && !withMine() && shops.every(s => s.offersOnly); };
+  const onlyShops = () => { const shops = mapShops(); return shops.length && !withMine() && !needsMore() ? shops.map(s => s.id) : null; };
+  // Is there a chosen shop that can sell the rest?
+  const canFill = () => { const partial = mapShops().filter(s => s.offersOnly).map(s => s.id); return S.storeIds.some(id => !partial.includes(id) && !contextOf(id)?.offers_only); };
+  const names = shops => shops.length > 1 ? `${shops.slice(0, -1).map(s => s.name).join(", ")} och ${shops.at(-1).name}` : shops[0]?.name || "";
+
+  // What the purchases were worked out for. Another answer now means that they have to be worked out again.
+  function weekKey() {
+    const s = saved.settings, types = [...new Set(picks().map(p => p.meal_type))].sort(), food = N.myFood();
+    return JSON.stringify([picks().map(p => [p.key, p.meal_type]), types.map(t => [t, N.mealServings(t), N.meal(t).limits || {}]), Number(s.organic) || 0, s.surplus, s.usePantry, [...(s.staples || [])].sort(),
+      onlyShops() || [[...S.storeIds].sort(), s.maxStores], food.diet, [...food.allergies].sort(), [...food.exclusions].sort(), S.location?.area_postal_code]);
+  }
+  function upToDate() {
+    if (!N.planHasRecipes() || saved.weekPlan !== S.plan.plan_id) return false;
+    if (!S.location) return true; // The shops are not read yet.
+    if (saved.weekDone === "adopted") { saved.weekDone = weekKey(); N.persist(); }
+    return saved.weekDone === weekKey() && !N.itemsChanged();
+  }
+  let failed = false; // The list could not be bought in the map's shops alone.
+  async function workOut() {
+    const only = onlyShops(), also = mapShops().map(s => s.id);
+    const ok = await N.createWeek(picks(), { only, also });
+    failed = !ok && Boolean(only) && S.error !== "Du avbröt beräkningen.";
+    if (ok) { saved.weekPlan = S.plan.plan_id; saved.weekDone = weekKey(); N.persist(); }
+    render(); return ok;
+  }
+  const withMore = () => { saved.moreStores = shopsKey(); failed = false; store(); void workOut(); };
+  function shopsNote() {
+    const shops = mapShops(); if (!shops.length) return null;
+    const box = el("section", null, "panel shops-note"), partial = shops.filter(s => s.offersOnly), whole = shops.filter(s => !s.offersOnly);
+    const say = (text, cls = "meta", attrs) => box.append(el("p", text, cls, attrs)), change = () => box.append(button("Ändra mina butiker", openPlace, "btn small"));
+    box.append(el("h2", "Butiker från kartan"));
+    if (needsMore()) {
+      say(`Smako har inte de vanliga priserna från ${names(shops)}, bara kampanjerna.`);
+      say(canFill() ? "Förslag: köp kampanjvarorna där och resten där det är billigast i butikerna du har valt." : "Butikerna du har valt har också bara kampanjpriser i Smako. Välj en butik till, så kan resten köpas där."); change();
+    } else if (withMine() && !whole.length) { say(`Kampanjvarorna köps på ${names(shops)}. Resten köps där det är billigast i butikerna du har valt.`); change(); }
+    else if (withMine()) { say(`Smako väljer det billigaste på ${names(shops)} och i butikerna du har valt.`); box.append(button(`Köp allt på ${names(shops)} i stället`, () => { delete saved.moreStores; failed = false; store(); }, "btn small")); }
+    else say(partial.length ? `Smako har bara kampanjpriser från ${names(partial)}. Resten köps på ${names(whole)}.` : `Allt köps på ${names(shops)}, där du valde recepten.`);
+    if (failed && onlyShops()) {
+      say("Det kan saknas någon vara där. Smako kan ta med butikerna du har valt och välja det billigaste i alla.", "hint warn", { role: "status" });
+      box.append(button("Ta med mina valda butiker", withMore, "btn small"));
+    }
+    return box;
+  }
+
+  // ---- One slot ----------------------------------------------------------------------
+  // The wishes of a filled slot, or of the empty one (``pick`` null). A kind of dish the account's diet rules out is not asked for.
+  function wishOf(pick) {
+    const w = { ...NO_WISH, ...((pick ? pick.wish : saved.wish) || {}), ...(pick ? { meal: pick.meal_type } : {}) };
+    return N.slotProteins().includes(w.protein) ? w : { ...w, protein: "any" };
+  }
+  const organicOf = w => Number(w.organic ?? saved.settings.organic) || 0;
+  function wishText(w, first = MEALS[w.meal]) {
+    const parts = [first];
+    if (w.protein !== "any") parts.push(N.pickedLabel(PROTEINS, w.protein).toLowerCase());
+    if (w.cuisines.length) parts.push(N.CUISINES.filter(([v]) => w.cuisines.includes(v)).map(([, l]) => l.toLocaleLowerCase("sv")).join(", "));
+    if (w.cooking !== "free") parts.push(N.pickedLabel(N.COOK, w.cooking).toLowerCase());
+    if (w.ingredients !== "any") parts.push(`${N.pickedLabel(N.INGREDIENTS, w.ingredients).toLowerCase()} ingredienser`);
+    if (organicOf(w)) parts.push(`${organicOf(w)} % ekologiskt`);
+    return parts.join(" · ");
+  }
+  const askText = w => wishText(w, `Visa förslag för ${N.MEAL_TYPES.find(([t]) => t === w.meal)[3]}`);
+  function put(pick, target) {
+    const at = target ? picks().indexOf(target) : -1;
+    pick.wish = { ...wishOf(target), meal: pick.meal_type };
+    if (at >= 0) saved.week = picks().map((p, i) => i === at ? pick : p); else { picks().push(pick); delete saved.wish; }
+    store();
+  }
+  const full = () => picks().length >= N.limit("recipes", 21);
+  function sheet(title, cls = "") {
+    const box = el("dialog", null, `sheet ${cls}`, { "aria-label": title }), head = el("div", null, "dialog-head"), body = el("div", null, "sheet-body"), off = [];
+    head.append(el("h2", title), button("Stäng", () => box.close(), "btn small quiet")); box.append(head, body); document.body.append(box);
+    const leave = () => box.close(); window.addEventListener("hashchange", leave);
+    box.addEventListener("close", () => { window.removeEventListener("hashchange", leave); off.forEach(f => f()); box.remove(); }, { once: true });
+    box.addEventListener("click", event => { if (event.target === box) box.close(); });
+    box.showModal(); return { box, head, body, off };
+  }
+  // "Vad är du sugen på?": what this one meal should be. It steers the suggestions of the slot.
+  function openWish(pick = null, onDone = null) {
+    const { box, head, body, off } = sheet("Vad är du sugen på?", "wish"); head.lastChild.textContent = onDone ? "Klar" : "Stäng";
+    const change = fields => { const next = { ...wishOf(pick), ...fields }; if (pick) pick.wish = next; else saved.wish = next; N.persist(); draw(); N.emit(); };
+    const draw = () => {
+      const w = wishOf(pick), had = [...body.querySelectorAll("button")].indexOf(document.activeElement), allowed = N.slotProteins(), any = ["any", "Spelar ingen roll"];
+      const kitchens = el("fieldset", null, "choice"), row = el("div", null, "chips"); kitchens.append(el("legend", "Matkök"), row);
+      row.append(button("Alla", () => change({ cuisines: [] }), "chip", { "aria-pressed": String(!w.cuisines.length) }));
+      for (const [value, label] of N.CUISINES) row.append(button(label, () => change({ cuisines: w.cuisines.includes(value) ? w.cuisines.filter(c => c !== value) : [...w.cuisines, value] }), "chip", { "aria-pressed": String(w.cuisines.includes(value)) }));
+      body.replaceChildren(
+        allowed.length ? N.choice("Protein", [any, ...PROTEINS.filter(([v]) => allowed.includes(v))], w.protein, protein => change({ protein })) : el("p", "Ditt kostval på kontot är veganskt, så alla förslag är veganska.", "hint"),
+        kitchens,
+        N.choice("Ekologiskt", N.ORGANIC, organicOf(w), organic => change({ organic })), el("p", "Styr förslagen till den här rutan. Andelen för hela inköpslistan väljer du under Ekologiskt i matplanen.", "hint"),
+        N.choice("Antal ingredienser", N.INGREDIENTS, w.ingredients, ingredients => change({ ingredients })),
+        N.choice("Tid i köket", N.COOK, w.cooking, cooking => change({ cooking })),
+        ...(pick ? [] : [N.choice("Måltid", N.MEAL_TYPES.map(([v, l]) => [v, l]), w.meal, meal => change({ meal }))]),
+        button(onDone ? "Klar" : "Visa förslag", () => { box.close(); if (!onDone) openPick(pick); }, "btn primary cta"));
+      if (had >= 0) body.querySelectorAll("button")[had]?.focus();
+    };
+    draw(); if (onDone) off.push(onDone);
+  }
+  const kindOf = row => row.fish ? "Fisk" : row.vegetarian ? "Vegetariskt" : null;
+  const about = row => [`Ca ${Math.round(row.adds.total)} kr till`, kindOf(row), row.total_minutes ? `${row.total_minutes} min` : null, ...(row.likes || []).map(t => `Du gillar ${t}`)].filter(Boolean).join(" · ");
+  const NUTRITION = [["kcal", "kcal"], ["protein_g", "g protein"], ["carbs_g", "g kolhydrater"], ["fat_g", "g fett"]];
+  const nutritionOf = row => row.nutrition ? `Per portion, uppskattat: ${NUTRITION.filter(([k]) => row.nutrition[k] != null).map(([k, unit]) => `${Math.round(row.nutrition[k])} ${unit}`).join(" · ")}` : "";
+  // "Välj recept": a link of one's own, or a suggestion that fits the wishes. ``target``: a filled slot whose recipe is swapped.
+  function openPick(target = null) {
+    const { box, body, off } = sheet(target ? "Byt recept" : "Välj recept", "suggestions pick-sheet");
+    const others = () => picks().filter(p => p !== target);
+    const form = el("form", null, "paste"), field = el("label", "Klistra in en receptlänk", "field"), url = el("input", null, null, { type: "url", inputmode: "url", maxlength: "2000", placeholder: "https://www.ica.se/recept/…", autocomplete: "off" }), told = el("p", null, "hint", { role: "status" });
+    field.append(url); form.append(field, el("button", "Hämta", "btn", { type: "submit" }), told); form.noValidate = true;
+    form.addEventListener("submit", event => {
+      event.preventDefault(); const link = url.value.trim();
+      if (!/^https?:\/\/\S+\.\S+/i.test(link)) { told.textContent = "Klistra in hela länken, den börjar med https://."; return; }
+      told.textContent = "";
+      N.linkRecipe(null, { url: link, onPick: recipe => {
+        const key = recipe.source?.url || link; if (others().some(p => p.key === key)) { told.textContent = "Det receptet finns redan i veckan."; return; }
+        put({ key, name: recipe.name, meal_type: wishOf(target).meal, recipe_id: null, recipe, about: recipe.source ? `Från ${recipe.source.site}` : "" }, target); box.close();
+      } });
+    });
+    const wishes = el("div", null, "wish-row"), list = el("div", null, "suggest-list"), note = el("p", null, "hint", { role: "status" });
+    const map = el("p", null, "hint"); map.append("Du kan också välja recept till kampanjvaror på ", link("kartan", "#karta"), ".");
+    let seen = [], shown = [], turn = 0, homeless = false;
+    // Loading is easy to see: in italics with a moving bar, and how far it is when the server knows.
+    const loading = (text, percent = null) => {
+      const bar = el("span", null, percent == null ? "load-bar" : "load-bar known", { "aria-hidden": "true" }), fill = el("i"); if (percent != null) fill.style.width = `${percent}%`; bar.append(fill);
+      note.className = "loading"; note.replaceChildren(el("em", percent == null ? text : `${text} ${percent} % klart.`), bar); more.hidden = true;
+    };
+    const tellNote = (...parts) => { note.className = "hint"; note.replaceChildren(...parts); };
+    const more = button("Visa andra förslag", () => { seen = [...seen, ...shown].slice(-200); void load(); }, "btn small"); more.hidden = true;
+    const card = row => {
+      const c = el("article", null, "suggest"), t = el("div"), home = row.from_pantry.map(i => i.name), facts = nutritionOf(row);
+      t.append(el("h3", row.name), el("p", about(row), "meta")); if (facts) t.append(el("p", facts, "meta"));
+      if (home.length) t.append(el("p", `Använder ${home.join(", ")} från skafferiet`, "fits"));
+      c.append(t, button("Välj", () => { put({ key: row.recipe_id, name: row.name, meal_type: wishOf(target).meal, recipe_id: row.recipe_id, recipe: null, base: row.base_id, about: about(row) }, target); box.close(); }, "btn small primary", { "aria-label": `Välj ${row.name}` })); return c;
+    };
+    async function load(fresh = true) {
+      const mine = ++turn; if (fresh) loading("Smako letar rätter som passar …"); let data;
+      try { data = await api("/api/personal/suggestions", { ...N.slotChoices(wishOf(target), others(), onlyShops()), skip: [...seen, ...(target?.base ? [target.base] : [])] }); }
+      catch (error) { if (mine === turn) tellNote(error.message); return; }
+      if (mine !== turn || !list.isConnected) return;
+      if (!data.ready) { loading(data.progress == null ? "Smako räknar fram priserna. Det tar någon minut …" : "Smako räknar fram priserna. Det tar någon minut.", data.progress ?? null); setTimeout(() => { if (mine === turn && list.isConnected) void load(false); }, 4000); return; }
+      if (!data.suggestions.length) { more.hidden = true; if (!seen.length) list.replaceChildren(); tellNote(seen.length ? "Det finns inga fler förslag." : "Inga rätter passar just nu. Ändra vad du är sugen på eller välj fler butiker."); return; }
+      tellNote(); shown = data.suggestions.map(s => s.base_id); list.replaceChildren(...data.suggestions.map(card)); more.hidden = false;
+    }
+    const again = () => { wishes.replaceChildren(el("span", askText(wishOf(target))), button("Ändra", () => openWish(target, again), "btn small", { "aria-label": "Ändra vad du är sugen på" })); seen = []; shown = []; list.replaceChildren(); homeless = !S.location;
+      if (homeless) tellNote(button("Ange ditt postnummer", openPlace, "link"), " först, så visar Smako förslag med pris."); else void load(); };
+    off.push(N.on(() => { if (homeless && S.location) again(); }));
+    body.append(form, el("h3", "Förslag"), wishes, list, note, more, map); again();
+  }
+  function emptySlot() {
+    const card = el("article", null, "slot-empty", { "aria-label": "Tom ruta i matplanen" }), text = el("p", null, "slot-text"), acts = el("div", null, "slot-acts"), w = wishOf(null);
+    text.append("Välj recept från ", link("kartan", "#karta"), " eller tryck här");
+    acts.append(button("Välj recept", () => openPick(), "btn small primary"), button("Vad är du sugen på?", () => openWish(), "btn small"));
+    card.append(text, acts); if (saved.wish && JSON.stringify(w) !== JSON.stringify(NO_WISH)) card.append(el("p", wishText(w), "meta"));
+    card.addEventListener("click", event => { if (!event.target.closest("a,button")) openPick(); });
+    return card;
+  }
+  // What became of the campaign item the recipe was chosen for, when it is not bought as chosen.
+  function pickNote(slot) {
+    const r = (S.plan?.plan?.personal?.checks?.store_picks || []).find(p => p.slot_id === slot.id); if (!r || r.status === "bought") return null;
+    return el("p", r.status === "other_product" ? `${r.name} passade inte receptet. Smako köper ${r.bought || "en annan vara"}${r.bought_store ? ` på ${r.bought_store}` : ""}.`
+      : r.status === "not_needed" ? `Receptet behöver inte köpa ${r.name}.` : `${r.name} går inte att köpa på ${r.store_name} i den mängd receptet behöver, så Smako valde en annan vara.`, "hint");
+  }
+  function filledSlot(pick, day) {
+    const slot = slotOf(pick), acts = el("div", null, "recipe-actions"); let card;
+    if (slot) card = N.recipeCard({ ...slot, day }, { actions: false, extra: s => { const box = el("div"); box.append(...[offerBadges(s), pickNote(s)].filter(Boolean)); return box.childElementCount ? box : null; } });
+    else {
+      card = el("article", null, "recipe"); const more = el("details", null, "recipe-more");
+      card.append(el("p", `Dag ${day} · ${MEALS[pick.meal_type]}`, "eyebrow"), el("h3", pick.name), el("p", pick.item ? `${pick.item} köps på ${pick.store}` : pick.about || "", "meta"));
+      more.append(el("summary", "Visa receptet"));
+      more.addEventListener("toggle", async () => { if (!more.open || more.childElementCount > 1) return;
+        const wait = el("p", "Hämtar receptet.", "hint", { role: "status" }); more.append(wait);
+        try { const recipe = pick.recipe || (await api(`/api/recipe-library/${encodeURIComponent(pick.recipe_id)}?servings=${N.mealServings(pick.meal_type)}`)).recipe; wait.replaceWith(...N.recipeDetails(recipe, true)); }
+        catch (error) { wait.textContent = error.message; } });
+      card.append(more);
+    }
+    card.classList.add("slot");
+    acts.append(button("Byt recept", () => openPick(pick), "btn small", { "aria-label": `Byt ${pick.name}` }), button("Ta bort", () => { saved.week = picks().filter(p => p !== pick); store(); }, "btn small quiet", { "aria-label": `Ta bort ${pick.name}` }));
+    card.append(acts); return card;
+  }
+  // Drawn again when the week or the plan changes, not on every progress tick (an open recipe stays open).
+  const slotsKey = () => JSON.stringify([picks().map(p => [p.key, p.slot]), S.plan?.plan_id, S.plan?.revision, saved.wish, saved.settings.organic, N.limit("recipes", 21), N.slotProteins(), N.signedIn(), planSlots().map(s => N.ratings[s.recipe.design?.base_id])]);
+  function slotsView() {
+    const box = el("section", null, "slots", { "aria-label": "Veckans måltider" }), days = {};
+    for (const p of picks()) box.append(filledSlot(p, days[p.meal_type] = (days[p.meal_type] || 0) + 1));
+    if (!full()) box.append(emptySlot());
+    else if (N.guest()) { const p = el("p", `Som gäst får du ${N.guest().recipes} recept. `, "hint"); p.append(link("Skapa ett konto", "#konto"), " för att få fler."); box.append(p); }
+    return { node: box };
+  }
+
+  // ---- Choices for the whole week, under the slots ---------------------------------------
+  const typesInUse = () => N.MEAL_TYPES.map(([t]) => t).filter(t => t === "dinner" || t === wishOf(null).meal || picks().some(p => p.meal_type === t));
+  function weekChoices() {
+    const groups = Object.fromEntries(N.moreChoices().map(g => [g.key, g])), types = typesInUse(), shops = mapShops();
+    const portions = { title: "Portioner", summary: () => types.map(t => types.length > 1 ? `${MEALS[t]} ${N.mealServings(t)}` : String(N.mealServings(t))).join(" · "), build: () => typesInUse().map(t => {
+      const n = N.mealServings(t), max = N.limit("servings", 8), row = el("div", null, "portion-row"), stepper = el("div", null, "stepper"), to = v => { N.meal(t).servings = v; store(); };
+      stepper.append(button("−", () => to(n - 1), "step", { "aria-label": `Färre portioner till ${MEALS[t].toLowerCase()}`, disabled: n <= 1 }), el("span", String(n), "step-value"), button("+", () => to(n + 1), "step", { "aria-label": `Fler portioner till ${MEALS[t].toLowerCase()}`, disabled: n >= max }));
+      row.append(el("span", MEALS[t]), stepper); return row; }) };
+    const limits = { title: "Näringsvärden", still: true, summary: () => N.nutritionSummary(types), build: () => [N.nutritionView(types)] };
+    const stores = { ...groups.stores, summary: () => shops.length ? `${names(shops)}${onlyShops() ? "" : " med flera"}` : groups.stores.summary(), build: () => [...(onlyShops() ? [el("p", `Du har valt recept från kartan, så allt köps på ${names(shops)}. Antalet nedan gäller när du handlar i dina valda butiker.`, "hint")] : []), ...groups.stores.build(), button("Välj butiker på kartan", openPlace, "btn small")] };
+    const pantry = { ...groups.pantry, build: () => [...groups.pantry.build(), N.staplesChoice()] };
+    return [portions, limits, stores, groups.organic, groups.surplus, pantry];
+  }
+  const weekRows = () => live(el("section", null, "rows", { "aria-label": "Val för hela veckan" }), () => weekChoices().map((group, i) => {
+    const row = button(null, () => openChoice(i), "row", { "aria-label": `${group.title}: ${group.summary()}` });
+    row.append(el("span", group.title, "row-title"), el("span", group.summary(), "row-value"), icon("chev", "icon sm")); return row; }));
+  function openChoice(index) {
+    const group = weekChoices()[index], { head, body, off } = sheet(group.title, "week-choice"); head.lastChild.textContent = "Klar"; head.lastChild.className = "btn small primary";
+    const draw = () => { const had = [...body.querySelectorAll("button")].indexOf(document.activeElement); body.replaceChildren(...weekChoices()[index].build()); if (had >= 0) body.querySelectorAll("button")[had]?.focus(); };
+    draw(); if (!group.still) off.push(N.on(draw));
+  }
+  function nextStep() {
+    if (!S.location) return placeFirst();
+    if (!picks().length) return button("Välj ett recept först", () => {}, "btn primary cta", { disabled: true });
+    if (upToDate()) return button("Till handlingslistan", () => go("#handla"), "btn primary cta");
+    if (needsMore()) return canFill() ? button("Köp resten billigast i mina butiker", withMore, "btn primary cta") : button("Välj en butik till", openPlace, "btn primary cta");
+    return button(N.planHasRecipes() ? "Räkna om inköpen" : "Räkna ut inköpen", () => void workOut(), "btn primary cta");
+  }
+
+  // ---- On the map: beside "Lägg till", a recipe can take a filled slot --------------------
+  function adder(row, { offer, shop, external }) {
+    const type = row.meal_type || "dinner", same = picks().filter(p => p.meal_type === type), key = row.recipe_id || row.url;
+    if (!same.length || picks().some(p => p.key === key)) return null;
+    const box = el("div", null, "add-week"), choose = el("div", null, "swap-list"); choose.hidden = true;
+    const take = (pick, recipe = null) => { const from = pick.name; N.storeMap.closeSheets(); put(N.storeMap.pickOf(recipe ? { ...row, name: recipe.name } : row, offer, shop, recipe), pick); status(`${recipe?.name || row.name} ersätter ${from}.`); };
+    box.append(button("Byt mot ett recept i veckan", () => {
+      if (!choose.hidden) { choose.hidden = true; return; }
+      choose.replaceChildren(el("p", "Vilket recept ska bytas ut?", "hint"), ...picks().filter(p => p.meal_type === type).map((p, i) => button(`Dag ${i + 1}: ${p.name}`, () => external ? N.linkRecipe(null, { url: row.url, draft: row.read?.draft || null, onPick: recipe => take(p, recipe) }) : take(p), "btn small quiet swap-one")));
+      choose.hidden = false; choose.querySelector("button")?.focus();
+    }, "btn small", { "aria-label": `Byt ett recept i veckan mot ${row.name}` }), choose);
+    return box;
+  }
+
+  // ---- Mina matval, on the account -----------------------------------------------------
+  function foodSection() {
+    const box = el("section", null, "panel food-section", { id: "matval" }); box.append(el("h2", "Mina matval"));
+    if (N.signedIn()) { box.append(el("p", "Gäller i matplanen, på kartan och i alla förslag. Sparas på ditt konto.", "meta"), N.foodView({ all: true })); return { node: box }; }
+    box.append(el("p", "Med ett konto kan du ange vad ni äter, allergier, det du inte äter, det du gillar extra och vilka rätter Smako ska föreslå. Logga in eller skapa ett konto ovan.", "meta"));
+    // Chosen earlier as a guest: still kept to, and said so, or an allergy would be forgotten or hidden.
+    const f = N.myFood(), s = saved.settings, before = [f.diet !== "mixed" ? N.pickedLabel(N.DIETS, f.diet) : null, f.allergies.length ? `Allergier: ${f.allergies.join(", ")}` : null, f.exclusions.length ? `Äter inte: ${f.exclusions.join(", ")}` : null,
+      s.likes.length ? `Gillar extra: ${s.likes.join(", ")}` : null, s.popularity !== "popular" ? N.pickedLabel(N.POPULARITY, s.popularity) : null].filter(Boolean);
+    if (before.length) { const told = el("p", null, "hint", { role: "status" }), list = el("ul", null, "before"); before.forEach(t => list.append(el("li", t)));
+      box.append(el("p", "Det här valde du tidigare i den här webbläsaren. Det gäller fortfarande:"), list, button("Ta bort de här valen", async () => {
+        if (!confirm("Ta bort valen? Smako tar då inte längre hänsyn till dem, inte heller till allergier.")) return;
+        try { await N.saveFood({ diet: "mixed", cooking: f.cooking, allergies: [], exclusions: [], likes: [], popularity: "popular" }); s.likes = []; s.popularity = "popular"; store(); } catch (error) { told.textContent = error.message; } }, "btn small"), told); }
+    return { node: box };
+  }
+  const foodKey = () => N.signedIn() ? "member" : JSON.stringify(["guest", N.myFood(), saved.settings.likes, saved.settings.popularity]);
+
+  const screens = {
+    hem() {
+      const head = el("div"); head.append(el("h1", "Vad vill du göra?"), el("p", "Smako jämför priserna i butikerna nära dig och visar var du handlar vad.", "lead"));
+      const ways = el("div", null, "ways");
+      const way = (title, note, hash, cls = "") => { const a = el("a", null, `way ${cls}`, { href: hash }), text = el("span"), g = el("span", null, "way-go"); text.append(el("span", title, "way-title"), el("span", note, "way-note")); g.append(icon("chev")); a.append(text, g); return a; };
+      ways.append(way("Välj recept på kartan", "Se kampanjerna i butikerna nära dig och lägg recept på dem i veckan.", "#karta", "main"),
+        way("Planera veckans mat", "Fyll en ruta per måltid med förslag eller egna recept.", "#mat"),
+        way("Skriv en inköpslista", "Lägg till det du behöver. Smako letar upp de butiker där hela listan blir billigast.", "#lista"));
+      const current = live(el("div"), () => { const n = picks().length, b = N.basket(); if (!n && !b) return null; const p = el("section", null, "panel"), done = !n || upToDate();
+        p.append(el("p", "Din vecka", "eyebrow"), el("h2", n ? `${plural(n, "recept", "recept")}${done ? " och inköpslista" : ""}` : "Din inköpslista"), el("p", done && b ? `${N.totalText()} i ${plural(b.store_count, "butik", "butiker")}` : "Räkna ut inköpen i matplanen för att se priset.", "meta"));
+        const row = el("div", null, "links"); if (n) row.append(link(done ? "Visa recepten" : "Till matplanen", "#mat")); if (done && b) row.append(link("Visa på kartan", "#karta"), link("Handla", "#handla")); p.append(row); return p; });
+      const navRow = (title, value, hash) => { const a = el("a", null, "row", { href: hash }); a.append(el("span", title, "row-title"), el("span", value, "row-value"), icon("chev", "icon sm")); return a; };
+      const mine = live(el("section", null, "rows"), () => [(() => { const row = button(null, openPlace, "row", { "aria-label": `Var du handlar: ${N.placeText()}` }); row.append(el("span", "Var du handlar", "row-title"), el("span", N.placeText(), "row-value"), icon("chev", "icon sm")); return row; })(), navRow("Mina matval", N.signedIn() ? N.foodText() : "Finns med ett konto", "#matval"), navRow("Skafferi", N.pantrySummary(), "#skafferi"), navRow(N.signedIn() ? "Mitt konto" : "Logga in eller skapa konto", "", "#konto")]);
+      return [head, current, ways, mine];
+    },
+    lista() {
+      const head = el("div"); head.append(el("h1", "Inköpslista"), el("p", "Skriv varan som du brukar säga den. Vill du ha ett visst märke väljer du en bestämd vara.", "lead"));
+      const cta = live(el("div"), () => {
+        const week = picks().length, n = S.items.length;
+        if (n && !S.location) return placeFirst();
+        const nodes = [week ? button("Räkna ut recepten och mina varor", async () => { if (needsMore()) go("#mat"); else if (await workOut()) go("#handla"); }, "btn primary cta")
+          : button(n ? `Hitta billigaste butikerna för ${n} ${n === 1 ? "vara" : "varor"}` : "Lägg till en vara först", async () => { if (await N.calculateList()) go("#handla"); }, "btn primary cta", { disabled: !n })];
+        if (week) nodes.push(button("Räkna bara mina varor, utan recepten", async () => { if (await N.calculateList()) go("#handla"); }, "btn quiet small", { disabled: !n }));
+        return nodes;
+      });
+      return [head, placeRow(), N.itemsEditor(), sticky(cta)];
+    },
+    mat() {
+      const head = live(el("div"), () => [el("h1", "Veckans mat"), el("p", !picks().length ? "Välj recept på kartan eller fyll rutorna här. En ny ruta kommer när du har fyllt den förra." : upToDate() ? `Recepten och dina egna varor kostar ${N.totalText()}.` : N.planHasRecipes() ? "Veckan har ändrats. Räkna om inköpen för att se det nya priset." : "Räkna ut inköpen när du är klar med recepten.", "lead")]);
+      const all = el("section", null, "more"); all.append(el("h2", "För hela veckan"), weekRows());
+      const own = live(el("section", null, "panel"), () => [el("h2", "Egna varor"), el("p", S.items.length ? `${plural(S.items.length, "egen vara", "egna varor")} räknas ihop med recepten.` : "Behöver du något mer än maten? Lägg till det i inköpslistan, så räknas allt ihop.", "meta"), link(S.items.length ? "Ändra egna varor" : "Lägg till egna varor", "#lista")]);
+      const restart = live(el("div", null, "links"), () => picks().length || S.plan ? button("Börja om", () => void N.startOver(), "btn small quiet") : null);
+      void N.loadRatings(planSlots().map(s => s.recipe.design?.base_id));
+      return [live(el("div"), () => steps(upToDate() ? 2 : 1)), head, live(el("div"), () => S.location ? null : placeRowBox()), live(el("div"), () => needsMore() ? shopsNote() : null), keyed(el("div"), slotsKey, slotsView), live(el("div"), () => needsMore() ? null : shopsNote()), all, live(el("div"), () => upToDate() ? N.usedView() : null),
+        keyed(el("div"), () => `${planKey()}${upToDate()}`, () => upToDate() ? weekMap() : null), own, restart, sticky(live(el("div"), nextStep))];
+    },
+    handla() {
+      if (!S.plan) { const head = el("div"); head.append(el("h1", "Handla"), el("p", "Här hamnar din handlingslista, uppdelad per butik, när du har räknat ut en inköpslista eller veckans mat.", "lead")); const ways = el("div", null, "links"); ways.append(link("Skriv en inköpslista", "#lista"), link("Planera veckans mat", "#mat")); return [head, ways]; }
+      const head = live(el("div"), () => { const b = N.basket(); if (!b) return null; const box = el("div", null, "total"), text = el("div"); text.append(el("h1", "Handla"), el("p", `${plural(b.store_count, "butik", "butiker")} · det billigaste vi hittade för hela listan`, "meta")); box.append(text, el("strong", N.totalText())); return box; });
+      const changed = live(el("div"), () => { const week = picks().length > 0; if (!S.plan || (week ? upToDate() : !N.itemsChanged())) return null;
+        const p = el("section", null, "panel"); p.append(el("p", week ? "Du har ändrat veckan eller dina varor sedan listan räknades ut." : "Du har ändrat dina varor sedan listan räknades ut."), link(week ? "Räkna om i Matplan" : "Räkna om i Inköpslista", week ? "#mat" : "#lista")); return p; });
+      const after = live(el("div"), () => S.plan ? N.afterShopping({ onPantry: () => go("#skafferi") }) : null);
+      const tools = el("div", null, "links"); tools.append(button("Börja om", () => void N.startOver(), "btn quiet small"));
+      // Tapping a shop on the small map opens its part of the list.
+      const toList = s => { const n = numberOf(s), part = [...document.querySelectorAll(".stores details.store")][n - 1]; if (part) { part.open = true; part.scrollIntoView({ behavior: "smooth", block: "start" }); } };
+      return [N.planHasRecipes() ? steps(3) : null, head, changed, live(el("div"), () => N.usedView()), keyed(el("div"), planKey, () => weekMap({ title: "Butikerna i ordning", onShop: toList })), live(el("div"), () => oneShop()), live(el("div"), () => N.storesView()), after, tools];
+    },
+    karta(arg) {
+      const panel = live(el("div", null, "week-panel"), () => {
+        const n = picks().length; if (!n) return null;
+        const done = upToDate() && sameArea(), b = N.basket(), box = el("section", null, "panel"), list = el("ul", null, "week-meals"), row = el("div", null, "links"), days = {};
+        for (const p of picks()) list.append(el("li", `${MEALS[p.meal_type]} ${days[p.meal_type] = (days[p.meal_type] || 0) + 1}: ${p.name}`));
+        row.append(button("Matplanen", () => go("#mat"), "btn small")); if (done) row.append(button("Handla", () => go("#handla"), "btn small primary"));
+        box.append(el("p", "Din vecka", "eyebrow"), el("h2", done ? `${N.totalText()} i ${plural(b.store_count, "butik", "butiker")}` : plural(n, "valt recept", "valda recept")), list,
+          el("p", done ? "De gröna siffrorna på kartan är veckans butiker, i den ordning du handlar." : "Räkna ut inköpen i Matplan när du har valt klart.", "hint"), row);
+        return box;
+      });
+      const map = N.storeMap.screen({ openPlace, offer: { adder }, week: { panel, numberOf: s => upToDate() && sameArea() ? numberOf(s) : null, focus: arg || null } }); disposers.push(map.dispose);
+      let postcode = saved.postcode; disposers.push(N.on(() => { if (saved.postcode !== postcode) { postcode = saved.postcode; setTimeout(render); } }));
+      return [map.node];
+    },
+    // The map and Hem point at the person's own choices, which are on the account.
+    matval: () => screens.konto(),
+    skafferi() {
+      const head = el("div"); head.append(el("h1", "Skafferi"), el("p", "Det du har hemma. Recepten använder det först, så du handlar mindre.", "lead"));
+      return [head, N.pantryView()];
+    },
+    konto() {
+      const head = el("div"); head.append(el("h1", "Konto"));
+      return [head, N.accountView({ onPantry: () => go("#skafferi") }), keyed(el("div"), foodKey, foodSection)];
+    },
+  };
+
+  function render() {
+    for (const off of disposers) off(); disposers = [];
+    for (const node of main.querySelectorAll(".items")) node.dispose?.();
+    // #karta/<shop> opens the map with that shop.
+    const [name, arg] = (location.hash || "#hem").slice(1).split("/"), screen = screens[name] ? name : "hem";
+    document.body.classList.toggle("on-map", screen === "karta");
+    main.replaceChildren(live(el("div"), () => N.errorView()), ...screens[screen](arg ? decodeURIComponent(arg) : undefined).flat().filter(Boolean));
+    for (const tab of [...document.querySelectorAll(".tabs a")]) { if (tab.dataset.tab === screen) tab.setAttribute("aria-current", "page"); else tab.removeAttribute("aria-current"); }
+    if (screen === "matval") document.getElementById("matval")?.scrollIntoView(); else window.scrollTo(0, 0);
+  }
+  function chrome() {
+    accountLink.textContent = N.accountLabel();
+    placeButton.textContent = S.location ? N.placeText() : "Var handlar du?";
+    placeButton.setAttribute("aria-label", S.location ? `Var du handlar: ${N.placeText()}. Ändra` : "Var handlar du?");
+    N.showBusy(busy);
+    const tab = document.querySelector('.tabs a[data-tab="lista"]'); tab.querySelector(".badge")?.remove();
+    if (S.items.length) tab.append(el("span", String(S.items.length), "badge", { "aria-label": `${S.items.length} ${S.items.length === 1 ? "vara" : "varor"}` }));
+  }
+  placeButton.addEventListener("click", openPlace);
+  window.addEventListener("hashchange", render);
+  N.on(chrome);
+  N.start().then(() => N.keepTyped(() => { adopt(); render(); chrome(); }));
+  adopt();
+  render(); chrome();
+})();

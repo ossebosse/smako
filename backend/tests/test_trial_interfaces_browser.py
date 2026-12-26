@@ -18,6 +18,14 @@ import pytest
 from playwright.sync_api import expect, sync_playwright
 
 STATIC = Path(__file__).resolve().parents[1] / "app/static"
+
+
+class Server(ThreadingHTTPServer):
+    """A page asks for its files at the same time; the default of 5 waiting requests can refuse a script."""
+
+    request_queue_size = 128
+
+
 GUEST = {"status": "SIGN_IN_AVAILABLE", "membership": "guest", "message": "Du är gäst.", "guest_limits": {"recipes": 3, "servings": 2},
          "registration_available": True, "oidc_available": False}
 MEMBER = {**GUEST, "status": "SIGNED_IN", "membership": "member", "message": "Du är medlem."}
@@ -264,7 +272,7 @@ def ui(request):
             self.path = re.sub(r"^/ui/([ab]).*", r"/next/\1.html", self.path).replace("/static/", "/")
             return super().do_GET()
 
-    server = ThreadingHTTPServer(("127.0.0.1", 0), partial(Handler, directory=str(STATIC)))
+    server = Server(("127.0.0.1", 0), partial(Handler, directory=str(STATIC)))
     Thread(target=server.serve_forever, daemon=True).start()
     fake, errors = Fake(), []
     with sync_playwright() as pw:
@@ -864,7 +872,7 @@ def test_personal_opens_alternative_a_unless_admin_chose_classic():
             self.path = re.sub(r"^/ui/([ab]).*", r"/next/\1.html", self.path).replace("/static/", "/")
             return super().do_GET()
 
-    server = ThreadingHTTPServer(("127.0.0.1", 0), partial(Handler, directory=str(STATIC)))
+    server = Server(("127.0.0.1", 0), partial(Handler, directory=str(STATIC)))
     Thread(target=server.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{server.server_port}"
     with sync_playwright() as pw:
@@ -1091,7 +1099,7 @@ def test_a_campaign_on_the_map_becomes_a_meal_bought_in_that_shop(ui):
     expect(first).to_contain_text("Att handla för 2 portioner: ca 95 kr")
     asked = [body for _, path, body in fake.calls if path == "store-map/recipes"][-1]
     assert asked["sort"] == "fit" and "salt" in asked["at_home"]
-    cheapest = item.get_by_role("radio", name="Billigast per portion")
+    cheapest = item.get_by_role("menuitemradio", name="Billigast per portion")
     expect(cheapest).to_have_count(0)
     item.get_by_role("button", name="Sortera").click()
     shot("map-sort")

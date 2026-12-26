@@ -79,6 +79,7 @@ FINFISH_INGREDIENTS = frozenset({"fisk", "lax", "torsk", "tonfisk", "makrill", "
     "sardiner", "matjessill", "stenbitsrom", "rökt lax", "varmrökt lax", "svensk ansjovis",
     "svensk ansjovis med spad", "ätklar inläggningssill"})
 FISH_FLAVOURINGS = frozenset({"sardeller", "fisksås", "ostronsås", "worcestershiresås"})
+FISH_SEASONINGS = FISH_FLAVOURINGS | frozenset({"räkpasta", "torkade räkor"})
 SHELLFISH_INGREDIENTS = frozenset({"räkor", "råa räkor", "skaldjur", "musslor", "bläckfisk",
     "råa skalade vannameiräkor", "blåmusselkött utan skal"})
 POULTRY_INGREDIENTS = frozenset({"kyckling", "hel kyckling", "kalkon"})
@@ -129,8 +130,7 @@ def names_food(food: str, text: str) -> bool:
 
 
 # Pescetarian keeps fish and seafood, including fish-based flavourings.
-_SEAFOOD = (FINFISH_INGREDIENTS | FISH_FLAVOURINGS | SHELLFISH_INGREDIENTS
-            | frozenset({"räkpasta", "torkade räkor"}))
+_SEAFOOD = FINFISH_INGREDIENTS | FISH_SEASONINGS | SHELLFISH_INGREDIENTS
 _MEAT = _MEAT_OR_FISH - _SEAFOOD
 _MEAT_FAMILIES = frozenset({"meat", "poultry", "organ"})
 _OTHER_ANIMAL = frozenset(

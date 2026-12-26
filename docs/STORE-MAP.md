@@ -76,6 +76,40 @@ butikerna och tipset om en billigare butik.
 - "Fyll på till N måltider" läser skafferiets nya version efter att planen
   sparats.
 
+## Alternativ D: en ruta per måltid (ägarens beställning 2026-12-25)
+
+En egen sida, `/ui/d`, byggd på Alternativ C och vald i /admin. Alternativ A är
+fortfarande förvalt.
+
+- Matplan har en streckad tom ruta. När den fylls kommer nästa. Ett recept från
+  kartan tar en ruta. Inköpen räknas ut en gång för hela veckan, när personen
+  trycker "Räkna ut inköpen".
+- "Välj recept" har ett fält för en receptlänk och förslag. En länk går alltid
+  genom den vanliga granskningen, så omräknade mått visas innan receptet läggs in.
+- "Vad är du sugen på?" gäller rutan: protein, matkök, ekologiskt, antal
+  ingredienser, tid och måltid. Ekologiskt styr bara rutans förslag. Andelen för
+  hela inköpslistan ligger under rutorna.
+- Recept från kartan låser hela inköpslistan till de butiker de valdes i.
+  Har Smako bara kampanjpriser från dem alla säger Matplan det och föreslår att
+  resten köps billigast i personens valda butiker. Det räknas först när personen
+  tryckt på knappen, och svaret gäller just de kartbutikerna. Går listan inte att
+  köpa i kartbutikerna kan personen ta med sina valda butiker (ägaren 2026-12-25).
+- "Fisk och skaldjur" ger rätter med fisk eller skaldjur i. Rätter med bara
+  fisksås, sardeller eller räkpasta räknas som smaksatta och visas bland de övriga
+  förslagen. Planens egna regler för fiskmiddagar är oförändrade.
+- Medan priserna räknas fram svarar `/api/personal/suggestions` med `progress` i
+  procent när arbetet pågår, annars `null`.
+- Vad äter ni?, Allergier, Ät inte, Gillar extra och Vilka rätter? finns under
+  Konto och kräver inloggning. "Mina matval" på kartan leder dit. En gäst som
+  valt något tidigare behåller valen, ser dem och kan ta bort dem.
+- Gillar extra och Vilka rätter? sparas på kontot (`FoodChoices.likes`,
+  `popularity`). A, B och C skickar dem inte, och då behålls de sparade.
+- Finns inte i D: Fördelning, "Fyll veckan" och de två kampanjrutorna i Matplan.
+  "Undvik rätter jag redan fått" visas inte, eftersom personen väljer rätterna.
+
+Gäller alla alternativ: Sortera på kartan är en lista som fälls ut, och "Börja
+om" tömmer veckan direkt i stället för att vänta på servern.
+
 ## Förslag i Matplan (Alternativ C, ägarbeslut 2026-12-22)
 
 Under recepten i Matplan visas sex rätter i taget med ungefär vad var och en
@@ -113,7 +147,7 @@ slutdatum (sortimentet var från 2026-11-05).
 | Köp i butiken man tryckte på | `services/store_picks.py`, `PersonalPlanner._narrow_to_pick` |
 | Bilder | `services/campaign_images.py`, `campaign_image_index.py` |
 | Recept på andra sidor | `services/external_recipes.py`, `data/store_map/external-recipe-links.json` |
-| Gränssnitt | `static/next/map.js`, `a.js`, `c.js` (Alternativ C), `core.js` (Mina matval) |
+| Gränssnitt | `static/next/map.js`, `a.js`, `c.js` (Alternativ C), `d.js` (Alternativ D), `core.js` (Mina matval) |
 
 - **Priser och kampanjer** kommer ur samma aktiva prisunderlag som planeraren.
   Kartan hämtar inga priser. Alla postnummer i området använder områdets

@@ -1,0 +1,36 @@
+/* Alternativ D: Alternativ C's look (c.css) plus the slots of the week. */
+.ui-d .slots{display:grid;gap:var(--s3)}
+/* An empty slot: a dashed frame and pale text, waiting for a recipe */
+.ui-d .slot-empty{display:grid;justify-items:center;gap:var(--s3);padding:var(--s6) var(--s4);border:2px dashed #a9b1ac;border-radius:var(--r-lg);text-align:center;cursor:pointer}
+.ui-d .slot-empty:hover{background:var(--surface)}
+.ui-d .slot-text{margin:0;color:var(--ink-2);font:var(--t-body);opacity:.85}
+.ui-d .slot-text a{color:inherit}
+.ui-d .slot-acts{display:flex;flex-wrap:wrap;justify-content:center;gap:var(--s2)}
+.ui-d .slot-empty .meta{margin:0}
+
+/* "Välj recept" and "Vad är du sugen på?" */
+.ui-d .paste{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--s2);align-items:end}
+.ui-d .paste .hint{grid-column:1/-1;margin:0}
+.ui-d .paste .hint:empty{display:none}
+.ui-d .wish-row{display:flex;justify-content:space-between;align-items:center;gap:var(--s3)}
+.ui-d .sheet-body h3{margin:var(--s2) 0 0;font:var(--t-title)}
+.ui-d .suggest h3{margin:0;font:var(--t-label)}
+.ui-d dialog:is(.wish,.week-choice){max-height:min(46rem,92dvh);overflow:auto}
+.ui-d dialog.sheet{padding-top:0}
+.ui-d dialog.sheet>.dialog-head{position:sticky;top:0;z-index:2;margin:0 calc(-1*var(--s5));padding:var(--s4) var(--s5) var(--s3);background:var(--raised)}
+.ui-d :is(.week-panel .panel,.shops-note,.food-section){display:grid;gap:var(--s3);justify-items:start}
+.ui-d .food-section>*{width:100%}
+.ui-d .food-section>.btn{width:auto}
+.ui-d :is(.wish,.week-choice) legend{position:static;width:auto;height:auto;overflow:visible;clip-path:none;margin-bottom:var(--s2);font:var(--t-label)}
+.ui-d .portion-row{display:flex;justify-content:space-between;align-items:center;gap:var(--s3)}
+.ui-d .before{margin:0;padding-left:1.2rem}
+.ui-d .food-section{scroll-margin-top:4.5rem}
+
+/* Suggestions on their way: italics and a bar, not the pale text around it (owner request 2026-12-25) */
+.ui-d .loading{display:grid;gap:var(--s3);margin:var(--s2) 0;padding:var(--s4);border-radius:var(--r-md);background:var(--brand-soft);color:var(--on-brand-soft);font:var(--t-body);font-weight:600}
+.ui-d .hint .link{padding:0;border:0;background:none;color:var(--brand);font:inherit;font-weight:600;text-decoration:underline;cursor:pointer}
+.ui-d .load-bar{display:block;height:6px;border-radius:var(--r-full);background:var(--surface);overflow:hidden}
+.ui-d .load-bar i{display:block;width:35%;height:100%;border-radius:inherit;background:var(--brand);animation:load-slide 1.4s ease-in-out infinite}
+.ui-d .load-bar.known i{animation:none;transition:width var(--normal) var(--ease)}
+@keyframes load-slide{from{transform:translateX(-100%)}to{transform:translateX(290%)}}
+@media(prefers-reduced-motion:reduce){.ui-d .load-bar i{animation:none}}

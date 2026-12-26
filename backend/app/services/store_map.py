@@ -41,6 +41,8 @@ class MapChoices(PrivateModel):
     allergies: list[str] = Field(default_factory=list, max_length=30)
     cuisines: list[Cuisine] = Field(default_factory=list, max_length=6)
     dinner: MealRecipeChoices | None = None
+    # Alternativ D chooses for one meal at a time: the kitchens and ``dinner`` then apply to any kind of meal.
+    every_meal: bool = False
 
     def profile(self):
         return TasteProfile(exclusions=self.exclusions, allergies=self.allergies)
@@ -105,7 +107,7 @@ def _suitable(choices_json, library_token):
             continue
         if (avoided or preference != "mixed") and not all(fits(i) for i in recipe.ingredients):
             continue
-        if "dinner" in d.meal_types:
+        if "dinner" in d.meal_types or choices.every_meal:
             if choices.cuisines and not set(choices.cuisines) & set(d.cuisines):
                 continue
             if dinner is not None:
