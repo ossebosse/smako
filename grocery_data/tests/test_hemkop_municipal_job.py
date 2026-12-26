@@ -145,3 +145,41 @@ async def test_access_stop_does_not_continue_with_another_store(tmp_path, monkey
     assert len(calls)==1
     assert sum(r['status']=='not_requested_after_access_stop' for r in result['outcomes'].values())==2
     assert not result['approved_store_ids']
+
+
+async def test_a_shop_whose_offers_are_all_refused_is_tried_again_and_keeps_its_last_good_ones(tmp_path, monkeypatch):
+    """2026-12-26: every date was misread, seven shops lost their campaigns for a day and nothing was said."""
+    from datetime import UTC, datetime, timedelta
+
+    from grocery_data.app.connectors.hemkop import HemkopConnector, physical_offers
+    from grocery_data.app.services import hemkop_municipal_job as job
+    from grocery_data.tests.test_hemkop_physical_offers import source
+
+    fixtures = Path(__file__).parent/'fixtures'
+    raw = RawBatch.model_validate_json(gzip.decompress((fixtures/'hemkop-municipal-register-20260928.json.gz').read_bytes()))
+    boundary = json.loads(gzip.decompress((fixtures/'willys-municipality-20260922.json.gz').read_bytes()))['boundary-1281']
+    database = tmp_path/'grocery.sqlite'; root = tmp_path/'municipal'
+    engine = create_database_engine('sqlite:///' + database.as_posix()); create_schema(engine); engine.dispose()
+    env = {'GROCERY_DATABASE_URL':'sqlite:///' + database.as_posix(), 'HEMKOP_MUNICIPAL_ROOT':str(root),
+        'HEMKOP_MUNICIPAL_OFFERS_ENABLED':'true','REFRESH_MUNICIPALITY_CODE':'1281'}
+    write(root/'1281/boundary.json',boundary)
+    connector = HemkopConnector.for_bounded_discovery()
+    async def stores(area): return raw
+    monkeypatch.setattr(connector,'fetch_stores',stores)
+    monkeypatch.setattr(HemkopConnector,'for_bounded_discovery',lambda:connector)
+    document, _store = source()
+    async def answer(client, store):  # The end date and the end time on the same offer disagree by a year.
+        return RawBatch(chain='hemkop', documents=(document.model_copy(update={'store_external_id': store.external_id,
+            'query': {**document.query, 'q': store.external_id},
+            'payload': document.payload.replace(b'04/10-2026', b'04/10-2028')}),))
+    monkeypatch.setattr(physical_offers,'fetch',answer)
+    now = datetime.now(UTC)
+    result = await job.run_source_job(city='Lund', environment=env, now=now)
+    for identity, row in result['store_schedule'].items():
+        assert result['outcomes'][identity]['status'] == 'source_failed_lkg_retained'
+        assert result['outcomes'][identity]['reason'].startswith('no offer could be used: Hemkop physical row requires review:campaign_price_or_dates_conflict')
+        assert row['failed_attempts'] == 1 and row['problem'] == 'unread'
+        assert datetime.fromisoformat(row['next_fetch_at']) <= now + timedelta(minutes=20)
+    write(root/'1281/source-state.json', {**result, 'approved_store_ids': ['4123']})
+    again = await job.run_source_job(city='Lund', environment=env, now=now + timedelta(minutes=20))
+    assert again['approved_store_ids'] == ['4123']

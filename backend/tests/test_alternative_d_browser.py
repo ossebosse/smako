@@ -314,12 +314,13 @@ def test_loading_suggestions_is_easy_to_see(d):
     page, fake, shot = d
     start(page)
     known, told = fake.answer, [{"ready": False, "progress": 42, "suggestions": []}]
-    fake.answer = lambda method, path, query, body: (200, told.pop()) if path == "personal/suggestions" and told else known(method, path, query, body)
+    fake.answer = lambda method, path, query, body: (200, told[0]) if path == "personal/suggestions" and told else known(method, path, query, body)
     page.locator(".slot-empty").get_by_role("button", name="Välj recept").click()
     loading = page.get_by_role("dialog").locator(".loading")
     expect(loading).to_contain_text("42 %")
-    assert loading.locator("em").evaluate("e => getComputedStyle(e).fontStyle") == "italic"
+    expect(loading.locator("em")).to_have_css("font-style", "italic")
     shot("loading", full_page=False)
+    told.clear()  # Ready only now: a slow computer must not meet the next answer while it looks.
     expect(page.get_by_role("dialog").locator(".suggest")).to_have_count(3, timeout=10000)
     expect(loading).to_have_count(0)
 
