@@ -138,6 +138,19 @@ def test_the_result_of_a_job_is_judged_by_its_shops():
     assert cli.judge({"status": "x", "outcomes": {"1": {"status": "not_requested_after_access_stop"}}})["status"] == "blocked"
 
 
+def test_a_missing_flyer_is_not_a_refusal_and_one_answer_is_not_a_municipality():
+    """2026-12-26: Göteborg's Coop shops answered, but one X:-tra without a flyer paused the chain a day."""
+    good = {str(n): {"status": "partial_candidate"} for n in range(3)}
+    missing = {"status": "blocked_or_incomplete_publications", "editions": [
+        {"status": "blocked_publication", "reason": "Redirect response '302 Found' to dr-saknas"}]}
+    result = cli.judge({"status": "completed", "outcomes": {**good, "x": missing}})
+    assert result["status"] == "ok" and result["facts"]["shops_ok"] == 3
+    refused = {**missing, "editions": [{"status": "blocked_publication", "reason": "Client error '403 Forbidden'"}]}
+    assert cli.judge({"status": "completed", "outcomes": {**good, "x": refused}})["status"] == "blocked"
+    failed = {f"f{n}": {"status": "failed", "error_type": "ValueError"} for n in range(4)}
+    assert cli.judge({"status": "completed", "outcomes": {**good, **failed}})["status"] == "failed"
+
+
 def test_enable_pause_and_status_fetch_nothing(root, capsys):
     assert cli.main(["enable", "--largest", "3", "--lane", "lidl"]) == 0
     report = json.loads(capsys.readouterr().out)

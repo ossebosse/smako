@@ -231,6 +231,19 @@ async def test_an_unreviewed_field_holds_back_only_its_own_offer(field, value):
     assert record["unreviewedFields"] == [{"field": "offer." + field, "value": viingx_offers.shape(value)}]
 
 
+async def test_an_offer_without_its_media_code_holds_back_only_itself():
+    """2026-12-26: one cheese without the field stopped three Stora Coop shops in Göteborg."""
+    data = copy.deepcopy(FIXTURE["2696"]["offers_response"]["data"])
+    _, approved, _ = await read("2696")
+    number = next(str(o.source_payload["source_offer_id"]).split("-")[1] for p in approved.products for o in p.offers)
+    for offer in (o for c in data["categories"] for o in c["offers"] if str(o["offerId"]) == number):
+        del offer["mediaCode"]
+    parsed, left, _ = await read("2696", offers=data)
+    held = {p.external_product_id for p in approved.products} - {p.external_product_id for p in left.products}
+    assert not parsed.failures and left.products
+    assert held and all(f"-{number}-" in i for i in held)
+
+
 def test_a_changed_response_still_stops_the_shop():
     for change in ({"newPart": 1}, {"categories": [{"name": "Alla", "count": 0, "offers": [], "rule": "x"}]}):
         data = copy.deepcopy(FIXTURE["2696"]["offers_response"]["data"]) | change
