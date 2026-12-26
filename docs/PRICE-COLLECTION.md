@@ -125,3 +125,11 @@ dagligt Coop-återförsök stängs av i denna konfiguration.
 
 Se [aktuell serveraktivering och kvarvarande Windowsregistrering](releases/beta-ica-recipes-20261028/ACTIVATED.md).
 Versionshanterade standarder ändrar inte i sig en installerad beta eller Windowsuppgift.
+
+## Icas databaskopior sparas tre dygn (2026-12-26)
+
+Varje insamling av Icas erbjudanden kopierar hela den förra databasen, så den
+nyaste innehåller all historik. Äldre databaskopior städas efter tre dygn
+(`STORAGE_COPY_RETENTION_DAYS`). Den aktuella, de två senaste försöken och allt
+som någon källpekare nämner sparas alltid. Rådata och rapporter sparas i 14 dygn
+som förut.
