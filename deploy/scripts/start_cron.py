@@ -78,6 +78,9 @@ def scheduled_jobs() -> tuple[tuple[str, str], ...]:
     # Owner decision 2026-11-23: full ICA catalogs from Primat, a slice a day.
     if os.getenv("PRIMAT_ICA_CATALOG_ENABLED", "false").casefold() == "true":
         jobs.append(("PRIMAT_ICA_CATALOG_CRON", "run_primat_ica_catalog.py"))
+    # Owner request 2026-12-26: municipalities that are collected but not live yet.
+    if os.getenv("MUNICIPAL_QUEUE_ENABLED", "false").casefold() == "true":
+        jobs.append(("MUNICIPAL_QUEUE_CRON", "run_municipal_collection.py"))
     if os.getenv("DEMAND_REFRESH_ENABLED", "false").casefold() == "true":
         return tuple(jobs + [("DEMAND_REFRESH_CRON", "run_daily_refresh.py")])
     for setting, schedule, script in (
@@ -143,6 +146,7 @@ def main() -> None:
     schedules = {"DAILY_REFRESH_CRON": refresh, "COOP_RETRY_CRON": coop_retry,
                  "DAILY_BACKUP_CRON": backup,
                  "DEMAND_REFRESH_CRON": _schedule("DEMAND_REFRESH_CRON", "*/15 * * * *"),
+                 "MUNICIPAL_QUEUE_CRON": _schedule("MUNICIPAL_QUEUE_CRON", "11,26,41,56 * * * *"),
                  # After the 03:17 collection, so its searches get their rows first.
                  "PRIMAT_ICA_CATALOG_CRON": _schedule("PRIMAT_ICA_CATALOG_CRON", "37 07 * * *")}
     cron_file.write_text(

@@ -1,0 +1,128 @@
+"""Collection for municipalities that are not live: one worker per chain, side by side.
+
+Started every quarter of an hour by cron when ``MUNICIPAL_QUEUE_ENABLED=true``; a copy that
+finds another one running exits at once. Each step is its own process with the chain's own
+folder (see grocery_data/app/services/collection_queue.py), so a step that hangs or runs out
+of memory takes nothing else with it. No price list is built and the app is never called.
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import threading
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from grocery_data.app.services import collection_queue as cq
+
+RUN_FOR = timedelta(hours=6)
+
+
+def run_step(root: Path, lane: str, unit: dict) -> dict:
+    env = cq.lane_environment(root, lane, unit["municipality_code"], shop=unit["shop"])
+    command = [sys.executable, "-m", "grocery_data.collection_queue_cli", "unit", "--lane", lane,
+               "--municipality", unit["municipality_code"], *(["--shop", unit["shop"]] if unit["shop"] else [])]
+    try:
+        done = subprocess.run(command, env=env, capture_output=True, text=True, encoding="utf-8", check=False,
+                              timeout=cq.UNIT_TIMEOUT_SECONDS,
+                              preexec_fn=_yield_to_the_app if sys.platform == "linux" else None)
+        return json.loads(done.stdout.strip().splitlines()[-1])
+    except subprocess.TimeoutExpired:
+        return {"status": "failed", "facts": {"error_type": "timeout"}}
+    except (ValueError, IndexError):
+        return {"status": "failed", "facts": {"error_type": "step_ended_without_answer"}}
+
+
+def tidy_lane(root: Path, lane: str, code: str) -> None:
+    done = subprocess.run([sys.executable, "-m", "grocery_data.collection_queue_cli", "tidy"], check=False, capture_output=True,
+                          env=cq.lane_environment(root, lane, code), text=True, encoding="utf-8", timeout=3600,
+                          preexec_fn=_yield_to_the_app if sys.platform == "linux" else None)
+    print(json.dumps({"event": "municipal_collection_tidied", "lane": lane, "exit_code": done.returncode,
+                      "removed_bytes": done.stdout.strip()[-200:]}), flush=True)
+
+
+def _yield_to_the_app() -> None:
+    """Low priority, and first to go if the server runs out of memory."""
+    os.nice(15)
+    try:
+        Path("/proc/self/oom_score_adj").write_text("900", encoding="ascii")
+    except OSError:
+        pass
+
+
+def run_lane(root: Path, lane: str, live_codes: set[str], *, step: Callable[[Path, str, dict], dict] = run_step,
+             tidy: Callable[[Path, str, str], None] = tidy_lane,
+             clock: Callable[[], datetime] = lambda: datetime.now(UTC), free: Callable[[], int] | None = None) -> int:
+    """Work through what is due until the time is up; returns the number of steps taken."""
+    state_path, stop, steps, last = root / lane / "state.json", clock() + RUN_FOR, 0, None
+    while clock() < stop:
+        queue, state, now = cq.read_queue(root), cq.read_json(state_path, {}), clock()
+        waiting = None
+        codes = cq.queued_municipalities(queue, live_codes)
+        due = cq.due_units(cq.units(root, lane, codes), state, now=now) if lane in queue["lanes"] else []
+        if state.get("paused_until") and datetime.fromisoformat(state["paused_until"]) > now:
+            waiting = "refused_by_the_shop"
+        elif due and cq.quiet_until(now, seconds=cq.expected_seconds(due[0], state)):
+            waiting = "live_municipalities_night"
+        elif due:
+            waiting = cq.room_to_collect(root, lane, free_bytes=free() if free else shutil.disk_usage(root).free)
+        if state.get("waiting") != waiting:
+            state["waiting"] = waiting
+            cq.write_json(state_path, state)
+        if waiting or not due:
+            break
+        cq.write_lane_registry(root, lane, queue, codes)
+        result = step(root, lane, due[0])
+        cq.write_json(state_path, cq.record(state, due[0], status=result["status"], started=now, finished=clock(),
+                                            facts=result.get("facts")))
+        steps, last = steps + 1, due[0]["municipality_code"]
+        print(json.dumps({"event": "municipal_collection_step", "lane": lane, "unit": due[0]["id"], **result},
+                         ensure_ascii=False), flush=True)
+    if last:
+        tidy(root, lane, last)
+    return steps
+
+
+def main() -> int:
+    if os.getenv("MUNICIPAL_QUEUE_ENABLED", "false").casefold() != "true":
+        return 0
+    from grocery_data.app.services.manual_refresh_operations import (
+        RefreshAlreadyRunningError,
+        RefreshRunLock,
+    )
+    from grocery_data.collection_queue_cli import live_codes
+
+    root = cq.queue_root()
+    root.mkdir(parents=True, exist_ok=True)
+    lock = RefreshRunLock(root / "queue.lock")
+    try:
+        lock.acquire()
+    except RefreshAlreadyRunningError:
+        return 0
+    try:
+        live, failed = live_codes(), []
+
+        def work(lane):
+            try:
+                run_lane(root, lane, live)
+            except Exception as exc:  # noqa: BLE001 - one chain never stops the others
+                failed.append(lane)
+                print(json.dumps({"event": "municipal_collection_lane_failed", "lane": lane,
+                                  "error_type": type(exc).__name__}), flush=True)
+
+        workers = [threading.Thread(target=work, args=(lane,), name=lane) for lane in cq.read_queue(root)["lanes"]]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join()
+        return 2 if failed else 0
+    finally:
+        lock.release()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
