@@ -481,17 +481,15 @@
     // A plan made for another place cannot take these: the picks are bought here.
     const here = has && (S.plan.request?.postal_code || "") === (S.location?.area_postal_code || saved.postcode || "");
     if (here) box.append(button(add ? "Lägg till och räkna om inköpen" : "Lägg till i matplanen", async () => { if (await (add ? add(rows) : N.addPicks(picks(), removePick))) onDone(); }, "btn primary cta"),
-      button(rows.length === 1 ? "Skapa en ny matplan med receptet" : `Skapa en ny matplan med de ${rows.length} recepten`, async () => { if (await N.createFromPicks(rows, false)) { saved.mapPicks = []; savePicks(); onDone(); } }, "btn"),
+      button(rows.length === 1 ? "Skapa en ny matplan med receptet" : `Skapa en ny matplan med de ${rows.length} recepten`, async () => { if (await N.createFromPicks(rows)) { saved.mapPicks = []; savePicks(); onDone(); } }, "btn"),
       el("p", "En ny matplan ersätter den du har nu.", "hint"));
     else if (S.location && swap) {
       if (has) box.append(el("p", "Din matplan är gjord för en annan plats. Recepten blir en ny matplan som ersätter den.", "hint"));
-      if (!full) box.append(button("Räkna ut inköpen", async () => { if (await N.createFromPicks(rows, false)) { saved.mapPicks = []; savePicks(); onDone(); } }, "btn"));
+      if (!full) box.append(button("Räkna ut inköpen", async () => { if (await N.createFromPicks(rows)) { saved.mapPicks = []; savePicks(); onDone(); } }, "btn"));
       box.append(el("p", fresh && N.planHasRecipes() ? "Den nya matplanen ersätter den du har nu." : "Smako räknar ut var det är billigast att handla recepten och dina egna varor.", "hint"));
     } else if (S.location) {
       if (has) box.append(el("p", "Din matplan är gjord för en annan plats. Recepten från kartan blir en ny matplan som ersätter den.", "hint"));
-      const want = N.plannedMeals(rows);
-      box.append(button(`Skapa matplan med ${plural(rows.length, "recept", "recept")}`, async () => { if (await N.createFromPicks(rows, false)) { saved.mapPicks = []; savePicks(); onDone(); } }, "btn primary cta"));
-      if (want > rows.length) box.append(button(`Fyll på till ${want} måltider`, async () => { if (await N.createFromPicks(rows, true)) { saved.mapPicks = []; savePicks(); onDone(); } }, "btn"), el("p", "Smako väljer resten efter dina val nedan. Det tar längre tid, eftersom måltiderna väljs en i taget.", "hint"));
+      box.append(button(`Skapa matplan med ${plural(rows.length, "recept", "recept")}`, async () => { if (await N.createFromPicks(rows)) { saved.mapPicks = []; savePicks(); onDone(); } }, "btn primary cta"));
     }
     return box;
   }

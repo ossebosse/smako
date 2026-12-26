@@ -1,9 +1,9 @@
-/* Alternativ C (owner request 2026-12-19): Alternativ A with the map and the meal
+/* Alternativ C (owner request 2026-12-19): the tabs with the map and the meal
    plan joined. The map shows the week's shops and the week itself; recipes
    chosen there wait in Matplan with the suggestions until the purchases are worked
    out once (or take a meal's place at once), and that can be undone; the plan marks its campaign items and shows its shops on a small map;
    Handla numbers the shops on a map and asks "Allt i en butik?"; the place is
-   chosen on a map. Alternativ A stays as it is. */
+   chosen on a map. */
 (() => {
   "use strict";
   const N = window.SmakoNext, { el, button, money, S, saved, api } = N;
@@ -220,7 +220,7 @@
   function nextStep() {
     if (!S.location) return placeFirst();
     const picks = N.storeMap.picks(), empty = N.emptyMeals(picks).reduce((sum, [, n]) => sum + n, 0);
-    if (!empty) return picks.length ? button("Räkna ut inköpen", async () => { if (await N.createFromPicks(picks, false)) { for (const p of [...picks]) N.storeMap.removePick(p.key); madePlan(); } }, "btn primary cta") : button("Välj minst en måltid", () => {}, "btn primary cta", { disabled: true });
+    if (!empty) return picks.length ? button("Räkna ut inköpen", async () => { if (await N.createFromPicks(picks)) { for (const p of [...picks]) N.storeMap.removePick(p.key); madePlan(); } }, "btn primary cta") : button("Välj minst en måltid", () => {}, "btn primary cta", { disabled: true });
     if (filling) return button(filling, () => {}, "btn primary cta", { disabled: true });
     const label = picks.length ? `Fyll på med ${empty} förslag` : `Fyll veckan med ${empty} förslag`;
     const tell = text => { filling = text; N.emit(); };

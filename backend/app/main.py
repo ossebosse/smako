@@ -219,10 +219,12 @@ async def personal_planning_page() -> FileResponse:
 async def trial_interface_page(name: str) -> FileResponse:
     """The trial interfaces chosen from /admin. They use the same API as /personal.
     C (owner request 2026-12-19) joins the map and the meal plan on its own page;
-    D (owner request 2026-12-25) builds on C with one slot per meal;
-    A, the default, stays as it is."""
+    D (owner request 2026-12-25) builds on C with one slot per meal and is the
+    default since 2026-12-26, when A was removed. Bookmarks of A open D."""
 
-    if name not in {"a", "b", "c", "d"}:
+    if name == "a":
+        return RedirectResponse("/ui/d", status_code=302, headers={"Cache-Control": "no-cache"})
+    if name not in {"b", "c", "d"}:
         raise HTTPException(status_code=404)
     return FileResponse(STATIC_DIR / "next" / f"{name}.html", headers={"Cache-Control": "no-cache"})
 

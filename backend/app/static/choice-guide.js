@@ -56,7 +56,7 @@
     const n=servingsAnswer();check(`enable-${type}`,on);
     if(on&&n!==null)write(`${type}-servings`,n);
   }
-  // Kött applies to dinners; breakfast and snacks stay Allt, as in /ui/a and /ui/b.
+  // Kött applies to dinners; breakfast and snacks stay Allt, as in /ui/c.
   const dietFor=(answer,type)=>answer==="mostly"?"mixed":answer==="meat"?(type==="dinner"?"meat":"mixed"):answer;
   function dietAnswer(){
     const dist=t=>Object.fromEntries(PROTEINS.map(p=>[p,read(`${t}-${p}`)]));
