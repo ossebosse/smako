@@ -1,7 +1,49 @@
-# Plan: Smako i Sveriges 20 största kommuner
+# Plan: Smako i Sveriges 40 största kommuner
 
-Förslag 2026-12-25. Inget här är beslutat eller byggt. Planen ändrar hur priser
-lagras och hämtas. Den ändrar inte vad användaren kan välja.
+Förslag 2026-12-25 för 20 kommuner. Ägaren valde 40 den 26 december. Planen ändrar
+hur priser lagras och hämtas. Den ändrar inte vad användaren kan välja.
+
+## Samla in först, visa sedan (2026-12-26)
+
+Det som begränsar är att bygga prislistor och ha dem i appens minne, inte att hämta.
+Därför finns en separat hämtningskö (`collection_queue.py`) för kommuner som inte är
+i drift. Den är avstängd tills ägaren startar den.
+
+- Varje kedja har en egen mapp med egen databas, butikslista och lås. Kedjorna går
+  samtidigt. Inget i Lund och Malmö läses eller ändras, och ingen prislista byggs.
+- En butik i taget per kedja, i kedjans vanliga takt. Varje butik hämtas en gång i
+  veckan, utspritt över dygnen.
+- Kön står still 02.30–06.45, när Lund och Malmö hämtas. Den stannar också när
+  mindre än 60 GB disk är ledigt eller när en kedjas mapp når 15 GB.
+- Misslyckas en butik försöker kön igen efter 15 minuter, sedan glesare. Säger
+  kedjans webbplats nej vilar hela kedjan ett dygn.
+- En kommun som sätts i drift lämnar kön och hämtas som Lund och Malmö.
+
+Listan med de 40 kommunerna kommer från SCB, folkmängd 30 september 2026
+(`fixtures/largest_municipalities_2026.json`).
+
+| Kedja | Vad kön hämtar | Vad som saknas |
+|---|---|---|
+| Hemköp | Butiker, kampanjer och fullt sortiment per nätbutik | Små nätbutiker under 8 000 varor stoppas tills någon har granskat dem |
+| Coop, X:-tra | Butiker och kampanjer. Fullt sortiment för de godkända nätbutikerna | Nya nätbutiker måste hittas och godkännas en och en |
+| City Gross, Lidl | Butiker och det kedjan publicerar per butik | – |
+| Willys | Kampanjblad | Fullt sortiment hämtas från ägarens dator |
+| ICA | Butiker och erbjudanden | Fullt sortiment kräver en större Primat-nivå |
+
+Kommandon, i schemaläggarens container:
+
+```
+python -m grocery_data.collection_queue_cli enable --largest 40 --lane hemkop
+python -m grocery_data.collection_queue_cli status
+python -m grocery_data.collection_queue_cli pause --lane hemkop
+```
+
+Dessutom krävs `MUNICIPAL_QUEUE_ENABLED=true` i schemaläggarens inställningar. Börja
+med en kedja och några kommuner, och läs av disk och tid i `status` innan fler läggs
+till.
+
+Resten av dokumentet är ombyggnaden som krävs innan kommunerna kan visas i appen.
+Siffror för 20 kommuner är kvar från den första versionen.
 
 ## Kort svar
 

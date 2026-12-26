@@ -1,0 +1,173 @@
+"""Choose what the collection queue fetches, and see how far it has come.
+
+    python -m grocery_data.collection_queue_cli largest
+    python -m grocery_data.collection_queue_cli enable --largest 40 --lane hemkop
+    python -m grocery_data.collection_queue_cli enable --municipality 1480
+    python -m grocery_data.collection_queue_cli pause --lane hemkop
+    python -m grocery_data.collection_queue_cli status
+
+Nothing is fetched by these commands. ``unit`` is the queue's own step (one shop or one
+municipality's campaigns) and only runs inside a chain's folder.
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import os
+from datetime import UTC, datetime
+
+from grocery_data.app.domain.municipality import municipality_name
+from grocery_data.app.services import collection_queue as cq
+
+# Words the source jobs use when a shop's site has refused us.
+REFUSED = ("access_stop", "accesschallenge", "access_challenge", "ratelimitstop", "blocked", "forbidden")
+GOOD = {"success", "approved", "confirmed_no_qualified_rows", "partial_text_candidate", "partial_offers_retained_full_lkg"}
+
+
+def live_codes() -> set[str]:
+    from grocery_data.app.services.municipal_rollout import refresh_scopes
+
+    return {scope["municipality_code"] for scope in refresh_scopes()}
+
+
+def refused(value) -> bool:
+    """Looks at what the job said, not at the names of its fields."""
+    if isinstance(value, dict):
+        return any(refused(row) for row in value.values())
+    if isinstance(value, list | tuple):
+        return any(refused(row) for row in value)
+    return isinstance(value, str) and any(word in value.casefold() for word in REFUSED)
+
+
+def judge(result: dict) -> dict:
+    """ok when the store list was read and at least one shop answered (or there are no shops)."""
+    status = str(result.get("status", ""))
+    outcomes = result.get("outcomes") or {}
+    rows = [str(row.get("status", "")) for row in outcomes.values() if isinstance(row, dict)]
+    good = sum(row in GOOD for row in rows)
+    bad = status == "disabled" or "failed" in status or bool(rows) and not good
+    summary = {"job_status": status, "shops": len(rows), "shops_ok": good,
+               "shop_errors": sorted({str(row.get("error_type") or row.get("reason") or "")[:80] for row in outcomes.values()
+                                      if isinstance(row, dict) and row.get("status") not in GOOD} - {""})}
+    stopped = refused({k: v for k, v in result.items() if k in {"status", "outcomes", "error_type"}})
+    return {"status": "blocked" if stopped else "failed" if bad else "ok", "facts": summary}
+
+
+async def run_unit(lane: str, code: str, shop: str | None) -> dict:
+    """Runs with lane_environment() already set; see deploy/scripts/run_municipal_collection.py."""
+    if os.environ.get("MUNICIPAL_QUEUE_LANE") != lane or os.environ.get("MUNICIPAL_REFRESH_SCOPE") != code:
+        raise RuntimeError("a queue step only runs in its own chain's folder")
+    from pathlib import Path
+
+    from sqlalchemy.engine import make_url
+
+    from grocery_data.app.storage import create_database_engine, create_schema
+
+    url = os.environ["GROCERY_DATABASE_URL"]
+    Path(make_url(url).database).parent.mkdir(parents=True, exist_ok=True)
+    engine = create_database_engine(url)
+    create_schema(engine)
+    engine.dispose()
+    city = municipality_name(code)
+    if shop:
+        from grocery_data.__main__ import _run_collect_all
+
+        report, exit_code = await _run_collect_all(argparse.Namespace(
+            city=[city], chain=[lane], context_store_id=shop, no_promote=False))
+        rows = [row for row in report.get("results", []) if row.get("context_store_id") == shop]
+        ok = exit_code == 0 and any(row.get("promoted") for row in rows)
+        facts = {"products": max((row.get("products") or 0 for row in rows), default=0),
+                 "requests": sum(row.get("requests") or 0 for row in rows),
+                 "reasons": sorted({str(row.get("error_type") or row.get("reason") or row.get("status") or "")[:80] for row in rows})}
+        return {"status": "ok" if ok else "blocked" if refused(rows) else "failed", "facts": facts}
+    if lane == "hemkop":
+        from grocery_data.app.services.hemkop_municipal_job import run_source_job
+        return judge(await run_source_job(city=city))
+    if lane == "coop":
+        from grocery_data.app.services.coop_offer_job import run_offer_job
+        return judge(await run_offer_job())
+    if lane == "ica_offers":
+        from grocery_data.app.services.ica_offer_job import run_structured_offer_job
+        return judge(await run_structured_offer_job(city=city, root=Path(os.environ["ICA_STRUCTURED_OFFERS_ROOT"])))
+    from importlib import import_module
+
+    job = {"citygross": "citygross_municipal_job", "lidl": "lidl_municipal_job", "willys_flyer": "willys_flyer_job"}[lane]
+    return judge(await import_module(f"grocery_data.app.services.{job}").run_source_job())
+
+
+def tidy() -> dict:
+    """The live site's own retention, inside one chain's folder: old rounds go, current prices stay."""
+    if not os.environ.get("MUNICIPAL_QUEUE_LANE"):
+        raise RuntimeError("tidy only runs in a chain's folder")
+    from pathlib import Path
+
+    from sqlalchemy.engine import make_url
+
+    from deploy.scripts.municipal_retention import maintain as attempts
+    from grocery_data.app.services.snapshot_retention import maintain as snapshots
+
+    now, universe, rows = datetime.now(UTC), Path(os.environ["PRICE_UNIVERSE_CACHE_ROOT"]), {}
+    universe.mkdir(parents=True, exist_ok=True)
+    raw = Path(os.environ["GROCERY_RAW_SNAPSHOT_ROOT"])
+    raw.mkdir(parents=True, exist_ok=True)
+    for name, work in (("snapshots", lambda: snapshots(make_url(os.environ["GROCERY_DATABASE_URL"]).database, raw,
+                                                       universe=universe, operations=universe.parent / "reports/operations", now=now, apply=True)),
+                       ("attempts", lambda: attempts(now=now, apply=True))):
+        try:
+            rows[name] = work()["reclaimable_bytes"]
+        except Exception as exc:  # noqa: BLE001 - nothing is removed when the references are unclear
+            rows[name] = type(exc).__name__
+    return rows
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("largest")
+    commands.add_parser("status")
+    for name in ("enable", "pause"):
+        change = commands.add_parser(name)
+        change.add_argument("--largest", type=int, default=0, help="the N largest municipalities")
+        change.add_argument("--municipality", action="append", default=[], help="four-digit SCB code")
+        change.add_argument("--lane", action="append", default=[], choices=sorted(cq.LANES))
+    commands.add_parser("tidy")
+    step = commands.add_parser("unit")
+    step.add_argument("--lane", required=True, choices=sorted(cq.LANES))
+    step.add_argument("--municipality", required=True)
+    step.add_argument("--shop")
+    args = parser.parse_args(argv)
+    if args.command == "largest":
+        print(json.dumps(cq.largest_municipalities(), ensure_ascii=False))
+        return 0
+    if args.command == "tidy":
+        print(json.dumps(tidy()))
+        return 0
+    if args.command == "unit":
+        try:
+            result = asyncio.run(run_unit(args.lane, args.municipality, args.shop))
+        except Exception as exc:  # noqa: BLE001 - the queue records the class only and goes on
+            result = {"status": "blocked" if refused(type(exc).__name__) else "failed", "facts": {"error_type": type(exc).__name__}}
+        print(json.dumps(result, ensure_ascii=False))
+        return 0 if result["status"] == "ok" else 2
+    root = cq.queue_root()
+    if args.command in {"enable", "pause"}:
+        ranked = {row["municipality_code"]: row for row in cq.largest_municipalities()}
+        chosen = [*list(ranked)[:args.largest], *args.municipality]
+        if not chosen and not args.lane:
+            parser.error("choose --largest, --municipality or --lane")
+        if unknown := [code for code in chosen if code not in ranked]:
+            parser.error(f"not among the 40 largest: {', '.join(unknown)}")
+        queue, on = cq.read_queue(root), args.command == "enable"
+        for code in chosen:
+            row = ranked[code]
+            queue["municipalities"].setdefault(code, {"postal_code": row["postal_code"], "rank": row["rank"]})["enabled"] = on
+        queue["lanes"] = sorted(set(queue["lanes"]) | set(args.lane) if on else set(queue["lanes"]) - set(args.lane))
+        cq.write_json(root / "queue.json", queue)
+        cq.read_queue(root)
+    print(json.dumps(cq.status_report(root, live_codes(), now=datetime.now(UTC)), ensure_ascii=False, indent=1))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
