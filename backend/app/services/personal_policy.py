@@ -178,7 +178,8 @@ def _contains(term, names):
         words = search_text(name).split()
         if token == search_text(name) or token in words:
             return True
-        if token == "fisk" and any(ingredient_is_excluded(n, ["fisk"]) for n in [name, *words]):
+        if token == "fisk" and any(ingredient_is_excluded(n, ["fisk"]) for n in [name, *words]
+                                   if n.strip()):
             return True
         if token == "fisk" and re.search(
             r"\b(?:fisk(?:sås|sas|buljong|fond|extrakt|gelatin|olja|protein)?|fish(?:\s+sauce)?|"
