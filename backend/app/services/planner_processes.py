@@ -1193,7 +1193,8 @@ def speculative_workers(work: Callable, errors: tuple = (ValueError,)) -> Iterat
 # starts with empty caches of its own. Warm plan processes are forked once and
 # kept: each plans one request at a time, keeps its copied pages and caches,
 # and takes the next plan. They are retired when the price universe they hold
-# is no longer the active one, after many plans, or when they grow too large;
+# is no longer the active one, after many plans, when they grow too large, or
+# when nobody has planned for ten minutes (SMAKO_WARM_IDLE_SECONDS);
 # a plan that finds none free runs in a new process as before.
 
 class WarmStale(Exception):
@@ -1233,6 +1234,29 @@ def _warm_retire(worker: dict) -> None:
                 pass
             worker[name] = None
     _stop(worker["pid"])
+
+
+def _warm_keep(worker: dict) -> None:
+    """Keep a warm process for the next plan, but not when nobody plans.
+
+    An unused one held 4 GB for as long as the app ran, and there may be two. The nightly
+    price build needs that memory (measured on the beta 2026-12-27: 5.3 GB free without
+    it, 2.2 GB with one). The next plan after a pause starts in a new process.
+    """
+    plans = worker["plans"]
+
+    def stop_if_unused():
+        with _warm_lock:
+            if worker not in _warm_idle or worker["plans"] != plans:
+                return
+            _warm_idle.remove(worker)  # No plan can take it from here on.
+        _warm_retire(worker)
+
+    with _warm_lock:
+        _warm_idle.append(worker)
+    timer = threading.Timer(float(os.environ.get("SMAKO_WARM_IDLE_SECONDS", "600") or 600), stop_if_unused)
+    timer.daemon = True
+    timer.start()
 
 
 def retire_warm_processes() -> None:
@@ -1416,8 +1440,7 @@ def _run_plan_warm(name: str, payload, fallback: Callable[[], object]):
             size = _private_dirty(worker["pid"]) if keep else None
             current = worker.get("generation") == _warm_generation
             if keep and current and worker["plans"] < plans and size is not None and size < limit:
-                with _warm_lock:
-                    _warm_idle.append(worker)
+                _warm_keep(worker)
             else:
                 _warm_retire(worker)
         release_plan_process(slot)
