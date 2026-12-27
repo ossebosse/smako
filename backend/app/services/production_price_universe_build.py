@@ -18,9 +18,11 @@ import logging
 import re
 import socket
 import sqlite3
+import zlib
 from collections import Counter
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from math import isfinite
 from pathlib import Path
@@ -40,9 +42,9 @@ from app.services.performance_trace import activate_performance_trace
 from app.services.planner_memory import release_idle_memory
 from app.services.price_universe_runtime import (
     PreparedPriceUniverseArtifact,
-    PreparedPriceUniverseManager,
 )
 from fastapi import FastAPI
+from pydantic import TypeAdapter
 from sqlalchemy.pool import NullPool
 
 from grocery_data.app.api.catalog import router as catalog_router
@@ -61,6 +63,7 @@ from .primat_frozen_cache_collect import load_eligible_primat_contexts
 from .primat_phase_c_export import FrozenExternalCacheBundle
 
 LOGGER = logging.getLogger(__name__)
+_PRODUCT_ROWS = TypeAdapter(tuple[Product, ...])
 
 _FORBIDDEN_CACHE_KEY = re.compile(
     r"(?:authorization|cookie|set[_-]?cookie|api[_-]?key|access[_-]?token|"
@@ -99,8 +102,53 @@ class _CountingASGITransport(httpx.AsyncBaseTransport):
         }
 
 
+@dataclass(slots=True)
+class _FrozenStoreRows:
+    """One shop's validated rows, packed, and what its checks need to know.
+
+    A full ICA shop has about 17,000 rows. As objects all of a city's shops
+    take several GB; packed they take a few percent of that.
+    """
+
+    products: int = 0
+    lineage: set[tuple[Chain, str | None]] = field(default_factory=set)
+    newest: datetime | None = None
+    _seen: set[str] = field(default_factory=set)
+    _chunks: list[bytes] = field(default_factory=list)
+    _packer: Any = field(default_factory=lambda: zlib.compressobj(1))
+
+    def add(self, raw: str, product: Product) -> None:
+        if product.product_id in self._seen:
+            raise ValueError("external cache contains duplicate product identities")
+        if product.chain is None:
+            raise ValueError("external cache product chain does not match its store")
+        provenance = product.source_provenance
+        if (
+            provenance is None
+            or provenance.source_provider != "primat"
+            or provenance.source_channel != "catalog"
+        ):
+            raise ValueError("external cache product lacks matching Primat catalog provenance")
+        observed = _aware(provenance.source_observed_at, field="external product observation")
+        self.newest = observed if self.newest is None else max(self.newest, observed)
+        self.lineage.add((_chain(product.chain), provenance.source_snapshot_id))
+        self._seen.add(product.product_id)
+        self._chunks.append(self._packer.compress(
+            (b"," if self.products else b"[") + raw.encode("utf8")))
+        self.products += 1
+
+    def close(self) -> None:
+        self._chunks = [b"".join((*self._chunks, self._packer.compress(b"]"),
+                                  self._packer.flush()))]
+        self._packer = None
+        self._seen = set()
+
+    def read(self) -> tuple[Product, ...]:
+        return _PRODUCT_ROWS.validate_json(zlib.decompress(self._chunks[0]))
+
+
 class _FrozenExternalCacheProvider(GroceryPriceProvider):
-    """Read-only provider over one validated credential-free cache bundle."""
+    """Read-only provider over one validated credential-free cache."""
 
     source_name = "primat-frozen"
     search_ignores_query = True
@@ -108,15 +156,23 @@ class _FrozenExternalCacheProvider(GroceryPriceProvider):
 
     def __init__(
         self,
-        bundle: FrozenExternalCacheBundle,
+        stores: Sequence[Store],
+        rows: Mapping[str, _FrozenStoreRows],
         *,
         postal_code: str,
     ) -> None:
         super().__init__(use_member_prices=False)
         self._postal_code = postal_code
-        self._stores = tuple(bundle.stores)
-        self._products = tuple(bundle.products)
+        self._stores = tuple(stores)
+        self._rows = dict(rows)
         self._calls: Counter[str] = Counter()
+
+    def _products_of(self, store_ids: Iterable[str]) -> Iterator[Product]:
+        """Fresh objects each time, a shop at a time in the file's order."""
+        allowed = set(store_ids)
+        for store_id, rows in self._rows.items():
+            if store_id in allowed:
+                yield from rows.read()
 
     async def find_stores(self, postal_code: str) -> list[Store]:
         self._calls["find_stores"] += 1
@@ -129,45 +185,34 @@ class _FrozenExternalCacheProvider(GroceryPriceProvider):
     async def search_products(self, query: str, store_ids: list[str]) -> list[Product]:
         del query
         self._calls["search_products"] += 1
-        allowed = set(store_ids)
         # ProductMatcher remains the semantic authority.  Returning the closed
         # bounded cache prevents provider-query aliases from dropping valid
         # products during refresh-time materialisation.
-        return [
-            product.model_copy(deep=True)
-            for product in self._products
-            if product.store_id in allowed
-        ]
+        return list(self._products_of(store_ids))
 
     async def get_store_products(self, store_id: str) -> list[Product]:
         self._calls["get_store_products"] += 1
-        return [
-            product.model_copy(deep=True)
-            for product in self._products
-            if product.store_id == store_id
-        ]
+        return list(self._products_of((store_id,)))
 
     async def get_offers(self, store_id: str) -> list[Product]:
         self._calls["get_offers"] += 1
         return [
-            product.model_copy(deep=True)
-            for product in self._products
-            if product.store_id == store_id and product.active_offers()
+            product for product in self._products_of((store_id,)) if product.active_offers()
         ]
 
     def report(self) -> dict[str, object]:
         return {
             "stores": len(self._stores),
-            "products": len(self._products),
+            "products": sum(rows.products for rows in self._rows.values()),
             "calls": dict(sorted(self._calls.items())),
             "network_requests": 0,
         }
 
     @property
-    def identity_products(self) -> tuple[Product, ...]:
-        """Return immutable build inputs for offline exact-identity indexing."""
+    def identity_products(self) -> Iterator[Product]:
+        """Build inputs for offline exact-identity indexing, read once in turn."""
 
-        return tuple(product.model_copy(deep=True) for product in self._products)
+        return self._products_of(self._rows)
 
 
 def _postal_code(value: str) -> str:
@@ -369,6 +414,37 @@ def _context_matches(store: Store, provider_context_id: str, provider_store_id: 
     )
 
 
+def _read_external_cache(
+    path: Path,
+) -> tuple[FrozenExternalCacheBundle, dict[str, _FrozenStoreRows]]:
+    """Validate every row of the file while holding one product at a time.
+
+    Returns the envelope without products and the packed rows of each shop.
+    """
+
+    from app.services.json_document_reader import JsonDocumentReader
+
+    rows: dict[str, _FrozenStoreRows] = {}
+
+    def product(raw: str) -> None:
+        _assert_sanitized(json.loads(raw), path="$.products")
+        row = Product.model_validate_json(raw)
+        rows.setdefault(row.store_id, _FrozenStoreRows()).add(raw, row)
+
+    with path.resolve(strict=True).open("r", encoding="utf-8") as source:
+        reader = JsonDocumentReader(source)
+        payload = reader.object(
+            {"products": lambda: reader.array(lambda: reader.value(product))})
+        reader.finish()
+    if not isinstance(payload, dict) or not isinstance(payload.get("products"), list):
+        raise ValueError("external cache must contain stores and products")  # noqa: TRY004
+    payload["products"] = ()
+    _assert_sanitized(payload)
+    for store_rows in rows.values():
+        store_rows.close()
+    return FrozenExternalCacheBundle.model_validate(payload), rows
+
+
 def _load_external_cache(
     path: Path,
     *,
@@ -378,9 +454,7 @@ def _load_external_cache(
     max_age_hours: float,
     now: datetime,
 ) -> tuple[_FrozenExternalCacheProvider, frozenset[Chain]]:
-    payload = json.loads(path.resolve(strict=True).read_text(encoding="utf-8"))
-    _assert_sanitized(payload)
-    bundle = FrozenExternalCacheBundle.model_validate(payload)
+    bundle, rows = _read_external_cache(path)
     if bundle.postal_code != postal_code:
         raise ValueError("external cache postal_code does not match the requested scope")
     _fresh(
@@ -389,7 +463,7 @@ def _load_external_cache(
         max_age_hours=max_age_hours,
         field="external cache captured_at",
     )
-    if not bundle.stores or not bundle.products:
+    if not bundle.stores or not rows:
         raise ValueError("external cache must contain stores and products")
 
     store_ids: set[str] = set()
@@ -511,11 +585,10 @@ def _load_external_cache(
     if expired_store_ids:
         bundle = bundle.model_copy(update={
             "stores": tuple(s for s in bundle.stores if s.store_id not in expired_store_ids),
-            "products": tuple(
-                p for p in bundle.products if p.store_id not in expired_store_ids
-            ),
         })
-        if not bundle.stores or not bundle.products:
+        rows = {store_id: row for store_id, row in rows.items()
+                if store_id not in expired_store_ids}
+        if not bundle.stores or not rows:
             raise ValueError("external cache holds only expired contexts")
         store_ids -= expired_store_ids
         for store_id in expired_store_ids:
@@ -523,33 +596,23 @@ def _load_external_cache(
             store_snapshots.pop(store_id, None)
     chains = frozenset(store_chains.values())
 
-    product_keys: set[tuple[str, str]] = set()
-    for product in bundle.products:
-        key = (product.store_id, product.product_id)
-        if key in product_keys:
-            raise ValueError("external cache contains duplicate product identities")
-        product_keys.add(key)
-        if product.store_id not in store_ids:
+    for store_id, row in rows.items():
+        if store_id not in store_ids:
             raise ValueError("external cache product belongs to an unknown store")
-        if product.chain is None or _chain(product.chain) is not store_chains[product.store_id]:
+        if any(chain is not store_chains[store_id] for chain, _snapshot in row.lineage):
             raise ValueError("external cache product chain does not match its store")
-        provenance = product.source_provenance
-        if (
-            provenance is None
-            or provenance.source_provider != "primat"
-            or provenance.source_channel != "catalog"
-            or provenance.source_snapshot_id != store_snapshots[product.store_id]
-        ):
+        if any(snapshot != store_snapshots[store_id] for _, snapshot in row.lineage):
             raise ValueError("external cache product lacks matching Primat catalog provenance")
+        assert row.newest is not None
         _fresh(
-            provenance.source_observed_at,
+            row.newest,
             now=now,
             max_age_hours=max_age_hours,
             field="external product observation",
         )
 
     return (
-        _FrozenExternalCacheProvider(bundle, postal_code=postal_code),
+        _FrozenExternalCacheProvider(bundle.stores, rows, postal_code=postal_code),
         chains,
     )
 
@@ -657,6 +720,8 @@ async def build_city_price_universe(
         municipal_willys_stores=municipal_willys_stores,
         municipal_hemkop_stores=catalog_stores(normalized_city),
     )
+    extra_sources: list[OwnGroceryPriceProvider] = []
+    packed_sources: list[Any] = []
     bindings: list[ProviderBinding] = []
     own_chains = frozenset(
         chain
@@ -711,6 +776,7 @@ async def build_city_price_universe(
                 offer_own = OwnGroceryPriceProvider("http://optional-ica-offers.local", client=offer_client,
                                                    include_offers_only=True, include_conditional_offer_products=True,
                                                    max_age_hours=max_price_age_hours)
+                extra_sources.append(offer_own)
             except (OSError, ValueError, sqlite3.Error) as exc:
                 offer_setup_error = type(exc).__name__
         provider = IcaAreaOfferProvider(provider, offer_own, database=offer_database,
@@ -733,6 +799,7 @@ async def build_city_price_universe(
                                             base_url='http://optional-hemkop-offers.local/')
             hemkop_own = OwnGroceryPriceProvider('http://optional-hemkop-offers.local', client=hemkop_client,
                 include_offers_only=True, include_conditional_offer_products=True, max_age_hours=max_price_age_hours)
+            extra_sources.append(hemkop_own)
             coop_resources.append((hemkop_client, hemkop_engine))
         except (OSError, ValueError, sqlite3.Error) as exc:
             hemkop_setup_error = type(exc).__name__
@@ -759,6 +826,7 @@ async def build_city_price_universe(
             coop_own = OwnGroceryPriceProvider("http://optional-coop-offers.local", client=coop_client,
                 include_offers_only=True, include_conditional_offer_products=True,
                 max_age_hours=max_price_age_hours, use_member_prices=False)
+            extra_sources.append(coop_own)
             provider = CoopMunicipalityOfferProvider(provider, coop_own, database=source["database"],
                 inventory=source["inventory"], include_xtra=source.get("include_xtra", False))
         except (OSError, ValueError, sqlite3.Error) as exc:
@@ -777,6 +845,7 @@ async def build_city_price_universe(
                 cg_own = OwnGroceryPriceProvider("http://municipal-citygross.local", client=cg_client,
                     include_offers_only=True, include_conditional_offer_products=True,
                     max_age_hours=max_price_age_hours, use_member_prices=False)
+                extra_sources.append(cg_own)
                 citygross_loaded.append({**source, "own": cg_own})
             except (OSError, ValueError, sqlite3.Error) as exc:
                 citygross_errors.append({"status": "source_setup_failed", "error_type": type(exc).__name__})
@@ -796,6 +865,7 @@ async def build_city_price_universe(
                 ld_own = OwnGroceryPriceProvider("http://municipal-lidl.local", client=ld_client,
                     include_offers_only=True, include_conditional_offer_products=True,
                     max_age_hours=max_price_age_hours, use_member_prices=False)
+                extra_sources.append(ld_own)
                 lidl_loaded.append({**source, "own": ld_own})
             except (OSError, ValueError, sqlite3.Error) as exc:
                 lidl_errors.append({"status": "source_setup_failed", "error_type": type(exc).__name__})
@@ -815,6 +885,7 @@ async def build_city_price_universe(
                 wf_own = OwnGroceryPriceProvider("http://municipal-willys-flyer.local", client=wf_client,
                     include_offers_only=True, include_conditional_offer_products=True,
                     max_age_hours=max_price_age_hours, use_member_prices=False)
+                extra_sources.append(wf_own)
                 willys_flyer_loaded.append({**source, "own": wf_own})
             except (OSError, ValueError, sqlite3.Error) as exc:
                 willys_flyer_errors.append({"status": "source_setup_failed", "error_type": type(exc).__name__})
@@ -824,10 +895,17 @@ async def build_city_price_universe(
         from app.providers.coop_syd_base import CoopSydBaseProvider
 
         provider = CoopSydBaseProvider(provider, own, inventory=coop_syd_base_inventory)
+        packed_sources.append(provider)
     setup_ms = (perf_counter() - setup_started) * 1000
 
     staging = output.with_name(f".{output.name}.{uuid4().hex}.candidate")
     staging_temporary = staging.with_name(staging.name + ".tmp")
+    sources = [own, *extra_sources, *packed_sources]
+
+    def release_sources() -> None:
+        for source in sources:
+            source.release_products()
+
     prepared = None
     network_attempts = 0
     build_ms = serialization_ms = validation_ms = 0.0
@@ -837,7 +915,7 @@ async def build_city_price_universe(
         # The searches read local files in this process, so several at once
         # gain no time and each holds a copied catalogue in memory.
         service.economic_selector.concurrency = 1
-        manager = PreparedPriceUniverseManager()
+        from app.services.price_universe_by_store import build_list_by_store, check_list_by_store
         from app.services.price_universe_runtime import SOURCE_STRATEGY_VERSION
 
         strategy_version = SOURCE_STRATEGY_VERSION
@@ -852,7 +930,10 @@ async def build_city_price_universe(
         build_started = perf_counter()
         with activate_performance_trace() as trace, _network_disabled() as attempts:
             try:
-                prepared = await manager.build_and_activate(
+                # A few shops at a time, each forgotten once written: the
+                # whole list never has to fit in memory.
+                prepared = await build_list_by_store(
+                    staging,
                     city=normalized_city,
                     postal_codes=(normalized_postal,),
                     provider=provider,
@@ -860,6 +941,7 @@ async def build_city_price_universe(
                     selector=service.economic_selector,
                     built_at=now,
                     source_strategy_version=strategy_version,
+                    release=release_sources,
                 )
             finally:
                 network_attempts = attempts["count"]
@@ -877,12 +959,7 @@ async def build_city_price_universe(
         if external_cache is not None and external_before != _file_state(external_cache):
             raise RuntimeError("external cache changed during PriceUniverse build")
 
-        serialization_started = perf_counter()
-        PreparedPriceUniverseManager.write_unread_artifact(prepared, staging)
-        serialization_ms = (perf_counter() - serialization_started) * 1000
-
-        # The file is read back in full below. What was built leaves memory
-        # first (2026-12-17): both at once took the beta server's last memory.
+        serialization_ms = performance.timings_ms.get("write_price_universe", 0.0)
         status = prepared.status(now=now)
         built = {
             "price_universe_id": prepared.universe.universe_id,
@@ -898,19 +975,17 @@ async def build_city_price_universe(
             ),
             "oldest_price_age_hours": status.oldest_price_age_hours,
         }
-        product_count = len(prepared.universe.products)
-        del prepared, manager, service
+        product_count = prepared.universe.stats.raw_products
+        del prepared, service
         release_idle_memory()
 
         validation_started = perf_counter()
-        artifact = PreparedPriceUniverseArtifact.from_file(staging)
-        restored = artifact.restore()
+        restored = check_list_by_store(staging)
         if restored.universe.universe_id != built["price_universe_id"]:
             raise RuntimeError("serialized PriceUniverse identity changed during validation")
-        if len(restored.universe.products) != product_count:
+        if restored.universe.stats.raw_products != product_count:
             raise RuntimeError("serialized PriceUniverse product count changed during validation")
-        schema_version = artifact.schema_version
-        del artifact, restored
+        del restored
         validation_ms = (perf_counter() - validation_started) * 1000
 
         if database_before != _file_state(database):
@@ -938,7 +1013,8 @@ async def build_city_price_universe(
             "artifact": {
                 "file": output.name,
                 "bytes": output.stat().st_size,
-                "schema_version": schema_version,
+                "schema_version": PreparedPriceUniverseArtifact.model_fields[
+                    "schema_version"].default,
                 "validated": True,
             },
             "timing_ms": {

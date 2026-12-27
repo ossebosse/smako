@@ -141,7 +141,7 @@ from grocery_data.app.services.physical_validation_v3 import (
 from grocery_data.app.services.prepared_universe_activation import (
     PreparedUniverseArtifactRefreshHook,
     PreparedUniverseArtifactStore,
-    validate_backend_prepared_universe_artifact,
+    validate_backend_prepared_universe_file,
 )
 from grocery_data.app.services.price_context_audit import PriceContextAuditor
 from grocery_data.app.services.primat_comparison import compare_export_files
@@ -1834,7 +1834,7 @@ async def _daily_refresh_legacy(
         universe_hook = PreparedUniverseArtifactRefreshHook(
             artifact_store,
             candidate_loader=lambda _city: Path(candidate),
-            validator=validate_backend_prepared_universe_artifact,
+            file_validator=validate_backend_prepared_universe_file,
             expected_snapshot_ids_loader=lambda city: lineage_by_city.get(
                 city.casefold().strip(),
                 (),
@@ -2059,13 +2059,11 @@ def _smoke_load_prepared_universe(path: Path, expected_id: str) -> dict[str, obj
 
     _ensure_backend_import_path()
     from app.services.basket_optimizer import BasketOptimizer
-    from app.services.price_universe_runtime import (
-        PRECOMPUTED_CANONICAL_REQUIREMENTS,
-        PreparedPriceUniverseManager,
-    )
+    from app.services.price_universe_by_store import check_list_by_store
+    from app.services.price_universe_runtime import PRECOMPUTED_CANONICAL_REQUIREMENTS
 
     started = perf_counter()
-    loaded = PreparedPriceUniverseManager().load_file_and_activate(path)
+    loaded = check_list_by_store(path)
     if loaded.universe.universe_id != expected_id:
         raise RuntimeError("active PriceUniverse smoke load returned the wrong identity")
     load_ms = (perf_counter() - started) * 1000
@@ -2971,8 +2969,8 @@ async def _daily_refresh_managed(args: argparse.Namespace) -> int:
                     activation = universe_store.activate(
                         candidate,
                         city=city,
-                        validator=lambda payload, city: validate_backend_prepared_universe_artifact(
-                            payload,
+                        file_validator=lambda path, city: validate_backend_prepared_universe_file(
+                            path,
                             city,
                             required_context_ids=settings.price_universe_required_context_ids,
                             max_price_age_hours=settings.max_price_age_hours,
@@ -3352,7 +3350,7 @@ def _activate_price_universe(args: argparse.Namespace) -> int:
     result = PreparedUniverseArtifactStore(root).activate(
         Path(args.candidate),
         city=str(args.city),
-        validator=validate_backend_prepared_universe_artifact,
+        file_validator=validate_backend_prepared_universe_file,
         expected_snapshot_ids=tuple(getattr(args, "expected_snapshot_id", ()) or ()),
         freshness_policy=FreshnessPolicy(
             warning_age_hours=settings.price_age_warning_hours,

@@ -12,7 +12,11 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from grocery_data.app.services.daily_refresh import UniverseRefreshResult
-from grocery_data.app.services.durable_files import atomic_write_bytes, require_free_space
+from grocery_data.app.services.durable_files import (
+    atomic_copy_file,
+    atomic_write_bytes,
+    require_free_space,
+)
 from grocery_data.app.services.freshness import FreshnessPolicy, assess_freshness
 
 # Owner decision 2026-12-01: doubled from 250 MB (Malmö reached ~243 MB).
@@ -43,11 +47,15 @@ def _normalized_key(value: object) -> str:
     return str(value).casefold().strip().replace("-", "_").replace(" ", "_")
 
 
+def _assert_allowed_key(key: object) -> None:
+    if _normalized_key(key) in _FORBIDDEN_ARTIFACT_KEYS:
+        raise ValueError("prepared universe contains forbidden transport material")
+
+
 def _assert_credential_free(value: Any) -> None:
     if isinstance(value, Mapping):
         for key, nested in value.items():
-            if _normalized_key(key) in _FORBIDDEN_ARTIFACT_KEYS:
-                raise ValueError("prepared universe contains forbidden transport material")
+            _assert_allowed_key(key)
             _assert_credential_free(nested)
     elif isinstance(value, list):
         for nested in value:
@@ -116,6 +124,8 @@ PreparedArtifactValidator = Callable[
     [Mapping[str, Any], str],
     PreparedUniverseArtifactMetadata,
 ]
+# Reads the file itself, a few shops at a time, and checks every key in it.
+PreparedFileValidator = Callable[[Path, str], PreparedUniverseArtifactMetadata]
 
 
 class ActivePreparedUniverseManifest(BaseModel):
@@ -169,7 +179,7 @@ class ActivePreparedUniverseManifest(BaseModel):
         return self
 
 
-def _read_candidate(path: Path, *, max_bytes: int) -> tuple[bytes, Mapping[str, Any]]:
+def _bounded_candidate(path: Path, *, max_bytes: int) -> Path:
     if max_bytes <= 0:
         raise ValueError("max artifact bytes must be greater than zero")
     resolved = path.resolve(strict=True)
@@ -178,6 +188,11 @@ def _read_candidate(path: Path, *, max_bytes: int) -> tuple[bytes, Mapping[str, 
     size = resolved.stat().st_size
     if size <= 0 or size > max_bytes:
         raise ValueError("prepared universe candidate has an invalid bounded size")
+    return resolved
+
+
+def _read_candidate(path: Path, *, max_bytes: int) -> tuple[bytes, Mapping[str, Any]]:
+    resolved = _bounded_candidate(path, max_bytes=max_bytes)
     try:
         payload_bytes = resolved.read_bytes()
         payload = json.loads(payload_bytes)
@@ -187,6 +202,11 @@ def _read_candidate(path: Path, *, max_bytes: int) -> tuple[bytes, Mapping[str, 
         raise TypeError("prepared universe candidate root must be an object")
     _assert_credential_free(payload)
     return payload_bytes, payload
+
+
+def _file_sha256(path: Path) -> str:
+    with path.open("rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
 def _atomic_write(path: Path, payload: bytes) -> None:
@@ -301,22 +321,35 @@ class PreparedUniverseArtifactStore:
         candidate: Path,
         *,
         city: str,
-        validator: PreparedArtifactValidator,
+        validator: PreparedArtifactValidator | None = None,
+        file_validator: PreparedFileValidator | None = None,
         expected_snapshot_ids: Sequence[str] = (),
         activated_at: datetime | None = None,
         freshness_policy: FreshnessPolicy | None = None,
     ) -> UniverseRefreshResult:
+        """Publish one candidate. With ``file_validator`` the file is never
+        in memory as a whole: it is validated from disk, and the stored copy is
+        proven to be the validated bytes by their hash."""
+
+        if (validator is None) == (file_validator is None):
+            raise TypeError("exactly one of validator and file_validator is required")
         normalized_city = " ".join(city.casefold().split())
         scope = _scope_id(normalized_city)
         before = self.active_manifest_bytes(normalized_city)
         try:
-            candidate_bytes, payload = _read_candidate(
-                candidate,
-                max_bytes=self.max_artifact_bytes,
-            )
-            metadata = validator(payload, normalized_city)
-            # Each parsed copy of Malmö takes over 1 GB; never hold two.
-            del payload
+            candidate_bytes = b""
+            if file_validator is not None:
+                resolved = _bounded_candidate(candidate, max_bytes=self.max_artifact_bytes)
+                digest = _file_sha256(resolved)
+                metadata = file_validator(resolved, normalized_city)
+            else:
+                candidate_bytes, payload = _read_candidate(
+                    candidate,
+                    max_bytes=self.max_artifact_bytes,
+                )
+                metadata = validator(payload, normalized_city)
+                # Each parsed copy of Malmö takes over 1 GB; never hold two.
+                del payload
             if metadata.scope_id != scope:
                 raise ValueError("prepared universe candidate has the wrong scope")
             expected = {value.strip() for value in expected_snapshot_ids if value.strip()}
@@ -337,39 +370,47 @@ class PreparedUniverseArtifactStore:
                 if not freshness.retained_observation_usable:
                     raise ValueError("prepared universe candidate has an invalid observation")
 
-            digest = hashlib.sha256(candidate_bytes).hexdigest()
-            artifact_size = len(candidate_bytes)
+            if file_validator is not None:
+                artifact_size = resolved.stat().st_size
+            else:
+                digest = hashlib.sha256(candidate_bytes).hexdigest()
+                artifact_size = len(candidate_bytes)
             artifact_relative = PurePosixPath("artifacts") / f"{digest}.json"
             artifact_path = self.root / Path(*artifact_relative.parts)
             if artifact_path.exists():
                 if (
                     not artifact_path.is_file()
-                    or artifact_path.stat().st_size != len(candidate_bytes)
-                    or hashlib.sha256(artifact_path.read_bytes()).hexdigest() != digest
+                    or artifact_path.stat().st_size != artifact_size
+                    or _file_sha256(artifact_path) != digest
                 ):
                     raise ValueError("content-addressed prepared universe artifact conflicts")
             else:
                 require_free_space(
                     artifact_path.parent,
-                    required_bytes=len(candidate_bytes),
+                    required_bytes=artifact_size,
                     reserve_bytes=_ARTIFACT_FREE_SPACE_RESERVE_BYTES,
                 )
-                _atomic_write(artifact_path, candidate_bytes)
+                if file_validator is not None:
+                    # Fails if a single byte differs from what was validated.
+                    atomic_copy_file(resolved, artifact_path, sha256=digest)
+                else:
+                    _atomic_write(artifact_path, candidate_bytes)
             del candidate_bytes
             gc.collect()  # the validated copy refers to itself
 
-            # Validate the exact stored bytes, not merely the caller's source path.
-            stored_bytes, stored_payload = _read_candidate(
-                artifact_path,
-                max_bytes=self.max_artifact_bytes,
-            )
-            if hashlib.sha256(stored_bytes).hexdigest() != digest:
-                raise ValueError("stored prepared universe artifact hash mismatch")
-            del stored_bytes
-            stored_metadata = validator(stored_payload, normalized_city)
-            if stored_metadata != metadata:
-                raise ValueError("stored prepared universe artifact changed during activation")
-            del stored_payload
+            if file_validator is None:
+                # Validate the exact stored bytes, not merely the caller's source path.
+                stored_bytes, stored_payload = _read_candidate(
+                    artifact_path,
+                    max_bytes=self.max_artifact_bytes,
+                )
+                if hashlib.sha256(stored_bytes).hexdigest() != digest:
+                    raise ValueError("stored prepared universe artifact hash mismatch")
+                del stored_bytes
+                stored_metadata = validator(stored_payload, normalized_city)
+                if stored_metadata != metadata:
+                    raise ValueError("stored prepared universe artifact changed during activation")
+                del stored_payload
 
             manifest = ActivePreparedUniverseManifest(
                 city=metadata.city,
@@ -423,12 +464,14 @@ class PreparedUniverseArtifactRefreshHook:
         store: PreparedUniverseArtifactStore,
         *,
         candidate_loader: Callable[[str], Path],
-        validator: PreparedArtifactValidator,
+        validator: PreparedArtifactValidator | None = None,
+        file_validator: PreparedFileValidator | None = None,
         expected_snapshot_ids_loader: Callable[[str], Sequence[str]] | None = None,
     ) -> None:
         self.store = store
         self.candidate_loader = candidate_loader
         self.validator = validator
+        self.file_validator = file_validator
         self.expected_snapshot_ids_loader = expected_snapshot_ids_loader or (lambda _city: ())
 
     def rebuild_and_activate(self, city: str) -> UniverseRefreshResult:
@@ -436,6 +479,7 @@ class PreparedUniverseArtifactRefreshHook:
             self.candidate_loader(city),
             city=city,
             validator=self.validator,
+            file_validator=self.file_validator,
             expected_snapshot_ids=self.expected_snapshot_ids_loader(city),
         )
 
@@ -453,14 +497,35 @@ def validate_backend_prepared_universe_artifact(
     make the backend package importable in its composition root.
     """
 
-    from app.services.basket_optimizer import BasketOptimizer
-    from app.services.price_universe_runtime import (
-        PRECOMPUTED_CANONICAL_REQUIREMENTS,
-        PreparedPriceUniverseArtifact,
-    )
+    from app.services.price_universe_runtime import PreparedPriceUniverseArtifact
 
-    artifact = PreparedPriceUniverseArtifact.model_validate(payload)
-    prepared = artifact.restore()
+    return _validated_metadata(
+        PreparedPriceUniverseArtifact.model_validate(payload).restore(), city,
+        required_context_ids=required_context_ids, max_price_age_hours=max_price_age_hours)
+
+
+def validate_backend_prepared_universe_file(
+    path: Path,
+    city: str,
+    *,
+    required_context_ids: tuple[str, ...] = (),
+    max_price_age_hours: float = 48.0,
+) -> PreparedUniverseArtifactMetadata:
+    """The same checks on a file, holding a few shops' products at a time."""
+
+    from app.services.price_universe_by_store import check_list_by_store
+
+    return _validated_metadata(
+        check_list_by_store(path, check_key=_assert_allowed_key), city,
+        required_context_ids=required_context_ids, max_price_age_hours=max_price_age_hours)
+
+
+def _validated_metadata(
+    prepared: Any, city: str, *, required_context_ids: tuple[str, ...], max_price_age_hours: float
+) -> PreparedUniverseArtifactMetadata:
+    from app.services.basket_optimizer import BasketOptimizer
+    from app.services.price_universe_runtime import PRECOMPUTED_CANONICAL_REQUIREMENTS
+
     if required_context_ids:
         usable, _stale, _ages = prepared._context_partition(
             now=datetime.now(UTC), stale_age_hours=max_price_age_hours
@@ -479,13 +544,9 @@ def validate_backend_prepared_universe_artifact(
     )
     if sum(len(store.items) for store in basket.stores) != len(PRECOMPUTED_CANONICAL_REQUIREMENTS):
         raise ValueError("prepared universe representative basket is incomplete")
-    universe = artifact.universe
-    expected_scope = _scope_id(city)
-    if universe.key.scope_id != expected_scope:
+    universe = prepared.universe
+    if universe.key.scope_id != _scope_id(city):
         raise ValueError("prepared universe artifact city does not match requested city")
-    from grocery_data.app.domain.campaign_validity import is_campaign_only, is_remembered_price
-    base_observations = [p.source_provenance.source_observed_at for p in artifact.universe.products
-        if p.source_provenance is not None and not is_campaign_only(p) and not is_remembered_price(p)]
     return PreparedUniverseArtifactMetadata(
         city=universe.key.city,
         scope_id=universe.key.scope_id,
@@ -494,16 +555,18 @@ def validate_backend_prepared_universe_artifact(
         snapshot_ids=universe.key.snapshot_ids,
         product_count=universe.stats.post_pruning_products,
         canonical_index_count=universe.stats.canonical_index_count,
-        oldest_observed_at=artifact.oldest_observed_at,
-        oldest_base_observed_at=min(base_observations) if base_observations else None,
+        oldest_observed_at=prepared.oldest_observed_at,
+        oldest_base_observed_at=prepared.oldest_base_observed_at,
     )
 
 
 __all__ = [
     "ActivePreparedUniverseManifest",
     "PreparedArtifactValidator",
+    "PreparedFileValidator",
     "PreparedUniverseArtifactMetadata",
     "PreparedUniverseArtifactRefreshHook",
     "PreparedUniverseArtifactStore",
     "validate_backend_prepared_universe_artifact",
+    "validate_backend_prepared_universe_file",
 ]

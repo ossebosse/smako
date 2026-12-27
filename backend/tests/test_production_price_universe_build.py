@@ -75,3 +75,70 @@ def test_network_guard_fails_closed_and_reports_attempt() -> None:
     with _network_disabled() as attempts, pytest.raises(NetworkAccessBlockedError):
         socket.getaddrinfo("example.invalid", 443)
     assert attempts == {"count": 1}
+
+
+def _ica_file(path: Path, change=lambda payload: None) -> tuple[Path, list]:
+    import json
+    from datetime import UTC, datetime
+
+    from app.models.product import Product
+    from app.models.provenance import SourceProvenance
+    from app.models.store import Store
+    from app.services.primat_phase_c_export import FrozenExternalCacheBundle, write_closed_json
+
+    seen = datetime(2026, 12, 20, 4, tzinfo=UTC)
+
+    def source(store_id: str) -> SourceProvenance:
+        return SourceProvenance(
+            source_provider="primat", source_channel="catalog", source_snapshot_id=f"s-{store_id}",
+            source_observed_at=seen, provider_store_id=store_id)
+
+    names = ("ica:2", "ica:1")
+    stores = tuple(Store(store_id=name, name=name, chain="ica", city="Lund",
+                         source_provenance=source(name)) for name in names)
+    products = [Product(product_id=f"p{row}", name=f"Mjölk {row} åäö", price=10 + row, canonical_name="milk", category="dairy", store_name="ICA",
+                        store_id=names[row % 2], chain="ica", source_provenance=source(names[row % 2]))
+                for row in range(9)]
+    write_closed_json(path, FrozenExternalCacheBundle(
+        postal_code="22350", captured_at=seen, stores=stores, products=tuple(products)))
+    payload = json.loads(path.read_bytes())
+    change(payload)
+    path.write_text(json.dumps(payload), encoding="utf8")
+    return path, products
+
+
+@pytest.mark.asyncio
+async def test_ica_file_is_read_a_product_at_a_time_with_the_same_rows(tmp_path: Path) -> None:
+    from app.services import production_price_universe_build as build
+
+    path, products = _ica_file(tmp_path / "ica.json")
+    bundle, rows = build._read_external_cache(path)
+    assert bundle.products == ()
+    assert [store.store_id for store in bundle.stores] == ["ica:2", "ica:1"]
+    provider = build._FrozenExternalCacheProvider(bundle.stores, rows, postal_code="22350")
+    for store_id in ("ica:1", "ica:2"):
+        wanted = [product for product in products if product.store_id == store_id]
+        assert await provider.get_store_products(store_id) == wanted
+        assert await provider.search_products("vad som helst", [store_id]) == wanted
+    assert sorted(p.product_id for p in provider.identity_products) == [f"p{n}" for n in range(9)]
+    assert provider.report()["products"] == 9
+    assert await provider.get_store_products("ica:3") == []
+
+
+@pytest.mark.parametrize(("change", "message"), [
+    (lambda p: p["products"].append(p["products"][0]), "duplicate product"),
+    (lambda p: p["products"][4].update(chain=None), "chain does not match"),
+    (lambda p: p["products"][4].update(source_provenance=None), "Primat catalog provenance"),
+    (lambda p: p["products"][4]["source_provenance"].update(source_provider="own"), "Primat catalog provenance"),
+    (lambda p: p["products"][4].update(session_id="x"), "forbidden field"),
+    (lambda p: p["products"][4].update(name="Bearer abc"), "credential-shaped"),
+    (lambda p: p["stores"][0].update(cookie="x"), "forbidden field"),
+    (lambda p: p.update(surprise=1), "surprise"),
+    (lambda p: p.update(products={}), "stores and products"),
+])
+def test_ica_file_with_a_wrong_row_is_refused(tmp_path: Path, change, message: str) -> None:
+    from app.services.production_price_universe_build import _read_external_cache
+
+    path, _products = _ica_file(tmp_path / "ica.json", change)
+    with pytest.raises(ValueError, match=message):
+        _read_external_cache(path)

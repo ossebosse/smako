@@ -142,6 +142,21 @@ Att reda ut innan köp:
 Vår egen hämtning behålls som reserv tills jämförelsen är godkänd. Att bli beroende
 av en enda leverantör är en risk även därefter.
 
+## Bygget butik för butik (mätt 2026-12-27)
+
+Provet är Stockholms kommun utan ICA:s och Willys fulla sortiment: 132 510 rader i 161
+butiker. Mätt på utvecklingsdatorn. Filen är byte för byte densamma, utom byggtiden.
+
+| | Före | Efter |
+|---|---|---|
+| Minnestopp vid bygget | 2 444 MB | 821 MB |
+| Laddad lista i appen | 1 054 MB | 579 MB |
+| Koppling till medlemspriser | 264 MB | 6 MB |
+
+Kvar till 40 kommuner: ICA-filen läses hel och får vara högst 100 MB i stegen före
+bygget, en publicerad lista får vara högst 500 MB, och appen laddar hela kommuner.
+Uppskattningarna nedan är från före detta.
+
 ## Ryms Stockholm i dag?
 
 Nej, inte hela. Uppskattat från Lund, Malmö och provbygget (ca 16 kB per rad):

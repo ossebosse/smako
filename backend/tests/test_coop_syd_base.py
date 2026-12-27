@@ -43,6 +43,9 @@ class Provider:
     def __init__(self, stores=(), products=None):
         self.stores, self.products = list(stores), products or {}
 
+    def release_products(self):
+        pass
+
     async def find_stores(self, postal):
         return self.stores
 

@@ -42,11 +42,11 @@ class _UniverseStore:
         candidate: Path,
         *,
         city: str,
-        validator: object,
+        file_validator: object,
         expected_snapshot_ids: tuple[str, ...],
         freshness_policy: object,
     ) -> SimpleNamespace:
-        del freshness_policy, validator
+        del freshness_policy, file_validator
         assert candidate.is_file()
         self.activations.append((city, expected_snapshot_ids))
         self.manifests[city.casefold()] = candidate.read_bytes()
@@ -840,7 +840,7 @@ async def test_stale_explicit_candidate_cannot_replace_fresh_active_lkg(
 
     monkeypatch.setattr(
         grocery_cli,
-        "validate_backend_prepared_universe_artifact",
+        "validate_backend_prepared_universe_file",
         stale_metadata,
     )
     monkeypatch.setattr(grocery_cli, "_active_universe_status", active_status)

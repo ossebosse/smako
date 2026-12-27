@@ -28,6 +28,7 @@ from app.services.product_semantics import (
     is_non_human_food,
 )
 from app.services.purchase_quantity_resolver import PurchaseQuantityResolver
+from app.services.semantic_verdicts import IngredientVerdicts
 
 _CONFIDENCE_RANK: dict[SemanticConfidence, int] = {
     SemanticConfidence.REJECTED: 0,
@@ -149,6 +150,19 @@ def _lexical_score(
     return round(min(max(lexical, 0.0), confidence_ceiling), 4)
 
 
+def match_order(candidate: ProductCandidate) -> tuple[object, ...]:
+    """The matcher's order: best evidence first, shop and product number last."""
+
+    return (
+        -_CONFIDENCE_RANK[candidate.semantic_confidence],
+        -candidate.match_score,
+        candidate.effective_price,
+        candidate.product_name.casefold(),
+        candidate.store_id,
+        candidate.product_id,
+    )
+
+
 class ProductMatcher:
     """Return only dimensionally and semantically valid product candidates.
 
@@ -193,13 +207,18 @@ class ProductMatcher:
         ingredient: NormalizedIngredient,
         products: Iterable[Product],
         store_ids: Iterable[str] | None = None,
+        *,
+        verdicts: dict[tuple[object, ...], SemanticMatchResult] | IngredientVerdicts | None = None,
     ) -> list[ProductCandidate]:
+        """``verdicts``: one ingredient's judgements, kept between calls that
+        each bring another shop's products."""
+
         target = canonicalize_ingredient_name(ingredient.canonical_name)
         allowed_stores = set(store_ids) if store_ids is not None else None
         candidates: list[ProductCandidate] = []
         # One verdict per distinct food, not per store (2026-12-25): the price
         # build judged the same product again for every store that sells it.
-        verdicts: dict[tuple[object, ...], SemanticMatchResult] = {}
+        verdicts = {} if verdicts is None else verdicts
 
         for product in products:
             if product.purchase_terms and product.purchase_terms.usage in {"variant_selection_required", "blocked"}:
@@ -219,6 +238,10 @@ class ProductMatcher:
             semantic = _explicit_offer_product(ingredient, product, verdict)
             if not semantic.compatible:
                 continue
+            if not verdict.compatible and isinstance(verdicts, IngredientVerdicts):
+                # The kept "no" has lost its reasons; this product's are quoted.
+                semantic = _explicit_offer_product(ingredient, product, evaluate_product_semantics(
+                    ingredient.canonical_name, product))
             if (
                 _CONFIDENCE_RANK[semantic.confidence]
                 < _CONFIDENCE_RANK[self.minimum_semantic_confidence]
@@ -299,17 +322,7 @@ class ProductMatcher:
             # the complete candidate schema and future invariants.
             candidates.append(ProductCandidate.model_validate(candidate.model_dump()))
 
-        ordered = sorted(
-            candidates,
-            key=lambda candidate: (
-                -_CONFIDENCE_RANK[candidate.semantic_confidence],
-                -candidate.match_score,
-                candidate.effective_price,
-                candidate.product_name.casefold(),
-                candidate.store_id,
-                candidate.product_id,
-            ),
-        )
+        ordered = sorted(candidates, key=match_order)
         increment_performance_counter("semantic_candidates_returned", len(ordered))
         return ordered
 
@@ -330,4 +343,4 @@ def match_products(
     ).match(ingredient, products, store_ids=store_ids)
 
 
-__all__ = ["ProductMatcher", "match_products"]
+__all__ = ["ProductMatcher", "match_order", "match_products"]

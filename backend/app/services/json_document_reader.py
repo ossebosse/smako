@@ -15,13 +15,27 @@ from pydantic_core import from_json
 
 
 class JsonDocumentReader:
-    def __init__(self, source: TextIO, *, chunk_size: int = 64 * 1024):
+    def __init__(self, source: TextIO, *, chunk_size: int = 64 * 1024,
+                 check_key: Callable[[str], None] | None = None):
+        """``check_key`` sees every distinct object key at every depth."""
         if chunk_size < 1:
             raise ValueError('chunk_size must be positive')
         self.source, self.chunk_size = source, chunk_size
         self.buffer, self.position, self.eof = '', 0, False
-        self.decoder = json.JSONDecoder()
+        self.decoder = json.JSONDecoder(
+            object_pairs_hook=self._check_pairs if check_key else None)
+        self.check_key, self.checked_keys = check_key, set()
         self.read_seconds = 0.0
+
+    def _check_pairs(self, pairs):
+        for key, _value in pairs:
+            self._check(key)
+        # The decoder only locates a value here; it never returns this one.
+
+    def _check(self, key):
+        if key not in self.checked_keys:
+            self.check_key(key)
+            self.checked_keys.add(key)
 
     def _fill(self):
         self.buffer = self.buffer[self.position:]
@@ -84,6 +98,8 @@ class JsonDocumentReader:
             key = self.value()
             if not isinstance(key,str):
                 raise json.JSONDecodeError('Object key must be a string',self.buffer,self.position)
+            if self.check_key:
+                self._check(key)
             self.take(':')
             result[key] = fields[key]() if key in fields else self.value()
             if self.peek() == '}':
