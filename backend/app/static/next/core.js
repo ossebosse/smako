@@ -92,8 +92,13 @@
     if (Array.isArray(data?.detail) && data.detail[0]?.msg) return "Kontrollera det du har fyllt i och försök igen.";
     return status === 429 ? "Många räknar just nu. Försök igen om en stund." : "Det gick inte att nå Smako. Försök igen.";
   }
+  // Without a connection the browser's own words are English ("Failed to fetch").
+  async function reach(url, options) {
+    try { return await fetch(url, options); }
+    catch (error) { if (error instanceof TypeError) throw new Error("Det gick inte att nå Smako. Kontrollera att du har internet och försök igen."); throw error; }
+  }
   async function api(url, body, method, options) {
-    const response = await fetch(url, { ...options, method: method || (body === undefined ? "GET" : "POST"), cache: "no-store", credentials: "same-origin",
+    const response = await reach(url, { ...options, method: method || (body === undefined ? "GET" : "POST"), cache: "no-store", credentials: "same-origin",
       headers: body === undefined ? { Accept: "application/json" } : { "Content-Type": "application/json", Accept: "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body) });
     const data = await read(response);
@@ -262,7 +267,7 @@
   function adoptFood() { const f = S.state?.food_choices; adoptExtras(f); if (f && (saved.foodSeen !== foodKey(f) || mode.perMeal)) { for (const [mine, theirs] of FOOD_KEYS) saved.settings[mine] = structuredClone(f[theirs]); saved.foodSeen = foodKey(f); persist(); } }
   async function saveFood(choices, usePlan = true) {
     const write = () => api("/api/personal/food-choices", { revision: S.state.revision, choices }, "PUT");
-    let state; try { state = await write(); } catch (error) { if (error.status !== 409) throw error; S.state = await api("/api/personal/state"); state = await write(); }
+    let state; try { state = await write(); } catch (error) { if (error.status !== 409) throw error; await readState(); state = await write(); }
     S.state = state; adoptExtras(state.food_choices); saved.foodSeen = foodKey(state.food_choices); if (usePlan) useMyFood(); else { persist(); emit(); }
   }
   // The map's request: Mina matval, and the kitchens chosen for the plan.
@@ -324,9 +329,22 @@
     adoptFood(); S.items = structuredClone(S.state.shopping_items || []); emit(); return S.state;
   }
   const planOwner = () => (S.state?.account?.status === "SIGNED_IN" ? "member" : "guest");
+  // The list can be open in another tab or on the phone as well: what was added, removed or
+  // changed here is put on top of what is saved, so neither side loses goods (QA 2026-12-27).
+  function mergeItems(before, mine, saved) {
+    const row = r => JSON.stringify([r.kind, r.query, Number(r.quantity), r.unit, r.product_keys || []]), byId = rows => new Map(rows.map(r => [r.id, r]));
+    const old = byId(before), here = byId(mine), there = byId(saved);
+    const kept = saved.filter(r => here.has(r.id) || !old.has(r.id)).map(r => { const own = here.get(r.id), was = old.get(r.id); return own && (!was || row(own) !== row(was)) ? own : r; });
+    return [...kept, ...mine.filter(r => !there.has(r.id) && (!old.has(r.id) || row(r) !== row(old.get(r.id))))];
+  }
+  async function readState() {
+    const started = S.state, state = await api("/api/personal/state");
+    if (S.state !== started && state.revision < S.state.revision) return;  // A save that finished meanwhile is newer.
+    S.items = mergeItems(S.state?.shopping_items || [], S.items, state.shopping_items || []); S.state = state;
+  }
   async function saveItems() {
-    try { S.state = await api("/api/personal/shopping-list", { revision: S.state.revision, items: S.items }, "PUT"); }
-    catch (error) { if (error.status === 409) { const mine = S.items; await loadState(); S.items = mine; S.state = await api("/api/personal/shopping-list", { revision: S.state.revision, items: S.items }, "PUT"); } else throw error; }
+    const write = async () => { S.state = await api("/api/personal/shopping-list", { revision: S.state.revision, items: S.items }, "PUT"); };
+    try { await write(); } catch (error) { if (error.status !== 409) throw error; await readState(); await write(); }
     emit();
   }
   async function addGeneric(row) {
@@ -373,15 +391,20 @@
     if (next <= 0) return removeItem(id);
     row.quantity = next; await saveItems();
   }
+  const optionAmount = row => `${row.counted || ""}${amount(row.quantity, row.unit)}`;
   async function suggestions(text, signal) {
     const [interpreted, found] = await Promise.all([
       api("/api/personal/interpret-extra", { text }).catch(error => ({ error: error.message })),
-      fetch(`/api/personal/shopping-suggestions?q=${encodeURIComponent(text)}&postal_code=${encodeURIComponent(areaCode())}`, { cache: "no-store", credentials: "same-origin", signal }).then(read),
+      reach(`/api/personal/shopping-suggestions?q=${encodeURIComponent(text)}&postal_code=${encodeURIComponent(areaCode())}`, { cache: "no-store", credentials: "same-origin", signal }).then(read),
     ]);
     const generics = found.generics || [], typedName = interpreted.error ? null : interpreted.query.toLowerCase();
     const options = [], seen = new Set();
     const push = row => { const key = `${row.query.toLowerCase()}|${row.quantity}|${row.unit}`; if (!seen.has(key)) { seen.add(key); options.push(row); } };
-    if (typedName && interpreted.quantity != null) push({ query: interpreted.query, quantity: interpreted.quantity, unit: interpreted.unit, properties: interpreted.properties, food: interpreted.food });
+    // Pieces and packages as the shops sell them: "gurka 1 st" is 300 g, "tandkräm 1 st" 75 ml.
+    const counted = interpreted.unit === "st" ? found.counted : null;
+    if (typedName && counted) push({ query: interpreted.query, quantity: counted.quantity, unit: counted.unit, properties: interpreted.properties, food: interpreted.food,
+      ...(counted.unit === "st" && !counted.packages ? {} : { counted: `${number(counted.count)} ${counted.packages ? "förp." : "st"}, ${counted.approximate ? "ungefär " : ""}` }) });
+    else if (typedName && interpreted.quantity != null) push({ query: interpreted.query, quantity: interpreted.quantity, unit: interpreted.unit, properties: interpreted.properties, food: interpreted.food });
     else if (typedName) {
       const same = generics.find(g => g.query.toLowerCase() === typedName || g.name.toLowerCase() === typedName);
       if (same) push(same);
@@ -391,7 +414,7 @@
     // QA 2026-12-02: a word no store sells (no generic, no product, no usual amount) is said so,
     // instead of asking for an amount that would not help.
     const products = (found.products || []).filter(p => p.selectable);
-    const unknown = Boolean(typedName) && !generics.length && !products.length && !found.usual && found.status !== "no_area_data";
+    const unknown = Boolean(typedName) && !generics.length && !products.length && !found.usual && !counted && found.status !== "no_area_data";
     return { options, products, unknown, name: typedName ? interpreted.query : text, error: interpreted.error && !options.length ? interpreted.error : "", noArea: found.status === "no_area_data" };
   }
 
@@ -553,7 +576,7 @@
     return [...lowered, ...rows.map(l => el("p", l.status === "not_available" ? `Vi hittade ingen middag med ${l.term} som passar dina val.`
       : `${capital(l.term)} fick inte plats bland middagarna med dina övriga val.`, "hint like-note"))];
   }
-  async function refreshState() { try { const mine = S.items; S.state = await api("/api/personal/state"); S.items = mine; } catch (_) { /* the next save reads it again */ } }
+  async function refreshState() { try { await readState(); } catch (_) { /* the next save reads it again */ } }
   async function run(title, work) {
     clearError();
     try { await work(); await refreshState(); S.busy = null; emit(); return true; }
@@ -796,8 +819,8 @@
       try {
         const found = await suggestions(text, controller.signal); if (mine !== generation) return;
         results.replaceChildren(); results.hidden = false; first = null;
-        found.options.forEach((row, index) => { const b = button(null, guard(async () => { await addGeneric(row); added(`${capital(row.query)} · ${amount(row.quantity, row.unit)}`); }), `result${index ? "" : " best"}`);
-          b.append(el("span", `${capital(row.name || row.query)} · ${amount(row.quantity, row.unit)}`, "result-name"), el("span", found.unknown ? "Lägg till ändå" : index ? "Lägg till" : "Lägg till · Smako väljer den billigaste", "result-note")); results.append(b); if (!index) first = b; });
+        found.options.forEach((row, index) => { const b = button(null, guard(async () => { await addGeneric(row); added(`${capital(row.query)} · ${optionAmount(row)}`); }), `result${index ? "" : " best"}`);
+          b.append(el("span", `${capital(row.name || row.query)} · ${optionAmount(row)}`, "result-name"), el("span", found.unknown ? "Lägg till ändå" : index ? "Lägg till" : "Lägg till · Smako väljer den billigaste", "result-note")); results.append(b); if (!index) first = b; });
         if (found.unknown) results.append(el("p", `Vi hittar ingen vara som heter ”${found.name}” i butikerna. Prova ett annat ord.`, "hint"));
         else if (!found.options.length) results.append(el("p", found.error || (found.noArea ? "Vi har inga varor för ditt postnummer än." : "Skriv också hur mycket du vill ha, till exempel 500 g, 1 l eller 6 st."), "hint"));
         if (found.products.length) {
@@ -1197,17 +1220,21 @@
     }
     const names = el("div", null, "link-names"), nameBox = el("label", null, "field"), servingsBox = el("label", null, "field");
     nameBox.append(el("span", "Receptnamn", "field-label"), name); servingsBox.append(el("span", "Portioner", "field-label"), servings);
+    // Never guessed: a guessed number of portions changes every amount (QA 2026-12-27).
+    const askServings = el("p", "Receptet säger inte hur många portioner det ger. Fyll i det, så blir mängderna rätt.", "hint warn"); askServings.hidden = true;
+    const noServings = missing => { askServings.hidden = !missing; servings.setAttribute("aria-invalid", String(missing)); };
+    servings.addEventListener("input", () => noServings(!(Number(servings.value) >= 1)));
     names.append(nameBox, servingsBox);
     const foot = el("div", null, "link-foot");
     foot.append(placed, button(onPick ? "Välj receptet" : "Lägg i matplanen", () => void save(), "btn primary cta link-save"));
-    form.append(info, names, el("p", "Mängderna gäller hela receptet.", "hint"),
+    form.append(info, names, askServings, el("p", "Mängderna gäller hela receptet.", "hint"),
       count, rows, button("+ Lägg till ingrediens", () => { row(); rows.lastElementChild.querySelector("input").focus(); }, "btn small quiet link-add"), foot);
     async function fetchDraft() {
       if (!url.value.trim()) { status.textContent = "Klistra in en länk till ett recept först."; return; }
       status.textContent = "Hämtar receptet…";
       try {
         const postal = areaCode(), d = draft && url.value === given ? draft : await api("/api/personal/recipe-from-link", { url: url.value.trim(), ...(/^\d{3}\s?\d{2}$/.test(postal) ? { postal_code: postal } : {}), choices: myFood() });
-        name.value = d.name; if (d.servings) servings.value = d.servings; rows.replaceChildren(); info.replaceChildren();
+        name.value = d.name; servings.value = d.servings || ""; noServings(!d.servings); rows.replaceChildren(); info.replaceChildren();
         const optional = [], elsewhere = [], atHome = [];
         for (const line of d.ingredients) {
           if (line.status === "not_bought" && /Systembolaget/.test(line.note || "")) elsewhere.push(line.name);
@@ -1228,7 +1255,6 @@
         if (found.length) info.append(el("p", `Passar inte dina matval: ${found.map(f => f.line).join(", ")}.${onPick ? " Välj ett annat recept." : ""}`, "check-self"));
         if (unsure.length) info.append(el("p", `Kontrollera själv: ${unsure.join(", ")}. Smako vet inte vad ${unsure.length === 1 ? "varan" : "varorna"} innehåller.`, "check-self"));
         else if (!found.length && d.checks?.check?.length) info.append(el("p", `Smako hittar inget i ingredienslistan som går emot dina matval. Läs ändå igenom receptet: ${d.checks.check.join(", ")}.`, "hint"));
-        if (!d.servings) info.append(el("p", "Receptet anger inte antal portioner. Fyll i det nedan.", "hint warn"));
         if (guest()?.servings && d.servings > guest().servings) info.append(el("p", `Som gäst planerar du högst ${guest().servings} portioner. Smako räknar om mängderna till ${guest().servings} portioner när du lägger receptet i planen.`, "hint"));
         const facts = el("ul", null, "link-facts");
         if (elsewhere.length) facts.append(el("li", `Köps på Systembolaget och finns inte med i inköpslistan: ${elsewhere.join(", ")}.`));
@@ -1251,7 +1277,7 @@
         }
         if (!ingredients.length) throw new Error("Minst en ingrediens behöver en mängd.");
         if (!name.value.trim()) throw new Error("Skriv vad receptet heter.");
-        let count = Number(servings.value); if (!(count >= 1 && count <= 12)) throw new Error("Ange 1–12 portioner.");
+        let count = Number(servings.value); if (!(count >= 1 && count <= 12)) { servings.focus(); throw new Error("Fyll i hur många portioner receptet ger, 1–12."); }
         // A guest plans at most guest().servings portions: a recipe written for more
         // is counted down, as the sheet says, instead of being refused (beta 2026-12-10).
         const limit = guest()?.servings;
@@ -1319,6 +1345,8 @@
     if (["vegetable", "fruit", "allium", "fungus", "herb"].includes(family)) return "produce";
     if (["meat", "poultry", "fish", "seafood"].includes(family)) return "protein";
     if (["dairy", "egg"].includes(family)) return "dairy";
+    // Lemon and lime are bought as fruit, also when a recipe wants the juice; drinks and spices with the taste are not.
+    if (row.package_unit !== "ml" && /(^|\s)(citron(er)?|lime(frukt(er)?)?)(\s|$)/i.test(row.product_name) && !/juice|saft|peppar|krydd|te\b|kaka|dryck|vatten/i.test(row.product_name)) return "produce";
     if (["grain", "legume", "condiment", "broth", "fat", "spice", "nut", "seed", "sugar"].includes(family)) return "pantry";
     if (/kyckling|fläsk|nötkött|färs|\blax|torsk|fisk|räk|bacon|korv|skinka|kött/.test(text)) return "protein";
     if (/mjölk|grädde|yoghurt|\bost|smör|ägg|\bfil\b|crème|kvarg|keso/.test(text)) return "dairy";
@@ -1499,5 +1527,5 @@
     mode, saveFood, createWeek, pickedRecipe, releasePlan, AISLES, aisle, slotChoices, slotProteins, mealServings, nutritionView, nutritionSummary, staplesChoice, choice, recipeCard, recipeDetails, loadRatings, ratings, meal, limit, myFood,
     MEAL_TYPES, DIETS, COOK, INGREDIENTS, CUISINES, ORGANIC, POPULARITY, STORES, pickedLabel, listed,
     // Used by mine.js (account, pantry, registering what was bought).
-    api, change, keep, loadState, refreshState, suggestions, uuid, capital, stepOf, isNonfood: text => NONFOOD.test(text) };
+    api, change, keep, loadState, refreshState, mergeItems, suggestions, optionAmount, uuid, capital, stepOf, isNonfood: text => NONFOOD.test(text) };
 })();

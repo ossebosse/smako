@@ -136,7 +136,7 @@ def shopping_update(payload: ShoppingWrite, request: Request, response: Response
 @router.get("/shopping-suggestions")
 def shopping_suggestions(request: Request, response: Response, q: str = "", postal_code: str = "22350"):
     from app.services.product_search import ProductSearchRequest
-    from app.services.shopping_list import generic_suggestions, parse_quantity, price_free_products
+    from app.services.shopping_list import generic_suggestions, price_free_products, typed_amount
 
     settings, _plans, _owner = context(request, response)
     if len(q) > 120:
@@ -150,13 +150,18 @@ def shopping_suggestions(request: Request, response: Response, q: str = "", post
     if prepared is None:
         return {"generics": generic, "products": [], "status": "no_area_data"}
     products = []
-    usual = None
+    usual = counted = None
     if len(q.strip()) >= 2:
         # The package size most goods with this name are sold in, so a typed
         # name without an amount can still be added with one tap.
-        from app.services.generic_items import usual_amount
-        typed, typed_amount, _unit = parse_quantity(q)
-        if typed_amount is None and typed.strip():
+        from app.services.generic_items import counted_amount, curated_name, usual_amount
+        typed, amount, unit, packages = typed_amount(q)
+        if unit == "st":
+            # Pieces and packages in the unit the shops sell the goods in.
+            counted = counted_amount(prepared, typed, amount, packages=packages)
+            if counted:
+                counted = {"query": typed.strip(), "count": amount, "packages": packages, **counted}
+        if amount is None and typed.strip():
             usual = usual_amount(prepared, typed)
             if usual:
                 usual = {"query": typed.strip(), **usual}
@@ -165,21 +170,26 @@ def shopping_suggestions(request: Request, response: Response, q: str = "", post
         # This changes suggestions only, never basket candidate eligibility.
         searches = []
         if generic:
-            _, amount, unit = parse_quantity(q)
             preferred = generic[0]["query"]
             if amount is not None:
                 preferred += f" {amount:g} {unit}"
             if preferred.casefold() != q.strip().casefold():
                 searches.append(search.model_copy(update={"query": preferred}))
         searches.append(search)
-        rows = []
         now = datetime.now(UTC)
-        for suggestion_search in searches:
-            rows.extend(prepared.product_search_index.search(suggestion_search, now=now,
-                stale_hours=settings.max_price_age_hours,
-                warning_hours=settings.price_age_warning_hours)["results"])
+
+        def found(searches):
+            return [row for one in searches for row in prepared.product_search_index.search(
+                one, now=now, stale_hours=settings.max_price_age_hours,
+                warning_hours=settings.price_age_warning_hours)["results"]]
+
+        rows = found(searches)
+        if not rows and len(typed.strip()) >= 2:
+            # No package holds just that amount, or the shops write "Gurka" and not gurkor.
+            names = dict.fromkeys([curated_name(typed) or typed.strip(), typed.strip()])
+            rows = found([search.model_copy(update={"query": name}) for name in names])
         products = price_free_products({"results": rows})
-    return {"generics": generic, "products": products, "usual": usual, "status": "available",
+    return {"generics": generic, "products": products, "usual": usual, "counted": counted, "status": "available",
             "identity_rule": "verified_gtin_and_package; otherwise separate source identity"}
 
 

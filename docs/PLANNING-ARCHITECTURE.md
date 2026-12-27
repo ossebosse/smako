@@ -84,6 +84,10 @@ Se [fortsättningsrapporten](reviews/coverage-continuation-20261027.md).
 Endast 351 av 71 169 produktfakta (frusen data 2026-10-23) hade fullständig
 ingrediensförteckning, så varje allergi och varje Ät inte gav ingen plan.
 
+- Ett ord i *Ät inte* omfattar sina sorter (`diet_policy.IMPLIED_BY_EXCLUSION`:
+  svamp är också champinjoner och kantareller, skaldjur är också räkor) och
+  sina böjningar (`names_other_form`: banan och bananer). Ord som bara låter
+  lika räknas inte: oliver är inte olivolja och ost är inte ostronskivling.
 - *Ät inte* kontrolleras mot receptets ingredienser och varans namn, även i
   sammansatta ord (`mentions`: "lök" träffar rödlök och lökpulver, "fläsk"
   fläskfilé; "glutenfri", "utan ägg" och ord där den andra delen är kortare än

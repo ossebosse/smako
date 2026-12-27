@@ -2,7 +2,29 @@
 
 Ägarens beställning. Recept från kartbutiker som bara har kampanjpriser i Smako
 ger en fråga i Matplan, se [STORE-MAP.md](STORE-MAP.md), avsnittet Alternativ D.
-Bara `static/next` är ändrat. Provat mot betans data med grenens filer.
+Provat mot betans data med grenens filer.
+
+Samma gren rättar felen från genomgången av Alternativ D samma dag. `core.js`
+och `mine.js` är gemensamma, så B och C får rättelserna i sidan också.
+
+- Ät inte svamp, skaldjur, fisk, nötter, kött, fågel, korv och chili omfattar
+  sina sorter (champinjoner, räkor, lax …) och ett ord gäller i både singular
+  och plural. 208 av bibliotekets 3 527 rätter med svamp släpptes förut igenom.
+- Ett ensamt tecken i en innehållsförteckning gav ett valideringsfel i
+  fiskregeln. Betans förslag svarade HTTP 500 för Ät inte fisk; att det var
+  just detta är troligt men inte bekräftat där.
+- Varor kan skrivas i antal ("gurka 2 st", "3 bananer", "2 paket kaffe") och
+  med mängden först ("2 kg ris"), se `typed_amount` och `counted_amount`.
+- Lax, sej, fiskpinnar, köttfärs, ärtor, kvarg och fryst broccoli "fanns inte"
+  i en inköpslista: butikernas hyllor heter "Färsk fisk" och "Fryst", och de
+  skriver nötfärs och ärter (`_SHELVES`, `_COMPOUNDS` i `generic_items.py`).
+  En lista utan recept hoppade dessutom över kontrollen mot färdigrätter och
+  korv, så "spagetti" blev en fryst rätt och "apelsin" marmelad (`_MADE_OF`).
+- Två öppna flikar, eller mobil och dator på samma konto, skriver inte längre
+  över varandras inköpslista: `mergeItems` i `core.js` slår ihop ändringarna.
+- Mindre fel: portioner gissas inte för ett länkat recept, alla varor som
+  saknas nämns, citron räknas inte som en dryck på 330 ml och står under Frukt
+  och grönt, och ett avbrott i nätet förklaras på svenska.
 
 # 2026-12-25: Alternativ D, en ruta per måltid (aktiverat)
 

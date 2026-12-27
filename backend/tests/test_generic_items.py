@@ -2,7 +2,14 @@
 import pytest
 from app.models.personal import ExtraNeed
 from app.models.product import Product
-from app.services.generic_items import generic_item_index, same_word, usual_amount, word_forms
+from app.services.generic_items import (
+    counted_amount,
+    generic_item_index,
+    generic_search_positions,
+    same_word,
+    usual_amount,
+    word_forms,
+)
 from app.services.personal_policy import PolicyConflict
 
 from backend.tests.test_personal_planning_v2 import prepared, request, run
@@ -241,3 +248,74 @@ def test_same_product_skips_a_different_barcode():
     )
     keys = {p.universe.products[rows[0]].store_id: key for key, rows in p.product_search_index.groups.items()}
     assert same_product_index(p).others([keys["coop"]]) == [keys["hemkop"]]
+
+
+# QA 2026-12-27: "gurka 1 st" and "tandkräm 1 st" found nothing, though every shop sells them.
+def test_pieces_are_counted_as_the_shops_sell_them():
+    fruit = {"category": "Frukt & Grönt"}
+    p = prepared(product("Gurka", 300, "g", 12, **fruit), product("Gurka Eko", 300, "g", 20, store="coop", **fruit),
+                 loose("Banan Klass 1", 180, 21.9, **fruit), product("Morot Påse", 1000, "g", 15, **fruit),
+                 product("Tandkräm Mint", 75, "ml", 10, category="Hygien"), product("Ägg 12p", 12, "st", 30, category="Ägg"),
+                 product("Citron", 120, "g", 6, **fruit), product("Loka Citron", 330, "ml", 9, brand="Loka", category="Dryck"),
+                 product("Loka Citron", 330, "ml", 9, brand="Loka", store="coop", category="Dryck"),
+                 loose("Rotfrukt", 400, 30, **fruit))
+
+    def counted(query, count, **kwargs):
+        found = counted_amount(p, query, count, **kwargs)
+        return found and (found["quantity"], found["unit"], found["approximate"])
+
+    assert counted("gurka", 2) == (600, "g", True)  # The common package of about one cucumber.
+    assert counted("bananer", 3) == (360, "g", True)  # Sold loose: the reviewed weight of a banana.
+    assert counted("morot", 2) == (160, "g", True)  # Not two bags.
+    assert counted("morot", 1, packages=True) == (1000, "g", False)
+    assert counted("tandkräm", 1) == (75, "ml", False)
+    assert counted("ägg", 10) == (10, "st", False) and counted("ägg", 1, packages=True) == (12, "st", False)
+    assert counted("citron", 2) == (240, "g", True) and usual_amount(p, "citron") == {"quantity": 120, "unit": "g"}
+    assert counted("rotfrukt", 2) is None and counted("lampolja", 1) is None  # Never guessed.
+
+
+def test_the_search_answers_a_count_with_what_to_buy(monkeypatch, tmp_path):
+    from app.api import personal
+    from fastapi.testclient import TestClient
+
+    from backend.tests.test_privacy_erasure import _application
+
+    application, _factory, settings = _application(tmp_path)
+    monkeypatch.setattr(personal, "get_settings", lambda: settings)
+    application.include_router(personal.router)
+    p = prepared(product("Gurka", 300, "g", 12, category="Frukt & Grönt"))
+    monkeypatch.setattr(personal.GLOBAL_PREPARED_PRICE_UNIVERSES, "get_for_request", lambda *_: p)
+    with TestClient(application) as client:
+        for text in ("gurka 2 st", "2 gurkor"):
+            found = client.get("/api/personal/shopping-suggestions", params={"q": text}).json()
+            assert found["counted"] == {"query": text.replace("2", "").replace("st", "").strip(), "count": 2, "packages": False,
+                                        "quantity": 600, "unit": "g", "approximate": True}
+            assert [row["name"] for row in found["products"]] == ["Gurka"]
+        assert client.get("/api/personal/shopping-suggestions", params={"q": "gurka"}).json()["counted"] is None
+
+
+# QA 2026-12-27: nine of 53 common goods were said not to be sold, and some became other goods.
+@pytest.mark.parametrize(("query", "right", "wrong"), [
+    ("laxfilé", [("Laxfilé Fryst", "Fisk & skaldjur > Fryst fisk")], [("Laxfilé Varmrökt", "Fisk & skaldjur > Rökt & gravat"),
+                                                                ("Citronsås för Ugnsbakad Laxfilé", "SÅS, SÅS FISK ATT VÄRMA")]),
+    ("sej", [("Sejfilé Djupfryst", "Fryst"), ("Sej Portionsbitar", "Fisk > Färsk fisk")], [("Sej i Dillsås", "Färdigmat > Fiskrätter")]),
+    ("fiskpinnar", [("Fiskpinnar Frasiga", "Fryst > Fisk")], []),
+    ("köttfärs", [("Nötfärs 12%", "Kött > Färs"), ("Blandfärs 50/50", "Kött > Färs")], [("Vegofärs", "Vegetariskt > Färs")]),
+    ("ärtor", [("Ärter Ekologiska", "Grönsaker & kryddor > Grönsaker")], [("Ärtor med Fläsk", "Färdigmat > Soppor"), ("Gula Ärter", "Ärtor, linser & bönor")]),
+    ("chips", [("Chips Salt & Vinäger", "Chips")], []),
+    ("fryst broccoli", [("Broccoli Buketter Frysta", "Fryst")], [("Broccoli Klass 1", "Grönsaker")]),
+    ("spagetti", [("Spaghetti", "Pasta > Spaghetti")], []),
+    ("apelsin", [("Apelsin Navel", "Skafferi")], [("Apelsin Marmelad Bitter", "Skafferi")])])
+def test_the_words_the_stores_use_are_the_goods(query, right, wrong):
+    p = prepared(*(product(name, 500, "g", 20 + n, category=category) for n, (name, category) in enumerate([*right, *wrong])))
+    index = generic_item_index(p)
+    found = {p.universe.products[i].name for i in generic_search_positions(p, query) if index.accepts(query, i)}
+    assert found == {name for name, _category in right}
+
+
+def test_a_list_without_recipes_buys_no_ready_meal_or_sausage_for_the_food():
+    p = prepared(product("Kalkon Wienerkorv", 300, "g", 10, category="Kalkon"), product("Kalkon Filé", 300, "g", 40, category="Kalkon"),
+                 product("Spaghetti Bolognese Fryst/1 Port", 400, "g", 9, category="Pasta"), product("Spaghetti", 500, "g", 15, category="Pasta"),
+                 product("Naturell Kvarg 0,2%", 500, "g", 25, category="Kvarg"), product("Kvarg Hallon 0,2%", 500, "g", 12, category="Kvarg"))
+    result = plan(p, *({"query": q, "quantity": 300, "unit": "g"} for q in ("kalkon", "spagetti", "kvarg")))
+    assert bought(result) == ["Kalkon Filé", "Naturell Kvarg 0,2%", "Spaghetti"]

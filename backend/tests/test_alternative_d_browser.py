@@ -566,3 +566,101 @@ def test_the_sort_choices_are_a_list(d):
     choices.last.click()
     expect(item.get_by_role("button", name="Sortera: billigast")).to_be_visible()
     assert sent(fake, "store-map/recipes")[-1]["sort"] == "price"
+
+
+def test_goods_can_be_counted_in_pieces(d):
+    """QA 2026-12-27: "gurka 2 st" was said not to exist, as the packages say grams."""
+    page, fake, _shot = d
+    answer = fake.answer
+
+    def with_pieces(method, path, query, body):
+        status, data = answer(method, path, query, body)
+        if path == "personal/shopping-suggestions" and query["q"].startswith("gurka"):
+            data = {**data, "counted": {"query": "gurka", "count": 2, "packages": False, "quantity": 600, "unit": "g", "approximate": True}}
+        return status, data
+
+    fake.answer = with_pieces
+    start(page)
+    go(page, "lista")
+    page.get_by_label("Lägg till vara").fill("gurka 2 st")
+    page.get_by_role("button", name=re.compile("Gurka · 2 st, ungefär 600 g")).click()
+    expect(page.get_by_text("Gurka · 2 st, ungefär 600 g är tillagd.")).to_be_visible()
+    bought = sent(fake, "personal/shopping-list")[-1]["items"][-1]
+    assert (bought["query"], bought["quantity"], bought["unit"]) == ("gurka", 600, "g")
+
+
+def test_without_a_connection_the_page_says_so_in_swedish(d):
+    page, _fake, _shot = d
+    start(page)
+    go(page, "lista")
+    page.route("**/api/**", lambda route: route.abort())
+    page.get_by_label("Lägg till vara").fill("kaffe")
+    expect(page.get_by_text("Det gick inte att nå Smako. Kontrollera att du har internet och försök igen.")).to_be_visible()
+    assert "Failed to fetch" not in page.locator("body").inner_text()
+
+
+def test_a_linked_recipe_without_portions_asks_for_them(d):
+    """QA 2026-12-27: the field said 4, so a guest's amounts were halved without a word."""
+    page, fake, _shot = d
+    answer = fake.answer
+
+    def without_portions(method, path, query, body):
+        status, data = answer(method, path, query, body)
+        return status, {**data, "servings": None} if path == "personal/recipe-from-link" else data
+
+    fake.answer = without_portions
+    start(page)
+    page.locator(".slot-empty").get_by_role("button", name="Välj recept").click()
+    sheet = page.get_by_role("dialog", name="Välj recept")
+    sheet.get_by_label("Klistra in en receptlänk").fill("https://www.koket.se/kottbullar")
+    sheet.get_by_role("button", name="Hämta").click()
+    link = page.get_by_role("dialog", name="Recept från en länk")
+    link.locator(".link-choice").get_by_role("button", name="mjölk", exact=True).click()
+    expect(link.get_by_label("Portioner")).to_have_value("")
+    asks = link.get_by_text("Receptet säger inte hur många portioner det ger.")
+    expect(asks).to_be_visible()
+    link.get_by_role("button", name="Välj receptet").click()
+    expect(link).to_contain_text("Fyll i hur många portioner receptet ger")
+    link.get_by_label("Portioner").fill("2")
+    expect(asks).to_be_hidden()
+    link.get_by_role("button", name="Välj receptet").click()
+    expect(page.locator("article.slot h3")).to_have_text(["Köttbullar med potatismos"])
+
+
+def test_lemons_are_on_the_fruit_shelf(d):
+    page, _fake, _shot = d
+    shelf = """([name, unit, family]) => SmakoNext.aisle({ ingredient: "citron", product_name: name, package_unit: unit, food_family: family })"""
+    for row, wanted in ((["Citron Klass 1", "g", "condiment"], "produce"), (["Lime", "g", None], "produce"), (["Citroner Eko", "st", None], "produce"),
+                        (["Citronpeppar", "g", "spice"], "pantry"), (["Citron Pressad Juice", "ml", "condiment"], "pantry"), (["Loka Citron", "ml", "condiment"], "pantry")):
+        assert page.evaluate(shelf, row) == wanted, row
+
+
+def test_the_list_in_two_tabs_loses_nothing(d):
+    """QA 2026-12-27: the tab that saved last wrote over what the other tab had added."""
+    page, fake, _shot = d
+    start(page)
+    go(page, "lista")
+
+    def add(text):
+        page.get_by_label("Lägg till vara").fill(text)
+        page.locator(".item-results:visible button.result").first.click()
+        expect(page.get_by_text("är tillagd.")).to_be_visible()
+
+    def elsewhere(change):
+        state = fake.states["guest"]
+        state["shopping_items"] = change(copy.deepcopy(state["shopping_items"]))
+        state["revision"] += 1
+
+    def saved():
+        return [(row["query"], row["quantity"]) for row in fake.states["guest"]["shopping_items"]]
+
+    add("kaffe 500 g")
+    add("ris 1 kg")
+    elsewhere(lambda rows: [*rows, {**rows[0], "id": "phone", "query": "smör"}])
+    add("mjölk 1 l")
+    assert saved() == [("kaffe", 500), ("ris", 1000), ("smör", 500), ("mjölk", 1000)]
+    # Taken off the list on the phone, and changed there: it stays so.
+    elsewhere(lambda rows: [{**row, "quantity": 750} if row["query"] == "ris" else row for row in rows if row["query"] != "kaffe"])
+    add("te 100 g")
+    assert saved() == [("ris", 750), ("smör", 500), ("mjölk", 1000), ("te", 100)]
+    assert page.evaluate("SmakoNext.S.items.map(row => row.query)") == ["ris", "smör", "mjölk", "te"]

@@ -1214,7 +1214,7 @@ class PersonalPlanner:
             if product.product_role == "non_human_food":
                 note(i, "recipe_match", "stopped", "non-human food")
                 continue
-            from app.services.reviewed_cold_meals import plain_quark
+            from app.services.reviewed_cold_meals import plain_quark, plain_quark_name
 
             reviewed_quark = canonical == "kvarg" and plain_quark(
                 product, self.source_facts(product)
@@ -1240,7 +1240,9 @@ class PersonalPlanner:
                 # reviewed raw source. Reuse the same identity/quantity gate
                 # and the ordinary policy, price and checkout pipeline below.
                 reviewed_intake = reviewed_source_product(_reviewed_source_key, product, self.source_facts(product))
-            if canonical == "kvarg" and not product_key and not reviewed_quark:
+            # A recipe needs the declared composition; a list asks for plain quark by name.
+            if canonical == "kvarg" and not product_key and not reviewed_quark and not (
+                    generic_items is not None and plain_quark_name(product)):
                 note(i, "recipe_match", "stopped", "plain quark identity/composition not established")
                 continue
             try:
@@ -1377,11 +1379,13 @@ class PersonalPlanner:
             candidates = sorted((row for _score, rows in closest.values() for row in rows), key=lambda row: row[0])
         if candidates and recipe is not None and not product_key and self.complete:
             candidates = self._library_whole_identity(recipe, canonical, lent, candidates, note)
-        elif candidates and recipe is None and generic_row and not product_key and self.complete:
+        elif candidates and recipe is None and generic_row and not product_key:
             # Beta 2026-12-11: the shopping-list row "smör" (a recipe's
             # ingredients put in the list) was bought as "Smör Havssalt
             # Majskakor". A written food in the list gets the same snack,
-            # ready-meal, plant-based and butter-blend checks as own recipes.
+            # ready-meal, plant-based and butter-blend checks as own recipes,
+            # also in a list without recipes (QA 2026-12-27: "kalkon" was a
+            # sausage and "spagetti" a frozen dish).
             from types import SimpleNamespace
             written = SimpleNamespace(name=name, form=None, product_requirements=None, product_keys=None)
             candidates = self._library_whole_identity(SimpleNamespace(design=None, ingredients=[written]),
@@ -2075,7 +2079,12 @@ class PersonalPlanner:
                     }
                 )
         if skipped and not groups and not at_home and not allocations:
-            raise skipped[0]  # Nothing else on the list: the item's own answer.
+            # Nothing else on the list: the item's own answer, or one that names them all.
+            names = list(dict.fromkeys(row["name"] for row in self.missing_extras.values()))
+            if len(names) > 1 and len(names) == len({str(exc) for exc in skipped}):
+                raise PolicyConflict("Vi hittar inga varor i dina butiker för " + ", ".join(names[:-1]) + f" och {names[-1]}. "
+                                     "Prova andra namn eller mängder, eller välj fler butiker.", code="DATA_BLOCKED") from skipped[0]
+            raise skipped[0]
         if missing_nutrition:
             raise PolicyConflict(
                 f"{recipe.name if recipe else 'Korgen'}: näringsvärden saknas för {', '.join(sorted(missing_nutrition))} ({len(missing_nutrition)} av {len(nutrition_needs)} ingrediensbehov). Uppgifterna saknas eller motsäger varandra. Det betyder inte att receptet har för lite protein.",
