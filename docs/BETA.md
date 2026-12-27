@@ -1080,6 +1080,14 @@ tagit bort mellan de två commiterna med, om den körande filen är exakt den bo
 Bygget kompilerar även `grocery_data`.
 `build` och `activate` är oförändrade.
 
+### Prislistorna förbereds före bytet
+
+Appens sparade prislistor (`prepared_snapshots`) hör till en kodversion. `activate`
+låter därför den nya imagen skriva sina listor inom operationslåset, medan den gamla
+appen svarar. Mätt 2026-12-27: starten tar 197 s utan sparade listor och 45 s med dem.
+Steget skriver `lists_prepared`. Vid `lists_not_prepared_*` (ingen mapp, under 6 GB
+ledigt minne eller fel) fortsätter släppet, men sajten är nere längre.
+
 ## Andra releasetyper
 
 Ny server, databasmigrering och Windowsrelä kräver en egen plan.

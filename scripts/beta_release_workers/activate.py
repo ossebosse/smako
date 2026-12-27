@@ -157,6 +157,9 @@ save(E / "compose-after.private.json", after)
 helper = lock(app["Image"])
 try:
     print(json.dumps({"stage": "operation_lock_acquired"}), flush=True)
+    print(json.dumps({"stage": prepare_lists(  # noqa: F821 - prepended by beta_release.py
+        app, candidates["app"]["image"], candidates["app"]["build_id"],
+        meminfo=Path("/proc/meminfo").read_text())}), flush=True)
     assert app_probe(quietcode)["recent_plan_requests"] == 0, (
         "Recent plan traffic; activation deferred"
     )
