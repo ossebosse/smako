@@ -707,10 +707,11 @@ def identity_variant_conflicts(products):
 class FactsCollection(dict):
     """Public, immutable-by-convention projection with a content version."""
 
-    def __init__(self, values, *, source_manifests=()):
+    def __init__(self, values, *, source_manifests=(), version=None):
+        """``version`` only when it already says exactly what ``values`` hold (price_list_part)."""
         super().__init__(values)
         self.source_manifests = tuple(source_manifests)
-        self.version = facts_version(self)
+        self.version = version or facts_version(self)
 
 
 def complete_identity_facts(prepared, original):

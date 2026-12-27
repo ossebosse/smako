@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 from app.config import Settings
 from app.models.personal import ExtraNeed
-from app.services import campaign_recipes, receipt_prices
+from app.services import campaign_recipes, price_list_saved, receipt_prices
 from app.services.generic_items import generic_item_index, generic_search_positions
 from app.services.meal_prepared_artifacts import ingredient_search_positions
 from app.services.personal_planner import PersonalPlanner
@@ -161,3 +161,70 @@ def test_one_chosen_shop_is_named_when_it_lacks_something(whole):
                               Settings(price_provider="mock"), whole, state(), now=NOW)
     text = planner._store_cap_text({"mjölk [1]": [SimpleNamespace(store_id="ica")], "bröd [2]": []})
     assert text.startswith("ica har inte allt du behöver. I ica saknas bröd.")
+
+
+def saved(whole, folder, *, facts=None, links=None, **limits):
+    facts = FactsCollection(facts or {})
+    path = price_list_saved.save(folder, whole, facts=facts, links=links, source_sha256="a" * 64)
+    return price_list_saved.SavedList(path, "a" * 64, **limits)
+
+
+def test_shops_read_back_from_their_files_are_the_same_part(whole, tmp_path):
+    facts = {("ica", "Mjölk"): "completed from another shop", ("coop", "Äggula"): "coop's"}
+    n = next(n for n, p in enumerate(whole.universe.products) if (p.store_id, p.name) == ("willys", "Bröd"))
+    links = campaign_recipes.Links(whole.universe.universe_id, (
+        campaign_recipes.Need("bröd", "g", ((0, 0),), ("willys",), ((n, 500.0, (25.0,), 1),)),), {("willys", "Bröd"): (0,)})
+    again = saved(whole, tmp_path, facts=facts, links=links)
+    for shops in (["ica"], ["willys", "ica"], ["coop", "ica", "willys"]):
+        expected, read = part_of(whole, shops, facts=FactsCollection(facts), links=links), again.part(shops)
+        assert read.universe == expected.universe and read.stores == expected.stores
+        assert read.economic_pool == expected.economic_pool
+        for kind in ("candidates_by_name", "semantic_candidates_by_name", "matched_candidates_by_name"):
+            assert getattr(read.economic_pool, kind) == getattr(expected.economic_pool, kind)
+        assert (read.part.facts, read.part.categories, read.part.elsewhere) == (
+            expected.part.facts, expected.part.categories, expected.part.elsewhere)
+        assert (read.part.links.needs, read.part.links.products) == (expected.part.links.needs, expected.part.links.products)
+        for field in ("groups", "postings", "names", "gtins", "vocabulary", "chain_contexts", "row_count"):
+            assert getattr(read.product_search_index, field) == getattr(expected.product_search_index, field)
+        assert read._context_partition(now=NOW, stale_age_hours=48) == expected._context_partition(now=NOW, stale_age_hours=48)
+
+
+def test_the_shops_of_the_whole_list_together_are_the_whole_list(whole):
+    everything = part_of(whole, [s.store_id for s in whole.stores], facts={})
+    assert everything.universe.products == whole.universe.products
+    assert everything.universe.indexes == whole.universe.indexes
+    for field in ("groups", "postings", "names", "gtins", "vocabulary", "chain_contexts", "row_count"):
+        assert getattr(everything.product_search_index, field) == getattr(whole.product_search_index, field)
+    assert dict(everything.product_search_index.contracts) == dict(whole.product_search_index.contracts)
+
+
+def test_a_shop_is_read_once_and_the_least_used_leave_first(whole, tmp_path, monkeypatch):
+    again, read = saved(whole, tmp_path, kept_rows=4), []
+    before = price_list_saved.snapshot.read
+    monkeypatch.setattr(price_list_saved.snapshot, "read",
+                        lambda path, **named: read.append(named["source_sha256"][65:]) or before(path, **named))
+    first = again.part(["ica"])
+    assert again.part(["ica"]) is first and read == ["ica"]
+    again.part(["ica", "coop"])
+    assert read == ["ica", "coop"]
+    again.part(["willys"])  # Three rows more than the four that are kept.
+    assert again.part(["ica"]) is not first and read == ["ica", "coop", "willys", "ica"]
+
+
+def test_a_damaged_or_unfinished_folder_is_not_used(whole, tmp_path, monkeypatch):
+    again = saved(whole, tmp_path)
+    shop = price_list_saved._file(again.folder, "ica")
+    shop.write_bytes(shop.read_bytes()[:-3])
+    with pytest.raises(price_list_saved.SavedListDamaged):
+        again.part(["ica"])
+    assert again.part(["coop"])
+    price_list_saved._file(again.folder, "willys").write_bytes(price_list_saved._file(again.folder, "coop").read_bytes())
+    with pytest.raises(price_list_saved.SavedListDamaged):  # Another shop's file under this one's name.
+        again.part(["willys"])
+    monkeypatch.setattr(price_list_saved, "frame_of", lambda *_, **__: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        price_list_saved.save(tmp_path, whole, facts=FactsCollection({}), links=None, source_sha256="b" * 64)
+    with pytest.raises(price_list_saved.SavedListDamaged):
+        price_list_saved.SavedList(price_list_saved.folder_for(tmp_path, "b" * 64, FactsCollection({}).version), "b" * 64)
+    price_list_saved.remove_others(tmp_path, [again.folder])
+    assert [path.name for path in (tmp_path / "shops").iterdir()] == [again.folder.name]
