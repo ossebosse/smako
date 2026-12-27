@@ -244,6 +244,22 @@ async def test_an_offer_without_its_media_code_holds_back_only_itself():
     assert held and all(f"-{number}-" in i for i in held)
 
 
+async def test_an_offer_that_names_no_goods_holds_back_only_itself():
+    """2026-12-26: one coffee campaign without articles hid 86 others in each of the same three shops."""
+    data = copy.deepcopy(FIXTURE["2696"]["offers_response"]["data"])
+    _, approved, _ = await read("2696")
+    number = next(str(o.source_payload["source_offer_id"]).split("-")[1] for p in approved.products for o in p.offers)
+    for offer in (o for c in data["categories"] for o in c["offers"] if str(o["offerId"]) == number):
+        offer["articles"] = []
+    parsed, left, _ = await read("2696", offers=data)
+    held = {p.external_product_id for p in approved.products} - {p.external_product_id for p in left.products}
+    assert not parsed.failures and left.products
+    assert held and all(f"-{number}-" in i for i in held)
+    empty = [p for p in parsed.products if p.source_fields["source_variant_id"] is None]
+    assert len(empty) == 1 and {"exact_variant_unverified", "unreviewed_public_offer_field"} <= set(
+        empty[0].source_fields["purchase_blockers"])
+
+
 def test_a_changed_response_still_stops_the_shop():
     for change in ({"newPart": 1}, {"categories": [{"name": "Alla", "count": 0, "offers": [], "rule": "x"}]}):
         data = copy.deepcopy(FIXTURE["2696"]["offers_response"]["data"]) | change
