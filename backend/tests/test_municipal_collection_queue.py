@@ -137,6 +137,14 @@ def test_the_live_municipalities_have_the_night_to_themselves(root, clock, steps
     assert run(root, "lidl", lambda *_: {"status": "ok"}, now=datetime.fromisoformat(clock)) == steps
 
 
+@pytest.mark.parametrize(("clock", "steps"), [("2026-12-29T01:20:00+00:00", 1), ("2026-12-29T03:55:00+00:00", 0),
+                                                ("2026-12-29T04:30:00+00:00", 0), ("2026-12-29T05:05:00+00:00", 1)])
+def test_other_nights_only_the_morning_campaigns_need_quiet(root, clock, steps):
+    """Only the night to Monday collects every base price (owner decision 2026-12-27)."""
+    enable(root, "1480")
+    assert run(root, "lidl", lambda *_: {"status": "ok"}, now=datetime.fromisoformat(clock)) == steps
+
+
 def test_the_queue_waits_when_the_disk_is_needed_by_the_live_site(root):
     enable(root, "1480")
     assert run(root, "lidl", lambda *_: {"status": "ok"}, free=59 * 1024**3) == 0
