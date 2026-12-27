@@ -85,14 +85,24 @@ class RecipeComputationCache:
         return key
 
     def forms_for(self, recipe, canonical_name):
-        """Exact ordered input-form requirements, never product qualification."""
+        """Exact ordered input-form requirements, never product qualification.
+
+        What is remembered for these forms is used for every recipe with the same ones. A
+        recipe that weighs its green chili frozen takes no fresh jalapeño, whatever its
+        ingredient row says, so its row is told apart (2026-12-27: whichever recipe came
+        first decided whether anybody's green chili could be bought fresh).
+        """
         key = self.key(recipe)
         if key not in self._forms:
+            from app.services.intake_product_links import frozen_chili_recipe
+
             grouped = {}
             for ingredient in recipe.ingredients:
                 name = canonicalize_ingredient_name(ingredient.name)
                 grouped.setdefault(name, []).append(
                     (ingredient.form, tuple(ingredient.product_requirements or ())))
+            if "grön chili" in grouped and frozen_chili_recipe(recipe):
+                grouped["grön chili"].append(("weighed_frozen", ()))
             self._put(self._forms, key, {name: tuple(rows) for name, rows in grouped.items()})
         else:
             self._forms.move_to_end(key)

@@ -678,9 +678,35 @@ butiker, recept och egna varor: 48 av 48 listor och förslag lika (varor, summor
 texter) och ingen av 2 058 ingredienser hade andra varor eller priser. Delarna hade
 959–55 547 rader och tog 0–71 MB extra i samma process.
 
-`part_of` gör delen ur en hel lista i minnet på 0,2–4 s. Ingenting i appen använder den
-än. Nästa steg är att spara varje butiks del när en lista publiceras och sätta ihop de
-valda butikernas delar vid behov, först i Lund.
+En lista delas i en **ram** (det butikerna har gemensamt) och en **bit per butik**
+(`frame_of`, `pieces_of`). `join` sätter ihop de valda butikernas bitar. Bitarna har
+kvar hela listans positioner, så varor, kandidater och priser kommer i samma ordning
+som i hela listan. `price_list_saved` sparar ramen och varje bit som en egen fil och
+läser tillbaka de butiker någon valt. Ramen skrivs sist: finns den är alla butiker
+sparade. De senast använda butikerna ligger kvar i minnet, högst 150 000 rader
+(drygt 1 GB).
+
+Mätt på servern med betans listor (27 december):
+
+| | Malmö (64 butiker) | Lund (32 butiker) |
+|---|---|---|
+| Hela listan i minnet, med allt runt omkring | cirka 1,9 GB | cirka 1,8 GB |
+| Spara alla butiker | 40 s, 244 MB | 15 s, 101 MB |
+| Läsa in 3 butiker första gången | 2,2 s (22 665 rader) | 0,5 s (7 619 rader) |
+| Läsa in 8 butiker första gången | 2,1 s (13 029 rader) | 1,9 s (32 144 rader) |
+| Läsa in 14 butiker första gången | 6,2 s (59 607 rader) | 3,0 s (33 417 rader) |
+
+En rad tar cirka 8 kB i minnet med allt som hör till. Samma 48 listor och förslag jämfördes
+en gång till, nu lästa från fil: alla lika. Bara grön chili skilde bland ingredienserna,
+eftersom betans sparade underlag har felet nedan.
+
+Appen använder inte de sparade butikerna än. Nästa steg är att spara dem när en lista
+tas i bruk och låta inköpslistor och förslag använda dem, först i Lund.
+
+**Grön chili.** Jämförelsen hittade ett fel i minnet som alla förfrågningar delar: ett
+recept som väger chilin fryst tar inte färsk jalapeño, och det svaret användes sedan
+för alla recept med grön chili (eller tvärtom, beroende på vilket recept som kom
+först). `RecipeComputationCache.forms_for` skiljer dem nu åt.
 
 ### Billigare prissättning och näringskontroll (#112, 2026-11-19)
 

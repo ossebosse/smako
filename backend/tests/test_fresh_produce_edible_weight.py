@@ -120,6 +120,21 @@ def test_a_recipe_that_weighs_frozen_chili_keeps_the_frozen_product():
     assert not frozen_chili_recipe(recipe("Tina den frysta fisken. Hacka chilin."))
 
 
+def test_what_is_remembered_for_a_frozen_chili_is_not_used_for_a_fresh_one():
+    """Beta data 2026-12-27: the first recipe decided whether anybody's green chili could be bought fresh."""
+    from app.models.recipe import Recipe, RecipeIngredient
+    from app.services.recipe_computation_cache import RecipeComputationCache
+
+    def forms(name, step):
+        return RecipeComputationCache().forms_for(Recipe(
+            name="Curry", servings=2, instructions=[step], ingredients=[
+                RecipeIngredient(name=n, quantity=10, unit="g") for n in ("grön chili", "gul lök")]), name)
+
+    fresh, frozen = "Hacka chilin och fräs den.", "Väg upp fryst hackad grön jalapeño och tillsätt direkt."
+    assert forms("grön chili", fresh) != forms("grön chili", frozen)
+    assert forms("gul lök", fresh) == forms("gul lök", frozen)
+
+
 @pytest.mark.parametrize("chain,name,brand,approved", [
     ("hemkop", "Karré Benfri Bit av Gris Sverige", "Dalsjöfors", True),
     ("ica", "Fläskkarré Färsk Benfri ca", "Scan", True),
