@@ -13,9 +13,11 @@ from dataclasses import dataclass, field
 
 from app.models.personal import TasteProfile
 from app.services.diet_policy import (
+    avoided_foods,
     implied_by_exclusion,
     ingredient_is_excluded,
     names_food,
+    names_other_form,
     recipe_respects_diet,
 )
 from app.services.ingredient_normalizer import canonicalize_ingredient_name
@@ -191,13 +193,18 @@ def _contains(term, names):
 # Compound words name what they are made of: "rödlök" is a lök, "fläskfilé" is
 # fläsk, "prästost" is an ost. A term matches a whole word, the end of a word or
 # the start of a word, except listed words that only look like a compound.
-_NOT_COMPOUNDS = {"ost": frozenset({"ostron"})}
+_NOT_COMPOUNDS = {"ost": frozenset({"ostron", "ostronsås", "ostronsas", "ostronskivling", "ostronskivlingar"})}
 
 
 def mentions_avoided(term, text):
-    """Like mentions, but an avoided term also covers foods made of it (blodpudding for fläsk)."""
-    _first, *foods = implied_by_exclusion(term)
-    return mentions(term, text) or any(names_food(food, search_text(text)) or names_food(food, str(text)) for food in foods)
+    """Like mentions, but an avoided term also covers its foods (blodpudding for fläsk, champinjoner for svamp)."""
+    if mentions(term, text):
+        return True
+    for name in {search_text(text), str(text)}:
+        plain = " ".join(name.casefold().split())
+        if names_other_form(term, name) or any(food in plain and names_food(food, name) for food in avoided_foods(term)):
+            return True
+    return False
 
 
 def mentions(term, text):

@@ -18,6 +18,7 @@ from app.services.ingredient_normalizer import (
     diet_ingredient_names,
 )
 from app.services.product_semantics import semantic_requirement
+from app.services.pure_memo import pure_memo
 
 _MEAT_OR_FISH = frozenset(
     {
@@ -108,11 +109,35 @@ _BEEF = ("nöt", "nötkött", "oxe", "oxkött")
 _BEEF_FOODS = ("oxfilé", "högrev", "entrecôte", "entrecote", "blandfärs", "corned beef", "kalv", "kalvkött",
                "kalvfärs", "oxbringa", "bringa", "rostbiff", "fransyska", "innanlår", "nötstek", "oxsvans",
                "oxtunga", "ungnöt", "nötblod", "biff", "bresaola", "pastrami")
+# QA 2026-12-27: "Ät inte svamp" gave champinjoner and "Ät inte skaldjur" gave räkor. A word for a
+# whole group of foods also avoids the foods in it, which do not name the group.
+_SHELLFISH_FOODS = ("räka", "räkor", "räkpasta", "krabba", "krabbor", "krabbkött", "kräfta", "kräftor", "hummer",
+                    "languster", "scampi", "krill")
+_MOLLUSC_FOODS = ("mussla", "musslor", "blåmusselkött", "ostron", "ostronsås", "bläckfisk", "calamari", "snäckor")
+_FISH_FOODS = ("lax", "torsk", "sej", "kolja", "sill", "strömming", "böckling", "makrill", "sardin", "sardiner",
+               "sardell", "sardeller", "ansjovis", "tonfisk", "röding", "öring", "abborre", "gös", "gädda", "flundra",
+               "hälleflundra", "rödspätta", "hoki", "pangasius", "tilapia", "kummel", "kapkummel", "alaska pollock",
+               "löjrom", "stenbitsrom", "kaviar", "bottarga", "worcestershiresås", "ostronsås")
+_RED_MEAT = ("nötfärs", "köttfärs", "köttbullar", "lamm", "lammfärs", "lammstek", "lammkotlett", "lammlever", "vilt",
+             "vildsvin", "älgfärs", "renskav", "machaca", "komage")
 IMPLIED_BY_EXCLUSION = {
     **{term: _PORK_FOODS for term in _PORK},
     **{term: _BEEF_FOODS for term in _BEEF},
     "lamm": ("får", "fårkött", "lammfärs", "lammstek", "lammkotlett"),
     "kyckling": ("höns", "hönsfilé", "kycklingkorv"),
+    "svamp": ("champinjon", "champinjoner", "kantarell", "kantareller", "shiitake", "ostronskivling",
+              "ostronskivlingar", "skivling", "portabello", "portobello", "karljohan", "karl johan", "murkla", "murklor",
+              "enoki", "tryffel"),
+    "skaldjur": (*_SHELLFISH_FOODS, *_MOLLUSC_FOODS),
+    "blötdjur": _MOLLUSC_FOODS,
+    "fisk": _FISH_FOODS,
+    "nötter": ("mandel", "mandlar", "mandelmjöl", "mandelspån", "mandelmassa", "marsipan", "cashew", "pistage", "pekan",
+               "valnöt", "hasselnöt", "paranöt"),
+    # Not "svin": "matlagningsvin" ends with it.
+    "kött": tuple(dict.fromkeys(f for f in (*_PORK, *_PORK_FOODS, *_BEEF, *_BEEF_FOODS, *_RED_MEAT) if f != "svin")),
+    "fågel": ("kyckling", "kycklingfilé", "hönsfilé", "hönskött", "kalkon", "anka", "ankbröst", "gås"),
+    "korv": ("chorizo", "salsiccia", "salami", "pepperoni", "isterband"),
+    "chili": ("jalapeño", "jalapeno", "habanero", "chipotle", "sambal", "cayennepeppar"),
 }
 
 
@@ -120,6 +145,50 @@ def implied_by_exclusion(term: str) -> tuple[str, ...]:
     """The term itself and the foods made of it that do not name it."""
     key = " ".join(str(term).casefold().split())
     return (key, *IMPLIED_BY_EXCLUSION.get(key, ()))
+
+
+# Endings that keep a noun the same food in another number or form. Not "ter": nötter are not nöt.
+_NOUN_ENDINGS = ("erna", "arna", "orna", "na", "er", "ar", "or", "en", "et", "n", "r")
+
+
+@pure_memo(512)
+def same_food_forms(term: str) -> tuple[str, ...]:
+    """The other forms of one avoided word: champinjon and champinjoner, räka and räkor."""
+    word = " ".join(str(term).casefold().split())
+    if " " in word or len(word) < 3:
+        return ()
+    forms = {word + ending for ending in _NOUN_ENDINGS}
+    if word.endswith("a"):
+        forms |= {word[:-1] + "or", word[:-1] + "orna"}
+    if word.endswith("e"):
+        forms |= {word[:-1] + "ar", word[:-1] + "arna"}
+    for ending in _NOUN_ENDINGS:
+        if ending != "r" and word.endswith(ending) and len(word) - len(ending) >= 4:  # oliver is not "olive".
+            forms.add(word[:-len(ending)])
+    if word.endswith("or") and len(word) >= 5:
+        forms.add(word[:-2] + "a")
+    return tuple(sorted(forms - {word}))
+
+
+@pure_memo(512)
+def avoided_foods(term: str) -> tuple[str, ...]:
+    """The foods one avoided word implies, in whatever form it is written ("svampar" is svamp)."""
+    key = " ".join(str(term).casefold().split())
+    return tuple(dict.fromkeys(f for word in (key, *same_food_forms(key)) for f in IMPLIED_BY_EXCLUSION.get(word, ())))
+
+
+def names_other_form(term: str, text: str) -> bool:
+    """Whether the text has the avoided word in another form, alone or last in a compound.
+
+    A short word counts only alone: "and" is not in "koriander". Nor is ärta in "hjärta".
+    """
+    plain = str(text).casefold()
+    forms = [form for form in same_food_forms(term) if form in plain]  # Most goods have none of them.
+    if not forms:
+        return False
+    long = len(str(term).strip()) >= 4
+    words = [w for w in plain.split() if not w.endswith(("hjärta", "hjärtan"))]
+    return any(form in words or (long and names_food(form, " ".join(words))) for form in forms)
 
 
 def names_food(food: str, text: str) -> bool:
@@ -335,10 +404,12 @@ def recipe_respects_diet(
 __all__ = [
     "IMPLIED_BY_EXCLUSION",
     "MEAT_DISHES",
+    "avoided_foods",
     "excluded_ingredients",
     "filter_economic_pool",
     "implied_by_exclusion",
     "is_meat_dish",
     "names_food",
+    "names_other_form",
     "recipe_respects_diet",
 ]

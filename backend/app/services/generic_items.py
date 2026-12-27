@@ -48,6 +48,13 @@ _COMPOUNDS = {
     "kaffe": {"bryggkaffe", "kokkaffe", "snabbkaffe", "bonkaffe", "espressokaffe"},
     "mjolk": {"mellanmjolk", "lattmjolk", "standardmjolk", "minimjolk", "helmjolk", "lantmjolk"},
     "fars": {"notfars", "blandfars", "flaskfars", "kycklingfars", "hogrevsfars"},
+    # QA 2026-12-27: the stores write nötfärs, ärter and spaghetti.
+    "kottfars": {"notfars", "blandfars"},
+    "arta": {"arter"},
+    "artor": {"arter"},
+    "spagetti": {"spaghetti"},
+    "vindruvor": {"druvor"},
+    "selleri": {"rotselleri", "blekselleri", "stjalkselleri"},
     "ris": {"jasminris", "basmatiris", "arborioris", "avorioris", "carnaroliris", "fullkornsris", "langkornsris"},
     "ost": {"hushallsost", "prastost", "herrgardsost", "greveost", "hardost"},
     "gradde": {"vispgradde", "matlagningsgradde", "mellangradde", "matgradde", "kaffegradde"},
@@ -56,6 +63,8 @@ _COMPOUNDS = {
     "mjol": {"vetemjol"},
     "olja": {"rapsolja", "olivolja"},
     "brod": {"formbrod", "rostbrod", "lantbrod"},
+    "buljong": {"buljongtarning", "buljongtarningar", "kycklingbuljong", "honsbuljong", "gronsaksbuljong", "kottbuljong",
+                "oxbuljong", "fiskbuljong", "svampbuljong"},
     "fil": {"filmjolk", "mellanfil", "lattfil"},
     "potatis": {"matpotatis"},
     "pasta": {"fullkornspasta", "fullkornpasta", "bonpasta", "linspasta", "fiberpasta", "majspasta", "durumpasta",
@@ -63,6 +72,28 @@ _COMPOUNDS = {
 }
 # Cuts and forms of the same goods: lax is also laxfilé and laxbitar.
 _CUTS = frozenset(["file", "fileer", "filer", "bitar", "portioner", "sida", "rygg", "ryggfile", "lar", "larfile", "brost", "brostfile", "vingar", "klubbor"])
+# QA 2026-12-27: the stores' shelves say "Färsk fisk" or "Fryst", never "Sej", so lax, sej and
+# fiskpinnar were said not to be sold. These shelves fit these goods.
+_FROZEN = frozenset({"fryst", "frysta", "djupfryst", "djupfrysta"})
+_FISH = ("lax", "torsk", "sej", "kolja", "sill", "stromming", "makrill", "roding", "oring", "abborre", "gos", "gadda",
+         "rodspatta", "hoki", "pangasius", "tilapia", "kummel", "fiskpinnar", "fisk")
+_SHELVES = {**{fish: _FROZEN | {"fisk"} for fish in _FISH}, "artor": _FROZEN | {"gronsaker"}}
+# After the goods' own word these say that it is something made of it: "Apelsin Marmelad" is no apelsin.
+_MADE_OF = frozenset(["marmelad", "sylt", "gele", "saft", "juice", "paj", "soppa", "sas", "pure", "glass", "yoghurt", "kvarg",
+                      "dryck", "lask", "godis", "kaka", "kakor", "chips", "vinager", "dressing", "buljong", "ketchup",
+                      "fruktdryck", "nektar", "granola", "musli", "panerad", "panerade", "varmr"])
+# "Makrillfilé i Tomatsås" is not makrill, but it is "makrill i tomatsås". Goods that are usually sold
+# in their sauce (sill, fiskbullar, sardiner) are not listed.
+_NOT_IN_SAUCE = (*(fish for fish in _FISH if fish not in {"sill", "stromming", "fiskpinnar"}), "bonor")
+# The stores write "Kyckling Buljong Tärningar" and people kycklingbuljongtärningar: read both as separate words.
+_STOCK = re.compile(r"\b([a-z]*?)(buljong)(tarning[a-z]*)?\b")
+# Owner decision 2026-12-27: oxbuljong is "Mörk Oxe", köttbuljong may be oxbuljong and hönsbuljong
+# may be kycklingbuljong. Every other kind is only itself, and never the reverse.
+_STOCK_KINDS = {"ox": ("oxe",), "kott": ("ox", "oxe"), "hons": ("kyckling",)}
+# Never bought for the word, also from a brand with the word in its name ("Vika Bröd").
+_OTHER_GOODS = {"brod": frozenset({"knackebrod", "strobrod"}), "buljong": frozenset({"gradde"})}
+# A plain name here is the fresh food itself, whatever the shelf is called: "Apelsin Klass 1" lies under Citrusfrukt.
+_PRODUCE = frozenset({"frukt", "gront", "gronsaker"})
 _CURATED = {
     row["query"].casefold(): row
     for row in json.loads((Path(__file__).parents[1] / "data/shopping_generics.json").read_text(encoding="utf8"))
@@ -84,6 +115,12 @@ def _curated(query: str) -> dict | None:
     return None
 
 
+def curated_name(query: str) -> str | None:
+    """The reviewed generic's own name for what somebody typed: gurkor is gurka."""
+    row = _curated(query)
+    return row["query"] if row else None
+
+
 @pure_memo(65536)
 def _fold(value: str) -> str:
     text = unicodedata.normalize("NFKD", (value or "").casefold())
@@ -92,16 +129,60 @@ def _fold(value: str) -> str:
 
 @pure_memo(65536)
 def _tokens(value: str) -> tuple[str, ...]:
-    return tuple(_TOKEN.findall(_fold(value).replace("-", " ")))
+    text = _fold(value).replace("-", " ")
+    return tuple(_TOKEN.findall(_STOCK.sub(r"\1 \2 \3", text) if "buljong" in text else text))
 
 
 def _words(value: str) -> tuple[str, ...]:
     return tuple(t for t in _tokens(value) if t not in _SEPARATORS)
 
 
+@pure_memo(4096)
 def _goods_words(query: str) -> tuple[str, ...]:
-    """The words of a generic that name goods; amounts and percentages are properties."""
-    return tuple(w for w in _words(query) if not w[0].isdigit())
+    """The words of a generic that name goods, the goods' own word last.
+
+    Amounts and percentages are properties. In "tonfisk i vatten" and "apelsinjuice utan
+    fruktkött" the goods stand before the small word and the rest says which kind.
+    """
+    words = tuple(w for w in _words(query) if not w[0].isdigit())
+    if len(words) > 1 and words[-2] == "buljong" and words[-1].startswith("tarning"):
+        words = words[:-1]
+    at = next((n for n, word in enumerate(words) if n and word in {"i", "med", "utan"}), None)
+    if at is None and len(words) > 1 and words[-1].endswith("sas") and _never_in_sauce(words[-2]):
+        at = len(words) - 1  # "vita bönor tomatsås"
+    if at is None or at == len(words) - 1 and words[at] in {"i", "med", "utan"}:
+        return words
+    kind = tuple(w for w in words[at:] if w not in {"i", "med"})
+    return (*words[: at - 1], *kind, words[at - 1])
+
+
+@pure_memo(4096)
+def _names_the_form(query: str) -> bool:
+    """"ananas i juice" says which goods it is, so the store's shelf decides nothing more."""
+    words = [w for w in _words(query) if not w[0].isdigit()]
+    return any(word in {"i", "med", "utan"} for word in words[1:-1])
+
+
+def _never_in_sauce(head: str) -> bool:
+    return any(_head_matches(goods, head) for goods in _NOT_IN_SAUCE)
+
+
+def unasked_sauce(query: str, name: str) -> str | None:
+    """The sauce these goods lie in, when the row does not ask for it."""
+    wanted = _goods_words(query)
+    if not wanted or not _never_in_sauce(wanted[-1]) or any(word.endswith("sas") for word in wanted):
+        return None
+    return next((word.casefold() for word in re.findall(r"\w+", name) if _fold(word).endswith("sas")), None)
+
+
+def sold_only_as(prepared, query: str, store_ids) -> str | None:
+    """"makrill i tomatsås" when that is the only makrill these stores have."""
+    products, index = prepared.universe.products, generic_item_index(prepared)
+    for position in sorted(generic_search_positions(prepared, query)):
+        sauce = unasked_sauce(query, products[position].name)
+        if sauce and products[position].store_id in store_ids and index.accepts(asked := f"{query.strip()} i {sauce}", position):
+            return asked
+    return None
 
 
 def same_word(first: str, second: str) -> bool:
@@ -114,6 +195,25 @@ def same_word(first: str, second: str) -> bool:
     if len(short) >= 4 and short[-1] == "a" and long in {short[:-1] + "or", short[:-1] + "orna"}:
         return True
     return len(short) >= 4 and short[-1] == "e" and long in {short[:-1] + "ar", short[:-1] + "arna"}
+
+
+def _same_qualifier(first: str, second: str) -> bool:
+    """The same word before the goods: "fryst broccoli" is "Broccoli Buketter Frysta"."""
+    return same_word(first, second) or (first in _FROZEN and second in _FROZEN)
+
+
+def _kinds(wanted: tuple[str, ...]) -> tuple[tuple[str, ...], ...]:
+    """The words before the goods, each with the other words that may stand for it."""
+    stock = wanted[-1] == "buljong"
+    return tuple((word, *(_STOCK_KINDS.get(word, ()) if stock else ())) for word in wanted[:-1])
+
+
+@pure_memo(4096)
+def _shelves(words: tuple[str, ...]) -> frozenset[str]:
+    """Shelf words that fit these goods although they do not name them."""
+    head = words[-1]
+    fitting = next((shelves for goods, shelves in _SHELVES.items() if _head_matches(goods, head) or _head_matches(head, goods)), frozenset())
+    return fitting | (_FROZEN if _FROZEN & set(words[:-1]) else frozenset())
 
 
 def word_forms(query: str) -> tuple[str, ...]:
@@ -136,11 +236,15 @@ def word_forms(query: str) -> tuple[str, ...]:
     return tuple(sorted(forms))
 
 
+@pure_memo(4096)
+def _compounds_of(head: str) -> frozenset[str]:
+    return frozenset(_COMPOUNDS.get(head, ())).union(*(compounds for base, compounds in _COMPOUNDS.items() if same_word(head, base)))
+
+
 def _head_matches(head: str, token: str) -> bool:
     if len(head) >= 3 and token.startswith(head) and token[len(head):] in _CUTS:
         return True
-    return same_word(head, token) or token in _COMPOUNDS.get(head, ()) or any(
-        same_word(head, base) and token in compounds for base, compounds in _COMPOUNDS.items())
+    return token in _compounds_of(head) or same_word(head, token)
 
 
 def _name_role(query: str, name: str, brand: str | None) -> str | None:
@@ -153,7 +257,8 @@ def _name_role(query: str, name: str, brand: str | None) -> str | None:
     brand_words = set(_words(brand or ""))
     if set(wanted) <= brand_words:
         return "core"  # the row names the brand itself
-    if any(not any(same_word(word, t) for t in (*words, *brand_words)) for word in wanted[:-1]):
+    kinds = _kinds(wanted)
+    if any(not any(_same_qualifier(word, t) for word in same for t in (*words, *brand_words)) for same in kinds):
         return None
     head = wanted[-1]
     hits = [i for i, t in enumerate(tokens) if _head_matches(head, t)]
@@ -166,17 +271,26 @@ def _name_role(query: str, name: str, brand: str | None) -> str | None:
                 break
     if not hits:
         return None
-    modifiers = set(wanted[:-1])
+    modifiers = {word for same in kinds for word in same}
     role = "flavour"
     for i in hits:
         before = tokens[i - 1] if i else None
         after = tokens[i + 1] if i + 1 < len(tokens) else None
         if before in _FLAVOUR_BEFORE and before not in modifiers:
             continue
+        if "for" in tokens[:i] and "for" not in modifiers:
+            continue  # "Citronsås för Ugnsbakad Lax" goes with the goods.
         if after in _LIST_AFTER:
             continue
         lead = [t for t in tokens[:i] if t not in _SEPARATORS]
         tail = [t for t in tokens[i + 1:] if t not in _SEPARATORS and not _PACK.match(t)]
+        made = [t for before, t in zip(tokens[i:], tokens[i + 1:], strict=False) if t in _MADE_OF and before not in _FLAVOUR_BEFORE]
+        if _names_the_form(query):  # "Ananas i Egen Juice" is ananas i juice; "Ananas Jordgubb Juice" is a juice.
+            made = [t for n, t in enumerate(tokens[i + 1:], i + 1) if t in _MADE_OF and not _FLAVOUR_BEFORE & set(tokens[i + 1:n])]
+        else:
+            made = [t for t in made if not any(same_word(word, t) for word in wanted)]
+        if made:
+            continue
         first = all(t in _LEADING or t in brand_words or any(same_word(m, t) for m in modifiers) for t in lead)
         if first or not tail:
             return "core"
@@ -253,12 +367,27 @@ class GenericItemIndex:
         if not wanted:
             return None
         head = wanted[-1]
+        if _OTHER_GOODS.get(head, frozenset()) & set(_words(product.name)):
+            return "another kind of goods with the word in it"
+        if "utan" in _words(product.name) and "med" in _words(query):
+            return "without what the row asks for"
+        if unasked_sauce(query, product.name):
+            return "prepared in a sauce the generic does not ask for"
         if set(wanted) & set(_words(product.brand or "")):
             # The row names a brand ("coca cola", "zoégas skånerost"); the
             # store's category is named after the goods, not the brand.
             return None
         related = [self.products[i] for i in self._related(position)]
         if any(_category_names(head, p.category) for p in related):
+            return None
+        # The last part of a path is the shelf: "Fisk > Rökt & gravat" is not where the raw fish is.
+        if role == "core" and (shelves := _shelves(wanted)) and any(
+                not shelves.isdisjoint(_words((p.category or "").rsplit(" > ", 1)[-1])) for p in related):
+            return None
+        if role == "core" and self.closeness(query, position) == 0 and any(
+                _PRODUCE & (shelf := set(_words(p.category or ""))) and "torkad" not in shelf for p in related):
+            return None
+        if role == "core" and _names_the_form(query) and product.product_role != "non_human_food":
             return None
         if any(self._specific(p) for p in related):
             return "the store's category is for other goods"
@@ -304,10 +433,10 @@ def generic_search_positions(prepared, query: str) -> frozenset[int]:
     keys = set()
     for form in word_forms(query):
         keys.update(index.postings.get(form, ()))
-    for word in words[:-1]:
+    for same in _kinds(words):
         narrowed = set()
         for token in index.vocabulary:
-            if same_word(word, token):
+            if any(_same_qualifier(word, token) or words[-1] == "buljong" and token.startswith(word + "buljong") for word in same):
                 narrowed.update(index.postings[token])
         keys &= narrowed
     for key in keys:
@@ -329,9 +458,10 @@ def reviewed_positions(prepared, query: str) -> frozenset[int]:
     return frozenset(intake_positions(prepared).get(canonical, ())) | frozenset(approved_positions(prepared, canonical))
 
 
-def _package_sizes(prepared, query: str, *, loose: bool, reviewed: bool = False) -> Counter:
+def _sold_sizes(prepared, query: str, *, reviewed: bool = False) -> tuple[Counter, int]:
+    """({(package size, unit): products}, products sold loose by weight) for a generic."""
     index = generic_item_index(prepared)
-    sizes = Counter()
+    sizes, loose = Counter(), 0
     trusted = reviewed_positions(prepared, query) if reviewed else frozenset()
     for position in generic_search_positions(prepared, query) | trusted:
         product = index.products[position]
@@ -340,24 +470,109 @@ def _package_sizes(prepared, query: str, *, loose: bool, reviewed: bool = False)
         if position not in trusted and not index.accepts(query, position):
             continue
         if str(getattr(product.sale_model, "value", product.sale_model)) in {"sold_by_weight", "variable_weight_package"}:
-            if loose:
-                # Loose goods have no package; half a kilo is the usual first amount.
-                sizes[(500.0, "g")] += 1
+            loose += 1
         else:
             sizes[(float(product.package_quantity), product.package_unit)] += 1
+    return sizes, loose
+
+
+def _package_sizes(prepared, query: str, *, loose: bool, reviewed: bool = False) -> Counter:
+    sizes, by_weight = _sold_sizes(prepared, query, reviewed=reviewed)
+    if loose and by_weight:
+        # Loose goods have no package; half a kilo is the usual first amount.
+        sizes[(500.0, "g")] += by_weight
     return sizes
+
+
+def piece_weight(query: str) -> float | None:
+    """Grams for one piece of a food, from the reviewed weights that linked recipes use."""
+    from app.services.recipe_link_import import _converted, amount_conversions
+
+    words = _goods_words(query)
+    if not words:
+        return None
+    if found := _converted(query, 1, "st", "g"):
+        return found[0]
+    if len(words) > 1:
+        return None
+    # "bananer" and "citroner" weigh as the banan and the citron they are.
+    return next((food["piece_g"] for name, food in amount_conversions().items()
+                 if food.get("piece_g") and len(_words(name)) == 1 and same_word(words[0], _words(name)[0])), None)
 
 
 def usual_amount(prepared, query: str) -> dict | None:
     """The package size most products of this generic are sold in, for a one-tap add."""
     sizes = _package_sizes(prepared, query, loose=True)
+    if piece_weight(query):
+        # QA 2026-12-27: "citron" was suggested as 330 ml, the size of a drink with that flavour.
+        sizes = Counter({size: count for size, count in sizes.items() if size[1] != "ml"}) or sizes
     if not sizes:
         return None
     (quantity, unit), _count = max(sizes.items(), key=lambda row: (row[1], -row[0][0]))
     return {"quantity": quantity, "unit": unit}
 
 
-def one_package(prepared, query: str, *, smallest: bool) -> dict | None:
+def _one_is_enough(sizes: dict[float, int]) -> float:
+    """The smallest of the usual package sizes, so that one package of any of them covers "1 st".
+
+    QA 2026-12-27: stock is sold for 3 and 4 litres. Counted as 4, one package became two of 3.
+    """
+    usual, most = max(sizes.items(), key=lambda row: (row[1], -row[0]))
+    return min(size for size, number in sizes.items() if 0.6 * usual <= size and 3 * number >= most)
+
+
+def counted_amount(prepared, query: str, count: float, *, packages: bool = False) -> dict | None:
+    """``count`` pieces of a generic in the unit the shops sell it in; None when nobody sells it.
+
+    QA 2026-12-27: "gurka 1 st" and "tandkräm 1 st" found nothing, because the packages say grams
+    and millilitres. A food with a reviewed piece weight counts that weight, or the common package
+    of about that size (a cucumber is sold as 300 g); anything else counts one common package.
+    """
+    if packages:
+        found = one_package(prepared, query, smallest=False, enough=True)
+        return found and {"quantity": min(100000, found["quantity"] * count), "unit": found["unit"], "approximate": False}
+    sizes, by_weight = _sold_sizes(prepared, query)
+    if any(unit == "ml" for _size, unit in sizes) and re.search(r"buljong ?tarning", _fold(query)):
+        # Packages say how much stock they make; one cube makes 5 dl (owner decision 2026-12-05).
+        from app.services.recipe_link_import import STOCK_CUBE_ML
+
+        return {"quantity": min(100000, STOCK_CUBE_ML * count), "unit": "ml", "approximate": True}
+    units = Counter({"g": by_weight} if by_weight else {})
+    for (_size, unit), number in sizes.items():
+        units[unit] += number
+    piece = piece_weight(query)
+    if piece and set(units) - {"ml"}:
+        del units["ml"]  # A drink with the taste of a fruit is not the fruit.
+    if not units:
+        return None
+    unit = units.most_common(1)[0][0]
+    if unit == "st":
+        return {"quantity": count, "unit": "st", "approximate": False}
+    sold = {size: number for (size, u), number in sizes.items() if u == unit}
+    if piece and unit == "g":
+        sold = {size: number for size, number in sold.items() if 0.6 * piece <= size <= 1.6 * piece} or {piece: 1}
+    if not sold:
+        return None  # Sold by weight only, and nobody has said what one weighs.
+    size = max(sold.items(), key=lambda row: (row[1], -row[0]))[0] if piece else _one_is_enough(sold)
+    return {"quantity": min(100000, round(size * count, 1)), "unit": unit, "approximate": bool(piece and unit == "g")}
+
+
+def sold_amount(prepared, query: str, count: float, store_ids) -> tuple[float, str]:
+    """A saved row of ``count`` pieces, in what these stores sell the goods in.
+
+    The page counts pieces when a row is written (``counted_amount``). A row saved before that,
+    or changed to "st" by hand, is counted here instead of being reported as not sold.
+    """
+    index = generic_item_index(prepared)
+    for position in generic_search_positions(prepared, query):
+        product = index.products[position]
+        if "st" in {product.usable_unit, product.package_unit} and product.store_id in store_ids and index.accepts(query, position):
+            return count, "st"
+    counted = counted_amount(prepared, query, count)
+    return (counted["quantity"], counted["unit"]) if counted else (count, "st")
+
+
+def one_package(prepared, query: str, *, smallest: bool, enough: bool = False) -> dict | None:
     """One package of this generic for a recipe's "1 burk" or "1 kruka" (linked recipes).
 
     Packaged goods only. ``smallest`` gives the smallest package, so that any
@@ -375,6 +590,8 @@ def one_package(prepared, query: str, *, smallest: bool) -> dict | None:
     same = {size: count for size, count in sizes.items() if size[1] == unit}
     if smallest:
         quantity = min(size[0] for size in same)
+    elif enough:
+        quantity = _one_is_enough({size: count for (size, _unit), count in same.items()})
     else:
         quantity = max(same.items(), key=lambda row: (row[1], -row[0][0]))[0][0]
     return {"quantity": quantity, "unit": unit}

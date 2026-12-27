@@ -7,21 +7,38 @@ from app.services.personal_policy import interpretation, is_nonfood
 from app.services.product_search import search_text
 
 GENERICS = json.loads((Path(__file__).parents[1] / "data/shopping_generics.json").read_text(encoding="utf8"))
-AMOUNT = re.compile(r"^(.*?)\s+(\d+(?:[.,]\d+)?)\s*(kg|g|ml|cl|dl|l|st)\s*$", re.IGNORECASE)
+_UNITS = {"kg": (1000, "g"), "hg": (100, "g"), "g": (1, "g"), "gram": (1, "g"), "ml": (1, "ml"), "cl": (10, "ml"),
+          "dl": (100, "ml"), "l": (1000, "ml"), "liter": (1000, "ml"), "st": (1, "st"), "stycken": (1, "st")}
+_PACKAGES = ("paket", "pkt", "förpackning", "förpackningar", "förp", "burk", "burkar", "påse", "påsar", "flaska",
+             "flaskor", "tub", "tuber", "ask", "askar")
+_NUMBER = r"(\d+(?:[.,]\d+)?)"
+_UNIT = "(" + "|".join(sorted((*_UNITS, *_PACKAGES), key=len, reverse=True)) + ")"
+AMOUNT = re.compile(rf"^(.*?)\s+{_NUMBER}\s*{_UNIT}\s*$", re.IGNORECASE)
+# QA 2026-12-27: "2 kg ris" and "3 bananer" were read as names of goods.
+_AMOUNT_FIRST = re.compile(rf"^{_NUMBER}\s*{_UNIT}\s+(\S.*)$", re.IGNORECASE)
+_COUNT_FIRST = re.compile(r"^([1-9]\d?)\s+([^\W\d_]{3}.*)$")  # Not "7 up".
+
+
+def typed_amount(query):
+    """(name, amount, unit, whether it counts packages) of what somebody typed, the amount first or last."""
+    text = query.strip()
+    if match := AMOUNT.fullmatch(text):
+        name, number, word = match[1], match[2], match[3].casefold()
+    elif match := _AMOUNT_FIRST.fullmatch(text):
+        number, word, name = match[1], match[2].casefold(), match[3]
+    elif (match := _COUNT_FIRST.fullmatch(text)) and match[2].casefold() not in {*_UNITS, *_PACKAGES}:
+        number, word, name = match[1], "st", match[2]
+    else:
+        return text, None, None, False
+    factor, unit = _UNITS.get(word, (1, "st"))
+    amount = float(number.replace(",", ".")) * factor
+    if not 0 < amount <= 100000:
+        raise ValueError("Ange en mängd större än noll, högst 100 000 g/ml/st.")
+    return name, amount, unit, word in _PACKAGES
 
 
 def parse_quantity(query):
-    match = AMOUNT.fullmatch(query.strip())
-    name = match[1] if match else query.strip()
-    amount, unit = None, None
-    if match:
-        quantity, source_unit = float(match[2].replace(",", ".")), match[3].lower()
-        factor, unit = {"kg": (1000, "g"), "g": (1, "g"), "ml": (1, "ml"),
-                        "cl": (10, "ml"), "dl": (100, "ml"), "l": (1000, "ml"), "st": (1, "st")}[source_unit]
-        amount = quantity * factor
-        if not 0 < amount <= 100000:
-            raise ValueError("Ange en mängd större än noll, högst 100 000 g/ml/st.")
-    return name, amount, unit
+    return typed_amount(query)[:3]
 
 
 def generic_suggestions(query, indexed_words=None):

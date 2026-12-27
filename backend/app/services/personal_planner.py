@@ -502,6 +502,7 @@ class PersonalPlanner:
         self.plan_id = plan_id
         self._extra_ids = frozenset(extra.id for extra in self.spec.extras)
         self.missing_extras = {}
+        self._counted_extras = {}
         # Owner decision 2026-12-06: an ingredient of a recipe added from a link that
         # no shop sells is listed with an unknown price; the plan is made without it.
         self.unpriced_ingredients = {}
@@ -1214,7 +1215,7 @@ class PersonalPlanner:
             if product.product_role == "non_human_food":
                 note(i, "recipe_match", "stopped", "non-human food")
                 continue
-            from app.services.reviewed_cold_meals import plain_quark
+            from app.services.reviewed_cold_meals import plain_quark, plain_quark_name
 
             reviewed_quark = canonical == "kvarg" and plain_quark(
                 product, self.source_facts(product)
@@ -1240,7 +1241,9 @@ class PersonalPlanner:
                 # reviewed raw source. Reuse the same identity/quantity gate
                 # and the ordinary policy, price and checkout pipeline below.
                 reviewed_intake = reviewed_source_product(_reviewed_source_key, product, self.source_facts(product))
-            if canonical == "kvarg" and not product_key and not reviewed_quark:
+            # A recipe needs the declared composition; a list asks for plain quark by name.
+            if canonical == "kvarg" and not product_key and not reviewed_quark and not (
+                    generic_items is not None and plain_quark_name(product)):
                 note(i, "recipe_match", "stopped", "plain quark identity/composition not established")
                 continue
             try:
@@ -1377,11 +1380,13 @@ class PersonalPlanner:
             candidates = sorted((row for _score, rows in closest.values() for row in rows), key=lambda row: row[0])
         if candidates and recipe is not None and not product_key and self.complete:
             candidates = self._library_whole_identity(recipe, canonical, lent, candidates, note)
-        elif candidates and recipe is None and generic_row and not product_key and self.complete:
+        elif candidates and recipe is None and generic_row and not product_key:
             # Beta 2026-12-11: the shopping-list row "smör" (a recipe's
             # ingredients put in the list) was bought as "Smör Havssalt
             # Majskakor". A written food in the list gets the same snack,
-            # ready-meal, plant-based and butter-blend checks as own recipes.
+            # ready-meal, plant-based and butter-blend checks as own recipes,
+            # also in a list without recipes (QA 2026-12-27: "kalkon" was a
+            # sausage and "spagetti" a frozen dish).
             from types import SimpleNamespace
             written = SimpleNamespace(name=name, form=None, product_requirements=None, product_keys=None)
             candidates = self._library_whole_identity(SimpleNamespace(design=None, ingredients=[written]),
@@ -1707,11 +1712,18 @@ class PersonalPlanner:
                         "Välj varan igen i inköpslistan."
                     )
                 self._generic_verified.add(extra.id)
+            quantity, unit = extra.quantity, extra.unit
+            if extra.kind == "generic" and unit == "st" and not extra.product_key:
+                if extra.id not in self._counted_extras:
+                    from app.services.generic_items import sold_amount
+
+                    self._counted_extras[extra.id] = sold_amount(self.prepared, extra.query, quantity, self.store_ids)
+                quantity, unit = self._counted_extras[extra.id]
             rows.append(
                 {
                     "name": extra.query,
-                    "quantity": extra.quantity,
-                    "unit": extra.unit,
+                    "quantity": quantity,
+                    "unit": unit,
                     "source": extra.id,
                     "food": not is_nonfood(extra.query),
                     "use_pantry": extra.use_pantry,
@@ -1928,6 +1940,11 @@ class PersonalPlanner:
                 if row["source"] in self._extra_ids:
                     self.missing_extras[row["source"]] = {"id": row["source"], "name": row["name"],
                         "quantity": row["original_quantity"], "unit": row["unit"], "reason": str(exc)}
+                    if not row["product_key"] and not row["alternatives"]:
+                        from app.services.generic_items import sold_only_as
+
+                        if sold_as := sold_only_as(self.prepared, row["name"], self.store_ids):
+                            self.missing_extras[row["source"]]["sold_as"] = sold_as
                 else:
                     self.unpriced_ingredients[(row["source"], row["name"], row["unit"])] = {
                         "slot_id": row["source"], "recipe": recipe.name, "name": row["name"],
@@ -2075,7 +2092,16 @@ class PersonalPlanner:
                     }
                 )
         if skipped and not groups and not at_home and not allocations:
-            raise skipped[0]  # Nothing else on the list: the item's own answer.
+            # Nothing else on the list: the item's own answer, or one that names them all.
+            names = list(dict.fromkeys(row["name"] for row in self.missing_extras.values()))
+            if len(names) > 1 and len(names) == len({str(exc) for exc in skipped}):
+                raise PolicyConflict("Vi hittar inga varor i dina butiker för " + ", ".join(names[:-1]) + f" och {names[-1]}. "
+                                     "Prova andra namn eller mängder, eller välj fler butiker.", code="DATA_BLOCKED") from skipped[0]
+            only = next((row for row in self.missing_extras.values() if row.get("sold_as")), None)
+            if only and len(names) == 1:
+                raise PolicyConflict(f"Dina butiker har inte {only['name']}, bara {only['sold_as']}. "
+                                     f"Skriv {only['sold_as']} om du vill ha det.", code="DATA_BLOCKED") from skipped[0]
+            raise skipped[0]
         if missing_nutrition:
             raise PolicyConflict(
                 f"{recipe.name if recipe else 'Korgen'}: näringsvärden saknas för {', '.join(sorted(missing_nutrition))} ({len(missing_nutrition)} av {len(nutrition_needs)} ingrediensbehov). Uppgifterna saknas eller motsäger varandra. Det betyder inte att receptet har för lite protein.",

@@ -213,3 +213,16 @@ def test_shopping_draft_moves_only_to_verified_account(tmp_path, monkeypatch):
     assert moved["shopping_items"] == source["shopping_items"]
     assert moved["shopping_common"] == source["shopping_common"]
     assert not private.read(guest).get("shopping_items")
+
+
+# QA 2026-12-27: an amount written first was read as part of the name.
+@pytest.mark.parametrize(("text", "expected"), [
+    ("2 kg ris", ("ris", 2000, "g", False)), ("ris 2 kg", ("ris", 2000, "g", False)), ("3 bananer", ("bananer", 3, "st", False)),
+    ("1,5 l mjölk", ("mjölk", 1500, "ml", False)), ("2 paket kaffe", ("kaffe", 2, "st", True)),
+    ("krossade tomater 2 burkar", ("krossade tomater", 2, "st", True)), ("7 up", ("7 up", None, None, False)),
+    ("2 liter", ("2 liter", None, None, False)), ("3 % mjölk", ("3 % mjölk", None, None, False)),
+    ("blöjor 6", ("blöjor 6", None, None, False))])
+def test_an_amount_is_read_first_or_last(text, expected):
+    from app.services.shopping_list import parse_quantity, typed_amount
+
+    assert typed_amount(text) == expected and parse_quantity(text) == expected[:3]

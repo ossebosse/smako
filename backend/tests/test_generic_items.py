@@ -2,7 +2,14 @@
 import pytest
 from app.models.personal import ExtraNeed
 from app.models.product import Product
-from app.services.generic_items import generic_item_index, same_word, usual_amount, word_forms
+from app.services.generic_items import (
+    counted_amount,
+    generic_item_index,
+    generic_search_positions,
+    same_word,
+    usual_amount,
+    word_forms,
+)
 from app.services.personal_policy import PolicyConflict
 
 from backend.tests.test_personal_planning_v2 import prepared, request, run
@@ -241,3 +248,134 @@ def test_same_product_skips_a_different_barcode():
     )
     keys = {p.universe.products[rows[0]].store_id: key for key, rows in p.product_search_index.groups.items()}
     assert same_product_index(p).others([keys["coop"]]) == [keys["hemkop"]]
+
+
+# QA 2026-12-27: "gurka 1 st" and "tandkräm 1 st" found nothing, though every shop sells them.
+def test_pieces_are_counted_as_the_shops_sell_them():
+    fruit = {"category": "Frukt & Grönt"}
+    p = prepared(product("Gurka", 300, "g", 12, **fruit), product("Gurka Eko", 300, "g", 20, store="coop", **fruit),
+                 loose("Banan Klass 1", 180, 21.9, **fruit), product("Morot Påse", 1000, "g", 15, **fruit),
+                 product("Tandkräm Mint", 75, "ml", 10, category="Hygien"), product("Ägg 12p", 12, "st", 30, category="Ägg"),
+                 product("Citron", 120, "g", 6, **fruit), product("Loka Citron", 330, "ml", 9, brand="Loka", category="Dryck"),
+                 product("Loka Citron", 330, "ml", 9, brand="Loka", store="coop", category="Dryck"),
+                 loose("Rotfrukt", 400, 30, **fruit))
+
+    def counted(query, count, **kwargs):
+        found = counted_amount(p, query, count, **kwargs)
+        return found and (found["quantity"], found["unit"], found["approximate"])
+
+    assert counted("gurka", 2) == (600, "g", True)  # The common package of about one cucumber.
+    assert counted("bananer", 3) == (360, "g", True)  # Sold loose: the reviewed weight of a banana.
+    assert counted("morot", 2) == (160, "g", True)  # Not two bags.
+    assert counted("morot", 1, packages=True) == (1000, "g", False)
+    assert counted("tandkräm", 1) == (75, "ml", False)
+    assert counted("ägg", 10) == (10, "st", False) and counted("ägg", 1, packages=True) == (12, "st", False)
+    assert counted("citron", 2) == (240, "g", True) and usual_amount(p, "citron") == {"quantity": 120, "unit": "g"}
+    assert counted("rotfrukt", 2) is None and counted("lampolja", 1) is None  # Never guessed.
+
+
+def test_the_search_answers_a_count_with_what_to_buy(monkeypatch, tmp_path):
+    from app.api import personal
+    from fastapi.testclient import TestClient
+
+    from backend.tests.test_privacy_erasure import _application
+
+    application, _factory, settings = _application(tmp_path)
+    monkeypatch.setattr(personal, "get_settings", lambda: settings)
+    application.include_router(personal.router)
+    p = prepared(product("Gurka", 300, "g", 12, category="Frukt & Grönt"))
+    monkeypatch.setattr(personal.GLOBAL_PREPARED_PRICE_UNIVERSES, "get_for_request", lambda *_: p)
+    with TestClient(application) as client:
+        for text in ("gurka 2 st", "2 gurkor"):
+            found = client.get("/api/personal/shopping-suggestions", params={"q": text}).json()
+            assert found["counted"] == {"query": text.replace("2", "").replace("st", "").strip(), "count": 2, "packages": False,
+                                        "quantity": 600, "unit": "g", "approximate": True}
+            assert [row["name"] for row in found["products"]] == ["Gurka"]
+        assert client.get("/api/personal/shopping-suggestions", params={"q": "gurka"}).json()["counted"] is None
+
+
+# QA 2026-12-27: nine of 53 common goods were said not to be sold, and some became other goods.
+@pytest.mark.parametrize(("query", "right", "wrong"), [
+    ("laxfilé", [("Laxfilé Fryst", "Fisk & skaldjur > Fryst fisk")], [("Laxfilé Varmrökt", "Fisk & skaldjur > Rökt & gravat"),
+                                                                ("Citronsås för Ugnsbakad Laxfilé", "SÅS, SÅS FISK ATT VÄRMA")]),
+    ("sej", [("Sejfilé Djupfryst", "Fryst"), ("Sej Portionsbitar", "Fisk > Färsk fisk")], [("Sej i Dillsås", "Färdigmat > Fiskrätter")]),
+    ("fiskpinnar", [("Fiskpinnar Frasiga", "Fryst > Fisk")], []),
+    ("köttfärs", [("Nötfärs 12%", "Kött > Färs"), ("Blandfärs 50/50", "Kött > Färs")], [("Vegofärs", "Vegetariskt > Färs")]),
+    ("ärtor", [("Ärter Ekologiska", "Grönsaker & kryddor > Grönsaker")], [("Ärtor med Fläsk", "Färdigmat > Soppor"), ("Gula Ärter", "Ärtor, linser & bönor")]),
+    ("chips", [("Chips Salt & Vinäger", "Chips")], []),
+    ("fryst broccoli", [("Broccoli Buketter Frysta", "Fryst")], [("Broccoli Klass 1", "Grönsaker")]),
+    ("spagetti", [("Spaghetti", "Pasta > Spaghetti")], []),
+    ("bröd", [("Lantbröd", "Bröd & kakor > Matbröd")], [("Knäckebröd", "Bröd & kakor > Knäckebröd")]),
+    ("vindruvor", [("Druvor Gröna", "Frukt & grönt > Druvor")], []),
+    ("apelsin", [("Apelsin Klass 1", "Frukt & grönt > Frukt > Citrusfrukt")],
+     [("Apelsin Marmelad Bitter", "Skafferi"), ("Apelsin Mango Passion Granola", "Skafferi")]),
+    # Owner request 2026-12-27: another form is bought only when the row names it.
+    ("makrill", [("Makrillfilé Fryst", "Fryst > Fisk")], [("Makrillfilé i Tomatsås", "Konserver > Tonfisk & makrill")]),
+    ("makrill i tomatsås", [("Makrillfilé i Tomatsås", "Konserver > Tonfisk & makrill")], [("Makrillfilé Fryst", "Fryst > Fisk")]),
+    ("vita bönor", [("Vita Bönor", "Konserver > Bönor")], [("Vita Bönor i Tomatsås", "Konserver > Bönor")]),
+    ("vita bönor tomatsås", [("Vita Bönor i Tomatsås", "Konserver > Bönor")], [("Vita Bönor", "Konserver > Bönor")]),
+    ("sill", [("Sill i Senapssås", "Fisk > Sill")], []),
+    ("tonfisk i vatten", [("Tonfisk Vatten", "Konserver > Tonfisk & makrill")], [("Tonfisk i Olja", "Konserver > Tonfisk & makrill")]),
+    ("ananas i juice", [("Ananas Bitar i Egen Juice", "Konserver > Efterrätter")], [("Ananas i Sockerlag", "Konserver > Efterrätter"),
+                                                                                          ("Ananas Jordgubb Juice", "Dryck > Juice")]),
+    ("oliver med kärna", [("Gröna Oliver med Kärnor", "Skafferi")], [("Svarta Oliver Utan Kärnor", "Skafferi")]),
+    ("oliver utan kärna", [("Svarta Oliver Utan Kärnor", "Skafferi")], [("Gröna Oliver med Kärnor", "Skafferi")]),
+    ("juice", [("Apelsinjuice", "Dryck > Juice"), ("Juice Tropisk", "Dryck > Juice")],
+     [("Tomato Juice Tomatjuice", "Dryck > Juice"), ("Rödbeta Juice", "Dryck > Juice")]),
+    ("tomatjuice", [("Tomato Juice Tomatjuice", "Dryck > Juice")], [("Apelsinjuice", "Dryck > Juice")]),
+    ("kycklingbuljong", [("Kyckling Buljong Tärningar", "Kryddor > Buljong"), ("Buljong Kyckling", "Skafferi")],
+     [("Grönsaks Buljong", "Kryddor > Buljong")]),
+    ("grönsaksbuljongtärningar", [("Buljong Grönsak", "Kryddor > Buljong")], [("Buljong Kyckling", "Kryddor > Buljong")]),
+    # Owner decision 2026-12-27: these three may be another kind, no others.
+    ("oxbuljong", [("Buljong Mörk Oxe", "Kryddor > Buljong"), ("Oxbuljong", "Skafferi")], [("Kött Buljong Tärningar", "Kryddor > Buljong")]),
+    ("köttbuljong", [("Kött Buljong Tärningar", "Kryddor > Buljong"), ("Buljong Mörk Oxe", "Kryddor > Buljong"), ("Oxbuljong", "Skafferi")],
+     [("Grönsaks Buljong Tärningar", "Kryddor > Buljong"), ("Buljong Kyckling", "Kryddor > Buljong")]),
+    ("hönsbuljong", [("Buljong Kyckling", "Kryddor > Buljong"), ("Hönsbuljong", "Skafferi"), ("Kycklingbuljong", "Skafferi")],
+     [("Grönsaks Buljong Tärningar", "Kryddor > Buljong")]),
+    ("kycklingbuljong", [("Buljong Kyckling", "Kryddor > Buljong")], [("Hönsbuljong", "Skafferi")]),
+    ("buljong", [("Umami Buljongtärning", "Kryddor > Buljong"), ("Hönsbuljong", "Skafferi")], [("Buljong Grädde 13%", "Mejeri")])])
+def test_the_words_the_stores_use_are_the_goods(query, right, wrong):
+    p = prepared(*(product(name, 500, "g", 20 + n, category=category) for n, (name, category) in enumerate([*right, *wrong])))
+    index = generic_item_index(p)
+    found = {p.universe.products[i].name for i in generic_search_positions(p, query) if index.accepts(query, i)}
+    assert found == {name for name, _category in right}
+
+
+def test_a_list_without_recipes_buys_no_ready_meal_or_sausage_for_the_food():
+    p = prepared(product("Kalkon Wienerkorv", 300, "g", 10, category="Kalkon"), product("Kalkon Filé", 300, "g", 40, category="Kalkon"),
+                 product("Spaghetti Bolognese Fryst/1 Port", 400, "g", 9, category="Pasta"), product("Spaghetti", 500, "g", 15, category="Pasta"),
+                 product("Naturell Kvarg 0,2%", 500, "g", 25, category="Kvarg"), product("Kvarg Hallon 0,2%", 500, "g", 12, category="Kvarg"))
+    result = plan(p, *({"query": q, "quantity": 300, "unit": "g"} for q in ("kalkon", "spagetti", "kvarg")))
+    assert bought(result) == ["Kalkon Filé", "Naturell Kvarg 0,2%", "Spaghetti"]
+
+
+def test_a_row_saved_in_pieces_is_counted_in_what_the_shops_sell():
+    """Owner request 2026-12-27: "buljong 1 st" was not sold, because the packages say how much stock they make."""
+    p = prepared(product("Kyckling Buljong Tärningar", 3000, "ml", 15, category="Kryddor > Buljong"),
+                 product("Ägg 12p", 12, "st", 30, category="Ägg"))
+    result = plan(p, {"query": "buljong", "quantity": 1, "unit": "st"}, {"query": "ägg", "quantity": 6, "unit": "st"})
+    assert bought(result) == ["Kyckling Buljong Tärningar", "Ägg 12p"] and not result.personal.checks.get("missing_extras")
+    assert counted_amount(p, "buljongtärningar", 3) == {"quantity": 1500, "unit": "ml", "approximate": True}
+    assert counted_amount(p, "buljong", 1) == {"quantity": 3000, "unit": "ml", "approximate": False}
+
+
+def test_one_piece_is_one_package_when_the_usual_sizes_differ():
+    """QA 2026-12-27: "hönsbuljong 1 st" was counted as 4 litres and bought as two packages of 3."""
+    stock = "Kryddor > Buljong"
+    p = prepared(product("Buljong Kyckling", 4000, "ml", 30, category=stock, brand="A"), product("Buljong Kyckling", 4000, "ml", 31, category=stock, brand="B"),
+                 product("Kyckling Buljong Tärningar", 3000, "ml", 10, category=stock), product("Kyckling Buljong Prov", 500, "ml", 9, category=stock))
+    for packages in (False, True):
+        assert counted_amount(p, "hönsbuljong", 1, packages=packages)["quantity"] == 3000  # Not the sample of 5 dl.
+    result = plan(p, {"query": "hönsbuljong", "quantity": 1, "unit": "st"})
+    assert [(i.product_name, i.packages_needed) for s in result.optimized_basket.stores for i in s.items] == [("Kyckling Buljong Tärningar", 1)]
+
+
+def test_goods_sold_only_in_a_sauce_are_named_and_not_bought():
+    p = prepared(product("Makrillfilé i Tomatsås", 125, "g", 12, category="Konserver > Tonfisk & makrill"),
+                 product("Ris", 1000, "g", 20, category="Ris"))
+    result = plan(p, {"query": "makrill", "quantity": 125, "unit": "g"}, {"query": "ris", "quantity": 1000, "unit": "g"})
+    missing = result.personal.checks["missing_extras"]
+    assert bought(result) == ["Ris"] and [(row["name"], row["sold_as"]) for row in missing] == [("makrill", "makrill i tomatsås")]
+    with pytest.raises(PolicyConflict, match="Dina butiker har inte makrill, bara makrill i tomatsås"):
+        plan(p, {"query": "makrill", "quantity": 125, "unit": "g"})
+    assert bought(plan(p, {"query": "makrill i tomatsås", "quantity": 125, "unit": "g"})) == ["Makrillfilé i Tomatsås"]

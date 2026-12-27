@@ -409,7 +409,7 @@
         results.replaceChildren(); results.hidden = false; first = null;
         const products = found.products.filter(p => !p.purchase_units && !p.campaign_choice);
         found.options.forEach((row, index) => { const b = button(null, guard(() => ask(row, products)), `result${index ? "" : " best"}`);
-          b.append(el("span", `${capital(row.name || row.query)} · ${amount(row.quantity, row.unit)}`, "result-name"), el("span", "Lägg i skafferiet", "result-note")); results.append(b); if (!index) first = b; });
+          b.append(el("span", `${capital(row.name || row.query)} · ${N.optionAmount(row)}`, "result-name"), el("span", "Lägg i skafferiet", "result-note")); results.append(b); if (!index) first = b; });
         if (!found.options.length) results.append(el("p", found.error || "Skriv också hur mycket du har, till exempel 500 g, 1 l eller 6 st.", "hint"));
         if (products.length) {
           const more = el("details", null, "exact"); more.append(el("summary", `Välj en bestämd vara (${products.length})`));

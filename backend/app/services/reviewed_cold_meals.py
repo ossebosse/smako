@@ -52,16 +52,21 @@ def preparation(recipe):
     )
 
 
-def plain_quark(product, facts):
-    """Name/form evidence plus retained dairy composition; never brand or price joins."""
-    text = product.name.casefold().strip()
+def plain_quark_name(product):
     return bool(
         re.fullmatch(
             r"(?:(?:laktosfri |mild )?kvarg (?:mild )?naturell|naturell (?:mild |kesella )?kvarg)"
             r"(?: (?:laktosfri|eko|ekologisk))?(?: \d+(?:[,.]\d+)?%)?",
-            text,
+            product.name.casefold().strip(),
         )
         and product.usable_unit == "g"
+    )
+
+
+def plain_quark(product, facts):
+    """Name/form evidence plus retained dairy composition; never brand or price joins."""
+    return bool(
+        plain_quark_name(product)
         and facts
         and facts.animal is True
         and facts.ingredients

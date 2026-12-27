@@ -76,3 +76,34 @@ def test_distribution_only_offers_what_the_diet_allows():
     assert 'meat: ["chicken", "meat"], pescetarian: ["vegetarian", "fish"]' in core
     assert "for (const [key, name] of kinds)" in core
     assert "Kött ger bara rätter med kött eller kyckling" not in core
+
+
+# QA 2026-12-27: "Ät inte svamp" gave dishes with champinjoner, and "Ät inte champinjon" did too.
+@pytest.mark.parametrize(("term", "name"), [
+    ("svamp", "champinjoner"), ("svamp", "Kantareller Torkade"), ("svampar", "shiitake"), ("skaldjur", "råa räkor"),
+    ("skaldjur", "blåmusslor med skal"), ("fisk", "matjessill"), ("fisk", "svensk ansjovis"), ("nötter", "mandel"),
+    ("kött", "nötfärs"), ("fågel", "hel kyckling"), ("chili", "jalapeño"),
+    ("champinjon", "champinjoner"), ("champinjoner", "Champinjon Skivad"), ("räka", "kokta räkor"), ("banan", "Bananer Eko"),
+    ("tomat", "krossade tomater"), ("böna", "kidneybönor"), ("oliver", "kalamataoliver")])
+def test_avoiding_a_word_covers_its_foods_and_its_other_forms(term, name):
+    from app.services.personal_policy import mentions_avoided
+
+    assert mentions_avoided(term, name)
+
+
+@pytest.mark.parametrize(("term", "name"), [
+    ("svamp", "selleri"), ("skaldjur", "lax"), ("fisk", "räkor"), ("kött", "rött matlagningsvin"), ("kött", "kycklingfilé"),
+    ("fågel", "Ägg från utehöns"), ("oliver", "olivolja"), ("oliver", "Olive Oil"), ("ärtor", "nöthjärta"), ("and", "koriander"),
+    ("nöt", "cashewnötter"), ("ost", "ostronskivling"), ("lök", "gurka")])
+def test_avoiding_a_word_leaves_other_foods(term, name):
+    from app.services.personal_policy import mentions_avoided
+
+    assert not mentions_avoided(term, name)
+
+
+@pytest.mark.parametrize("text", ["*", "%", "-", "", " ", "生抽"])
+def test_a_sign_in_a_declaration_is_no_fish(text):
+    from app.services.personal_policy import _contains
+
+    assert not _contains("fisk", (f"sojaböna {text} salt",)) and not _contains("fisk", (text,))
+    assert _contains("fisk", (f"torsk {text}",))

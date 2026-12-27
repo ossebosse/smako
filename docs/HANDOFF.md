@@ -1,3 +1,41 @@
+# 2026-12-27: Inköpslista med eller utan priser i Alternativ D (inte aktiverat)
+
+Ägarens beställning. Recept från kartbutiker som bara har kampanjpriser i Smako
+ger en fråga i Matplan, se [STORE-MAP.md](STORE-MAP.md), avsnittet Alternativ D.
+Provat mot betans data med grenens filer. Ägaren 2026-12-27: ingen egen
+aktivering, men ta med detta nästa gång beta aktiveras.
+
+Samma gren rättar felen från genomgången av Alternativ D samma dag. `core.js`
+och `mine.js` är gemensamma, så B och C får rättelserna i sidan också.
+
+- Ät inte svamp, skaldjur, fisk, nötter, kött, fågel, korv och chili omfattar
+  sina sorter (champinjoner, räkor, lax …) och ett ord gäller i både singular
+  och plural. 208 av bibliotekets 3 527 rätter med svamp släpptes förut igenom.
+- Ett ensamt tecken i ett varunamn eller en innehållsförteckning gav HTTP 500
+  för Ät inte fisk. Rättat i `main` (grenen `avoided-food-empty-word`) och
+  inslaget här.
+- Varor kan skrivas i antal ("gurka 2 st", "3 bananer", "2 paket kaffe") och
+  med mängden först ("2 kg ris"), se `typed_amount` och `counted_amount`.
+- Lax, sej, fiskpinnar, köttfärs, ärtor, kvarg och fryst broccoli "fanns inte"
+  i en inköpslista: butikernas hyllor heter "Färsk fisk" och "Fryst", och de
+  skriver nötfärs och ärter (`_SHELVES`, `_COMPOUNDS` i `generic_items.py`).
+  Samma sak gällde apelsin, kiwi, ingefära, spenat och palsternacka (`_PRODUCE`).
+  En lista utan recept hoppade dessutom över kontrollen mot färdigrätter och
+  korv, så "spagetti" blev en fryst rätt och "apelsin" marmelad (`_MADE_OF`).
+- Fisk och bönor i sås köps bara när raden säger det. Har butikerna bara
+  "makrill i tomatsås" sägs det i listan (`sold_only_as`). Det som skrivs med
+  "i", "med" eller "utan" ("tonfisk i vatten") hittas nu; förut söktes sista
+  ordet. "Juice" ger inte tomat- eller grönsaksjuice.
+- Ägarbeslut 2026-12-27: oxbuljong är "Mörk Oxe", köttbuljong får bli oxbuljong
+  och hönsbuljong kycklingbuljong. Andra sorter byts aldrig (`_STOCK_KINDS`).
+- "Kycklingbuljong" hittar "Kyckling Buljong", en buljongtärning är 5 dl, och en
+  rad som sparats i "st" räknas om till vad butikerna säljer (`sold_amount`).
+- Två öppna flikar, eller mobil och dator på samma konto, skriver inte längre
+  över varandras inköpslista: `mergeItems` i `core.js` slår ihop ändringarna.
+- Mindre fel: portioner gissas inte för ett länkat recept, alla varor som
+  saknas nämns, citron räknas inte som en dryck på 330 ml och står under Frukt
+  och grönt, och ett avbrott i nätet förklaras på svenska.
+
 # 2026-12-25: Alternativ D, en ruta per måltid (aktiverat)
 
 Se [journalen](releases/main-20261225/ACTIVATED.md) och
