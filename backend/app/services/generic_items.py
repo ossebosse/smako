@@ -512,6 +512,15 @@ def usual_amount(prepared, query: str) -> dict | None:
     return {"quantity": quantity, "unit": unit}
 
 
+def _one_is_enough(sizes: dict[float, int]) -> float:
+    """The smallest of the usual package sizes, so that one package of any of them covers "1 st".
+
+    QA 2026-12-27: stock is sold for 3 and 4 litres. Counted as 4, one package became two of 3.
+    """
+    usual, most = max(sizes.items(), key=lambda row: (row[1], -row[0]))
+    return min(size for size, number in sizes.items() if 0.6 * usual <= size and 3 * number >= most)
+
+
 def counted_amount(prepared, query: str, count: float, *, packages: bool = False) -> dict | None:
     """``count`` pieces of a generic in the unit the shops sell it in; None when nobody sells it.
 
@@ -520,7 +529,7 @@ def counted_amount(prepared, query: str, count: float, *, packages: bool = False
     of about that size (a cucumber is sold as 300 g); anything else counts one common package.
     """
     if packages:
-        found = one_package(prepared, query, smallest=False)
+        found = one_package(prepared, query, smallest=False, enough=True)
         return found and {"quantity": min(100000, found["quantity"] * count), "unit": found["unit"], "approximate": False}
     sizes, by_weight = _sold_sizes(prepared, query)
     if any(unit == "ml" for _size, unit in sizes) and re.search(r"buljong ?tarning", _fold(query)):
@@ -544,7 +553,7 @@ def counted_amount(prepared, query: str, count: float, *, packages: bool = False
         sold = {size: number for size, number in sold.items() if 0.6 * piece <= size <= 1.6 * piece} or {piece: 1}
     if not sold:
         return None  # Sold by weight only, and nobody has said what one weighs.
-    size = max(sold.items(), key=lambda row: (row[1], -row[0]))[0]
+    size = max(sold.items(), key=lambda row: (row[1], -row[0]))[0] if piece else _one_is_enough(sold)
     return {"quantity": min(100000, round(size * count, 1)), "unit": unit, "approximate": bool(piece and unit == "g")}
 
 
@@ -563,7 +572,7 @@ def sold_amount(prepared, query: str, count: float, store_ids) -> tuple[float, s
     return (counted["quantity"], counted["unit"]) if counted else (count, "st")
 
 
-def one_package(prepared, query: str, *, smallest: bool) -> dict | None:
+def one_package(prepared, query: str, *, smallest: bool, enough: bool = False) -> dict | None:
     """One package of this generic for a recipe's "1 burk" or "1 kruka" (linked recipes).
 
     Packaged goods only. ``smallest`` gives the smallest package, so that any
@@ -581,6 +590,8 @@ def one_package(prepared, query: str, *, smallest: bool) -> dict | None:
     same = {size: count for size, count in sizes.items() if size[1] == unit}
     if smallest:
         quantity = min(size[0] for size in same)
+    elif enough:
+        quantity = _one_is_enough({size: count for (size, _unit), count in same.items()})
     else:
         quantity = max(same.items(), key=lambda row: (row[1], -row[0][0]))[0][0]
     return {"quantity": quantity, "unit": unit}

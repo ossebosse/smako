@@ -359,6 +359,17 @@ def test_a_row_saved_in_pieces_is_counted_in_what_the_shops_sell():
     assert counted_amount(p, "buljong", 1) == {"quantity": 3000, "unit": "ml", "approximate": False}
 
 
+def test_one_piece_is_one_package_when_the_usual_sizes_differ():
+    """QA 2026-12-27: "hönsbuljong 1 st" was counted as 4 litres and bought as two packages of 3."""
+    stock = "Kryddor > Buljong"
+    p = prepared(product("Buljong Kyckling", 4000, "ml", 30, category=stock, brand="A"), product("Buljong Kyckling", 4000, "ml", 31, category=stock, brand="B"),
+                 product("Kyckling Buljong Tärningar", 3000, "ml", 10, category=stock), product("Kyckling Buljong Prov", 500, "ml", 9, category=stock))
+    for packages in (False, True):
+        assert counted_amount(p, "hönsbuljong", 1, packages=packages)["quantity"] == 3000  # Not the sample of 5 dl.
+    result = plan(p, {"query": "hönsbuljong", "quantity": 1, "unit": "st"})
+    assert [(i.product_name, i.packages_needed) for s in result.optimized_basket.stores for i in s.items] == [("Kyckling Buljong Tärningar", 1)]
+
+
 def test_goods_sold_only_in_a_sauce_are_named_and_not_bought():
     p = prepared(product("Makrillfilé i Tomatsås", 125, "g", 12, category="Konserver > Tonfisk & makrill"),
                  product("Ris", 1000, "g", 20, category="Ris"))
