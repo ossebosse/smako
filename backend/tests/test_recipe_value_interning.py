@@ -13,6 +13,7 @@ from app.models.recipe import (
 )
 from app.models.recipe_preferences import RecipePreferences
 from app.services.ingredient_normalizer import canonicalize_ingredient_name
+from app.services.intake_product_links import frozen_chili_recipe
 from app.services.recipe_computation_cache import (
     ExactRecipeKey,
     RecipeComputationCache,
@@ -114,11 +115,16 @@ def test_recipe_keys_compare_exact_values_even_with_hash_collision():
 
 def test_forms_equal_original_comprehension_for_all_104_recipes_and_missing_names():
     cache = RecipeComputationCache()
-    recipes = candidates(RecipePreferences(mode="complete"), 2)
+    recipes, seen = candidates(RecipePreferences(mode="complete"), 2), set()
     for recipe in recipes:
         for name in [i.name for i in recipe.ingredients] + ["unknown"]:
             canonical = canonicalize_ingredient_name(name)
-            assert cache.forms_for(recipe, canonical) == old_forms(recipe, canonical)
+            # Told apart since 2026-12-27: a recipe that weighs its chili frozen takes no fresh one.
+            frozen = canonical == "grön chili" and frozen_chili_recipe(recipe)
+            assert cache.forms_for(recipe, canonical) == (
+                old_forms(recipe, canonical) + ((("weighed_frozen", ()),) if frozen else ()))
+            seen.add((canonical == "grön chili", frozen))
+    assert seen == {(False, False), (True, False), (True, True)}
     # Every issued dinner, which grows with reviewed content packs.
     assert len(cache._forms) == len(recipes) >= 152
     assert not cache.values  # Does not consume the four computations' 416 slots.
