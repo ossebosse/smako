@@ -444,12 +444,15 @@ class PersonalPlanner:
         """The recipes before the newest pack, read when a recipe is first qualified.
 
         It takes the whole library with its scaled versions, seconds of work that a
-        shopping list without recipes never needs (2026-12-27).
+        shopping list without recipes never needs (2026-12-27). Only the comparison with
+        the earlier library asks for it (``retain_library_comparison`` in ``create``), and
+        that is never made for chosen recipes or by the current library search.
         """
+        if self._generation <= 2 or self.current_library_search or self.spec.slots is not None:
+            return None
         from app.services.meal_library_content import identity
         from app.services.recipe_library import current_recipes
-        return ({identity(r) for r in current_recipes(self._generation-1)}
-                if self._generation > 2 else None)
+        return {identity(r) for r in current_recipes(self._generation-1)}
 
     @property
     def rules(self):

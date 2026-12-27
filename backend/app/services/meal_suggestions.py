@@ -163,6 +163,8 @@ class Adding:
         need = self.links.needs[number]
         key = (need.ingredient, need.unit)
         before, stock = self.needed.get(key, 0), self.stock.get(key, 0)
+        if not before and not stock:
+            return self._in_shops(number, amount, recipe)  # Nothing to share with: most foods of most dishes.
         bought, wanted = max(0.0, before - stock), max(0.0, before + amount - stock)
         with_it, without = self._in_shops(number, wanted, recipe), self._in_shops(number, bought, recipe)
         alone = self._in_shops(number, wanted - bought, recipe)
@@ -198,7 +200,7 @@ class Adding:
 
     def organic_total(self, index, recipe, rows):
         """As ``total``, with ``share`` of what the dish costs being organic; None when that is impossible."""
-        amounts = recipe_costs.to_buy(recipe, self.links.by_recipe.get(index, ()), self.home) or ()
+        amounts = self.links.to_buy(index, recipe, self.home) or ()
         pairs = [(row, self._organic_row(number, amount, recipe))
                  for (number, row), (_, amount) in zip(rows, amounts, strict=True)]
         best = None
@@ -215,7 +217,7 @@ class Adding:
         return None if best is None else best[1]
 
     def rows(self, index, recipe):
-        found = recipe_costs.to_buy(recipe, self.links.by_recipe.get(index, ()), self.home)
+        found = self.links.to_buy(index, recipe, self.home)
         return None if not found else [(number, self.row(number, amount, recipe)) for number, amount in found]
 
     def total(self, rows):
@@ -274,7 +276,7 @@ class Adding:
 
     def from_pantry(self, index, recipe):
         names = []
-        for number, amount in recipe_costs.to_buy(recipe, self.links.by_recipe.get(index, ()), self.home) or ():
+        for number, amount in self.links.to_buy(index, recipe, self.home) or ():
             need = self.links.needs[number]
             key = (need.ingredient, need.unit)
             left = self.stock.get(key, 0) - self.needed.get(key, 0)
