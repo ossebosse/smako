@@ -226,19 +226,23 @@ def record(state, unit, *, status, started, finished, facts=None) -> dict:
     A chain's job keeps its own retry times and can answer that nothing is due yet. Then no
     shop was asked: what is known stays, and the job is asked again after the same wait. On
     2026-12-27 that answer was taken for a full round and seven missing shops were forgotten.
+    It also asks only the shops whose time has come, so ``missing`` names the shops: one that
+    was not asked is still missing, whatever the others answered.
     """
     from grocery_data.app.services.campaign_refresh_policy import QUICK_RETRIES
 
     def wait(tries):
         return timedelta(minutes=15 * 2 ** (tries - 1)) if tries <= QUICK_RETRIES else timedelta(days=1)
 
-    facts = facts or {}
+    facts = dict(facts or {})
     row = state.setdefault("units", {}).setdefault(unit["id"], {})
     if status == "ok" and facts.get("job_status") == "not_due":
         tries = max(1, row.get("missing_tries", 0), row.get("failures", 0))
         row.update(kind=unit["kind"], last_attempt_at=started.isoformat(), next_attempt_at=(finished + wait(tries)).isoformat())
         return state
-    row.update(kind=unit["kind"], last_attempt_at=started.isoformat(), last_status=status, facts=facts)
+    asked = facts.pop("answers", {})
+    missing = sorted({shop for shop in row.get("missing", ()) if shop not in asked} | {shop for shop, good in asked.items() if not good})
+    row.update(kind=unit["kind"], last_attempt_at=started.isoformat(), last_status=status, facts=facts, missing=missing)
     if status == "ok":
         seconds, asked_again = round((finished - started).total_seconds()), row.get("missing_tries", 0)
         # Asking a few shops again says nothing about how long the whole round takes.
@@ -246,7 +250,7 @@ def record(state, unit, *, status, started, finished, facts=None) -> dict:
                    seconds=max(seconds, row.get("seconds") or 0) if asked_again else seconds)
         for key in ("next_attempt_at", "missing_tries"):
             row.pop(key, None)
-        if facts.get("shops_ok", 0) < facts.get("shops", 0):
+        if missing:
             row.update(missing_tries=asked_again + 1, next_attempt_at=(finished + wait(asked_again + 1)).isoformat())
         return state
     row["failures"] = failures = row.get("failures", 0) + 1
@@ -282,8 +286,7 @@ def status_report(root, live_codes, *, now) -> dict:
                 and datetime.fromisoformat(done[r["id"]]["last_success_at"]) > now - ROUND]
         lanes[lane] = {"enabled": lane in queue["lanes"], "units": len(rows), "collected_last_7_days": len(good),
                        "failing": sorted(r["id"] for r in rows if done.get(r["id"], {}).get("failures")),
-                       "shops_missing": {r["id"]: facts["shops"] - facts["shops_ok"] for r in rows
-                                         if (facts := done.get(r["id"], {}).get("facts") or {}).get("shops_ok", 0) < facts.get("shops", 0)},
+                       "shops_missing": {r["id"]: missing for r in rows if (missing := done.get(r["id"], {}).get("missing"))},
                        "seconds_per_round": sum(done[r["id"]].get("seconds", 0) for r in good),
                        "paused_until": state.get("paused_until"), "waiting": state.get("waiting"),
                        "bytes": folder_bytes(Path(root) / lane)}
