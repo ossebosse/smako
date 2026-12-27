@@ -921,7 +921,7 @@ async def test_price_build_leaves_out_an_old_store_the_cache_never_held(
     assert {c.provider_store_id for c in load_eligible_primat_contexts(
         database, city="Lund", max_age_hours=no_limit, now=NOW, chains=frozenset({Chain.ICA}))} == {"1088004", "1004409"}
 
-    loaded, chains = _load_external_cache(
+    _loaded, chains = _load_external_cache(
         cache, database=database, city="Lund", postal_code="22350", max_age_hours=no_limit, now=NOW,
     )
     assert chains == frozenset({Chain.ICA})
