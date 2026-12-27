@@ -14,7 +14,7 @@ from collections import Counter, OrderedDict, defaultdict
 from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
-from functools import wraps
+from functools import cached_property, wraps
 from itertools import combinations
 from time import perf_counter
 from zoneinfo import ZoneInfo
@@ -439,6 +439,18 @@ _QUALIFIED_NUTRITION_ENTRIES = 65536
 
 
 class PersonalPlanner:
+    @cached_property
+    def _prior_recipe_ids(self):
+        """The recipes before the newest pack, read when a recipe is first qualified.
+
+        It takes the whole library with its scaled versions, seconds of work that a
+        shopping list without recipes never needs (2026-12-27).
+        """
+        from app.services.meal_library_content import identity
+        from app.services.recipe_library import current_recipes
+        return ({identity(r) for r in current_recipes(self._generation-1)}
+                if self._generation > 2 else None)
+
     @property
     def rules(self):
         """The admin's planning rules (planning_rules), read once per planner."""
@@ -477,11 +489,8 @@ class PersonalPlanner:
         self._supplement_qualified = False
         self._expanded_cohort_qualified = False
         self._library_search_handled = False
-        from app.services.meal_library_content import identity, manifest_entries
-        from app.services.recipe_library import current_recipes
+        from app.services.meal_library_content import manifest_entries
         self._generation = library_generation or len(manifest_entries()["current"])
-        self._prior_recipe_ids = ({identity(r) for r in current_recipes(self._generation-1)}
-                                 if self._generation > 2 else None)
         self.timings = defaultdict(float)
         from app.services.complete_recipes import enabled, prepare_request
         request = prepare_request(request, settings, pantry_revision=state["revision"])

@@ -26,3 +26,33 @@ def test_a_list_with_several_unknown_items_names_them_all():
     p = prepared(product("mjölk", 1000, "ml", 12))
     with pytest.raises(PolicyConflict, match="Vi hittar inga varor i dina butiker för kattmat och lampolja"):
         run(p, request(extras=[ExtraNeed(query=q, quantity=85, unit="g", confirmed=True) for q in ("kattmat", "lampolja")]))
+
+
+def test_a_list_without_recipes_does_not_read_the_recipe_library(monkeypatch):
+    """Reading it with every scaled version took most of a small purchase (2026-12-27)."""
+    from app.services import recipe_library
+
+    def read(*_):
+        raise AssertionError("the recipe library was read for a list without recipes")
+
+    monkeypatch.setattr(recipe_library, "current_recipes", read)
+    result = run(prepared(product("mjölk", 1000, "ml", 12)),
+                 request(extras=[ExtraNeed(query="mjölk", quantity=1000, unit="ml", confirmed=True)]))
+    assert result.optimized_basket.total == 12
+
+
+def test_the_recipes_before_the_newest_pack_are_still_known(monkeypatch):
+    """A recipe that is qualified is still compared with the library before the newest pack."""
+    from app.services import recipe_library
+    from app.services.meal_library_content import identity
+    from app.services.personal_planner import PersonalPlanner
+
+    recipe, asked = recipe_library.current_recipes(1)[0], []
+    monkeypatch.setattr(recipe_library, "current_recipes", lambda generation=None: asked.append(generation) or (recipe,))
+    planner = object.__new__(PersonalPlanner)
+    planner._generation = 7
+    assert planner._prior_recipe_ids == {identity(recipe)} == planner._prior_recipe_ids
+    assert asked == [6]  # the generation before the newest, read once
+    first = object.__new__(PersonalPlanner)
+    first._generation = 2
+    assert first._prior_recipe_ids is None and asked == [6]
