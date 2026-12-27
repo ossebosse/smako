@@ -12,7 +12,11 @@ from collections.abc import Iterable
 from app.models.plan import DietPreference
 from app.models.recipe import Recipe
 from app.services.economic_ingredient_selector import EconomicIngredientPool
-from app.services.ingredient_normalizer import canonicalize_ingredient_name, diet_ingredient_names
+from app.services.ingredient_normalizer import (
+    _search_text,
+    canonicalize_ingredient_name,
+    diet_ingredient_names,
+)
 from app.services.product_semantics import semantic_requirement
 
 _MEAT_OR_FISH = frozenset(
@@ -209,7 +213,9 @@ def _canonical_is_excluded(canonical: str, exclusions: tuple) -> bool:
         names_food(food, canonical) for term in excluded for food in IMPLIED_BY_EXCLUSION.get(term, ())) or (
         any(v.casefold().strip() == "fisk" for v in exclusions)
         and (canonical in FINFISH_INGREDIENTS | FISH_FLAVOURINGS
-             or semantic_requirement(canonical).food_family == "fish")
+             # A lone "/" or "ø" in a name or declaration has no food text and names no food. It
+             # stopped the store map with an error on 2026-12-27.
+             or bool(_search_text(canonical)) and semantic_requirement(canonical).food_family == "fish")
     )
 
 
