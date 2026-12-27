@@ -6,7 +6,8 @@ import errno
 import hashlib
 import os
 import shutil
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
@@ -150,6 +151,45 @@ def atomic_write_bytes(
             pass
 
 
+def atomic_write_chunks(
+    path: Path,
+    chunks: Iterable[bytes],
+    *,
+    expected_bytes: int = 0,
+    reserve_bytes: int = 0,
+    validator: Callable[[Path], None] | None = None,
+) -> tuple[int, str]:
+    """``atomic_write_bytes`` for a file too large to hold; returns size and hash."""
+
+    destination = path.resolve()
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if reserve_bytes:
+        require_free_space(
+            destination.parent, required_bytes=expected_bytes, reserve_bytes=reserve_bytes)
+    temporary = destination.with_name(f".{destination.name}.{uuid4().hex}.tmp")
+    digest, size = hashlib.sha256(), 0
+    try:
+        descriptor = os.open(temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        with os.fdopen(descriptor, "wb") as handle:
+            for chunk in chunks:
+                if handle.write(chunk) != len(chunk):
+                    raise OSError(errno.EIO, "short critical-file write")
+                digest.update(chunk)
+                size += len(chunk)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if temporary.stat().st_size != size or _sha256(temporary) != digest.hexdigest():
+            raise OSError(errno.EIO, "critical-file hash verification failed")
+        if validator is not None:
+            validator(temporary)
+        os.replace(temporary, destination)
+        _fsync_directory(destination.parent)
+    finally:
+        with suppress(OSError):
+            temporary.unlink(missing_ok=True)
+    return size, digest.hexdigest()
+
+
 def atomic_copy_file(source: Path, destination: Path, *, sha256: str) -> None:
     """Copy a large file whose exact contents are known, then replace.
 
@@ -179,5 +219,6 @@ __all__ = [
     "StoragePreflight",
     "atomic_copy_file",
     "atomic_write_bytes",
+    "atomic_write_chunks",
     "require_free_space",
 ]
