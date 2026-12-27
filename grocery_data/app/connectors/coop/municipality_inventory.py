@@ -16,6 +16,25 @@ from grocery_data.app.services.municipality_geometry import bind_position, fetch
 XTRA_URL = "https://x-tra.se/butiker"
 
 
+def temporarily_closed(html, store_name):
+    """Coop's own notice on the shop's page: "Coop Norrtull är tillfälligt stängd".
+
+    Only that heading with this shop's exact name counts. Another notice (changed opening
+    hours, a closed neighbour) says nothing about this shop.
+    """
+    def plain(text):
+        return " ".join(str(text or "").split()).casefold()
+
+    for element in BeautifulSoup(html, "html.parser").select('[data-react-component="HeaderAlerts"]'):
+        try:
+            alerts = json.loads(element.get("data-react-props") or "{}").get("alerts") or []
+            if any(plain(alert.get("heading")) == plain(store_name) + " är tillfälligt stängd" for alert in alerts):
+                return True
+        except (AttributeError, TypeError, ValueError):
+            continue  # An unknown notice is not a closed shop.
+    return False
+
+
 def xtra_records(html):
     soup = BeautifulSoup(html, "html.parser")
     data = json.loads(soup.find("script", id="__NEXT_DATA__").string)["props"]["pageProps"]["data"]

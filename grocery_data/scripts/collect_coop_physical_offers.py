@@ -11,6 +11,7 @@ from pathlib import Path
 from time import perf_counter
 
 from grocery_data.app.connectors.coop.connector import CoopConnector, CoopRowApprovedOfferConnector
+from grocery_data.app.connectors.coop.municipality_inventory import temporarily_closed
 from grocery_data.app.domain import GeographicArea, RawBatch, SourceStore
 from grocery_data.app.services.collector import GroceryCollector
 from grocery_data.app.services.manual_refresh_operations import (
@@ -77,6 +78,11 @@ async def collect(inventory, store_ids, output):
                             # The campaign service is addressed with the leading zero.
                             "ledger_account_number": prior.source_fields["ledger_account_number"],
                             "retained_address_reference": prior.raw_reference if not fresh.address else None}})
+                    if temporarily_closed(doc.payload, fresh.name):
+                        # Nobody can shop there. The page has no campaigns, which is not a failed fetch.
+                        row.update(status="temporarily_closed", stage="complete", observed_at=doc.fetched_at.isoformat(),
+                                   last_fetched_at=doc.fetched_at.isoformat(), source_hash=doc.payload_hash)
+                        continue
                     row["stage"] = "public_offer_fetch"
                     batch = await connector.fetch_offers(store)
                     row.update(last_fetched_at=batch.documents[0].fetched_at.isoformat(), fetch_status="success")
@@ -106,7 +112,8 @@ async def collect(inventory, store_ids, output):
                     row["error_type"] = type(exc).__name__
                     row["failure_details"] = failure_details(exc)
                     row["error"] = "Public fetch/identity/import failed; no activation or retry"
-                (output / "coverage.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+                finally:
+                    (output / "coverage.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     finally:
         await connector.aclose()
         engine.dispose()

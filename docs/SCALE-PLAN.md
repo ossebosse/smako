@@ -18,6 +18,9 @@ i drift. Den är avstängd tills ägaren startar den.
   mindre än 60 GB disk är ledigt eller när en kedjas mapp når 15 GB.
 - Misslyckas en butik försöker kön igen efter 15 minuter, sedan glesare. Säger
   kedjans webbplats nej vilar hela kedjan ett dygn.
+- Står det på Coop-butikens egen sida att den är tillfälligt stängd räknas det som ett
+  svar. Butiken får då inga priser eller kampanjer. Den frågas de vanliga mornarna och
+  kommer tillbaka när meddelandet är borta.
 - En kommun som sätts i drift lämnar kön och hämtas som Lund och Malmö.
 
 Listan med de 40 kommunerna kommer från SCB, folkmängd 30 september 2026
