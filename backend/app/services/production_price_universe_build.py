@@ -721,6 +721,7 @@ async def build_city_price_universe(
         municipal_hemkop_stores=catalog_stores(normalized_city),
     )
     extra_sources: list[OwnGroceryPriceProvider] = []
+    packed_sources: list[Any] = []
     bindings: list[ProviderBinding] = []
     own_chains = frozenset(
         chain
@@ -894,11 +895,12 @@ async def build_city_price_universe(
         from app.providers.coop_syd_base import CoopSydBaseProvider
 
         provider = CoopSydBaseProvider(provider, own, inventory=coop_syd_base_inventory)
+        packed_sources.append(provider)
     setup_ms = (perf_counter() - setup_started) * 1000
 
     staging = output.with_name(f".{output.name}.{uuid4().hex}.candidate")
     staging_temporary = staging.with_name(staging.name + ".tmp")
-    sources = [own, *extra_sources]
+    sources = [own, *extra_sources, *packed_sources]
 
     def release_sources() -> None:
         for source in sources:

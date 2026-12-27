@@ -8,6 +8,9 @@ store; a webshop without a usable catalogue leaves only that store without
 base prices (reported), never another store's prices.
 """
 
+import pickle
+import zlib
+
 from app.errors import PriceProviderError
 from app.models import Store
 from app.providers.base import GroceryPriceProvider
@@ -54,9 +57,24 @@ class CoopSydBaseProvider(GroceryPriceProvider):
         self.sources = {identity: source for identity, (_ledger, source)
                         in assignments(code).items()}
         self.targets = assigned_stores(inventory)
-        self.stores, self.products = {}, {}
+        # A webshop's whole range per shop, packed: as objects Stockholm's six
+        # stayed in memory for the whole build. One shop is unpacked at a time.
+        self.stores, self._packed = {}, {}
+        self._unpacked = (None, [])
         self.diagnostics = {}
         self._loaded = False
+
+    def products_of(self, store_id):
+        if self._unpacked[0] != store_id:
+            self._unpacked = (None, [])
+            packed = self._packed.get(store_id)
+            if packed is None:
+                return []
+            self._unpacked = (store_id, pickle.loads(zlib.decompress(packed)))  # our own rows, packed below
+        return self._unpacked[1]
+
+    def release_products(self):
+        self._unpacked = (None, [])
 
     async def _source_rows(self, context_id, city):
         """The exact OWN online context and its qualified ordinary prices."""
@@ -81,6 +99,7 @@ class CoopSydBaseProvider(GroceryPriceProvider):
                 or lineage.provider_store_id != context_id):
             raise PriceProviderError(f"{label} base source lacks exact lineage")
         rows = await self.own.get_store_products(source.store_id)
+        self.own.release_products()  # a whole range; its next reader reads it again
         ordinary = []
         for product in rows:
             if product.price is None or product.price <= 0:
@@ -152,7 +171,7 @@ class CoopSydBaseProvider(GroceryPriceProvider):
                     "confirmed_at": lineage.source_observed_at.isoformat(),
                     "source_provenance": provenance,
                 })
-                self.products[context] = [p.model_copy(update={
+                projected = [p.model_copy(update={
                     "product_id": p.product_id + ":stora-syd:" + identity,
                     "store_id": context, "store_name": target.name,
                     "price_context_type": "physical_store", "coverage": "full_online_catalog",
@@ -167,6 +186,8 @@ class CoopSydBaseProvider(GroceryPriceProvider):
                         "price_context": source.price_context_type,
                     }),
                 }) for p in ordinary]
+                self._packed[context] = zlib.compress(pickle.dumps(projected, protocol=5), 1)
+                del projected
                 self.diagnostics[identity] = {
                     "context_id": context, "base_products": len(ordinary),
                     "source_snapshot_id": lineage.source_snapshot_id,
@@ -174,6 +195,8 @@ class CoopSydBaseProvider(GroceryPriceProvider):
                     **({} if context_id == SOURCE_CONTEXT_ID
                        else {"source_context_id": context_id, "status": "assigned"}),
                 }
+                if context_id != SOURCE_CONTEXT_ID:
+                    del loaded[context_id], source, lineage, ordinary  # priced its only shop
             self._loaded = True
         # Replace the metadata of the same physical checkout; no duplicate shop.
         return [*(s for s in baseline if s.store_id not in self.stores),
@@ -182,12 +205,12 @@ class CoopSydBaseProvider(GroceryPriceProvider):
     async def search_products(self, query, store_ids):
         base_ids = [s for s in store_ids if s in self._baseline_ids]
         rows = await self.base.search_products(query, base_ids) if base_ids else []
-        return [*rows, *(p for s in store_ids for p in self.products.get(s, []))]
+        return [*rows, *(p for s in store_ids for p in self.products_of(s))]
 
     async def get_store_products(self, store_id):
         # New destinations can exist even when their weekly offer feed is empty.
         rows = await self.base.get_store_products(store_id) if store_id in self._baseline_ids else []
-        return [*rows, *self.products.get(store_id, [])]
+        return [*rows, *self.products_of(store_id)]
 
     async def get_offers(self, store_id):
         return await self.base.get_offers(store_id) if store_id in self._baseline_ids else []
