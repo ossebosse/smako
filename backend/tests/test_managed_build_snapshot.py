@@ -95,14 +95,14 @@ async def test_real_managed_builder_uses_closed_database(tmp_path):
 
 @pytest.mark.asyncio
 async def test_immutable_builder_still_rejects_mutated_input(tmp_path, monkeypatch):
-    from app.services.price_universe_runtime import PreparedPriceUniverseManager
+    from app.services import price_universe_by_store
 
     from backend.tests.test_own_provider_grocery_data_contract import _contract_database
     from backend.tests.test_production_price_universe_build import _copy_sqlite_database
 
     engine, _ = _contract_database()
     database = tmp_path / "input.sqlite3"
-    original = PreparedPriceUniverseManager.build_and_activate
+    original = price_universe_by_store.build_list_by_store
 
     async def concurrent_write(*args, **kwargs):
         prepared = await original(*args, **kwargs)
@@ -111,7 +111,7 @@ async def test_immutable_builder_still_rejects_mutated_input(tmp_path, monkeypat
             connection.commit()
         return prepared
 
-    monkeypatch.setattr(PreparedPriceUniverseManager, "build_and_activate", concurrent_write)
+    monkeypatch.setattr(price_universe_by_store, "build_list_by_store", concurrent_write)
     try:
         _copy_sqlite_database(engine, database)
         with pytest.raises(
