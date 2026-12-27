@@ -58,6 +58,11 @@ def enabled_rows(state, config):
             and (r["concept"] != "X:-tra" or config["xtra_enabled"])] if config["enabled"] else []
 
 
+def closed_shops(state):
+    """Shops whose own page says that they are temporarily closed."""
+    return {r["store_id"] for r in state.get("selection", {}).get("stores", []) if r.get("closed")}
+
+
 def _syd_base_snapshot(environment, context_id="730400"):
     env = os.environ if environment is None else environment
     database = Path(make_url(env.get("GROCERY_DATABASE_URL", "sqlite:///var/grocery/grocery_data.sqlite")).database)
@@ -107,7 +112,9 @@ def _source_plan(*, environment=None, now=None):
                     for w in r.get("windows", [])]} for r in values] for identity, values in refs.items()}
     from grocery_data.app.domain.coop_syd_base import policy_version
     base_policy = policy_version(config["municipality_code"])
+    closed = sorted(closed_shops(state))
     fingerprint = hashlib.sha256(json.dumps({"config": config, "sources": applicability,
+        **({"temporarily_closed": closed} if closed else {}),
         "stora_coop_syd_base_policy": base_policy,
         "stora_coop_syd_base_snapshot": _base_snapshots(environment, config["municipality_code"]) if base_policy else None}, sort_keys=True).encode()).hexdigest()
     from grocery_data.app.services.campaign_refresh_policy import scheduled_source_times
@@ -171,7 +178,7 @@ def note_problems(selection, outcomes, *, previous=None):
 
     old = {r["store_id"]: r for r in (previous or {}).get("stores", [])}
     for row in selection["stores"]:
-        if row["store_id"] in outcomes and row.get("selected"):
+        if row["store_id"] in outcomes and row.get("selected") and row.get("status") != "temporarily_closed":
             outcome = outcomes[row["store_id"]]
             note(row, outcome.get("offer_counts"), outcome.get("unreviewed_fields"),
                  usual=old.get(row["store_id"], {}).get("usual_offers"))
@@ -246,7 +253,9 @@ async def run_offer_job(*, environment=None, now=None):
                 # Every offer held back by a new field: not proof that the campaigns ended.
                 unread = unread or bool(outcomes[identity]["unreviewed_fields"]
                                         and not outcomes[identity]["offer_counts"]["used"])
-                if not unread and (row["status"] == "rejected" or row["status"] == "partial_candidate" and not parsed.get("products")) and parsed and not parsed.get("failures") and not row["qualification"]["shared_blockers"]:
+                if row["status"] == "temporarily_closed":
+                    references[identity] = []  # Its old campaigns cannot be bought there.
+                elif not unread and (row["status"] == "rejected" or row["status"] == "partial_candidate" and not parsed.get("products")) and parsed and not parsed.get("failures") and not row["qualification"]["shared_blockers"]:
                     # Successful authoritative response, no qualified current rows:
                     # old offers were withdrawn/replaced, not a transport failure.
                     outcomes[identity]["status"] = "confirmed_no_qualified_rows"
@@ -317,8 +326,14 @@ def _source_inputs(*, city, environment=None):
             except (OSError, ValueError) as exc:
                 # Corrupt optional source is excluded, never substituted by another store.
                 errors.append({"store_id": identity, "status": "approved_source_unreadable", "error_type": type(exc).__name__})
+    # A closed Stora Coop gets no ordinary prices either; it returns when its notice is gone.
+    inventory, closed = state.get("inventory"), closed_shops(state)
+    if inventory and closed:
+        inventory = {**inventory, "stores": [r for r in inventory["stores"] if r["store"]["external_id"] not in closed]}
+        if "selected_store_ids" in inventory:
+            inventory["selected_store_ids"] = [i for i in inventory["selected_store_ids"] if i not in closed]
     return {"coop_offer_sources": list(grouped.values()), "coop_offer_source_errors": errors,
-            "coop_syd_base_inventory": state.get("inventory")}
+            "coop_syd_base_inventory": inventory}
 
 
 def record_build(**kwargs):

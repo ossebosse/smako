@@ -24,7 +24,8 @@ from grocery_data.app.services import collection_queue as cq
 REFUSED = ("access_stop", "accesschallenge", "access_challenge", "ratelimitstop", "blocked", "forbidden")
 # X:-tra shops without a current flyer; the edition's own reason still tells a real refusal.
 NOT_REFUSED = {"blocked_publication", "blocked_or_incomplete_publications"}
-GOOD = {"success", "approved", "partial_candidate", "confirmed_no_qualified_rows", "partial_text_candidate", "partial_offers_retained_full_lkg"}
+GOOD = {"success", "approved", "partial_candidate", "confirmed_no_qualified_rows", "partial_text_candidate", "partial_offers_retained_full_lkg",
+        "temporarily_closed"}
 
 
 def live_codes() -> set[str]:
