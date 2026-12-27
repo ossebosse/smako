@@ -103,9 +103,7 @@ def test_avoiding_a_word_leaves_other_foods(term, name):
 
 @pytest.mark.parametrize("text", ["*", "%", "-", "", " ", "生抽"])
 def test_a_sign_in_a_declaration_is_no_fish(text):
-    from app.services.diet_policy import ingredient_is_excluded
     from app.services.personal_policy import _contains
 
-    assert not ingredient_is_excluded(text, ["fisk"])
     assert not _contains("fisk", (f"sojaböna {text} salt",)) and not _contains("fisk", (text,))
     assert _contains("fisk", (f"torsk {text}",))

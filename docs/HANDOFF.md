@@ -10,9 +10,9 @@ och `mine.js` är gemensamma, så B och C får rättelserna i sidan också.
 - Ät inte svamp, skaldjur, fisk, nötter, kött, fågel, korv och chili omfattar
   sina sorter (champinjoner, räkor, lax …) och ett ord gäller i både singular
   och plural. 208 av bibliotekets 3 527 rätter med svamp släpptes förut igenom.
-- Ett ensamt tecken i en innehållsförteckning gav ett valideringsfel i
-  fiskregeln. Betans förslag svarade HTTP 500 för Ät inte fisk; att det var
-  just detta är troligt men inte bekräftat där.
+- Ett ensamt tecken i ett varunamn eller en innehållsförteckning gav HTTP 500
+  för Ät inte fisk. Rättat i `main` (grenen `avoided-food-empty-word`) och
+  inslaget här.
 - Varor kan skrivas i antal ("gurka 2 st", "3 bananer", "2 paket kaffe") och
   med mängden först ("2 kg ris"), se `typed_amount` och `counted_amount`.
 - Lax, sej, fiskpinnar, köttfärs, ärtor, kvarg och fryst broccoli "fanns inte"

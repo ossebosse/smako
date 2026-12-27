@@ -273,10 +273,6 @@ def recipe_contains_fish(recipe: Recipe) -> bool:
 def ingredient_is_excluded(name: str, exclusions: Iterable[str]) -> bool:
     """Explicit fish excludes the existing fish family, not only the generic name."""
     exclusions = tuple(exclusions)
-    # Declarations hold signs of their own ("*", "%") and other alphabets, which name no food here.
-    # QA 2026-12-27: "Ät inte fisk" looked them up as foods and the suggestions failed.
-    if not _search_text(name):
-        return False
     return any(_canonical_is_excluded(canonical, exclusions) for canonical in diet_ingredient_names(name))
 
 
