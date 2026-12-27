@@ -598,6 +598,7 @@ Nu (`run_plan_warm`, `_warm_main`):
   en gång och tar plan efter plan.
 - **Byte:** en process byts efter `SMAKO_WARM_PLANS_PER_PROCESS` (40) planer,
   eller när dess eget minne går över `SMAKO_WARM_PROCESS_LIMIT_MB` (4 096).
+  Den stängs när ingen har planerat på `SMAKO_WARM_IDLE_SECONDS` (600).
 - **Nytt prisunderlag:** när det byts svarar processen `WarmStale`. Alla
   lediga varma processer tas då bort, och planen körs som förut.
 - **Efter varje plan** körs `gc.collect(); gc.freeze()`, så att nästa plans
