@@ -135,12 +135,17 @@ class CoopClient:
         parsed = urlparse(path)
         if parsed.scheme or parsed.netloc or not parsed.path.startswith("/"):
             raise ValueError("Coop transport accepts only same-origin public paths")
+        path = parsed.path
+        if kind == "store_page" and not path.endswith("/"):
+            # Coop's store list gives Coop Västertorg without the slash, and that address
+            # answers with a redirect and no page (2026-12-27).
+            path += "/"
         response = await bounded_request(
             self._client,
             self._limiter,
             self._retry,
             "GET",
-            parsed.path,
+            path,
             on_attempt=self._observe,
         )
         payload = (

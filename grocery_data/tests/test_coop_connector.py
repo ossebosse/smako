@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from decimal import Decimal
 from pathlib import Path
 
@@ -174,6 +175,24 @@ async def test_store_transport_persists_only_allowlisted_replay_evidence() -> No
     assert {store.source_fields["city_evidence"] for store in stores} == {
         "verified_bootstrap_scope"
     }
+
+
+async def test_a_store_page_address_without_its_last_slash_is_still_read() -> None:
+    """2026-12-27: Coop's store list names Coop Västertorg so, and that address only redirects."""
+    path = "/butiker-erbjudanden/coop/coop-konsum-vastertorg"
+    record = {"storeID": "212", "name": "Coop Västertorg", "ledgerAccountNumber": 36923, "url": path}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == path + "/":
+            page = f'<script type="application/json">{json.dumps(record)}</script>'
+            return httpx.Response(200, text=page, headers={"content-type": "text/html"})
+        return httpx.Response(302, headers={"location": path + "/"})
+
+    async with httpx.AsyncClient(base_url="https://www.coop.se", transport=httpx.MockTransport(handler)) as http:
+        document = await CoopClient(client=http)._get(path, kind="store_page")
+    stores = CoopParser().parse_stores(
+        RawBatch(chain=Chain.COOP, documents=(document,)), ["raw:store"], GeographicArea(city="Uppsala"))
+    assert [(s.external_id, s.source_fields["store_page_path"]) for s in stores] == [("212", path + "/")]
 
 
 def test_fixed_package_card_preserves_sale_and_comparison_price() -> None:

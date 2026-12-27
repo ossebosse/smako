@@ -135,7 +135,9 @@ def _page_path(value: object) -> str | None:
     if parsed.netloc and parsed.netloc.casefold() not in {"coop.se", "www.coop.se"}:
         return None
     path = parsed.path if parsed.scheme or parsed.netloc else text
-    return path if path.startswith("/butiker-erbjudanden/") else None
+    if not path.startswith("/butiker-erbjudanden/"):
+        return None
+    return path if path.endswith("/") else path + "/"
 
 
 def _place_key(value: str) -> str:
