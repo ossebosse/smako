@@ -4,7 +4,8 @@ import io
 import json
 
 import pytest
-from app.services.json_document_reader import JsonDocumentReader
+
+from grocery_data.app.services.json_document_reader import JsonDocumentReader
 
 
 @pytest.mark.parametrize('chunk_size',[1,2,7,64,65536])

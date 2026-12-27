@@ -274,8 +274,9 @@ class PreparedPriceUniverseArtifact(BaseModel):
         ordinary enclosing models then check every cross-row digest, index,
         context, snapshot and lineage relation. No row or field is omitted.
         """
-        from app.services.json_document_reader import JsonDocumentReader
         from app.services.price_universe import IndexEntry, StoreAvailabilityEntry
+
+        from grocery_data.app.services.json_document_reader import JsonDocumentReader
 
         parts = SharedParts()
 

@@ -297,7 +297,7 @@ def check_list_by_store(
     Returns the outline. ``check_key`` sees every key in the file, also those
     the models would ignore.
     """
-    from app.services.json_document_reader import JsonDocumentReader
+    from grocery_data.app.services.json_document_reader import JsonDocumentReader
 
     parts = SharedParts()
     digest = _Digest()

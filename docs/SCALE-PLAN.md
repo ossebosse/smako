@@ -153,8 +153,11 @@ butiker. Mätt på utvecklingsdatorn. Filen är byte för byte densamma, utom by
 | Laddad lista i appen | 1 054 MB | 579 MB |
 | Koppling till medlemspriser | 264 MB | 6 MB |
 
-Kvar till 40 kommuner: ICA-filen läses hel och får vara högst 100 MB i stegen före
-bygget, en publicerad lista får vara högst 500 MB, och appen laddar hela kommuner.
+På servern ger Lund och Malmö byte för byte samma listor som förut. Toppen gick från
+1 447 till 579 MB i Lund och från 3 015 till 961 MB i Malmö.
+
+Kvar till 40 kommuner: steget som skriver ICA-filen har hela filen i minnet och tar
+högst 15 butiker per kommun, en publicerad lista får vara högst 500 MB, och appen laddar hela kommuner.
 Uppskattningarna nedan är från före detta.
 
 ## Ryms Stockholm i dag?

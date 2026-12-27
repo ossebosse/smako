@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import json
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -8,6 +8,12 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from grocery_data.app.services.freshness import FreshnessPolicy, FreshnessState, assess_freshness
+from grocery_data.app.services.json_document_reader import JsonDocumentReader
+
+# A municipality's full ICA ranges are about 2 kB a row: 90 MB for Malmö and
+# near 1 GB for Stockholm. The file is read a product at a time, so the bound
+# protects the disk, not the memory.
+MAX_CLOSED_CACHE_BYTES = 2_000_000_000
 
 _FORBIDDEN_KEYS = frozenset(
     {
@@ -61,7 +67,10 @@ class ClosedProviderCacheStatus(BaseModel):
 
 
 class ClosedProviderCacheDocument(BaseModel):
-    """Credential-free parsed cache envelope used by local refresh services."""
+    """Credential-free parsed cache envelope used by local refresh services.
+
+    The products pass by one at a time while the file is read (``on_product``).
+    """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -69,7 +78,8 @@ class ClosedProviderCacheDocument(BaseModel):
     postal_code: str = Field(pattern=r"^\d{5}$")
     captured_at: datetime
     stores: tuple[dict[str, Any], ...] = Field(min_length=1)
-    products: tuple[dict[str, Any], ...] = Field(min_length=1)
+    product_count: int = Field(ge=1)
+    product_snapshot_ids: tuple[str, ...] = ()
 
     @field_validator("captured_at")
     @classmethod
@@ -97,12 +107,63 @@ def _assert_closed(value: Any) -> None:
             _assert_closed(nested)
 
 
+def _snapshot_ids(row: object) -> set[str]:
+    provenance = row.get("source_provenance") if isinstance(row, dict) else None
+    value = provenance.get("source_snapshot_id") if isinstance(provenance, dict) else None
+    return {str(value).strip()} - {""} if value else set()
+
+
+def _entries(path: Path) -> Iterator[tuple[str, Any]]:
+    """The file's top-level fields in turn, with ``products`` a row at a time."""
+
+    try:
+        with path.open("r", encoding="utf-8") as source:
+            reader = JsonDocumentReader(source)
+            if reader.peek() != "{":
+                reader.value()
+                reader.finish()
+                raise TypeError("frozen provider cache root must be an object")
+            reader.take("{")
+            while reader.peek() != "}":
+                key = reader.value()
+                if not isinstance(key, str):
+                    raise ValueError("Invalid JSON: object key must be a string")  # noqa: TRY004
+                reader.take(":")
+                if key == "products" and reader.peek() == "[":
+                    reader.take("[")
+                    while reader.peek() != "]":
+                        yield key, reader.value()
+                        if reader.peek() == "]":
+                            break
+                        reader.take(",")
+                        if reader.peek() == "]":
+                            raise ValueError("Invalid JSON: trailing comma")
+                    reader.take("]")
+                else:
+                    # A product list that is no list never passes as rows.
+                    yield ("products is not a list" if key == "products" else key), reader.value()
+                if reader.peek() == "}":
+                    break
+                reader.take(",")
+                if reader.peek() == "}":
+                    raise ValueError("Invalid JSON: trailing comma")
+            reader.take("}")
+            reader.finish()
+    except (OSError, UnicodeError, ValueError) as exc:
+        raise ValueError("frozen provider cache must be readable UTF-8 JSON") from exc
+
+
 def load_closed_provider_cache(
     path: Path,
     *,
-    max_bytes: int = 100_000_000,
+    max_bytes: int = MAX_CLOSED_CACHE_BYTES,
+    on_product: Callable[[dict[str, Any]], None] | None = None,
 ) -> tuple[ClosedProviderCacheDocument, int, Path]:
-    """Read one bounded closed cache without constructing a provider client."""
+    """Read one bounded closed cache without constructing a provider client.
+
+    ``on_product`` sees each checked row. The file may still prove invalid
+    after it: use what it collected only once this function has returned.
+    """
 
     if max_bytes <= 0:
         raise ValueError("max_bytes must be greater than zero")
@@ -112,15 +173,26 @@ def load_closed_provider_cache(
     size = resolved.stat().st_size
     if size <= 0 or size > max_bytes:
         raise ValueError("frozen provider cache has an invalid bounded size")
+    payload: dict[str, Any] = {}
+    count = 0
+    snapshot_ids: set[str] = set()
+    for key, value in _entries(resolved):
+        _assert_closed({key: value})
+        if key != "products":
+            if key in payload or key in {"product_count", "product_snapshot_ids"}:
+                raise ValueError("frozen provider cache envelope is not closed")
+            payload[key] = value
+            continue
+        if not isinstance(value, dict):
+            raise ValueError("frozen provider cache envelope is not closed")  # noqa: TRY004
+        count += 1
+        snapshot_ids |= _snapshot_ids(value)
+        if on_product is not None:
+            on_product(value)
     try:
-        payload = json.loads(resolved.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
-        raise ValueError("frozen provider cache must be readable UTF-8 JSON") from exc
-    if not isinstance(payload, dict):
-        raise TypeError("frozen provider cache root must be an object")
-    _assert_closed(payload)
-    try:
-        document = ClosedProviderCacheDocument.model_validate(payload)
+        document = ClosedProviderCacheDocument.model_validate(
+            {**payload, "product_count": count,
+             "product_snapshot_ids": tuple(sorted(snapshot_ids))})
     except ValueError as exc:
         raise ValueError("frozen provider cache envelope is not closed") from exc
     if document.schema_version != "lund-frozen-external-v1":
@@ -133,24 +205,13 @@ def inspect_closed_provider_cache(
     *,
     policy: FreshnessPolicy,
     now: datetime | None = None,
-    max_bytes: int = 100_000_000,
+    max_bytes: int = MAX_CLOSED_CACHE_BYTES,
 ) -> ClosedProviderCacheStatus:
     """Validate the closed frozen-cache envelope without provider construction."""
 
     document, size, resolved = load_closed_provider_cache(path, max_bytes=max_bytes)
-    stores = document.stores
-    products = document.products
-    snapshot_ids = tuple(
-        sorted(
-            {
-                str(snapshot_id).strip()
-                for row in (*stores, *products)
-                if isinstance(row.get("source_provenance"), dict)
-                and (snapshot_id := row["source_provenance"].get("source_snapshot_id"))
-                and str(snapshot_id).strip()
-            }
-        )
-    )
+    snapshot_ids = tuple(sorted(
+        set(document.product_snapshot_ids).union(*map(_snapshot_ids, document.stores))))
     captured_at = document.captured_at
     freshness = assess_freshness(captured_at, now=now, policy=policy)
     return ClosedProviderCacheStatus(
@@ -162,13 +223,14 @@ def inspect_closed_provider_cache(
         freshness=freshness.state,
         usable=freshness.retained_observation_usable,
         postal_code=document.postal_code,
-        stores=len(stores),
-        products=len(products),
+        stores=len(document.stores),
+        products=document.product_count,
         snapshot_ids=snapshot_ids,
     )
 
 
 __all__ = [
+    "MAX_CLOSED_CACHE_BYTES",
     "ClosedProviderCacheDocument",
     "ClosedProviderCacheStatus",
     "inspect_closed_provider_cache",

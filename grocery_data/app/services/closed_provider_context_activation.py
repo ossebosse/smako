@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -121,7 +123,7 @@ class _ActivationRejected(ValueError):
 
 
 def _validate_product_scope(
-    products: tuple[dict[str, Any], ...],
+    products: Iterable[dict[str, Any]],
     stores: dict[str, ClosedPrimatStoreEvidence],
 ) -> None:
     represented: set[str] = set()
@@ -154,7 +156,16 @@ def _validate_product_scope(
 
 
 def _store_evidence(path: Path) -> tuple[ClosedPrimatStoreEvidence, ...]:
-    document, _size, _resolved = load_closed_provider_cache(path)
+    # A shop's products share one origin, so its distinct origins are few. They
+    # are checked below: the file names its shops after its products.
+    origins: dict[str, dict[str, Any]] = {}
+
+    def product(row: dict[str, Any]) -> None:
+        origin = {name: row[name] for name in ("store_id", "chain", "source_provenance")
+                  if name in row}
+        origins.setdefault(json.dumps(origin, sort_keys=True), origin)
+
+    document, _size, _resolved = load_closed_provider_cache(path, on_product=product)
     stores: list[ClosedPrimatStoreEvidence] = []
     try:
         stores = [ClosedPrimatStoreEvidence.model_validate(row) for row in document.stores]
@@ -172,7 +183,7 @@ def _store_evidence(path: Path) -> tuple[ClosedPrimatStoreEvidence, ...]:
     )
     if document.captured_at != oldest_observation:
         raise ValueError("closed Primat cache envelope is not keyed to its oldest context")
-    _validate_product_scope(document.products, by_store_id)
+    _validate_product_scope(origins.values(), by_store_id)
     return tuple(stores)
 
 
