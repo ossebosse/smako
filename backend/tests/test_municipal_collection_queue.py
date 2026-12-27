@@ -85,6 +85,18 @@ def test_missing_shops_of_a_collected_municipality_are_asked_again_soon():
     assert state["units"]["0180"]["next_attempt_at"] == (at + timedelta(days=1)).isoformat()
 
 
+@pytest.mark.parametrize(("status", "good"), [("ok", 53), ("failed", 0)])
+def test_nothing_due_yet_is_not_a_finished_round(status, good):
+    """2026-12-27: the job's own retry time had not come, and seven missing Coop shops were forgotten."""
+    unit, state = {"id": "0180", "kind": "offers"}, {}
+    cq.record(state, unit, status=status, started=NOON, finished=NOON + timedelta(minutes=5), facts={"shops": 60, "shops_ok": good})
+    before, asked = dict(state["units"]["0180"]), NOON + timedelta(minutes=20)
+    cq.record(state, unit, status="ok", started=asked, finished=asked, facts={"job_status": "not_due", "shops": 0, "shops_ok": 0})
+    changed = {"last_attempt_at": asked.isoformat(), "next_attempt_at": (asked + timedelta(minutes=15)).isoformat()}
+    assert state["units"]["0180"] == {**before, **changed}
+    assert cq.due_units([unit], state, now=asked + timedelta(minutes=15)) == [unit]
+
+
 def test_campaigns_come_before_full_catalogues():
     """2026-12-26: five webshops of 26 minutes each came before two municipalities' campaigns."""
     rows = [{"id": "0180", "kind": "offers"}, {"id": "0180:1", "kind": "shop"}, {"id": "0180:2", "kind": "shop"}]
