@@ -63,6 +63,8 @@ _COMPOUNDS = {
     "mjol": {"vetemjol"},
     "olja": {"rapsolja", "olivolja"},
     "brod": {"formbrod", "rostbrod", "lantbrod"},
+    "buljong": {"buljongtarning", "buljongtarningar", "kycklingbuljong", "honsbuljong", "gronsaksbuljong", "kottbuljong",
+                "oxbuljong", "fiskbuljong", "svampbuljong"},
     "fil": {"filmjolk", "mellanfil", "lattfil"},
     "potatis": {"matpotatis"},
     "pasta": {"fullkornspasta", "fullkornpasta", "bonpasta", "linspasta", "fiberpasta", "majspasta", "durumpasta",
@@ -80,8 +82,13 @@ _SHELVES = {**{fish: _FROZEN | {"fisk"} for fish in _FISH}, "artor": _FROZEN | {
 _MADE_OF = frozenset(["marmelad", "sylt", "gele", "saft", "juice", "paj", "soppa", "sas", "pure", "glass", "yoghurt", "kvarg",
                       "dryck", "lask", "godis", "kaka", "kakor", "chips", "vinager", "dressing", "buljong", "ketchup",
                       "fruktdryck", "nektar", "granola", "musli", "panerad", "panerade", "varmr"])
+# "Makrillfilé i Tomatsås" is not makrill, but it is "makrill i tomatsås". Goods that are usually sold
+# in their sauce (sill, fiskbullar, sardiner) are not listed.
+_NOT_IN_SAUCE = (*(fish for fish in _FISH if fish not in {"sill", "stromming", "fiskpinnar"}), "bonor")
+# The stores write "Kyckling Buljong Tärningar" and people kycklingbuljongtärningar: read both as separate words.
+_STOCK = re.compile(r"\b([a-z]*?)(buljong)(tarning[a-z]*)?\b")
 # Never bought for the word, also from a brand with the word in its name ("Vika Bröd").
-_OTHER_GOODS = {"brod": frozenset({"knackebrod", "strobrod"})}
+_OTHER_GOODS = {"brod": frozenset({"knackebrod", "strobrod"}), "buljong": frozenset({"gradde"})}
 # A plain name here is the fresh food itself, whatever the shelf is called: "Apelsin Klass 1" lies under Citrusfrukt.
 _PRODUCE = frozenset({"frukt", "gront", "gronsaker"})
 _CURATED = {
@@ -119,16 +126,60 @@ def _fold(value: str) -> str:
 
 @pure_memo(65536)
 def _tokens(value: str) -> tuple[str, ...]:
-    return tuple(_TOKEN.findall(_fold(value).replace("-", " ")))
+    text = _fold(value).replace("-", " ")
+    return tuple(_TOKEN.findall(_STOCK.sub(r"\1 \2 \3", text) if "buljong" in text else text))
 
 
 def _words(value: str) -> tuple[str, ...]:
     return tuple(t for t in _tokens(value) if t not in _SEPARATORS)
 
 
+@pure_memo(4096)
 def _goods_words(query: str) -> tuple[str, ...]:
-    """The words of a generic that name goods; amounts and percentages are properties."""
-    return tuple(w for w in _words(query) if not w[0].isdigit())
+    """The words of a generic that name goods, the goods' own word last.
+
+    Amounts and percentages are properties. In "tonfisk i vatten" and "apelsinjuice utan
+    fruktkött" the goods stand before the small word and the rest says which kind.
+    """
+    words = tuple(w for w in _words(query) if not w[0].isdigit())
+    if len(words) > 1 and words[-2] == "buljong" and words[-1].startswith("tarning"):
+        words = words[:-1]
+    at = next((n for n, word in enumerate(words) if n and word in {"i", "med", "utan"}), None)
+    if at is None and len(words) > 1 and words[-1].endswith("sas") and _never_in_sauce(words[-2]):
+        at = len(words) - 1  # "vita bönor tomatsås"
+    if at is None or at == len(words) - 1 and words[at] in {"i", "med", "utan"}:
+        return words
+    kind = tuple(w for w in words[at:] if w not in {"i", "med"})
+    return (*words[: at - 1], *kind, words[at - 1])
+
+
+@pure_memo(4096)
+def _names_the_form(query: str) -> bool:
+    """"ananas i juice" says which goods it is, so the store's shelf decides nothing more."""
+    words = [w for w in _words(query) if not w[0].isdigit()]
+    return any(word in {"i", "med", "utan"} for word in words[1:-1])
+
+
+def _never_in_sauce(head: str) -> bool:
+    return any(_head_matches(goods, head) for goods in _NOT_IN_SAUCE)
+
+
+def unasked_sauce(query: str, name: str) -> str | None:
+    """The sauce these goods lie in, when the row does not ask for it."""
+    wanted = _goods_words(query)
+    if not wanted or not _never_in_sauce(wanted[-1]) or any(word.endswith("sas") for word in wanted):
+        return None
+    return next((word.casefold() for word in re.findall(r"\w+", name) if _fold(word).endswith("sas")), None)
+
+
+def sold_only_as(prepared, query: str, store_ids) -> str | None:
+    """"makrill i tomatsås" when that is the only makrill these stores have."""
+    products, index = prepared.universe.products, generic_item_index(prepared)
+    for position in sorted(generic_search_positions(prepared, query)):
+        sauce = unasked_sauce(query, products[position].name)
+        if sauce and products[position].store_id in store_ids and index.accepts(asked := f"{query.strip()} i {sauce}", position):
+            return asked
+    return None
 
 
 def same_word(first: str, second: str) -> bool:
@@ -224,7 +275,11 @@ def _name_role(query: str, name: str, brand: str | None) -> str | None:
         lead = [t for t in tokens[:i] if t not in _SEPARATORS]
         tail = [t for t in tokens[i + 1:] if t not in _SEPARATORS and not _PACK.match(t)]
         made = [t for before, t in zip(tokens[i:], tokens[i + 1:], strict=False) if t in _MADE_OF and before not in _FLAVOUR_BEFORE]
-        if any(not any(same_word(word, t) for word in wanted) for t in made):
+        if _names_the_form(query):  # "Ananas i Egen Juice" is ananas i juice; "Ananas Jordgubb Juice" is a juice.
+            made = [t for n, t in enumerate(tokens[i + 1:], i + 1) if t in _MADE_OF and not _FLAVOUR_BEFORE & set(tokens[i + 1:n])]
+        else:
+            made = [t for t in made if not any(same_word(word, t) for word in wanted)]
+        if made:
             continue
         first = all(t in _LEADING or t in brand_words or any(same_word(m, t) for m in modifiers) for t in lead)
         if first or not tail:
@@ -304,6 +359,10 @@ class GenericItemIndex:
         head = wanted[-1]
         if _OTHER_GOODS.get(head, frozenset()) & set(_words(product.name)):
             return "another kind of goods with the word in it"
+        if "utan" in _words(product.name) and "med" in _words(query):
+            return "without what the row asks for"
+        if unasked_sauce(query, product.name):
+            return "prepared in a sauce the generic does not ask for"
         if set(wanted) & set(_words(product.brand or "")):
             # The row names a brand ("coca cola", "zoégas skånerost"); the
             # store's category is named after the goods, not the brand.
@@ -317,6 +376,8 @@ class GenericItemIndex:
             return None
         if role == "core" and self.closeness(query, position) == 0 and any(
                 _PRODUCE & (shelf := set(_words(p.category or ""))) and "torkad" not in shelf for p in related):
+            return None
+        if role == "core" and _names_the_form(query) and product.product_role != "non_human_food":
             return None
         if any(self._specific(p) for p in related):
             return "the store's category is for other goods"
@@ -452,6 +513,11 @@ def counted_amount(prepared, query: str, count: float, *, packages: bool = False
         found = one_package(prepared, query, smallest=False)
         return found and {"quantity": min(100000, found["quantity"] * count), "unit": found["unit"], "approximate": False}
     sizes, by_weight = _sold_sizes(prepared, query)
+    if any(unit == "ml" for _size, unit in sizes) and re.search(r"buljong ?tarning", _fold(query)):
+        # Packages say how much stock they make; one cube makes 5 dl (owner decision 2026-12-05).
+        from app.services.recipe_link_import import STOCK_CUBE_ML
+
+        return {"quantity": min(100000, STOCK_CUBE_ML * count), "unit": "ml", "approximate": True}
     units = Counter({"g": by_weight} if by_weight else {})
     for (_size, unit), number in sizes.items():
         units[unit] += number
@@ -470,6 +536,21 @@ def counted_amount(prepared, query: str, count: float, *, packages: bool = False
         return None  # Sold by weight only, and nobody has said what one weighs.
     size = max(sold.items(), key=lambda row: (row[1], -row[0]))[0]
     return {"quantity": min(100000, round(size * count, 1)), "unit": unit, "approximate": bool(piece and unit == "g")}
+
+
+def sold_amount(prepared, query: str, count: float, store_ids) -> tuple[float, str]:
+    """A saved row of ``count`` pieces, in what these stores sell the goods in.
+
+    The page counts pieces when a row is written (``counted_amount``). A row saved before that,
+    or changed to "st" by hand, is counted here instead of being reported as not sold.
+    """
+    index = generic_item_index(prepared)
+    for position in generic_search_positions(prepared, query):
+        product = index.products[position]
+        if "st" in {product.usable_unit, product.package_unit} and product.store_id in store_ids and index.accepts(query, position):
+            return count, "st"
+    counted = counted_amount(prepared, query, count)
+    return (counted["quantity"], counted["unit"]) if counted else (count, "st")
 
 
 def one_package(prepared, query: str, *, smallest: bool) -> dict | None:

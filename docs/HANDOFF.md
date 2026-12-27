@@ -21,6 +21,12 @@ och `mine.js` är gemensamma, så B och C får rättelserna i sidan också.
   Samma sak gällde apelsin, kiwi, ingefära, spenat och palsternacka (`_PRODUCE`).
   En lista utan recept hoppade dessutom över kontrollen mot färdigrätter och
   korv, så "spagetti" blev en fryst rätt och "apelsin" marmelad (`_MADE_OF`).
+- Fisk och bönor i sås köps bara när raden säger det. Har butikerna bara
+  "makrill i tomatsås" sägs det i listan (`sold_only_as`). Det som skrivs med
+  "i", "med" eller "utan" ("tonfisk i vatten") hittas nu; förut söktes sista
+  ordet. "Juice" ger inte tomat- eller grönsaksjuice.
+- "Kycklingbuljong" hittar "Kyckling Buljong", en buljongtärning är 5 dl, och en
+  rad som sparats i "st" räknas om till vad butikerna säljer (`sold_amount`).
 - Två öppna flikar, eller mobil och dator på samma konto, skriver inte längre
   över varandras inköpslista: `mergeItems` i `core.js` slår ihop ändringarna.
 - Mindre fel: portioner gissas inte för ett länkat recept, alla varor som

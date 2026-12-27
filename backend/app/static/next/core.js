@@ -1396,7 +1396,7 @@
     const count = b.stores.reduce((n, s) => n + s.items.length, 0), progress = el("p", null, "picked", { role: "status" });
     const update = () => { progress.textContent = `${done.size} av ${plural(count, "vara", "varor")} plockade`; try { localStorage.setItem(pickedKey(), JSON.stringify([...done])); } catch (_) { /* kept for this visit */ } };
     const missing = S.plan?.plan?.personal?.checks?.missing_extras || [];
-    if (missing.length) box.append(el("p", `Hittade ingen vara för ${missing.map(m => m.name).join(", ")}. Resten av listan är räknad. Prova ett annat ord för ${missing.length > 1 ? "dem" : "den"}.`, "notice", { role: "status" }));
+    if (missing.length) box.append(el("p", `Hittade ingen vara för ${missing.map(m => m.name).join(", ")}. Resten av listan är räknad. Prova ett annat ord för ${missing.length > 1 ? "dem" : "den"}.${missing.filter(m => m.sold_as).map(m => ` Dina butiker har bara ${m.sold_as}, skriv det om du vill ha det.`).join("")}`, "notice", { role: "status" }));
     // Owner decision 2026-12-06: what a recipe from a link names but Smako cannot buy.
     const unpriced = S.plan?.plan?.personal?.checks?.unpriced_ingredients || [];
     if (unpriced.length) box.append(el("p", `Okänt pris – köp själv: ${unpriced.map(u => u.quantity ? `${u.name} ${u.quantity} ${u.unit}` : (u.text || u.name)).join(", ")}. Totalen räknas utan ${unpriced.length > 1 ? "dem" : "den"}.`, "notice", { role: "status" }));

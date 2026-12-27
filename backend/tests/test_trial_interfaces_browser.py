@@ -982,9 +982,11 @@ def test_an_item_no_store_sells_is_said_so_and_named_after_the_count(ui):
     expect(page.get_by_text("Skriv också hur mycket", exact=False)).to_have_count(0)
     page.get_by_label("Lägg till vara").fill("xyzqq 500 g")
     expect(page.get_by_role("button", name=re.compile("Xyzqq · 500 g.*Lägg till ändå"))).to_be_visible()
-    fake.missing = [{"id": "x1", "name": "xyzqq", "quantity": 500, "unit": "g", "reason": "Vi hittar ingen vara att köpa för xyzqq."}]
+    fake.missing = [{"id": "x1", "name": "xyzqq", "quantity": 500, "unit": "g", "reason": "Vi hittar ingen vara att köpa för xyzqq."},
+                    {"id": "x2", "name": "makrill", "quantity": 125, "unit": "g", "reason": "", "sold_as": "makrill i tomatsås"}]
     plan_meat_dinners(name, page)
-    expect(page.get_by_text("Hittade ingen vara för xyzqq. Resten av listan är räknad. Prova ett annat ord för den.")).to_be_visible()
+    expect(page.get_by_text("Hittade ingen vara för xyzqq, makrill. Resten av listan är räknad. Prova ett annat ord för dem. "
+                            "Dina butiker har bara makrill i tomatsås, skriv det om du vill ha det.")).to_be_visible()
 
 
 
