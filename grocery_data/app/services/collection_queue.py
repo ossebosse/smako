@@ -219,6 +219,10 @@ def record(state, unit, *, status, started, finished, facts=None) -> dict:
     A municipality can be ok with some shops missing. Those are asked again as soon as a
     failed municipality would be, not at the next round (owner rule: failed shops are tried
     again as soon as possible). On 2026-12-27 ten Coop shops would have waited seven days.
+
+    A chain's job keeps its own retry times and can answer that nothing is due yet. Then no
+    shop was asked: what is known stays, and the job is asked again after the same wait. On
+    2026-12-27 that answer was taken for a full round and seven missing shops were forgotten.
     """
     from grocery_data.app.services.campaign_refresh_policy import QUICK_RETRIES
 
@@ -227,6 +231,10 @@ def record(state, unit, *, status, started, finished, facts=None) -> dict:
 
     facts = facts or {}
     row = state.setdefault("units", {}).setdefault(unit["id"], {})
+    if status == "ok" and facts.get("job_status") == "not_due":
+        tries = max(1, row.get("missing_tries", 0), row.get("failures", 0))
+        row.update(kind=unit["kind"], last_attempt_at=started.isoformat(), next_attempt_at=(finished + wait(tries)).isoformat())
+        return state
     row.update(kind=unit["kind"], last_attempt_at=started.isoformat(), last_status=status, facts=facts)
     if status == "ok":
         seconds, asked_again = round((finished - started).total_seconds()), row.get("missing_tries", 0)
