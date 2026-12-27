@@ -9,6 +9,7 @@ import pytest
 
 from grocery_data.app.connectors.coop import CoopParser, viingx_offers
 from grocery_data.app.connectors.coop.browser import CoopBrowserOffersTransport
+from grocery_data.app.connectors.coop.connector import CoopRowApprovedOfferConnector
 from grocery_data.app.connectors.coop.structured_offers import (
     bind_captures,
     capture_public_response,
@@ -269,3 +270,32 @@ def test_a_changed_response_still_stops_the_shop():
     data["categories"][0]["offers"][0]["dealRole"] = "MF"
     with pytest.raises(ValueError, match="schema review"):
         viingx_offers.sanitized_response(data)
+
+
+async def retained(account, *, external_id, ledger, offers=None, site_ledger=None):
+    """The shop's own page as fetched, for a shop whose leaflet Coop has switched off."""
+    source = copy.deepcopy(FIXTURE[account])
+    source["store"].update(external_id=external_id, physical_store_external_id=external_id)
+    source["store"]["source_fields"].update(ledger_account_number=ledger, disable_store_offers_flyer=True)
+    info = source["store_response"]
+    info["url"] = info["url"].rsplit("/", 1)[0] + "/" + ledger
+    info["data"].update(id=external_id, ledgerAccountNumber=site_ledger or ledger)
+    store, captures = await captured(source, offers=offers)
+    document = RawFetch(chain="coop", store_external_id=external_id, kind="rendered_offers_page", method="GET",
+                        url=source["page_url"], fetched_at=source["observed_at"], http_status=200,
+                        content_type="application/json", connector_version="test",
+                        payload=json.dumps({"structured_offers": captures[0] if captures else None}).encode())
+    batch = RawBatch(chain="coop", documents=(document,))
+    return CoopRowApprovedOfferConnector(store=store, locator=batch, offers=batch), store
+
+
+@pytest.mark.parametrize("external_id,ledger", [("57", "016042"), ("3720", "036002"), ("3831", "106443")])
+async def test_a_shop_with_a_switched_off_leaflet_gives_its_own_pages_campaigns(external_id, ledger):
+    """Owner decision 2026-12-27, for every such shop: Minneberg, Liljegatan and Djupadal among them."""
+    connector, store = await retained("3813", external_id=external_id, ledger=ledger)
+    assert connector.catalog_eligible(store)
+
+
+async def test_a_switched_off_leaflet_gives_no_prices_from_another_shops_answer():
+    connector, store = await retained("3813", external_id="57", ledger="016042", site_ledger="016058")
+    assert not connector.catalog_eligible(store)

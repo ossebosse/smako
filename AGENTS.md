@@ -217,6 +217,10 @@
   whipping cream (named vispgrädde, or grädde of 30 % fat or more), even when
   none is sold; plain grädde may still be cooking cream. See
   docs/recipes/LINK-IMPORT.md.
+- Owner decision 2026-12-27: a Coop shop whose leaflet is switched off
+  (`disable_store_offers_flyer`) still gives the campaigns its own store page
+  shows. This applies to every such shop. The answer must be proven to be that
+  shop's, and every row check still applies.
 - PriceUniverse is shared and source-driven, and `USER_SPECIFIC` offers must
   never enter the shared artifact. Owner decision 2026-11-24: items and store
   prices learned from members' receipts (`member_rewards.py`) may be planned.

@@ -36,19 +36,27 @@ def _source_matches(evidence, store, ledger):
     return evidence.get("source_url") == f"https://external.api.coop.se/dke/offers/sorting-groups/{ledger}"
 
 
+def _is_the_stores_own_response(captures, store):
+    if len(captures or []) != 1 or not isinstance(captures[0], dict):
+        return False
+    evidence, ledger = captures[0], str(store.source_fields.get("ledger_account_number") or "")
+    return bool(ledger and evidence.get("http_status") == 200 and not evidence.get("error")
+                and evidence.get("store_external_id") == store.external_id
+                and evidence.get("ledger_account_number") == ledger
+                and _source_matches(evidence, store, ledger))
+
+
+def campaigns_on_own_page(captures, store):
+    """The shop's own store page answered with campaigns, also when its leaflet is switched off."""
+    return (_is_the_stores_own_response(captures, store) and viingx_offers.is_evidence(captures[0])
+            and not viingx_offers.is_empty(captures[0].get("data")))
+
+
 def confirmed_empty_response(captures, store):
     """Only an exact, successful public all-offers response can prove zero."""
-    if len(captures or []) != 1:
+    if not _is_the_stores_own_response(captures, store):
         return False
     evidence = captures[0]
-    if not isinstance(evidence, dict):
-        return False
-    ledger = str(store.source_fields.get("ledger_account_number") or "")
-    if (not ledger or evidence.get("http_status") != 200 or evidence.get("error")
-            or evidence.get("store_external_id") != store.external_id
-            or evidence.get("ledger_account_number") != ledger
-            or not _source_matches(evidence, store, ledger)):
-        return False
     data = evidence.get("data")
     if viingx_offers.is_evidence(evidence):
         return viingx_offers.is_empty(data)

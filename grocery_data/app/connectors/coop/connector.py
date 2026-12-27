@@ -103,14 +103,18 @@ class CoopRowApprovedOfferConnector(CoopConnector):
     def catalog_eligible(self, store):
         if super().catalog_eligible(store):
             return True
-        # A disabled flyer can still have a verified, explicitly empty public
-        # response. Parse it to record absence; an empty snapshot cannot promote.
-        # Do not make non-empty/unknown disabled feeds eligible for prices.
-        from grocery_data.app.connectors.coop.structured_offers import confirmed_empty_response
+        # Coop has switched off the shop's leaflet. Owner decision 2026-12-27: campaigns
+        # that the shop's own store page still shows are used, for every such shop. The
+        # response must be proven to be this shop's, and every row check still applies.
+        # A verified, explicitly empty response is parsed to record absence.
+        from grocery_data.app.connectors.coop.structured_offers import (
+            campaigns_on_own_page,
+            confirmed_empty_response,
+        )
         try:
-            envelope = self.offers.documents[0].json_payload()
+            captures = [self.offers.documents[0].json_payload()["structured_offers"]]
             return (store == self.store and len(self.offers.documents) == 1
-                    and confirmed_empty_response([envelope["structured_offers"]], store))
+                    and (confirmed_empty_response(captures, store) or campaigns_on_own_page(captures, store)))
         except (KeyError, TypeError, ValueError, IndexError):
             return False
 
