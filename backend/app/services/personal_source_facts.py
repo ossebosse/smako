@@ -1252,7 +1252,7 @@ def cached_retained_facts(prepared):
     planner never changes the facts it is given.
     """
     ttl = _retained_ttl()
-    if ttl <= 0:
+    if ttl <= 0 or getattr(prepared, "part", None) is not None:
         return load_retained_facts(prepared)
     key = (id(prepared), getattr(prepared.universe, "universe_id", None), _source_fingerprint())
     now = monotonic()
@@ -1320,6 +1320,8 @@ def _facts_from_snapshot_or_sources(prepared):
 
 
 def load_retained_facts(prepared, *, database=None, raw_root=None):
+    if (part := getattr(prepared, "part", None)) is not None:
+        return part.facts  # Completed from every shop's listing; the part has only some of them.
     from app.services.lidl_product_facts import reviewed_facts
     from app.services.offer_catalog_facts import complete, eligible
     from app.services.official_product_facts import declared_facts

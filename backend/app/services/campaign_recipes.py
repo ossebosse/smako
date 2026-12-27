@@ -137,6 +137,8 @@ def campaign_positions(prepared, on_date=None):
 
 
 def current(prepared):
+    if (part := getattr(prepared, "part", None)) is not None:
+        return part.links
     with _lock:
         found = _links.get(id(prepared))
     return found if found is not None and found.universe_id == prepared.universe.universe_id else None

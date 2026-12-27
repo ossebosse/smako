@@ -109,6 +109,11 @@ def has_items() -> bool:
     return bool(_state()["items"])
 
 
+def sold_in(store_ids) -> frozenset[str]:
+    """Barcodes that receipts show these stores sell although Smako's data for them lacks them."""
+    return frozenset(key for key, contexts in _state()["items"].items() if not contexts.keys().isdisjoint(store_ids))
+
+
 def _usable(entry, on_date):
     """(usable, temporary) on the purchase day."""
     if on_date > entry["forget_after"] or on_date < entry["last_seen"]:

@@ -325,6 +325,21 @@ class GenericItemIndex:
         self._by_label = dict(by_label)
         self._chain_rows = Counter(p.chain or p.store_id for p in self.products)
         self._category_rows = Counter((p.chain or p.store_id, p.category) for p in self.products)
+        self._whole = None
+
+    @classmethod
+    def for_part(cls, prepared):
+        """The index of a part of a list (price_list_part), with the evidence of the whole one."""
+        index = object.__new__(cls)
+        index.products, index._whole = prepared.universe.products, prepared.part.categories
+        return index
+
+    def categories(self, position) -> tuple:
+        """((category, whether it says what the goods are), ...) of the product's rows in every shop."""
+        if self._whole is not None:
+            return self._whole[position]
+        return tuple(sorted({(p.category, self._specific(p)) for p in map(self.products.__getitem__, self._related(position))},
+                            key=repr))
 
     def _specific(self, product) -> bool:
         """A category narrow enough to say what the goods are.
@@ -377,19 +392,19 @@ class GenericItemIndex:
             # The row names a brand ("coca cola", "zoégas skånerost"); the
             # store's category is named after the goods, not the brand.
             return None
-        related = [self.products[i] for i in self._related(position)]
-        if any(_category_names(head, p.category) for p in related):
+        related = self.categories(position)
+        if any(_category_names(head, category) for category, _ in related):
             return None
         # The last part of a path is the shelf: "Fisk > Rökt & gravat" is not where the raw fish is.
         if role == "core" and (shelves := _shelves(wanted)) and any(
-                not shelves.isdisjoint(_words((p.category or "").rsplit(" > ", 1)[-1])) for p in related):
+                not shelves.isdisjoint(_words((category or "").rsplit(" > ", 1)[-1])) for category, _ in related):
             return None
         if role == "core" and self.closeness(query, position) == 0 and any(
-                _PRODUCE & (shelf := set(_words(p.category or ""))) and "torkad" not in shelf for p in related):
+                _PRODUCE & (shelf := set(_words(category or ""))) and "torkad" not in shelf for category, _ in related):
             return None
         if role == "core" and _names_the_form(query) and product.product_role != "non_human_food":
             return None
-        if any(self._specific(p) for p in related):
+        if any(specific for _, specific in related):
             return "the store's category is for other goods"
         return None if role == "core" else "the word is not what the product is called"
 
@@ -411,7 +426,8 @@ def generic_item_index(prepared) -> GenericItemIndex:
     products = prepared.universe.products
     index = _INDEXES.get(id(products))
     if index is None or index.products is not products:
-        index = _INDEXES[id(products)] = GenericItemIndex(prepared)
+        whole = getattr(prepared, "part", None) is None
+        index = _INDEXES[id(products)] = GenericItemIndex(prepared) if whole else GenericItemIndex.for_part(prepared)
         while len(_INDEXES) > 4:
             _INDEXES.popitem(last=False)
     else:
