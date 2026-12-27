@@ -35,6 +35,9 @@ och `mine.js` är gemensamma, så B och C får rättelserna i sidan också.
 - Mindre fel: portioner gissas inte för ett länkat recept, alla varor som
   saknas nämns, citron räknas inte som en dryck på 330 ml och står under Frukt
   och grönt, och ett avbrott i nätet förklaras på svenska.
+- En inköpslista utan recept läser inte längre hela receptbiblioteket
+  (`PersonalPlanner._prior_recipe_ids` läses först när ett recept prövas).
+  Samma köp av fyra varor lokalt på varm server: 9,6 s före, 1,8 s efter.
 
 # 2026-12-25: Alternativ D, en ruta per måltid (aktiverat)
 
