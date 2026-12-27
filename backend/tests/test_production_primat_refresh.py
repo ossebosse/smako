@@ -933,3 +933,27 @@ async def test_price_build_leaves_out_an_old_store_the_cache_never_held(
             cache, database=database, city="Lund", postal_code="22350", max_age_hours=no_limit,
             now=NOW + timedelta(minutes=2),
         )
+
+
+@pytest.mark.asyncio
+async def test_a_city_past_the_search_limit_needs_the_full_catalog(tmp_path, monkeypatch) -> None:
+    database = _database(tmp_path / "registry.sqlite")
+    output = tmp_path / "out.json"
+    monkeypatch.setattr("app.services.production_primat_refresh._MAX_CONTEXTS_PER_PRODUCT_REQUEST", 0)
+    provider = _partial_catalog(tmp_path, monkeypatch, "with_searches")
+    with pytest.raises(ValueError, match="exceeds one bounded product request"):
+        await collect_city_primat_cache(database, "Lund", "22350", output, 336.0)
+    assert provider.requested_store_ids == []
+    assert not output.exists()
+    monkeypatch.setenv("PRIMAT_ICA_CATALOG_PARTIAL", "only")
+    monkeypatch.setattr("app.services.production_primat_refresh._BoundedPrimatProvider.load",
+                        lambda **_kwargs: _again(provider))
+    report = await collect_city_primat_cache(database, "Lund", "22350", output, 336.0)
+    assert report["surface"]["source"] == "catalog"
+    assert report["output"]["products"] == 2
+
+
+def _again(provider):
+    fresh = _FakeProvider(_resolution())
+    fresh._parse_product = provider._parse_product
+    return fresh
