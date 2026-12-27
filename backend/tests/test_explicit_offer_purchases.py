@@ -14,6 +14,7 @@ from app.services.lidl_product_facts import reviewed_facts
 from app.services.personal_nutrition import calculation_basis, raw_salad_instructions
 from app.services.personal_planner import PersonalPlanner
 from app.services.product_matcher import ProductMatcher
+from app.services.semantic_verdicts import SemanticVerdicts
 from app.services.user_pricing import price_candidate_for_context
 
 from grocery_data.app.domain.promotion_pricing import UserPricingContext
@@ -36,6 +37,10 @@ def test_explicit_product_purchase_through_matcher_checkout_and_audit(name):
     candidate = price_candidate_for_context(matches[0], context, on_date=date(2026, 9, 24))
     item = BasketCalculator().calculate_item(n, candidate)
     assert BasketAuditor(pantry_items=frozenset()).audit([n], [item], user_pricing_context=context).passed
+    # Kept judgements forget a refusal's reasons; the match still quotes them.
+    kept = SemanticVerdicts().for_ingredient()
+    for _again in range(2):
+        assert ProductMatcher().match(n, [p], verdicts=kept) == matches
     assert p.price is None
     assert not ProductMatcher().match(n, [p], store_ids=['a different store'])
     assert not ProductMatcher().match(n, [p.model_copy(update={'name': p.name + ' annan variant'})])

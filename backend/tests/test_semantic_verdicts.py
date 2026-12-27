@@ -18,5 +18,8 @@ def test_each_ingredient_gets_back_its_own_judgements_and_equal_ones_are_kept_on
     pasta[foods[299]] = _result(True, "annan")
     assert pasta.get(foods[298]) is None  # another food's gap is not a judgement
     assert pasta.get(foods[299]) == _result(True, "annan")
-    assert [milk.get(food) for food in foods] == [_result(n % 7 == 0, "samma") for n in range(300)]
+    for food in foods:
+        kept = milk.get(food)
+        assert kept.compatible is (food[1] % 7 == 0)
+        assert not kept.compatible or kept == _result(True, "samma")
     assert len(shared._results) == 4  # unknown, no, yes, yes for another reason

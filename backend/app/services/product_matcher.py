@@ -238,6 +238,10 @@ class ProductMatcher:
             semantic = _explicit_offer_product(ingredient, product, verdict)
             if not semantic.compatible:
                 continue
+            if not verdict.compatible and isinstance(verdicts, IngredientVerdicts):
+                # The kept "no" has lost its reasons; this product's are quoted.
+                semantic = _explicit_offer_product(ingredient, product, evaluate_product_semantics(
+                    ingredient.canonical_name, product))
             if (
                 _CONFIDENCE_RANK[semantic.confidence]
                 < _CONFIDENCE_RANK[self.minimum_semantic_confidence]
