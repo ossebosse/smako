@@ -401,7 +401,12 @@ class PriceUniverse(BaseModel):
             raise ValueError("universe_id does not match its key")
         if self.built_at.tzinfo is None or self.built_at.utcoffset() is None:
             raise ValueError("built_at must be timezone-aware")
-        product_count = len(self.products)
+        self.check_products(len(self.products), _products_digest(self.products))
+        return self
+
+    def check_products(self, product_count: int, products_digest: str) -> None:
+        """The checks against the products, for a caller that read them itself."""
+
         for field_name in (
             "canonical",
             "gtin",
@@ -415,9 +420,8 @@ class PriceUniverse(BaseModel):
             for entry in getattr(self.indexes, field_name):
                 if any(index >= product_count for index in entry.product_indexes):
                     raise ValueError(f"{field_name} index points outside products")
-        if self.products_digest != _products_digest(self.products):
+        if self.products_digest != products_digest:
             raise ValueError("products_digest does not match universe products")
-        return self
 
     def products_at(self, positions: Iterable[int]) -> tuple[Product, ...]:
         return tuple(self.products[index] for index in positions)
@@ -511,6 +515,144 @@ class PriceUniverseBuildConfig(BaseModel):
     require_provenance: bool = True
 
 
+class UniverseCollector:
+    """Indexes, pruning and digest of a list whose products arrive in order.
+
+    A list is sorted by shop first (``_product_sort_key``), so only the shop
+    being read needs its products in memory: dominance and the per-shop limit
+    never compare two shops, and the municipality-wide limit needs just the
+    few rows each shop kept (2026-12-27). ``PriceUniverseBuilder`` uses the
+    same collector for a list that is already in memory.
+    """
+
+    _MAPPED = ("gtin", "chain", "context", "category", "role", "purchase_model", "name_token")
+
+    def __init__(self, config: PriceUniverseBuildConfig | None = None) -> None:
+        self.config = config or PriceUniverseBuildConfig()
+        self.count = 0
+        self._digest = hashlib.sha256()
+        self._mappings: dict[str, dict[str, list[int]]] = {
+            name: defaultdict(list) for name in self._MAPPED
+        }
+        self._context: str | None = None
+        self._last_key: tuple[str, str] | None = None
+        # The current shop's products with a known canonical food.
+        self._rows: dict[int, Product] = {}
+        self._canonical: dict[str, list[int]] = defaultdict(list)
+        # What every finished shop kept, for the municipality-wide limit.
+        self._kept_rows: dict[int, Product] = {}
+        self._kept: dict[str, list[int]] = defaultdict(list)
+        self._eligible = self._dominance_pruned = self._context_pruned = 0
+
+    @property
+    def products_digest(self) -> str:
+        return self._digest.hexdigest()
+
+    def add(self, product: Product) -> int:
+        """Take the next product and return its position in the list."""
+        key = (product.store_id, product.product_id)
+        if self._last_key is not None and key < self._last_key:
+            raise PriceUniverseError("products must arrive in the order of the list")
+        self._last_key = key
+        if product.store_id != self._context:
+            self._finish_context()
+            self._context = product.store_id
+        index = self.count
+        self.count += 1
+        _add_to_digest(self._digest, product)
+        if product.canonical_food:
+            canonical = _canonical_key(product.canonical_food)
+            # Product's backward-compatible model fills a missing source
+            # canonical with canonical_name.  Only taxonomy identities are
+            # safe for the direct index; arbitrary names remain available
+            # through the lexical-token fallback and the semantic gate.
+            if canonical in _KNOWN_CANONICAL_KEYS:
+                self._canonical[canonical].append(index)
+                self._rows[index] = product
+        mappings = self._mappings
+        if product.gtin:
+            mappings["gtin"][product.gtin].append(index)
+        if product.chain:
+            mappings["chain"][product.chain.casefold().strip()].append(index)
+        mappings["context"][product.store_id].append(index)
+        mappings["purchase_model"][product.sale_model.value].append(index)
+        if product.category:
+            mappings["category"][_index_key(product.category)].append(index)
+        if product.product_role:
+            mappings["role"][_index_key(product.product_role)].append(index)
+        for token in _name_tokens(
+            " ".join(
+                value
+                for value in (product.name, product.canonical_name, product.brand or "")
+                if value
+            )
+        ):
+            mappings["name_token"][token].append(index)
+        return index
+
+    def _finish_context(self) -> None:
+        for canonical in sorted(self._canonical):
+            positions = tuple(self._canonical[canonical])
+            self._eligible += len(positions)
+            if self.config.dominance_pruning:
+                positions, removed = _dominance_prune(self._rows, canonical, positions)
+                self._dominance_pruned += removed
+            kept = _stratified_top_k(
+                self._rows,
+                positions,
+                self.config.max_products_per_canonical_per_context,
+                include_context=False,
+            )
+            self._context_pruned += len(positions) - len(kept)
+            self._kept[canonical].extend(kept)
+            self._kept_rows.update((position, self._rows[position]) for position in kept)
+        self._canonical.clear()
+        self._rows = {}
+
+    def finish(self) -> tuple[PriceUniverseIndexes, dict[str, int]]:
+        """The indexes and the counts of ``PriceUniverseBuildStats``."""
+        self._finish_context()
+        selected: dict[str, tuple[int, ...]] = {}
+        global_pruned = 0
+        for canonical in sorted(self._kept):
+            before = tuple(sorted(self._kept[canonical]))
+            after = _stratified_top_k(
+                self._kept_rows,
+                before,
+                self.config.max_products_per_canonical_global,
+                include_context=True,
+            )
+            global_pruned += len(before) - len(after)
+            selected[canonical] = after
+        contexts = tuple(sorted(self._mappings["context"]))
+        context_bits = {context_id: 1 << index for index, context_id in enumerate(contexts)}
+        indexes = PriceUniverseIndexes(
+            canonical=_index_entries(selected),
+            **{name: _index_entries(self._mappings[name]) for name in self._MAPPED},
+            context_order=contexts,
+            store_availability=tuple(
+                StoreAvailabilityEntry(
+                    canonical=canonical,
+                    context_mask=sum(
+                        {context_bits[self._kept_rows[position].store_id] for position in positions}
+                    ),
+                )
+                for canonical, positions in selected.items()
+            ),
+        )
+        return indexes, {
+            "raw_products": self.count,
+            "eligible_products": self._eligible,
+            "canonical_mappings_before_pruning": self._eligible,
+            "canonical_mappings": sum(len(rows) for rows in selected.values()),
+            "canonical_index_count": len(selected),
+            "dominance_pruned": self._dominance_pruned,
+            "per_context_top_k_pruned": self._context_pruned,
+            "global_top_k_pruned": global_pruned,
+            "products_without_canonical": self.count - self._eligible,
+        }
+
+
 class PriceUniverseBuilder:
     """Build all indexes once for one promoted snapshot set."""
 
@@ -553,124 +695,13 @@ class PriceUniverseBuilder:
     ) -> PriceUniverse:
         started = perf_counter()
         ordered = tuple(sorted(products, key=_product_sort_key))
-        if self.config.require_provenance:
-            for product in ordered:
-                _validate_product_provenance(key, product)
-        if self.config.fail_on_ineligible_member_price:
-            for product in ordered:
-                if _uses_disabled_member_price(key, product):
-                    raise IneligibleMemberPriceError(
-                        f"disabled membership appears to drive {product.store_id}/"
-                        f"{product.product_id} checkout price"
-                    )
-
-        raw_canonical: dict[str, list[int]] = defaultdict(list)
-        for index, product in enumerate(ordered):
-            if product.canonical_food:
-                canonical = _canonical_key(product.canonical_food)
-                # Product's backward-compatible model fills a missing source
-                # canonical with canonical_name.  Only taxonomy identities are
-                # safe for the direct index; arbitrary names remain available
-                # through the lexical-token fallback and the semantic gate.
-                if canonical in _KNOWN_CANONICAL_KEYS:
-                    raw_canonical[canonical].append(index)
-
-        selected_canonical: dict[str, tuple[int, ...]] = {}
-        dominance_pruned = 0
-        context_pruned = 0
-        global_pruned = 0
-        for canonical in sorted(raw_canonical):
-            positions = tuple(raw_canonical[canonical])
-            if self.config.dominance_pruning:
-                positions, removed = _dominance_prune(ordered, canonical, positions)
-                dominance_pruned += removed
-
-            by_context: dict[str, list[int]] = defaultdict(list)
-            for position in positions:
-                by_context[ordered[position].store_id].append(position)
-            context_selected: list[int] = []
-            for context_id in sorted(by_context):
-                before = tuple(by_context[context_id])
-                after = _stratified_top_k(
-                    ordered,
-                    before,
-                    self.config.max_products_per_canonical_per_context,
-                    include_context=False,
-                )
-                context_pruned += len(before) - len(after)
-                context_selected.extend(after)
-            before_global = tuple(sorted(context_selected))
-            after_global = _stratified_top_k(
-                ordered,
-                before_global,
-                self.config.max_products_per_canonical_global,
-                include_context=True,
-            )
-            global_pruned += len(before_global) - len(after_global)
-            selected_canonical[canonical] = tuple(sorted(after_global))
-
-        mappings: dict[str, dict[str, list[int]]] = {
-            "gtin": defaultdict(list),
-            "chain": defaultdict(list),
-            "context": defaultdict(list),
-            "category": defaultdict(list),
-            "role": defaultdict(list),
-            "purchase_model": defaultdict(list),
-            "name_token": defaultdict(list),
-        }
-        for index, product in enumerate(ordered):
-            if product.gtin:
-                mappings["gtin"][product.gtin].append(index)
-            if product.chain:
-                mappings["chain"][product.chain.casefold().strip()].append(index)
-            mappings["context"][product.store_id].append(index)
-            mappings["purchase_model"][product.sale_model.value].append(index)
-            if product.category:
-                mappings["category"][_index_key(product.category)].append(index)
-            if product.product_role:
-                mappings["role"][_index_key(product.product_role)].append(index)
-            for token in _name_tokens(
-                " ".join(
-                    value
-                    for value in (
-                        product.name,
-                        product.canonical_name,
-                        product.brand or "",
-                    )
-                    if value
-                )
-            ):
-                mappings["name_token"][token].append(index)
-
-        contexts = tuple(sorted(mappings["context"]))
-        context_bits = {context_id: 1 << index for index, context_id in enumerate(contexts)}
-        availability = tuple(
-            StoreAvailabilityEntry(
-                canonical=canonical,
-                context_mask=sum(
-                    {
-                        context_bits[ordered[position].store_id]
-                        for position in selected_canonical[canonical]
-                    }
-                ),
-            )
-            for canonical in sorted(selected_canonical)
-        )
-        indexes = PriceUniverseIndexes(
-            canonical=_index_entries(selected_canonical),
-            gtin=_index_entries(mappings["gtin"]),
-            chain=_index_entries(mappings["chain"]),
-            context=_index_entries(mappings["context"]),
-            category=_index_entries(mappings["category"]),
-            role=_index_entries(mappings["role"]),
-            purchase_model=_index_entries(mappings["purchase_model"]),
-            name_token=_index_entries(mappings["name_token"]),
-            context_order=contexts,
-            store_availability=availability,
-        )
+        for product in ordered:
+            check_product(key, product, self.config, snapshot_ids=key.snapshot_ids)
+        collector = UniverseCollector(self.config)
+        for product in ordered:
+            collector.add(product)
+        indexes, counts = collector.finish()
         elapsed_ms = (perf_counter() - started) * 1000
-        canonical_before = sum(len(rows) for rows in raw_canonical.values())
-        canonical_after = sum(len(rows) for rows in selected_canonical.values())
         timestamp = built_at or datetime.now(tz=UTC)
         if timestamp.tzinfo is None or timestamp.utcoffset() is None:
             raise ValueError("built_at must be timezone-aware")
@@ -678,19 +709,11 @@ class PriceUniverseBuilder:
             universe_id=key.universe_id,
             key=key,
             built_at=timestamp.astimezone(UTC),
-            products_digest=_products_digest(ordered),
+            products_digest=collector.products_digest,
             products=ordered,
             indexes=indexes,
             stats=PriceUniverseBuildStats(
-                raw_products=len(ordered),
-                eligible_products=canonical_before,
-                canonical_mappings_before_pruning=canonical_before,
-                canonical_mappings=canonical_after,
-                canonical_index_count=len(selected_canonical),
-                dominance_pruned=dominance_pruned,
-                per_context_top_k_pruned=context_pruned,
-                global_top_k_pruned=global_pruned,
-                products_without_canonical=len(ordered) - canonical_before,
+                **counts,
                 build_time_ms=round(elapsed_ms, 3),
             ),
         )
@@ -1137,17 +1160,21 @@ def _model_digest(model: BaseModel) -> str:
 def _products_digest(products: Sequence[Product]) -> str:
     digest = hashlib.sha256()
     for product in products:
-        payload = product.model_dump(mode="json", exclude_computed_fields=True)
-        digest.update(
-            json.dumps(
-                payload,
-                ensure_ascii=False,
-                sort_keys=True,
-                separators=(",", ":"),
-            ).encode("utf-8")
-        )
-        digest.update(b"\n")
+        _add_to_digest(digest, product)
     return digest.hexdigest()
+
+
+def _add_to_digest(digest: hashlib._Hash, product: Product) -> None:
+    payload = product.model_dump(mode="json", exclude_computed_fields=True)
+    digest.update(
+        json.dumps(
+            payload,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+    )
+    digest.update(b"\n")
 
 
 def _canonical_key(value: str) -> str:
@@ -1277,7 +1304,7 @@ def _dominates(cheaper: Product, dearer: Product) -> bool:
 
 
 def _dominance_prune(
-    products: Sequence[Product], canonical: str, positions: Sequence[int]
+    products: Sequence[Product] | Mapping[int, Product], canonical: str, positions: Sequence[int]
 ) -> tuple[tuple[int, ...], int]:
     groups: dict[tuple[object, ...], list[int]] = defaultdict(list)
     for position in positions:
@@ -1328,7 +1355,7 @@ def _candidate_rank(product: Product) -> tuple[object, ...]:
 
 
 def _stratified_top_k(
-    products: Sequence[Product],
+    products: Sequence[Product] | Mapping[int, Product],
     positions: Sequence[int],
     limit: int | None,
     *,
@@ -1405,13 +1432,32 @@ def _uses_disabled_member_price(key: PriceUniverseKey, product: Product) -> bool
     return bool(leaked - active_public_prices)
 
 
-def _validate_product_provenance(key: PriceUniverseKey, product: Product) -> None:
+def check_product(
+    key: PriceUniverseKey,
+    product: Product,
+    config: PriceUniverseBuildConfig,
+    *,
+    snapshot_ids: Iterable[str] | None = None,
+) -> None:
+    """The row checks of a build. ``snapshot_ids`` is left out by a caller that
+    makes the list's key from the very snapshots it reads here."""
+
+    if config.require_provenance:
+        _validate_product_provenance(product, snapshot_ids)
+    if config.fail_on_ineligible_member_price and _uses_disabled_member_price(key, product):
+        raise IneligibleMemberPriceError(
+            f"disabled membership appears to drive {product.store_id}/"
+            f"{product.product_id} checkout price"
+        )
+
+
+def _validate_product_provenance(product: Product, snapshot_ids: Iterable[str] | None) -> None:
     provenance = product.source_provenance
     if provenance is None:
         raise PriceUniverseError(
             f"product {product.store_id}/{product.product_id} is missing source provenance"
         )
-    if provenance.source_snapshot_id not in key.snapshot_ids:
+    if snapshot_ids is not None and provenance.source_snapshot_id not in snapshot_ids:
         raise PriceUniverseError(
             f"product {product.store_id}/{product.product_id} references snapshot "
             f"{provenance.source_snapshot_id!r} outside the universe key"
@@ -1447,6 +1493,8 @@ __all__ = [
     "PriceUniverseStatus",
     "PriceUniverseValidationError",
     "SemanticCandidateCache",
+    "UniverseCollector",
     "canonical_requirement_hash",
     "canonical_requirement_items",
+    "check_product",
 ]

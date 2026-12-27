@@ -178,6 +178,14 @@ class OwnGroceryPriceProvider(GroceryPriceProvider):
         self.offer_projection_diagnostics: dict[str, dict[str, int]] = {}
         self._product_search_cache: dict[tuple[str, tuple[str, ...]], tuple[Product, ...]] = {}
 
+    def release_products(self) -> None:
+        """Forget read products; the next call reads them again.
+
+        A price build is done with a shop once its rows are written.
+        """
+        self._catalog_cache.clear()
+        self._product_search_cache.clear()
+
     async def aclose(self) -> None:
         if self._owns_client:
             await self._client.aclose()

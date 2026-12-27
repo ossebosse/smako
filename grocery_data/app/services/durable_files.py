@@ -150,9 +150,34 @@ def atomic_write_bytes(
             pass
 
 
+def atomic_copy_file(source: Path, destination: Path, *, sha256: str) -> None:
+    """Copy a large file whose exact contents are known, then replace.
+
+    The copy is read back from disk and must have the expected hash, so a
+    source that changed meanwhile or a short write never gets the real name.
+    """
+
+    destination = destination.resolve()
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temporary = destination.with_name(f".{destination.name}.{uuid4().hex}.tmp")
+    try:
+        descriptor = os.open(temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        with os.fdopen(descriptor, "wb") as target, source.open("rb") as handle:
+            shutil.copyfileobj(handle, target, 1024 * 1024)
+            target.flush()
+            os.fsync(target.fileno())
+        if _sha256(temporary) != sha256:
+            raise OSError(errno.EIO, "copied file hash verification failed")
+        os.replace(temporary, destination)
+        _fsync_directory(destination.parent)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 __all__ = [
     "InsufficientStorageError",
     "StoragePreflight",
+    "atomic_copy_file",
     "atomic_write_bytes",
     "require_free_space",
 ]

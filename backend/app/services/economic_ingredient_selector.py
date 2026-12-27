@@ -400,28 +400,17 @@ class EconomicIngredientSelector:
 
         # Several taxonomy entries may intentionally share a provider query.
         # Search it once and validate the result independently for each entry.
-        query_order = tuple(dict.fromkeys(entry.search_query for entry in self.taxonomy))
         # A result is dropped as soon as its last entry has used it: keeping
         # all of them took about 5 GB for Malmö (see ordered_searches).
         entries_left = Counter(entry.search_query for entry in self.taxonomy)
         search_results: dict[str, list[Product]] = {}
         searches = ordered_searches(
-            query_order,
+            self.query_order,
             lambda query: provider.search_products(query, store_ids),
             concurrency=self.concurrency,
         )
         products_considered = 0
 
-        signals_by_category: dict[
-            IngredientCategory,
-            list[
-                tuple[
-                    EconomicIngredientSignal,
-                    list[ProductCandidate],
-                    list[ProductCandidate],
-                ]
-            ],
-        ] = defaultdict(list)
         matched_candidates_by_name: dict[str, list[ProductCandidate]] = {}
 
         for entry in self.taxonomy:
@@ -438,16 +427,52 @@ class EconomicIngredientSelector:
                 if entries_left[entry.search_query]
                 else search_results.pop(entry.search_query)
             )
-            ingredient = NormalizedIngredient(
-                canonical_name=entry.canonical,
-                display_name=entry.display_name,
-                required_quantity=entry.typical_meal_quantity,
-                unit=entry.expected_unit,
-            )
             with performance_span("canonical_matching"):
-                matched = self.matcher.match(ingredient, products, store_ids=store_ids)
+                matched = self.matcher.match(
+                    self.requirement(entry), products, store_ids=store_ids
+                )
             del products
             matched_candidates_by_name[entry.canonical] = list(matched)
+
+        await searches.aclose()  # it still refers to the last result
+        pool = self.pool_from_matches(matched_candidates_by_name, products_considered)
+        record_performance_seconds("economic_ingredient_pool", perf_counter() - started)
+        return pool
+
+    @property
+    def query_order(self) -> tuple[str, ...]:
+        """Every distinct search of the taxonomy, in order of first use."""
+
+        return tuple(dict.fromkeys(entry.search_query for entry in self.taxonomy))
+
+    @staticmethod
+    def requirement(entry: IngredientTaxonomyEntry) -> NormalizedIngredient:
+        return NormalizedIngredient(
+            canonical_name=entry.canonical,
+            display_name=entry.display_name,
+            required_quantity=entry.typical_meal_quantity,
+            unit=entry.expected_unit,
+        )
+
+    def pool_from_matches(
+        self,
+        matched_candidates_by_name: dict[str, list[ProductCandidate]],
+        products_considered: int,
+    ) -> EconomicIngredientPool:
+        """The economic half of ``select``: from every shop's matches to the pool."""
+
+        signals_by_category: dict[
+            IngredientCategory,
+            list[
+                tuple[
+                    EconomicIngredientSignal,
+                    list[ProductCandidate],
+                    list[ProductCandidate],
+                ]
+            ],
+        ] = defaultdict(list)
+        for entry in self.taxonomy:
+            matched = matched_candidates_by_name[entry.canonical]
             all_semantic_candidates = self.validate_semantic_candidates(
                 entry,
                 matched,
@@ -484,7 +509,6 @@ class EconomicIngredientSelector:
                 (signal, candidates, all_semantic_candidates)
             )
 
-        await searches.aclose()  # it still refers to the last result
         increment_performance_counter("products_loaded", products_considered)
 
         ingredients: list[EconomicIngredientSignal] = []
@@ -508,7 +532,7 @@ class EconomicIngredientSelector:
             candidates_by_name=candidates_by_name,
             semantic_candidates_by_name=semantic_candidates_by_name,
             matched_candidates_by_name=matched_candidates_by_name,
-            search_queries_executed=len(query_order),
+            search_queries_executed=len(self.query_order),
             products_considered=products_considered,
         )
         increment_performance_counter(
@@ -516,7 +540,6 @@ class EconomicIngredientSelector:
             sum(len(rows) for rows in candidates_by_name.values()),
         )
         increment_performance_counter("canonical_mappings", len(candidates_by_name))
-        record_performance_seconds("economic_ingredient_pool", perf_counter() - started)
         return pool
 
     def validate_semantic_candidates(

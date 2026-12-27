@@ -40,7 +40,6 @@ from app.services.performance_trace import activate_performance_trace
 from app.services.planner_memory import release_idle_memory
 from app.services.price_universe_runtime import (
     PreparedPriceUniverseArtifact,
-    PreparedPriceUniverseManager,
 )
 from fastapi import FastAPI
 from sqlalchemy.pool import NullPool
@@ -657,6 +656,7 @@ async def build_city_price_universe(
         municipal_willys_stores=municipal_willys_stores,
         municipal_hemkop_stores=catalog_stores(normalized_city),
     )
+    extra_sources: list[OwnGroceryPriceProvider] = []
     bindings: list[ProviderBinding] = []
     own_chains = frozenset(
         chain
@@ -711,6 +711,7 @@ async def build_city_price_universe(
                 offer_own = OwnGroceryPriceProvider("http://optional-ica-offers.local", client=offer_client,
                                                    include_offers_only=True, include_conditional_offer_products=True,
                                                    max_age_hours=max_price_age_hours)
+                extra_sources.append(offer_own)
             except (OSError, ValueError, sqlite3.Error) as exc:
                 offer_setup_error = type(exc).__name__
         provider = IcaAreaOfferProvider(provider, offer_own, database=offer_database,
@@ -733,6 +734,7 @@ async def build_city_price_universe(
                                             base_url='http://optional-hemkop-offers.local/')
             hemkop_own = OwnGroceryPriceProvider('http://optional-hemkop-offers.local', client=hemkop_client,
                 include_offers_only=True, include_conditional_offer_products=True, max_age_hours=max_price_age_hours)
+            extra_sources.append(hemkop_own)
             coop_resources.append((hemkop_client, hemkop_engine))
         except (OSError, ValueError, sqlite3.Error) as exc:
             hemkop_setup_error = type(exc).__name__
@@ -759,6 +761,7 @@ async def build_city_price_universe(
             coop_own = OwnGroceryPriceProvider("http://optional-coop-offers.local", client=coop_client,
                 include_offers_only=True, include_conditional_offer_products=True,
                 max_age_hours=max_price_age_hours, use_member_prices=False)
+            extra_sources.append(coop_own)
             provider = CoopMunicipalityOfferProvider(provider, coop_own, database=source["database"],
                 inventory=source["inventory"], include_xtra=source.get("include_xtra", False))
         except (OSError, ValueError, sqlite3.Error) as exc:
@@ -777,6 +780,7 @@ async def build_city_price_universe(
                 cg_own = OwnGroceryPriceProvider("http://municipal-citygross.local", client=cg_client,
                     include_offers_only=True, include_conditional_offer_products=True,
                     max_age_hours=max_price_age_hours, use_member_prices=False)
+                extra_sources.append(cg_own)
                 citygross_loaded.append({**source, "own": cg_own})
             except (OSError, ValueError, sqlite3.Error) as exc:
                 citygross_errors.append({"status": "source_setup_failed", "error_type": type(exc).__name__})
@@ -796,6 +800,7 @@ async def build_city_price_universe(
                 ld_own = OwnGroceryPriceProvider("http://municipal-lidl.local", client=ld_client,
                     include_offers_only=True, include_conditional_offer_products=True,
                     max_age_hours=max_price_age_hours, use_member_prices=False)
+                extra_sources.append(ld_own)
                 lidl_loaded.append({**source, "own": ld_own})
             except (OSError, ValueError, sqlite3.Error) as exc:
                 lidl_errors.append({"status": "source_setup_failed", "error_type": type(exc).__name__})
@@ -815,6 +820,7 @@ async def build_city_price_universe(
                 wf_own = OwnGroceryPriceProvider("http://municipal-willys-flyer.local", client=wf_client,
                     include_offers_only=True, include_conditional_offer_products=True,
                     max_age_hours=max_price_age_hours, use_member_prices=False)
+                extra_sources.append(wf_own)
                 willys_flyer_loaded.append({**source, "own": wf_own})
             except (OSError, ValueError, sqlite3.Error) as exc:
                 willys_flyer_errors.append({"status": "source_setup_failed", "error_type": type(exc).__name__})
@@ -828,6 +834,12 @@ async def build_city_price_universe(
 
     staging = output.with_name(f".{output.name}.{uuid4().hex}.candidate")
     staging_temporary = staging.with_name(staging.name + ".tmp")
+    sources = [own, *extra_sources]
+
+    def release_sources() -> None:
+        for source in sources:
+            source.release_products()
+
     prepared = None
     network_attempts = 0
     build_ms = serialization_ms = validation_ms = 0.0
@@ -837,7 +849,7 @@ async def build_city_price_universe(
         # The searches read local files in this process, so several at once
         # gain no time and each holds a copied catalogue in memory.
         service.economic_selector.concurrency = 1
-        manager = PreparedPriceUniverseManager()
+        from app.services.price_universe_by_store import build_list_by_store, check_list_by_store
         from app.services.price_universe_runtime import SOURCE_STRATEGY_VERSION
 
         strategy_version = SOURCE_STRATEGY_VERSION
@@ -852,7 +864,10 @@ async def build_city_price_universe(
         build_started = perf_counter()
         with activate_performance_trace() as trace, _network_disabled() as attempts:
             try:
-                prepared = await manager.build_and_activate(
+                # A few shops at a time, each forgotten once written: the
+                # whole list never has to fit in memory.
+                prepared = await build_list_by_store(
+                    staging,
                     city=normalized_city,
                     postal_codes=(normalized_postal,),
                     provider=provider,
@@ -860,6 +875,7 @@ async def build_city_price_universe(
                     selector=service.economic_selector,
                     built_at=now,
                     source_strategy_version=strategy_version,
+                    release=release_sources,
                 )
             finally:
                 network_attempts = attempts["count"]
@@ -877,12 +893,7 @@ async def build_city_price_universe(
         if external_cache is not None and external_before != _file_state(external_cache):
             raise RuntimeError("external cache changed during PriceUniverse build")
 
-        serialization_started = perf_counter()
-        PreparedPriceUniverseManager.write_unread_artifact(prepared, staging)
-        serialization_ms = (perf_counter() - serialization_started) * 1000
-
-        # The file is read back in full below. What was built leaves memory
-        # first (2026-12-17): both at once took the beta server's last memory.
+        serialization_ms = performance.timings_ms.get("write_price_universe", 0.0)
         status = prepared.status(now=now)
         built = {
             "price_universe_id": prepared.universe.universe_id,
@@ -898,19 +909,17 @@ async def build_city_price_universe(
             ),
             "oldest_price_age_hours": status.oldest_price_age_hours,
         }
-        product_count = len(prepared.universe.products)
-        del prepared, manager, service
+        product_count = prepared.universe.stats.raw_products
+        del prepared, service
         release_idle_memory()
 
         validation_started = perf_counter()
-        artifact = PreparedPriceUniverseArtifact.from_file(staging)
-        restored = artifact.restore()
+        restored = check_list_by_store(staging)
         if restored.universe.universe_id != built["price_universe_id"]:
             raise RuntimeError("serialized PriceUniverse identity changed during validation")
-        if len(restored.universe.products) != product_count:
+        if restored.universe.stats.raw_products != product_count:
             raise RuntimeError("serialized PriceUniverse product count changed during validation")
-        schema_version = artifact.schema_version
-        del artifact, restored
+        del restored
         validation_ms = (perf_counter() - validation_started) * 1000
 
         if database_before != _file_state(database):
@@ -938,7 +947,8 @@ async def build_city_price_universe(
             "artifact": {
                 "file": output.name,
                 "bytes": output.stat().st_size,
-                "schema_version": schema_version,
+                "schema_version": PreparedPriceUniverseArtifact.model_fields[
+                    "schema_version"].default,
                 "validated": True,
             },
             "timing_ms": {

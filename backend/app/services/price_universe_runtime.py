@@ -241,8 +241,8 @@ class PreparedPriceUniverseArtifact(BaseModel):
                     )
         return self
 
-    def restore(self) -> PreparedPriceUniverse:
-        pool = EconomicIngredientPool(
+    def economic_pool(self) -> EconomicIngredientPool:
+        return EconomicIngredientPool(
             ingredients=list(self.ingredients),
             candidates_by_name={
                 row.canonical: list(row.candidates) for row in self.canonical_candidates
@@ -256,10 +256,12 @@ class PreparedPriceUniverseArtifact(BaseModel):
             search_queries_executed=self.search_queries_executed,
             products_considered=self.products_considered,
         )
+
+    def restore(self) -> PreparedPriceUniverse:
         return PreparedPriceUniverse(
             universe=self.universe,
             stores=self.stores,
-            economic_pool=pool,
+            economic_pool=self.economic_pool(),
             source_name=self.source_name,
             oldest_observed_at=self.oldest_observed_at.astimezone(UTC),
         )
@@ -450,6 +452,42 @@ def menu_search_cache_key(
     return hashlib.sha256(encoded).hexdigest()
 
 
+# Missing trustworthy timestamps are deliberately ancient. Such a context can
+# never slip into a consumer basket as implicitly current.
+UNKNOWN_OBSERVATION = datetime.min.replace(tzinfo=UTC)
+
+
+def context_observations(
+    products: Iterable[Product],
+) -> tuple[tuple[Product, ...], frozenset[str], dict[str, datetime]]:
+    """Campaign products, shops with a base range, and each shop's oldest price.
+
+    Takes a whole list or the products of one shop: no shop affects another.
+    """
+    products = tuple(products)
+    # A remembered ordinary price (is_remembered_price) does not make the
+    # shop's range known, so its shop still counts as a campaign shop.
+    campaigns = tuple(p for p in products if is_campaign_only(p) or is_remembered_price(p))
+    base_ids = frozenset(
+        p.store_id for p in products if not (is_campaign_only(p) or is_remembered_price(p)))
+    better_dated = base_ids | {p.store_id for p in campaigns if is_campaign_only(p)}
+    observed: dict[str, datetime] = {}
+    for product in products:
+        if is_campaign_only(product) and product.store_id in base_ids:
+            # An old but date-valid optional campaign cannot age its base.
+            continue
+        if is_remembered_price(product) and product.store_id in better_dated:
+            continue  # Shown with its own date; the shop's other prices are newer.
+        provenance = product.source_provenance
+        observed_at = provenance.source_observed_at if provenance is not None else None
+        if observed_at is None or observed_at.tzinfo is None or observed_at.utcoffset() is None:
+            observed[product.store_id] = UNKNOWN_OBSERVATION
+            continue
+        observed_at = observed_at.astimezone(UTC)
+        observed[product.store_id] = min(observed.get(product.store_id, observed_at), observed_at)
+    return campaigns, base_ids, observed
+
+
 @dataclass(frozen=True, slots=True, weakref_slot=True)
 class PreparedPriceUniverse:
     """One validated universe plus the meal-ready semantic/economic projection."""
@@ -491,50 +529,47 @@ class PreparedPriceUniverse:
         object.__setattr__(self, "product_search_index", ProductSearchIndex(self))
 
         store_ids = {store.store_id for store in self.stores}
-        observed_by_context: dict[str, list[datetime]] = defaultdict(list)
-        # A remembered ordinary price (is_remembered_price) does not make the
-        # shop's range known, so its shop still counts as a campaign shop.
-        campaigns = tuple(p for p in self.universe.products if is_campaign_only(p) or is_remembered_price(p))
-        object.__setattr__(self, '_campaign_products', campaigns)
-        object.__setattr__(self, '_base_context_ids', frozenset(
-            p.store_id for p in self.universe.products if not (is_campaign_only(p) or is_remembered_price(p))))
-        better_dated = self._base_context_ids | {p.store_id for p in campaigns if is_campaign_only(p)}
-        contexts_with_unknown_observation: set[str] = set()
-        for product in self.universe.products:
-            if product.store_id not in store_ids:
-                continue
-            if is_campaign_only(product) and product.store_id in self._base_context_ids:
-                # An old but date-valid optional campaign cannot age its base.
-                continue
-            if is_remembered_price(product) and product.store_id in better_dated:
-                continue  # Shown with its own date; the shop's other prices are newer.
-            provenance = product.source_provenance
-            if provenance is None:
-                contexts_with_unknown_observation.add(product.store_id)
-                continue
-            observed_at = provenance.source_observed_at
-            if observed_at.tzinfo is None or observed_at.utcoffset() is None:
-                contexts_with_unknown_observation.add(product.store_id)
-                continue
-            observed_by_context[product.store_id].append(
-                observed_at.astimezone(UTC)
-            )
-        # Missing trustworthy timestamps are deliberately ancient. Such a
-        # context can never slip into a consumer basket as implicitly current.
-        unknown = datetime.min.replace(tzinfo=UTC)
+        campaigns, base_ids, observed = context_observations(self.universe.products)
+        self._set_observations(store_ids, campaigns, base_ids, observed)
+
+    def _set_observations(self, store_ids, campaigns, base_ids, observed) -> None:
+        object.__setattr__(self, "_campaign_products", campaigns)
+        object.__setattr__(self, "_base_context_ids", base_ids)
         object.__setattr__(
             self,
             "_context_oldest_observed_at",
             tuple(
-                (
-                    store_id,
-                    unknown
-                    if store_id in contexts_with_unknown_observation
-                    else min(observed_by_context.get(store_id, (unknown,))),
-                )
+                (store_id, observed.get(store_id, UNKNOWN_OBSERVATION))
                 for store_id in sorted(store_ids)
             ),
         )
+
+    @classmethod
+    def outline(
+        cls, artifact: PreparedPriceUniverseArtifact, *, campaigns, base_ids, observed
+    ) -> PreparedPriceUniverse:
+        """Everything about a list except its products and product search.
+
+        A build or check that reads one shop at a time ends here: status,
+        freshness, stores and the economic pool answer as for a loaded list.
+        Never activated: it has nothing to plan with.
+        """
+        prepared = object.__new__(cls)
+        prepared.__setstate__({
+            "universe": artifact.universe,
+            "stores": artifact.stores,
+            "economic_pool": artifact.economic_pool(),
+            "source_name": artifact.source_name,
+            "source_diagnostics": (),
+            "oldest_observed_at": artifact.oldest_observed_at.astimezone(UTC),
+            "product_search_index": None,
+            "_context_oldest_observed_at": (),
+            "_campaign_products": (),
+            "_base_context_ids": frozenset(),
+        })
+        prepared._set_observations(
+            {store.store_id for store in artifact.stores}, campaigns, base_ids, observed)
+        return prepared
 
     # A binary snapshot (price_universe_snapshot) holds the validated data and
     # the finished indexes; caches and locks start empty on load, as after a
@@ -556,6 +591,13 @@ class PreparedPriceUniverse:
                 object.__setattr__(self, item.name, item.default_factory())
             elif item.default is not MISSING:
                 object.__setattr__(self, item.name, item.default)
+
+    @property
+    def oldest_base_observed_at(self) -> datetime | None:
+        """The oldest ordinary price; None without one of known age."""
+        ages = [seen for store_id, seen in self._context_oldest_observed_at
+                if store_id in self._base_context_ids and seen != UNKNOWN_OBSERVATION]
+        return min(ages, default=None)
 
     def _active_campaign_contexts(self, on_date: date) -> frozenset[str]:
         """Pure existential campaign evidence for this immutable price artifact.

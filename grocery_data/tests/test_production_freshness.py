@@ -637,7 +637,7 @@ async def test_daily_refresh_cli_activates_explicit_local_candidate_without_prov
     monkeypatch.setattr(grocery_cli, "_ensure_backend_import_path", lambda: None)
     monkeypatch.setattr(
         grocery_cli,
-        "validate_backend_prepared_universe_artifact",
+        "validate_backend_prepared_universe_file",
         lambda payload, city: _artifact_metadata(payload, city),
     )
     monkeypatch.setenv("PYTHON_DOTENV_DISABLED", "1")
@@ -730,7 +730,7 @@ def test_activate_price_universe_command_is_closed_and_persistent(
     monkeypatch.setattr(grocery_cli, "_ensure_backend_import_path", lambda: None)
     monkeypatch.setattr(
         grocery_cli,
-        "validate_backend_prepared_universe_artifact",
+        "validate_backend_prepared_universe_file",
         lambda _payload, city: PreparedUniverseArtifactMetadata(
             city=city,
             scope_id=f"city:{city}",
