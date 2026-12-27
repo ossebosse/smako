@@ -151,7 +151,21 @@ Nej, inte hela. Uppskattat från Lund, Malmö och provbygget (ca 16 kB per rad):
 | Provet: 6 Coop och 5 Hemköp | 120 000 | 2,1 GB (mätt) | ca 1 GB |
 | Hela: även 15 fulla ICA och 5–10 Willys | ca 320 000–370 000 | ca 5,5–6,5 GB | ca 3–4 GB |
 
-Servern har ca 4 GB ledigt. Tre vägar framåt:
+**Mätt 2026-12-27** på de priser som hämtningskön samlat in, byggt på
+utvecklingsdatorn med dagens kod:
+
+| | Rader | Minne vid bygget | Extra minne i appen | Tid |
+|---|---|---|---|---|
+| Coop och Hemköp, fullt sortiment, och erbjudanden från Coop, Hemköp, ICA, Lidl och Willys (161 butiker, mätt) | 132 510 | 2,4 GB | 1,1 GB | 11 min |
+| Hela, med 24 fulla ICA och 5–10 Willys (uppskattat rakt av) | ca 600 000–650 000 | ca 11 GB | ca 5 GB | ca 50 min |
+
+Uppskattningen räknar 17 400 rader per ICA-butik och ca 10 000 per Willysbutik, som i
+Malmö. Tabellen före räknade med 15 ICA-butiker, men kommunen har 24 med fullt sortiment.
+Hela Stockholm ryms alltså inte på 16 GB med en färdig prislista per kommun, även sedan
+den gamla planeraren är borta. Varuregistret och priserna per butik (steg 2–4) behövs
+före ICA:s och Willys fulla sortiment. Coop, Hemköp och erbjudandena ryms i dag.
+
+Servern hade ca 4 GB ledigt när vägarna nedan skrevs, och drygt 8 GB den 27 december:
 
 1. **Ta bort gamla sökningen och uppvärmningen först.** Det frigör minst 2 GB, troligen
    mer. Det kräver att Alternativ C är godkänt. Hela Stockholm kan rymmas efter det, men
