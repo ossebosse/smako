@@ -214,18 +214,32 @@ def expected_seconds(unit, state) -> int:
 
 
 def record(state, unit, *, status, started, finished, facts=None) -> dict:
-    """``status``: ok, failed or blocked. A refusal stops the whole chain for a day."""
+    """``status``: ok, failed or blocked. A refusal stops the whole chain for a day.
+
+    A municipality can be ok with some shops missing. Those are asked again as soon as a
+    failed municipality would be, not at the next round (owner rule: failed shops are tried
+    again as soon as possible). On 2026-12-27 ten Coop shops would have waited seven days.
+    """
     from grocery_data.app.services.campaign_refresh_policy import QUICK_RETRIES
 
+    def wait(tries):
+        return timedelta(minutes=15 * 2 ** (tries - 1)) if tries <= QUICK_RETRIES else timedelta(days=1)
+
+    facts = facts or {}
     row = state.setdefault("units", {}).setdefault(unit["id"], {})
-    row.update(kind=unit["kind"], last_attempt_at=started.isoformat(), last_status=status, facts=facts or {})
+    row.update(kind=unit["kind"], last_attempt_at=started.isoformat(), last_status=status, facts=facts)
     if status == "ok":
-        row.update(last_success_at=finished.isoformat(), seconds=round((finished - started).total_seconds()), failures=0)
-        row.pop("next_attempt_at", None)
+        seconds, asked_again = round((finished - started).total_seconds()), row.get("missing_tries", 0)
+        # Asking a few shops again says nothing about how long the whole round takes.
+        row.update(last_success_at=finished.isoformat(), failures=0,
+                   seconds=max(seconds, row.get("seconds") or 0) if asked_again else seconds)
+        for key in ("next_attempt_at", "missing_tries"):
+            row.pop(key, None)
+        if facts.get("shops_ok", 0) < facts.get("shops", 0):
+            row.update(missing_tries=asked_again + 1, next_attempt_at=(finished + wait(asked_again + 1)).isoformat())
         return state
     row["failures"] = failures = row.get("failures", 0) + 1
-    wait = timedelta(minutes=15 * 2 ** (failures - 1)) if failures <= QUICK_RETRIES and status != "blocked" else timedelta(days=1)
-    row["next_attempt_at"] = (finished + wait).isoformat()
+    row["next_attempt_at"] = (finished + (timedelta(days=1) if status == "blocked" else wait(failures))).isoformat()
     if status == "blocked":
         state["paused_until"] = (finished + timedelta(days=1)).isoformat()
     return state
@@ -257,6 +271,8 @@ def status_report(root, live_codes, *, now) -> dict:
                 and datetime.fromisoformat(done[r["id"]]["last_success_at"]) > now - ROUND]
         lanes[lane] = {"enabled": lane in queue["lanes"], "units": len(rows), "collected_last_7_days": len(good),
                        "failing": sorted(r["id"] for r in rows if done.get(r["id"], {}).get("failures")),
+                       "shops_missing": {r["id"]: facts["shops"] - facts["shops_ok"] for r in rows
+                                         if (facts := done.get(r["id"], {}).get("facts") or {}).get("shops_ok", 0) < facts.get("shops", 0)},
                        "seconds_per_round": sum(done[r["id"]].get("seconds", 0) for r in good),
                        "paused_until": state.get("paused_until"), "waiting": state.get("waiting"),
                        "bytes": folder_bytes(Path(root) / lane)}

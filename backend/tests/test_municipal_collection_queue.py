@@ -67,6 +67,24 @@ def test_no_live_path_is_left_in_what_a_step_gets(root, monkeypatch):
         assert not [k for k, v in env.items() if live.as_posix() in v.replace("\\", "/") and "municipal-queue" not in v]
 
 
+def test_missing_shops_of_a_collected_municipality_are_asked_again_soon():
+    """2026-12-27: 53 of 60 Coop shops answered and the other seven would have waited a week."""
+    unit, state, at = {"id": "0180", "kind": "offers"}, {}, NOON
+    waits = []
+    for shops, good, minutes in ((60, 53, 5), (7, 4, 1), (3, 2, 1), (1, 1, 1)):
+        done = at + timedelta(minutes=minutes)
+        cq.record(state, unit, status="ok", started=at, finished=done, facts={"shops": shops, "shops_ok": good})
+        row = state["units"]["0180"]
+        assert row["failures"] == 0 and row["seconds"] == 300 and row["last_success_at"] == done.isoformat()
+        waits.append(row.get("next_attempt_at") and cq.datetime.fromisoformat(row["next_attempt_at"]) - done)
+        at = done
+    assert waits == [timedelta(minutes=15), timedelta(minutes=30), timedelta(minutes=60), None]
+    assert cq.due_units([unit], state, now=at + timedelta(days=6)) == []
+    for _ in range(9):
+        cq.record(state, unit, status="ok", started=at, finished=at, facts={"shops": 2, "shops_ok": 1})
+    assert state["units"]["0180"]["next_attempt_at"] == (at + timedelta(days=1)).isoformat()
+
+
 def test_campaigns_come_before_full_catalogues():
     """2026-12-26: five webshops of 26 minutes each came before two municipalities' campaigns."""
     rows = [{"id": "0180", "kind": "offers"}, {"id": "0180:1", "kind": "shop"}, {"id": "0180:2", "kind": "shop"}]
