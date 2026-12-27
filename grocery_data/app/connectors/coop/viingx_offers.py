@@ -103,6 +103,9 @@ def sanitized_response(payload):
         if "mediaCode" not in row:
             row["mediaCode"] = []
             unreviewed.append({"field": "offer.mediaCode", "value": "missing"})
+        # The next one in the same shops: a coffee campaign that names no goods.
+        if row["articles"] == []:
+            unreviewed.append({"field": "offer.articles", "value": "empty"})
         for field in ("dealRole", "mediaCode"):
             if not isinstance(row[field], list) or not all(isinstance(v, str) for v in row[field]):
                 raise ValueError(f"offer.{field} requires schema review")
@@ -201,7 +204,9 @@ def _row(offer, card, ledger):
 
     variants = [variant(a) for a in offer["articles"]]
     if not variants:
-        raise ValueError("offer without items")
+        # Counted and kept as evidence. Without an article number it can never be bound to a product.
+        return {**shared, "id": f"{offer['siteId']}-{offer['offerId']}", "externalId": None,
+                "content": {**texts, "brand": offer.get("brand")}, "clusterInteriorOffers": []}
     if len(variants) == 1:
         return {**variants[0], "clusterInteriorOffers": []}
     return {**shared, "id": f"{offer['siteId']}-{offer['offerId']}", "externalId": None,

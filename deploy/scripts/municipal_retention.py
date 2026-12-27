@@ -20,6 +20,9 @@ from grocery_data.app.services.snapshot_retention import TOMBSTONE, strings
 
 ATTEMPT = re.compile(r"^(\d{8}T\d{6}-[0-9a-f]{8}(?:[0-9a-f]{4})?)(?:\.sqlite(?:-wal|-shm|-journal)?|-raw)?$")
 DATABASE = re.compile(r"\.sqlite(?:-wal|-shm|-journal)?$")
+# A source's state grows with its shops: Göteborg's 18 Willys shops passed the
+# ordinary 4 MB on 2026-12-26 and nothing was cleaned. Lund and Malmö were at 3 MB.
+STATE_LIMIT = 64 * 1024 * 1024
 IDENTITY = re.compile(r"\d{8}T\d{6}-[0-9a-f]{8}(?:[0-9a-f]{4})?")
 
 
@@ -90,7 +93,7 @@ def maintain(*, now, apply=False):
     required_raw, protected = set(), set()
     for path in recovery.values():
         if path.suffix == ".json":
-            for value in strings(read_json(path)):
+            for value in strings(read_json(path, limit=STATE_LIMIT)):
                 protected.update(IDENTITY.findall(value))
         elif path.suffix in {".sqlite", ".sqlite3", ".db"}:
             with sqlite3.connect(path.as_uri() + "?mode=ro", uri=True) as db:
@@ -122,7 +125,7 @@ def maintain(*, now, apply=False):
             # Preserve diagnostic/partial references as well as approved ones.
             tokens = protected.copy()
             for state in states:
-                for value in strings(read_json(state)):
+                for value in strings(read_json(state, limit=STATE_LIMIT)):
                     tokens.update(IDENTITY.findall(value))
             row = prune_scope(scope, protected_tokens=tokens, required_raw=required_raw,
                               now=now, apply=apply)

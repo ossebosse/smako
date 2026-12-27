@@ -2,6 +2,8 @@ import json
 import os
 from datetime import UTC, datetime, timedelta
 
+import pytest
+
 from backend.tests.test_storage_maintenance import old
 from deploy.scripts import municipal_retention
 from deploy.scripts.municipal_retention import prune_scope
@@ -50,7 +52,8 @@ def test_flat_attempt_database_raw_and_report_are_one_retention_group(tmp_path):
     assert protected.exists()
 
 
-def test_recent_unknown_and_partial_reference_groups_survive(tmp_path, monkeypatch):
+@pytest.mark.parametrize("shops", [1, 40_000])  # Göteborg's state passed 4 MB: nothing was cleaned.
+def test_recent_unknown_and_partial_reference_groups_survive(tmp_path, monkeypatch, shops):
     base = tmp_path / "grocery/coop"
     scope = base / "1281"
     paths = [attempt(scope, i) for i in range(1, 5)]
@@ -58,7 +61,8 @@ def test_recent_unknown_and_partial_reference_groups_survive(tmp_path, monkeypat
     unknown.mkdir()
     old(unknown)
     state = scope / "source-state.json"
-    state.write_text(json.dumps({"partial_approved": {"store": [{"database": str(paths[0] / "partial.sqlite")}]}}))
+    state.write_text(json.dumps({"partial_approved": {"store": [{"database": str(paths[0] / "partial.sqlite")}]},
+                                 "outcomes": ["x" * 120] * shops}))
     monkeypatch.setenv("COOP_MUNICIPAL_OFFERS_ROOT", str(base))
     monkeypatch.setattr(municipal_retention, "SOURCE_ROOTS", {"COOP_MUNICIPAL_OFFERS_ROOT": "coop"})
     monkeypatch.setattr(municipal_retention, "recovery_roots", lambda: {"grocery": tmp_path / "grocery"})

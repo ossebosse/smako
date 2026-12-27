@@ -67,6 +67,16 @@ def test_no_live_path_is_left_in_what_a_step_gets(root, monkeypatch):
         assert not [k for k, v in env.items() if live.as_posix() in v.replace("\\", "/") and "municipal-queue" not in v]
 
 
+def test_campaigns_come_before_full_catalogues():
+    """2026-12-26: five webshops of 26 minutes each came before two municipalities' campaigns."""
+    rows = [{"id": "0180", "kind": "offers"}, {"id": "0180:1", "kind": "shop"}, {"id": "0180:2", "kind": "shop"}]
+    long_ago = (NOON - timedelta(days=30)).isoformat()
+    state = {"units": {"0180": {"last_success_at": long_ago}, "0180:2": {"last_success_at": long_ago}}}
+    assert [r["id"] for r in cq.due_units(rows, state, now=NOON)] == ["0180", "0180:1", "0180:2"]
+    state["units"]["0180"]["next_attempt_at"] = (NOON + timedelta(minutes=15)).isoformat()
+    assert [r["id"] for r in cq.due_units(rows, state, now=NOON)] == ["0180:1", "0180:2"]
+
+
 def test_a_new_coop_webshop_is_never_collected_before_it_is_approved(root):
     enable(root, "0180", "1480", lanes=("coop",))
     assert set(cq.lane_environment(root, "coop", "1480")["COOP_ONLINE_CONTEXT_IDS"].split(",")) == {
