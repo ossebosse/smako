@@ -67,13 +67,18 @@ def test_no_live_path_is_left_in_what_a_step_gets(root, monkeypatch):
         assert not [k for k, v in env.items() if live.as_posix() in v.replace("\\", "/") and "municipal-queue" not in v]
 
 
+def answers(shops, good):
+    return {"shops": shops, "shops_ok": good, "answers": {str(n): n < good for n in range(shops)}}
+
+
 def test_missing_shops_of_a_collected_municipality_are_asked_again_soon():
     """2026-12-27: 53 of 60 Coop shops answered and the other seven would have waited a week."""
     unit, state, at = {"id": "0180", "kind": "offers"}, {}, NOON
     waits = []
-    for shops, good, minutes in ((60, 53, 5), (7, 4, 1), (3, 2, 1), (1, 1, 1)):
+    # The shops that failed are asked again, and fewer of them are missing each time.
+    for shops, good, minutes in ((60, 53, 5), (60, 57, 1), (60, 59, 1), (60, 60, 1)):
         done = at + timedelta(minutes=minutes)
-        cq.record(state, unit, status="ok", started=at, finished=done, facts={"shops": shops, "shops_ok": good})
+        cq.record(state, unit, status="ok", started=at, finished=done, facts=answers(shops, good))
         row = state["units"]["0180"]
         assert row["failures"] == 0 and row["seconds"] == 300 and row["last_success_at"] == done.isoformat()
         waits.append(row.get("next_attempt_at") and cq.datetime.fromisoformat(row["next_attempt_at"]) - done)
@@ -81,7 +86,7 @@ def test_missing_shops_of_a_collected_municipality_are_asked_again_soon():
     assert waits == [timedelta(minutes=15), timedelta(minutes=30), timedelta(minutes=60), None]
     assert cq.due_units([unit], state, now=at + timedelta(days=6)) == []
     for _ in range(9):
-        cq.record(state, unit, status="ok", started=at, finished=at, facts={"shops": 2, "shops_ok": 1})
+        cq.record(state, unit, status="ok", started=at, finished=at, facts=answers(2, 1))
     assert state["units"]["0180"]["next_attempt_at"] == (at + timedelta(days=1)).isoformat()
 
 
@@ -89,12 +94,30 @@ def test_missing_shops_of_a_collected_municipality_are_asked_again_soon():
 def test_nothing_due_yet_is_not_a_finished_round(status, good):
     """2026-12-27: the job's own retry time had not come, and seven missing Coop shops were forgotten."""
     unit, state = {"id": "0180", "kind": "offers"}, {}
-    cq.record(state, unit, status=status, started=NOON, finished=NOON + timedelta(minutes=5), facts={"shops": 60, "shops_ok": good})
+    cq.record(state, unit, status=status, started=NOON, finished=NOON + timedelta(minutes=5), facts=answers(60, good))
     before, asked = dict(state["units"]["0180"]), NOON + timedelta(minutes=20)
     cq.record(state, unit, status="ok", started=asked, finished=asked, facts={"job_status": "not_due", "shops": 0, "shops_ok": 0})
     changed = {"last_attempt_at": asked.isoformat(), "next_attempt_at": (asked + timedelta(minutes=15)).isoformat()}
     assert state["units"]["0180"] == {**before, **changed}
     assert cq.due_units([unit], state, now=asked + timedelta(minutes=15)) == [unit]
+
+
+def test_a_shop_that_was_not_asked_is_still_missing(root):
+    """2026-12-27: one of eight missing Coop shops was due, answered, and the other seven were forgotten."""
+    unit, state = {"id": "0180", "kind": "offers"}, {}
+
+    def step(minute, outcomes):
+        at = NOON + timedelta(minutes=minute)
+        result = cli.judge({"status": "completed", "outcomes": {k: {"status": v} for k, v in outcomes.items()}})
+        cq.record(state, unit, status=result["status"], started=at, finished=at, facts=result["facts"])
+        return state["units"]["0180"]
+
+    assert step(0, {"1": "partial_candidate", "2": "partial_candidate", "57": "failed", "61": "failed"})["missing"] == ["57", "61"]
+    row = step(15, {"57": "partial_candidate"})
+    assert row["missing"] == ["61"] and row["next_attempt_at"] and "answers" not in row["facts"]
+    assert step(45, {"61": "failed"})["missing"] == ["61"]
+    row = step(60, {"61": "partial_candidate"})
+    assert row["missing"] == [] and "next_attempt_at" not in row
 
 
 def test_campaigns_come_before_full_catalogues():
