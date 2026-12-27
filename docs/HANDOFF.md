@@ -1,3 +1,9 @@
+# 2026-12-27: Inköpslista med eller utan priser i Alternativ D (inte aktiverat)
+
+Ägarens beställning. Recept från kartbutiker som bara har kampanjpriser i Smako
+ger en fråga i Matplan, se [STORE-MAP.md](STORE-MAP.md), avsnittet Alternativ D.
+Bara `static/next` är ändrat. Provat mot betans data med grenens filer.
+
 # 2026-12-25: Alternativ D, en ruta per måltid (aktiverat)
 
 Se [journalen](releases/main-20261225/ACTIVATED.md) och

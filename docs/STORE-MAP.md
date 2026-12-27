@@ -90,10 +90,18 @@ beslut); `/ui/a` leder hit.
   ingredienser, tid och måltid. Ekologiskt styr bara rutans förslag. Andelen för
   hela inköpslistan ligger under rutorna.
 - Recept från kartan låser hela inköpslistan till de butiker de valdes i.
-  Har Smako bara kampanjpriser från dem alla säger Matplan det och föreslår att
-  resten köps billigast i personens valda butiker. Det räknas först när personen
-  tryckt på knappen, och svaret gäller just de kartbutikerna. Går listan inte att
-  köpa i kartbutikerna kan personen ta med sina valda butiker (ägaren 2026-12-25).
+  Har Smako bara kampanjpriser i någon av dem frågar Matplan (ägaren 2026-12-27):
+  bara inköpslistan utan priser, eller de billigaste varorna i personens valda
+  butiker, med kampanjvarorna från kartbutikerna. Svaret gäller just de
+  kartbutikerna (`saved.shopAnswer`) och går att ändra. Recept från förslag eller
+  länk räknas som vanligt utan fråga. Går listan inte att köpa i kartbutikerna kan
+  personen ta med sina valda butiker (ägaren 2026-12-25).
+- Listan utan priser görs i webbläsaren (`plainRows` i `d.js`): samma vara från
+  flera recept läggs ihop, "Har du hemma?" och skafferiets egna varor räknas av,
+  och kampanjvaran är märkt med sin butik. Ingen plan skapas, så "Jag har handlat"
+  finns inte för den. Skafferiet räknas inte av när personen har allergier eller
+  Ät inte, som i en plan. Recepten sparas i webbläsaren så att listan går att
+  öppna igen utan nät.
 - "Fisk och skaldjur" ger rätter med fisk eller skaldjur i. Rätter med bara
   fisksås, sardeller eller räkpasta räknas som smaksatta och visas bland de övriga
   förslagen. Planens egna regler för fiskmiddagar är oförändrade.

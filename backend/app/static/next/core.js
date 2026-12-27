@@ -702,7 +702,7 @@
     if (!confirm("Ta bort matplanen och börja om? Dina egna varor och ditt skafferi är kvar.")) return false;
     // The plan goes at once: waiting for the server left "Din vecka" on Hem and the map (owner report 2026-12-25).
     const plan = S.plan;
-    clearError(); saved.mapPicks = []; saved.week = []; delete saved.wish; delete saved.moreStores; forgetPlan();
+    clearError(); saved.mapPicks = []; saved.week = []; delete saved.wish; delete saved.shopAnswer; delete saved.listPicked; forgetPlan();
     // Draw Matplan from the start, also when it is the page that is open.
     if (location.hash === "#mat") window.dispatchEvent(new HashChangeEvent("hashchange")); else location.hash = "#mat";
     await releasePlan(plan); await refreshState(); emit();
@@ -1486,7 +1486,7 @@
     if (event.key !== KEY || S.busy) return;
     let other; try { other = JSON.parse(event.newValue) || {}; } catch (_) { return; }
     const id = p => p ? `${p.plan_id}.${p.revision}` : ""; if (id(other.plan) === id(saved.plan)) return;
-    S.plan = saved.plan = other.plan || null; for (const key of ["planBy", "mapPicks", "week", "weekPlan", "weekDone", "wish"]) { if (key in other) saved[key] = other[key]; else delete saved[key]; }
+    S.plan = saved.plan = other.plan || null; for (const key of ["planBy", "mapPicks", "week", "weekPlan", "weekDone", "wish", "shopAnswer", "listPicked"]) { if (key in other) saved[key] = other[key]; else delete saved[key]; }
     window.dispatchEvent(new HashChangeEvent("hashchange")); emit();
   });
 
@@ -1496,7 +1496,7 @@
     // Used by c.js (the map and the plan together).
     chooseStores, onOffer, offerNote,
     // Used by d.js (one slot per meal).
-    mode, saveFood, createWeek, slotChoices, slotProteins, mealServings, nutritionView, nutritionSummary, staplesChoice, choice, recipeCard, recipeDetails, loadRatings, ratings, meal, limit, myFood,
+    mode, saveFood, createWeek, pickedRecipe, releasePlan, AISLES, aisle, slotChoices, slotProteins, mealServings, nutritionView, nutritionSummary, staplesChoice, choice, recipeCard, recipeDetails, loadRatings, ratings, meal, limit, myFood,
     MEAL_TYPES, DIETS, COOK, INGREDIENTS, CUISINES, ORGANIC, POPULARITY, STORES, pickedLabel, listed,
     // Used by mine.js (account, pantry, registering what was bought).
     api, change, keep, loadState, refreshState, suggestions, uuid, capital, stepOf, isNonfood: text => NONFOOD.test(text) };

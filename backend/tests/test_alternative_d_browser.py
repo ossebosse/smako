@@ -231,7 +231,7 @@ def test_shops_with_only_campaign_prices_ask_for_the_others_first(d):
     expect(note).to_contain_text("Smako har inte de vanliga priserna från Testbutiken Lund, bara kampanjerna.")
     expect(note).to_contain_text("resten där det är billigast i butikerna du har valt")
     shot("offers-only")
-    page.locator(".sticky").get_by_role("button", name="Köp resten billigast i mina butiker").click()
+    page.locator(".sticky").get_by_role("button", name="Räkna ut billigaste varorna i mina butiker").click()
     expect(page.locator(".sticky").get_by_role("button", name="Till handlingslistan")).to_be_visible()
     assert sent(fake, "plans")[0]["allowed_store_ids"] == ["s1", "s2"] and "store_cap" not in sent(fake, "plans")[0]
     expect(note).to_contain_text("Kampanjvarorna köps på Testbutiken Lund. Resten köps där det är billigast i butikerna du har valt.")
@@ -251,9 +251,86 @@ def test_a_shop_without_ordinary_prices_needs_another_shop_that_has_them(d):
     from_map(page)
     page.evaluate("SmakoNext.S.storeIds = ['s1']; SmakoNext.emit()")
     expect(page.locator(".shops-note")).to_contain_text("Välj en butik till")
-    page.locator(".sticky").get_by_role("button", name="Välj en butik till").click()
+    page.locator(".sticky").get_by_role("button", name="Välj en butik till för att få priser").click()
     expect(page.get_by_role("dialog", name="Var handlar du?")).to_be_visible()
     assert not sent(fake, "plans")
+
+
+def test_the_list_can_be_had_without_prices(d):
+    """Owner request 2026-12-27: recipes from a shop without ordinary prices ask which list the person wants."""
+    page, fake, shot = d
+    fake.offers_only = True
+    start(page)
+    suggest(page, "Linsgryta")
+    fake.states["guest"]["items"].append({"id": "p", "name": "Dill", "quantity": 30, "unit": "g", "unusable": False, "food": True})
+    work_out(page)  # Recipes from elsewhere are priced as usual, without a question.
+    assert len(sent(fake, "plans")) == 1
+    from_map(page)
+    note = page.locator(".shops-note")
+    expect(note.get_by_role("heading")).to_have_text("Vill du ha priser på inköpslistan?")
+    expect(page.locator(".sticky").get_by_role("button")).to_have_text(["Räkna ut billigaste varorna i mina butiker", "Bara inköpslistan, utan priser"])
+    page.evaluate("""() => { const { S, saved } = SmakoNext; saved.settings.staples = ['salt']; saved.settings.usePantry = true;
+        S.items = [{ id: 'own', kind: 'generic', query: 'kaffe', quantity: 500, unit: 'g', properties: [] }];
+        const row = (name, quantity, unit) => ({ name, quantity, unit });
+        saved.week[0].recipe = { name: 'Linsgryta', servings: 2, instructions: [], ingredients: [row('gul lök', 100, 'g'), row('ägg', 26, 'g'), row('salt', 2, 'g')] };
+        saved.week[1].recipe = { name: 'Ugnsbakad lax', servings: 2, instructions: [], ingredients: [row('lax', 300, 'g'), row('gul lök', 50.5, 'g'), row('ägg', 30, 'g'), row('dill', 20, 'g')], unpriced: [{ name: 'dillkrona', text: 'en dillkrona' }] }; }""")
+    page.locator(".sticky").get_by_role("button", name="Bara inköpslistan, utan priser").click()
+    expect(page.get_by_text("Inköpslista utan priser.")).to_be_visible()
+    lines = page.locator(".plain .line")
+    expect(lines).to_have_count(5)
+    text = " | ".join(lines.all_inner_texts()).replace("\n", " ").replace("\xa0", " ")
+    for wanted in ("Gul lök 151 g · till Linsgryta, Ugnsbakad lax", "Ägg 2 st", "Lax 300 g · till Ugnsbakad lax Kampanj: Laxfilé på Testbutiken Lund", "En dillkrona", "Kaffe 500 g"):
+        assert wanted in text, text
+    assert " kr" not in page.locator("main").inner_text()
+    expect(page.get_by_text("Har du hemma, behöver inte köpas: salt.")).to_be_visible()
+    expect(page.get_by_text("Det du har i skafferiet är avdraget: dill.")).to_be_visible()
+    lines.first.click()
+    expect(page.locator(".picked")).to_have_text("1 av 5 varor plockade")
+    shot("list-without-prices")
+    assert len(sent(fake, "plans")) == 1  # Nothing was worked out for it.
+    # The ticks and the list are there again after a reload, also while the area cannot be read.
+    page.route("**/api/shopping-location*", lambda route: route.abort())
+    page.reload()
+    expect(page.locator(".plain .is-picked")).to_have_count(1)
+    page.unroute("**/api/shopping-location*")
+    page.reload()
+    go(page, "mat")
+    expect(page.get_by_text("Inköpslistan är klar, utan priser.")).to_be_visible()
+    expect(page.locator(".sticky").get_by_role("button")).to_have_text(["Visa inköpslistan"])
+    page.locator(".shops-note").get_by_role("button", name="Räkna ut billigaste varorna i mina butiker").click()
+    expect(page.locator(".sticky").get_by_role("button", name="Till handlingslistan")).to_be_visible()
+    assert len(sent(fake, "plans")) == 2 and "store_cap" not in sent(fake, "plans")[-1]
+
+
+def test_a_week_already_worked_out_is_not_asked_about(d):
+    page, fake, _shot = d
+    fake.offers_only = True
+    start(page)
+    from_map(page)
+    page.locator(".sticky").get_by_role("button", name="Räkna ut billigaste varorna i mina butiker").click()
+    expect(page.locator(".sticky").get_by_role("button", name="Till handlingslistan")).to_be_visible()
+    page.evaluate("delete SmakoNext.saved.shopAnswer; SmakoNext.persist()")
+    page.reload()
+    expect(page.locator(".sticky").get_by_role("button")).to_have_text(["Till handlingslistan"])
+    expect(page.get_by_text("Vill du ha priser på inköpslistan?")).to_have_count(0)
+    expect(page.locator(".shops-note")).to_contain_text("Kampanjvarorna köps på Testbutiken Lund.")
+    suggest(page, "Linsgryta")
+    expect(page.get_by_text("Vill du ha priser på inköpslistan?")).to_be_visible()
+
+
+def test_one_shop_without_ordinary_prices_among_others_asks_too(d):
+    page, fake, _shot = d
+    start(page)
+    from_map(page)
+    fake.offers_only = True
+    page.reload()
+    from_map(page, "Butiken vid torget", "Laxsoppa")
+    expect(page.locator(".shops-note")).to_contain_text("Smako har inte de vanliga priserna från Butiken vid torget, bara kampanjerna.")
+    page.locator(".sticky").get_by_role("button", name="Räkna ut billigaste varorna i mina butiker").click()
+    expect(page.locator(".sticky").get_by_role("button", name="Till handlingslistan")).to_be_visible()
+    page.get_by_role("button", name="Köp allt på Testbutiken Lund och Butiken vid torget i stället").click()
+    work_out(page)
+    assert (sent(fake, "plans")[-1]["allowed_store_ids"], sent(fake, "plans")[-1]["store_cap"]) == (["s1", "s2"], "all_selected")
 
 
 def test_a_failed_list_offers_the_other_shops(d):
