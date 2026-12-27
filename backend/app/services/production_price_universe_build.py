@@ -18,9 +18,11 @@ import logging
 import re
 import socket
 import sqlite3
+import zlib
 from collections import Counter
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from math import isfinite
 from pathlib import Path
@@ -42,6 +44,7 @@ from app.services.price_universe_runtime import (
     PreparedPriceUniverseArtifact,
 )
 from fastapi import FastAPI
+from pydantic import TypeAdapter
 from sqlalchemy.pool import NullPool
 
 from grocery_data.app.api.catalog import router as catalog_router
@@ -60,6 +63,7 @@ from .primat_frozen_cache_collect import load_eligible_primat_contexts
 from .primat_phase_c_export import FrozenExternalCacheBundle
 
 LOGGER = logging.getLogger(__name__)
+_PRODUCT_ROWS = TypeAdapter(tuple[Product, ...])
 
 _FORBIDDEN_CACHE_KEY = re.compile(
     r"(?:authorization|cookie|set[_-]?cookie|api[_-]?key|access[_-]?token|"
@@ -98,8 +102,53 @@ class _CountingASGITransport(httpx.AsyncBaseTransport):
         }
 
 
+@dataclass(slots=True)
+class _FrozenStoreRows:
+    """One shop's validated rows, packed, and what its checks need to know.
+
+    A full ICA shop has about 17,000 rows. As objects all of a city's shops
+    take several GB; packed they take a few percent of that.
+    """
+
+    products: int = 0
+    lineage: set[tuple[Chain, str | None]] = field(default_factory=set)
+    newest: datetime | None = None
+    _seen: set[str] = field(default_factory=set)
+    _chunks: list[bytes] = field(default_factory=list)
+    _packer: Any = field(default_factory=lambda: zlib.compressobj(1))
+
+    def add(self, raw: str, product: Product) -> None:
+        if product.product_id in self._seen:
+            raise ValueError("external cache contains duplicate product identities")
+        if product.chain is None:
+            raise ValueError("external cache product chain does not match its store")
+        provenance = product.source_provenance
+        if (
+            provenance is None
+            or provenance.source_provider != "primat"
+            or provenance.source_channel != "catalog"
+        ):
+            raise ValueError("external cache product lacks matching Primat catalog provenance")
+        observed = _aware(provenance.source_observed_at, field="external product observation")
+        self.newest = observed if self.newest is None else max(self.newest, observed)
+        self.lineage.add((_chain(product.chain), provenance.source_snapshot_id))
+        self._seen.add(product.product_id)
+        self._chunks.append(self._packer.compress(
+            (b"," if self.products else b"[") + raw.encode("utf8")))
+        self.products += 1
+
+    def close(self) -> None:
+        self._chunks = [b"".join((*self._chunks, self._packer.compress(b"]"),
+                                  self._packer.flush()))]
+        self._packer = None
+        self._seen = set()
+
+    def read(self) -> tuple[Product, ...]:
+        return _PRODUCT_ROWS.validate_json(zlib.decompress(self._chunks[0]))
+
+
 class _FrozenExternalCacheProvider(GroceryPriceProvider):
-    """Read-only provider over one validated credential-free cache bundle."""
+    """Read-only provider over one validated credential-free cache."""
 
     source_name = "primat-frozen"
     search_ignores_query = True
@@ -107,15 +156,23 @@ class _FrozenExternalCacheProvider(GroceryPriceProvider):
 
     def __init__(
         self,
-        bundle: FrozenExternalCacheBundle,
+        stores: Sequence[Store],
+        rows: Mapping[str, _FrozenStoreRows],
         *,
         postal_code: str,
     ) -> None:
         super().__init__(use_member_prices=False)
         self._postal_code = postal_code
-        self._stores = tuple(bundle.stores)
-        self._products = tuple(bundle.products)
+        self._stores = tuple(stores)
+        self._rows = dict(rows)
         self._calls: Counter[str] = Counter()
+
+    def _products_of(self, store_ids: Iterable[str]) -> Iterator[Product]:
+        """Fresh objects each time, a shop at a time in the file's order."""
+        allowed = set(store_ids)
+        for store_id, rows in self._rows.items():
+            if store_id in allowed:
+                yield from rows.read()
 
     async def find_stores(self, postal_code: str) -> list[Store]:
         self._calls["find_stores"] += 1
@@ -128,45 +185,34 @@ class _FrozenExternalCacheProvider(GroceryPriceProvider):
     async def search_products(self, query: str, store_ids: list[str]) -> list[Product]:
         del query
         self._calls["search_products"] += 1
-        allowed = set(store_ids)
         # ProductMatcher remains the semantic authority.  Returning the closed
         # bounded cache prevents provider-query aliases from dropping valid
         # products during refresh-time materialisation.
-        return [
-            product.model_copy(deep=True)
-            for product in self._products
-            if product.store_id in allowed
-        ]
+        return list(self._products_of(store_ids))
 
     async def get_store_products(self, store_id: str) -> list[Product]:
         self._calls["get_store_products"] += 1
-        return [
-            product.model_copy(deep=True)
-            for product in self._products
-            if product.store_id == store_id
-        ]
+        return list(self._products_of((store_id,)))
 
     async def get_offers(self, store_id: str) -> list[Product]:
         self._calls["get_offers"] += 1
         return [
-            product.model_copy(deep=True)
-            for product in self._products
-            if product.store_id == store_id and product.active_offers()
+            product for product in self._products_of((store_id,)) if product.active_offers()
         ]
 
     def report(self) -> dict[str, object]:
         return {
             "stores": len(self._stores),
-            "products": len(self._products),
+            "products": sum(rows.products for rows in self._rows.values()),
             "calls": dict(sorted(self._calls.items())),
             "network_requests": 0,
         }
 
     @property
-    def identity_products(self) -> tuple[Product, ...]:
-        """Return immutable build inputs for offline exact-identity indexing."""
+    def identity_products(self) -> Iterator[Product]:
+        """Build inputs for offline exact-identity indexing, read once in turn."""
 
-        return tuple(product.model_copy(deep=True) for product in self._products)
+        return self._products_of(self._rows)
 
 
 def _postal_code(value: str) -> str:
@@ -368,6 +414,37 @@ def _context_matches(store: Store, provider_context_id: str, provider_store_id: 
     )
 
 
+def _read_external_cache(
+    path: Path,
+) -> tuple[FrozenExternalCacheBundle, dict[str, _FrozenStoreRows]]:
+    """Validate every row of the file while holding one product at a time.
+
+    Returns the envelope without products and the packed rows of each shop.
+    """
+
+    from app.services.json_document_reader import JsonDocumentReader
+
+    rows: dict[str, _FrozenStoreRows] = {}
+
+    def product(raw: str) -> None:
+        _assert_sanitized(json.loads(raw), path="$.products")
+        row = Product.model_validate_json(raw)
+        rows.setdefault(row.store_id, _FrozenStoreRows()).add(raw, row)
+
+    with path.resolve(strict=True).open("r", encoding="utf-8") as source:
+        reader = JsonDocumentReader(source)
+        payload = reader.object(
+            {"products": lambda: reader.array(lambda: reader.value(product))})
+        reader.finish()
+    if not isinstance(payload, dict) or not isinstance(payload.get("products"), list):
+        raise ValueError("external cache must contain stores and products")  # noqa: TRY004
+    payload["products"] = ()
+    _assert_sanitized(payload)
+    for store_rows in rows.values():
+        store_rows.close()
+    return FrozenExternalCacheBundle.model_validate(payload), rows
+
+
 def _load_external_cache(
     path: Path,
     *,
@@ -377,9 +454,7 @@ def _load_external_cache(
     max_age_hours: float,
     now: datetime,
 ) -> tuple[_FrozenExternalCacheProvider, frozenset[Chain]]:
-    payload = json.loads(path.resolve(strict=True).read_text(encoding="utf-8"))
-    _assert_sanitized(payload)
-    bundle = FrozenExternalCacheBundle.model_validate(payload)
+    bundle, rows = _read_external_cache(path)
     if bundle.postal_code != postal_code:
         raise ValueError("external cache postal_code does not match the requested scope")
     _fresh(
@@ -388,7 +463,7 @@ def _load_external_cache(
         max_age_hours=max_age_hours,
         field="external cache captured_at",
     )
-    if not bundle.stores or not bundle.products:
+    if not bundle.stores or not rows:
         raise ValueError("external cache must contain stores and products")
 
     store_ids: set[str] = set()
@@ -510,11 +585,10 @@ def _load_external_cache(
     if expired_store_ids:
         bundle = bundle.model_copy(update={
             "stores": tuple(s for s in bundle.stores if s.store_id not in expired_store_ids),
-            "products": tuple(
-                p for p in bundle.products if p.store_id not in expired_store_ids
-            ),
         })
-        if not bundle.stores or not bundle.products:
+        rows = {store_id: row for store_id, row in rows.items()
+                if store_id not in expired_store_ids}
+        if not bundle.stores or not rows:
             raise ValueError("external cache holds only expired contexts")
         store_ids -= expired_store_ids
         for store_id in expired_store_ids:
@@ -522,33 +596,23 @@ def _load_external_cache(
             store_snapshots.pop(store_id, None)
     chains = frozenset(store_chains.values())
 
-    product_keys: set[tuple[str, str]] = set()
-    for product in bundle.products:
-        key = (product.store_id, product.product_id)
-        if key in product_keys:
-            raise ValueError("external cache contains duplicate product identities")
-        product_keys.add(key)
-        if product.store_id not in store_ids:
+    for store_id, row in rows.items():
+        if store_id not in store_ids:
             raise ValueError("external cache product belongs to an unknown store")
-        if product.chain is None or _chain(product.chain) is not store_chains[product.store_id]:
+        if any(chain is not store_chains[store_id] for chain, _snapshot in row.lineage):
             raise ValueError("external cache product chain does not match its store")
-        provenance = product.source_provenance
-        if (
-            provenance is None
-            or provenance.source_provider != "primat"
-            or provenance.source_channel != "catalog"
-            or provenance.source_snapshot_id != store_snapshots[product.store_id]
-        ):
+        if any(snapshot != store_snapshots[store_id] for _, snapshot in row.lineage):
             raise ValueError("external cache product lacks matching Primat catalog provenance")
+        assert row.newest is not None
         _fresh(
-            provenance.source_observed_at,
+            row.newest,
             now=now,
             max_age_hours=max_age_hours,
             field="external product observation",
         )
 
     return (
-        _FrozenExternalCacheProvider(bundle, postal_code=postal_code),
+        _FrozenExternalCacheProvider(bundle.stores, rows, postal_code=postal_code),
         chains,
     )
 

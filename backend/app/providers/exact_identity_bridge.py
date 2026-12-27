@@ -364,7 +364,7 @@ def _database_member_offers(connection: sqlite3.Connection) -> list[BridgeOffer]
 def load_exact_identity_bridge(
     database: Path,
     *,
-    external_products: Sequence[Product] = (),
+    external_products: Iterable[Product] = (),
     on_date: date | None = None,
     exclude_offer_chains: frozenset[Chain] = frozenset(),
 ) -> ExactIdentityBridgeProvider:
