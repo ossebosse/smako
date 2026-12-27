@@ -626,6 +626,31 @@ En varm process tar 1,2–1,6 GB. Mätt på servern (Malmö, samma resultat
 Provarna i veckosökningen hjälper alltså också i en varm process, och de är
 kvar.
 
+### Valda recept och förslag utan onödigt arbete (2026-12-27)
+
+Ägaren: en användare väljer oftast högst fem recept. Inköpslistan ska gå fort, sidan
+ska svara för flera samtidigt och 40 kommuner ska få plats.
+
+Profilen av en lista med fem valda recept i Malmö: två tredjedelar av tiden gick till
+att bygga hela receptbiblioteket med alla skalade versioner, för en jämförelse som
+aldrig görs när recepten är valda eller med dagens biblioteksökning
+(`retain_library_comparison`). Själva inköpsräkningen tog 1–2 s. Nu:
+- **Listan** läser bara biblioteket när jämförelsen kan göras (`_prior_recipe_ids`).
+- **Förslagen** räknar en vara som veckan inte behöver och som inte finns hemma en gång
+  per butik i stället för tre (`Adding.row`). Mängderna per rätt sparas för alla med
+  samma varor hemma och lika många portioner (`Links.to_buy`).
+
+Mätt på servern med betans prislistor, en kärna, samma svar i alla 30 jämförelser:
+
+| | Före | Efter |
+|---|---|---|
+| Lista med 1–5 valda recept, Malmö | 7,2–8,5 s | 1,0–1,4 s |
+| Lista med 1–5 valda recept, Lund | 5,5–6,0 s | 0,4–0,8 s |
+| Sex förslag, Malmö | 2,5–2,9 s | 1,1–1,8 s |
+| Sex förslag, Lund | 1,4–1,5 s | 0,5–0,9 s |
+
+Mål för fem valda recept: under 3 s ensam och under 10 s när sex räknar samtidigt.
+
 ### Billigare prissättning och näringskontroll (#112, 2026-11-19)
 
 Profil av en varm vanlig Malmöplan (en kärna, profilerad 45 s):

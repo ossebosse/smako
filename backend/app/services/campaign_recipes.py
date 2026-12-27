@@ -14,6 +14,8 @@ import logging
 import os
 import threading
 import time
+from collections import OrderedDict
+from contextlib import suppress
 from dataclasses import dataclass, field
 from functools import cached_property
 
@@ -24,6 +26,7 @@ SKIPPED = frozenset({"salt", "svartpeppar", "vatten"})
 # How much the item matters in the dish; frying fat alone is no reason to cook it.
 ROLES = {"primary": 0, "vegetable": 1, "side": 1, "sauce": 2, "flavour": 3}
 PORTIONS = 2
+KEPT_HOUSEHOLDS = 8  # Pairs of (staples at home, portions) whose amounts are kept.
 _PAUSE = 0.004  # Lets people's requests in between two ingredients.
 
 _lock = threading.Lock()
@@ -65,6 +68,29 @@ class Links:
             for recipe, _ in need.recipes:
                 result.setdefault(recipe, []).append((number, need))
         return result
+
+    @cached_property
+    def _to_buy(self):
+        return OrderedDict()
+
+    def to_buy(self, index, recipe, home):
+        """``recipe_costs.to_buy`` for a dish of the library, kept for the next person.
+
+        ``recipe`` is dish ``index`` in some number of portions. Everybody with the same
+        staples at home and as many portions needs the same amounts (2026-12-27).
+        """
+        from app.services.recipe_costs import to_buy
+
+        key = (home, recipe.servings)
+        known = self._to_buy.get(key)
+        if known is None:
+            known = self._to_buy[key] = {}
+            while len(self._to_buy) > KEPT_HOUSEHOLDS:
+                with suppress(KeyError):  # Somebody else's thread took it.
+                    self._to_buy.popitem(last=False)
+        if index not in known:
+            known[index] = to_buy(recipe, self.by_recipe.get(index, ()), home)
+        return known[index]
 
 
 def library():

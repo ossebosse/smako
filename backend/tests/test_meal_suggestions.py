@@ -398,3 +398,33 @@ def test_the_api_fills_beside_the_plan_and_adds_several_at_once(api, monkeypatch
     saved = done.json()["saved"]
     assert saved["revision"] == made["revision"] + 1  # Worked out once.
     assert [s["meal_type"] for s in saved["plan"]["personal"]["slots"]] == ["dinner", "breakfast", "snack"]
+
+
+def test_a_food_nobody_has_or_needs_yet_costs_the_same_as_the_full_comparison(area):
+    """The short way for most foods (2026-12-27) gives what the comparison with the week gives."""
+    links = campaign_recipes.current(area)
+    for week in (Week(), Week(recipes=(DISHES[0],), store_ids=("ica",))):
+        adding = meal_suggestions.Adding(area, links, week, store_map.ANYWHERE)
+        for number, need in enumerate(links.needs):
+            if (need.ingredient, need.unit) in adding.needed:
+                continue
+            for amount in (0.0, 120, 650, 1e9):
+                alone = adding._in_shops(number, amount, DISHES[2])
+                nothing = adding._in_shops(number, 0.0, DISHES[2])
+                full = [min((o for o in (a, (a[0] - n[0], a[1] - n[1]) if a else None) if o), default=None)
+                        for a, n in zip(alone, nothing, strict=True)]
+                assert adding.row(number, amount, DISHES[2]) == full
+
+
+def test_what_a_dish_needs_is_worked_out_once_per_household(area, monkeypatch):
+    worked_out, original = [], recipe_costs.to_buy
+    monkeypatch.setattr(recipe_costs, "to_buy", lambda recipe, needs, home: worked_out.append(home) or original(recipe, needs, home))
+    first = added(area)
+    assert len(worked_out) == len(DISHES)
+    assert added(area) == first and len(worked_out) == len(DISHES)
+    added(area, at_home=["pasta"])  # Another household has its own amounts.
+    assert len(worked_out) == 2 * len(DISHES) and added(area) == first
+    links = campaign_recipes.current(area)
+    for number in range(campaign_recipes.KEPT_HOUSEHOLDS + 3):
+        links.to_buy(0, DISHES[0], frozenset({f"staple {number}"}))
+    assert len(links._to_buy) == campaign_recipes.KEPT_HOUSEHOLDS

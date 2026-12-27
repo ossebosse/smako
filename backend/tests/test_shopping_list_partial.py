@@ -1,4 +1,6 @@
 """One own item nobody sells does not stop the rest of the shopping list."""
+from types import SimpleNamespace
+
 import pytest
 from app.models.personal import ExtraNeed
 from app.services.personal_policy import PolicyConflict
@@ -50,9 +52,26 @@ def test_the_recipes_before_the_newest_pack_are_still_known(monkeypatch):
     recipe, asked = recipe_library.current_recipes(1)[0], []
     monkeypatch.setattr(recipe_library, "current_recipes", lambda generation=None: asked.append(generation) or (recipe,))
     planner = object.__new__(PersonalPlanner)
-    planner._generation = 7
+    planner._generation, planner.current_library_search = 7, False
+    planner.spec = SimpleNamespace(slots=None)
     assert planner._prior_recipe_ids == {identity(recipe)} == planner._prior_recipe_ids
     assert asked == [6]  # the generation before the newest, read once
     first = object.__new__(PersonalPlanner)
     first._generation = 2
     assert first._prior_recipe_ids is None and asked == [6]
+
+
+@pytest.mark.parametrize(("current_search", "slots"), [(True, None), (False, ["a chosen recipe"])])
+def test_the_library_is_not_read_when_the_comparison_is_never_made(monkeypatch, current_search, slots):
+    """It took two thirds of the time for a list with five chosen recipes (2026-12-27)."""
+    from app.services import recipe_library
+    from app.services.personal_planner import PersonalPlanner
+
+    def read(*_):
+        raise AssertionError("the recipe library was read for a comparison that is never made")
+
+    monkeypatch.setattr(recipe_library, "current_recipes", read)
+    planner = object.__new__(PersonalPlanner)
+    planner._generation, planner.current_library_search = 7, current_search
+    planner.spec = SimpleNamespace(slots=slots)
+    assert planner._prior_recipe_ids is None
