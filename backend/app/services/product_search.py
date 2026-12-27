@@ -307,6 +307,30 @@ class ProductSearchIndex:
             }
         )
 
+    def part_for(self, prepared, place):
+        """The index of a part of the list (price_list_part), without reading its rows again.
+
+        ``place`` is {position in the whole list: position in the part}. The words of the whole
+        list stay, also those no shop of the part has: a search widens a word only when nobody
+        has it, and must do so for a part exactly when it does for the whole list.
+        """
+        part = object.__new__(type(self))
+        part.prepared = prepared
+        part.stores = MappingProxyType({s.store_id: s for s in prepared.stores})
+        part.groups = MappingProxyType({key: kept for key, positions in self.groups.items()
+                                        if (kept := tuple(place[n] for n in positions if n in place))})
+        keys = frozenset(part.groups)
+        part.postings = MappingProxyType({word: found & keys for word, found in self.postings.items()})
+        part.names = MappingProxyType({name: kept for name, found in self.names.items() if (kept := found & keys)})
+        part.gtins = MappingProxyType({gtin: kept for gtin, found in self.gtins.items() if (kept := found & keys)})
+        part.contracts = _ContractRows({place[n]: row for n, row in self.contracts._rows.items() if n in place})
+        part.vocabulary = self.vocabulary
+        part.row_count = len(part.contracts)
+        part.coffee_related, part.non_human_food = self.coffee_related & keys, self.non_human_food & keys
+        part.chain_contexts = MappingProxyType({chain: contexts & part.stores.keys()
+                                                for chain, contexts in self.chain_contexts.items()})
+        return part
+
     def retrieve(self, request: ProductSearchRequest):
         query = search_text(request.query)
         if request.product_key:
@@ -322,7 +346,7 @@ class ProductSearchIndex:
         matches = None
         for token in set(query.split()):
             keys = set(self.postings.get(token, ()))
-            if not keys and len(token) >= 3:
+            if token not in self.postings and len(token) >= 3:
                 start = bisect_left(self.vocabulary, token)
                 # Bounded prefix expansion, never a fuzzy scan over product rows.
                 for word in self.vocabulary[start : start + 32]:

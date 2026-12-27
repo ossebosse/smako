@@ -1083,6 +1083,10 @@ class PersonalPlanner:
                     self.lookup_failures[cache_key] = value
                 else:
                     self.lookup_cache[cache_key] = value
+                    for i, candidate in value:
+                        # An item known from receipts is a copy of another store's row (below);
+                        # this planner did not make it and must still know which row that is.
+                        self.by_identity.setdefault((candidate.store_id, candidate.product_id), i)
                 self._resolution_trace[cache_key] = observed
         if cache_key in self.lookup_cache or cache_key in self.lookup_failures:
             for i, stage, outcome, reason in self._resolution_trace.get(cache_key, ()):
@@ -4048,7 +4052,7 @@ class PersonalPlanner:
         be built with the selected stores." Name the store that lacks the
         fewest goods and those goods, so the person knows what to change.
         """
-        names = {s.store_id: s.name for s in self.view.stores}
+        names = {s.store_id: s.name for s in self.view.stores if s.store_id in self.store_ids}
         lines = {re.sub(r"\s*\[\d+\]$", "", str(key)): {c.store_id for c in group}
                  for key, group in candidate_map.items()}
         missing = {store: sorted(name for name, stores in lines.items() if store not in stores) for store in names}
@@ -4233,7 +4237,8 @@ class PersonalPlanner:
         selected = [s for s in self.view.stores if s.store_id in self.store_ids]
         if not selected or any(s.coverage != "offers_only" for s in selected):
             return None
-        complete = sorted({s.name for s in self.view.stores
+        part = getattr(self.prepared, "part", None)  # A list without the area's other stores still names them.
+        complete = sorted({s.name for s in (*self.view.stores, *(part.elsewhere if part else ()))
                            if s.store_id not in self.store_ids
                            and s.coverage in {"full_catalog", "full_online_catalog"}})
         text = ("Vi har bara kampanjpriser från de valda butikerna, så varor "

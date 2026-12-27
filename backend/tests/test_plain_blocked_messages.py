@@ -63,7 +63,7 @@ def test_a_store_cap_names_the_closest_store_and_what_it_lacks():
     p = planner()
     a = SimpleNamespace(store_id="context:ica:a", name="ICA Nära Lund")
     b = SimpleNamespace(store_id="context:hemkop:b", name="Hemköp Lund")
-    p.view = SimpleNamespace(stores=[a, b])
+    p.view, p.store_ids = SimpleNamespace(stores=[a, b]), {a.store_id, b.store_id}
     line = lambda *ids: tuple(SimpleNamespace(store_id=i) for i in ids)
     text = p._store_cap_text({"lasagneplattor [9]": line(b.store_id), "smör [4]": line(a.store_id),
                               "parmesan [10]": line(b.store_id), "mjölk [8]": line(a.store_id, b.store_id)})

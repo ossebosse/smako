@@ -651,6 +651,37 @@ Mätt på servern med betans prislistor, en kärna, samma svar i alla 30 jämfö
 
 Mål för fem valda recept: under 3 s ensam och under 10 s när sex räknar samtidigt.
 
+### En prislista med bara de valda butikerna (2026-12-27)
+
+Ägaren: 40 kommuner ska få plats och en lista ska ändå gå fort. I dag ligger varje
+kommuns hela lista i minnet (Malmö: 157 812 rader, cirka 1,9 GB med allt runt omkring).
+En person handlar i några få butiker, så `price_list_part.part_of` gör en lista med bara
+dem. Varor, träffar och priser hör till en butik var och följer med rakt av. Fyra saker
+lär sig Smako av alla butiker tillsammans, och de måste följa med för att svaret ska bli
+detsamma:
+
+- **Orden.** Sökningen vidgar ett ord ("äggula" → "äggulan …") bara när ingen butik har
+  det. En lista utan övriga butikers ord hittade 7–13 ägg och pastor som hela listan inte
+  godkänner. Delen har därför hela listans ordlista (`ProductSearchIndex.part_for`).
+- **Varufakta.** En kedjas uppgifter kan fylla i en annan kedjas samma vara.
+- **Butikernas kategorier** för samma vara, som säger vad det är för slags vara
+  (`GenericItemIndex.categories`).
+- **Kvitton.** Medlemmars kvitton kan visa att en vald butik säljer en streckkod som bara
+  en annan butik har i sin lista. De raderna, och den andra butiken, lånas ut till delen.
+  En förfrågan på en del måste därför alltid säga vilka butiker den gäller.
+
+Delen vet också namnen på kommunens övriga butiker (`part.elsewhere`) för tipset om en
+butik med fullt sortiment.
+
+Jämfört på servern med betans listor i Malmö och Lund, slumpade val av 3, 8 och 14
+butiker, recept och egna varor: 48 av 48 listor och förslag lika (varor, summor och
+texter) och ingen av 2 058 ingredienser hade andra varor eller priser. Delarna hade
+959–55 547 rader och tog 0–71 MB extra i samma process.
+
+`part_of` gör delen ur en hel lista i minnet på 0,2–4 s. Ingenting i appen använder den
+än. Nästa steg är att spara varje butiks del när en lista publiceras och sätta ihop de
+valda butikernas delar vid behov, först i Lund.
+
 ### Billigare prissättning och näringskontroll (#112, 2026-11-19)
 
 Profil av en varm vanlig Malmöplan (en kärna, profilerad 45 s):

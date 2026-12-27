@@ -521,6 +521,8 @@ class PreparedPriceUniverse:
     _campaign_days_lock: Any = field(default_factory=RLock, init=False, repr=False, compare=False)
     _online_stand_ins: Any = field(default=None, init=False, repr=False, compare=False)
     _store_companions: Any = field(default=None, init=False, repr=False, compare=False)
+    # Set when this holds only some shops of a list: what it knows from the whole one (price_list_part).
+    part: Any = field(default=None, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         """Freeze per-context freshness once; health checks stay O(contexts)."""
