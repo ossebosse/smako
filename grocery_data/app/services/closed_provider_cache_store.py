@@ -11,11 +11,15 @@ from typing import TypeVar
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from grocery_data.app.services.closed_provider_cache import (
+    MAX_CLOSED_CACHE_BYTES,
     ClosedProviderCacheStatus,
     inspect_closed_provider_cache,
-    load_closed_provider_cache,
 )
-from grocery_data.app.services.durable_files import atomic_write_bytes, require_free_space
+from grocery_data.app.services.durable_files import (
+    atomic_copy_file,
+    atomic_write_bytes,
+    require_free_space,
+)
 from grocery_data.app.services.freshness import FreshnessPolicy
 
 _SAFE_SCOPE_PART = re.compile(r"[^0-9a-zåäö]+")
@@ -35,6 +39,11 @@ def _city_file(city: str) -> str:
     if not safe:
         raise ValueError("city cannot be represented as a safe filename")
     return f"city-{safe}.json"
+
+
+def _file_sha256(path: Path) -> str:
+    with path.open("rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
 def _atomic_write(path: Path, payload: bytes) -> None:
@@ -137,7 +146,7 @@ class ClosedProviderCacheArtifactStore:
     failure, and meal requests never contact the licensed provider.
     """
 
-    def __init__(self, root: Path, *, max_bytes: int = 100_000_000) -> None:
+    def __init__(self, root: Path, *, max_bytes: int = MAX_CLOSED_CACHE_BYTES) -> None:
         self.root = root.resolve()
         self.max_bytes = max_bytes
 
@@ -172,7 +181,7 @@ class ClosedProviderCacheArtifactStore:
         artifact = self._artifact_path(manifest.artifact_file)
         if not artifact.is_file() or artifact.stat().st_size != manifest.artifact_bytes:
             raise ValueError("previous provider-cache artifact is missing or truncated")
-        if hashlib.sha256(artifact.read_bytes()).hexdigest() != manifest.artifact_sha256:
+        if _file_sha256(artifact) != manifest.artifact_sha256:
             raise ValueError("previous provider-cache artifact hash mismatch")
         _atomic_write(path, previous)
 
@@ -200,7 +209,7 @@ class ClosedProviderCacheArtifactStore:
             raise ValueError("active provider-cache artifact escapes its store") from exc
         if not artifact.is_file() or artifact.stat().st_size != manifest.artifact_bytes:
             raise ValueError("active provider-cache artifact is missing or truncated")
-        if verify_hash and hashlib.sha256(artifact.read_bytes()).hexdigest() != (
+        if verify_hash and _file_sha256(artifact) != (
             manifest.artifact_sha256
         ):
             raise ValueError("active provider-cache artifact hash mismatch")
@@ -217,7 +226,8 @@ class ClosedProviderCacheArtifactStore:
         if manifest is None:
             return None
         artifact = (self.root / PurePosixPath(manifest.artifact_file)).resolve()
-        status = inspect_closed_provider_cache(artifact, policy=policy, now=now)
+        status = inspect_closed_provider_cache(
+            artifact, policy=policy, now=now, max_bytes=self.max_bytes)
         return artifact, status, manifest
 
     def _artifact_path(self, artifact_file: str) -> Path:
@@ -238,12 +248,8 @@ class ClosedProviderCacheArtifactStore:
         artifact = self._artifact_path(staged.artifact_file)
         if not artifact.is_file() or artifact.stat().st_size != staged.artifact_bytes:
             raise ValueError("staged provider-cache artifact is missing or truncated")
-        if hashlib.sha256(artifact.read_bytes()).hexdigest() != staged.artifact_sha256:
+        if _file_sha256(artifact) != staged.artifact_sha256:
             raise ValueError("staged provider-cache artifact hash mismatch")
-        document, size, _ = load_closed_provider_cache(
-            artifact,
-            max_bytes=self.max_bytes,
-        )
         status = inspect_closed_provider_cache(
             artifact,
             policy=policy,
@@ -253,9 +259,9 @@ class ClosedProviderCacheArtifactStore:
         if not status.usable:
             raise ValueError("provider-cache candidate is stale at activation")
         if (
-            size != staged.artifact_bytes
-            or document.postal_code != staged.postal_code
-            or document.captured_at != staged.captured_at
+            status.bytes != staged.artifact_bytes
+            or status.postal_code != staged.postal_code
+            or status.captured_at != staged.captured_at
             or status.stores != staged.stores
             or status.products != staged.products
             or status.snapshot_ids != staged.snapshot_ids
@@ -281,10 +287,9 @@ class ClosedProviderCacheArtifactStore:
         city_name = city.strip()
         before = self.active_manifest_bytes(city_name)
         try:
-            document, size, resolved = load_closed_provider_cache(
-                candidate,
-                max_bytes=self.max_bytes,
-            )
+            resolved = candidate.resolve(strict=True)
+            # The hash first: the stored copy must be the bytes checked below.
+            digest = _file_sha256(resolved) if resolved.is_file() else ""
             status = inspect_closed_provider_cache(
                 resolved,
                 policy=policy,
@@ -293,35 +298,28 @@ class ClosedProviderCacheArtifactStore:
             )
             if not status.usable:
                 raise ValueError("provider-cache candidate is stale at activation")
-            payload = resolved.read_bytes()
-            digest = hashlib.sha256(payload).hexdigest()
+            size = status.bytes
             relative = PurePosixPath("artifacts") / f"{digest}.json"
             artifact = self.root / Path(*relative.parts)
             if artifact.exists():
                 if (
                     not artifact.is_file()
                     or artifact.stat().st_size != size
-                    or hashlib.sha256(artifact.read_bytes()).hexdigest() != digest
+                    or _file_sha256(artifact) != digest
                 ):
                     raise ValueError("content-addressed provider-cache artifact conflicts")
             else:
                 require_free_space(
                     artifact.parent,
-                    required_bytes=len(payload),
+                    required_bytes=size,
                     reserve_bytes=_ARTIFACT_FREE_SPACE_RESERVE_BYTES,
                 )
-                _atomic_write(artifact, payload)
+                atomic_copy_file(resolved, artifact, sha256=digest)
 
-            stored_document, stored_size, _ = load_closed_provider_cache(
-                artifact,
-                max_bytes=self.max_bytes,
-            )
-            if stored_document != document or stored_size != size:
-                raise ValueError("stored provider-cache artifact changed during staging")
             staged = StagedClosedProviderCacheArtifact(
                 city=city_name,
-                postal_code=document.postal_code,
-                captured_at=document.captured_at,
+                postal_code=status.postal_code,
+                captured_at=status.captured_at,
                 stores=status.stores,
                 products=status.products,
                 snapshot_ids=status.snapshot_ids,

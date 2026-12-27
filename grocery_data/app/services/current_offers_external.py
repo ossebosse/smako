@@ -17,6 +17,7 @@ from grocery_data.app.domain.promotion_pricing import (
 from grocery_data.app.services.closed_provider_cache import load_closed_provider_cache
 
 _STOCKHOLM = ZoneInfo("Europe/Stockholm")
+_CHECKED_FIELDS = ("chain", "product_id", "name", "source_provenance")
 _CENT = Decimal("0.01")
 _MULTIBUY_TEXT = re.compile(
     r"(?:^|[-–—:]\s*)(?P<quantity>[1-9]\d*)\s*"
@@ -315,7 +316,16 @@ def load_closed_primat_current_offers(
     if generated_at.tzinfo is None or generated_at.utcoffset() is None:
         raise ValueError("now must be timezone-aware")
     generated_at = generated_at.astimezone(UTC)
-    document, _, _ = load_closed_provider_cache(path)
+    provider_store_ids = {binding.provider_store_id for binding in bindings}
+    products: list[dict[str, Any]] = []
+
+    def product_row(row: dict[str, Any]) -> None:
+        # Rows without a campaign are kept only as far as their checks count.
+        if _provider_store_id(row) in provider_store_ids:
+            products.append(row if row.get("offers") else {
+                name: row[name] for name in _CHECKED_FIELDS if name in row})
+
+    document, _, _ = load_closed_provider_cache(path, on_product=product_row)
     captured_at = document.captured_at.astimezone(UTC)
     age_hours = max(0.0, (generated_at - captured_at).total_seconds() / 3600)
     fresh = age_hours <= max_age_hours
@@ -352,7 +362,7 @@ def load_closed_primat_current_offers(
     future = 0
     invalid_contracts = 0
     invalid_provenance = 0
-    for product in document.products:
+    for product in products:
         provider_store_id = _provider_store_id(product)
         binding = exact_bindings.get(provider_store_id or "")
         store = store_rows.get(provider_store_id or "")

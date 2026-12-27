@@ -422,7 +422,7 @@ def _read_external_cache(
     Returns the envelope without products and the packed rows of each shop.
     """
 
-    from app.services.json_document_reader import JsonDocumentReader
+    from grocery_data.app.services.json_document_reader import JsonDocumentReader
 
     rows: dict[str, _FrozenStoreRows] = {}
 
