@@ -53,6 +53,7 @@ from app.services.price_universe_runtime import (
     normalized_memberships,
 )
 from app.services.product_matcher import match_order
+from app.services.semantic_verdicts import SemanticVerdicts
 from pydantic import TypeAdapter
 
 from grocery_data.app.services.durable_files import require_free_space
@@ -160,7 +161,8 @@ async def build_list_by_store(
     exact = [(need.canonical_name, need.canonical_name, need)
              for need in PRECOMPUTED_CANONICAL_REQUIREMENTS]
     matched = [{name: [] for _query, name, _need in rows} for rows in (needs, exact)]
-    verdicts: list[dict[str, dict]] = [{name: {} for name in names} for names in matched]
+    judged = SemanticVerdicts()
+    verdicts = [{name: judged.for_ingredient() for name in names} for names in matched]
     considered = [0, 0]
     parts = SharedParts()
     collector = UniverseCollector(config)

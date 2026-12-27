@@ -28,6 +28,7 @@ from app.services.product_semantics import (
     is_non_human_food,
 )
 from app.services.purchase_quantity_resolver import PurchaseQuantityResolver
+from app.services.semantic_verdicts import IngredientVerdicts
 
 _CONFIDENCE_RANK: dict[SemanticConfidence, int] = {
     SemanticConfidence.REJECTED: 0,
@@ -207,7 +208,7 @@ class ProductMatcher:
         products: Iterable[Product],
         store_ids: Iterable[str] | None = None,
         *,
-        verdicts: dict[tuple[object, ...], SemanticMatchResult] | None = None,
+        verdicts: dict[tuple[object, ...], SemanticMatchResult] | IngredientVerdicts | None = None,
     ) -> list[ProductCandidate]:
         """``verdicts``: one ingredient's judgements, kept between calls that
         each bring another shop's products."""
