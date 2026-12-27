@@ -13,7 +13,8 @@ i drift. Den är avstängd tills ägaren startar den.
   samtidigt. Inget i Lund och Malmö läses eller ändras, och ingen prislista byggs.
 - En butik i taget per kedja, i kedjans vanliga takt. Varje butik hämtas en gång i
   veckan, utspritt över dygnen.
-- Kön står still 02.30–06.45, när Lund och Malmö hämtas. Den stannar också när
+- Kön står still när Lund och Malmö hämtas: 02.30–06.45 natten till måndag (alla
+  baspriser) och 05.00–06.00 övriga nätter (kampanjer). Den stannar också när
   mindre än 60 GB disk är ledigt eller när en kedjas mapp når 15 GB.
 - Misslyckas en butik försöker kön igen efter 15 minuter, sedan glesare. Säger
   kedjans webbplats nej vilar hela kedjan ett dygn.

@@ -41,9 +41,11 @@ SOURCE_ROOTS = {"COOP_MUNICIPAL_OFFERS_ROOT": "coop-municipal", "ICA_STRUCTURED_
                 "HEMKOP_MUNICIPAL_ROOT": "hemkop-municipal", "LIDL_MUNICIPAL_ROOT": "lidl-municipal",
                 "CITYGROSS_MUNICIPAL_ROOT": "citygross-municipal", "WILLYS_FLYER_ROOT": "willys-flyer"}
 ROUND = timedelta(days=7)
-# The live municipalities' backup (02:47), collection (03:17) and morning offers (05:17)
-# have the shops and the server to themselves.
-QUIET_FROM, QUIET_TO = time(2, 30), time(6, 45)
+# The live municipalities have the shops to themselves. The night to Monday they collect
+# every base price (03:17). Other nights only their campaigns, from 05:17: on 2026-12-27 the
+# shops were asked until about 05:55 and the rest of the morning was price building, which
+# runs beside the queue. Owner decision 2026-12-27: a short pause is enough those nights.
+QUIET_MONDAY, QUIET_OTHER_DAYS = (time(2, 30), time(6, 45)), (time(5, 0), time(6, 0))
 UNIT_SECONDS = {"stores": 600, "offers": 1800, "shop": 2400}
 UNIT_TIMEOUT_SECONDS = 3 * 3600
 
@@ -199,7 +201,8 @@ def quiet_until(now, *, seconds=0) -> datetime | None:
     local = now.astimezone(STOCKHOLM)
     for day in (0, 1):
         date = local.date() + timedelta(days=day)
-        start, end = (datetime.combine(date, clock, STOCKHOLM) for clock in (QUIET_FROM, QUIET_TO))
+        quiet = QUIET_MONDAY if date.weekday() == 0 else QUIET_OTHER_DAYS
+        start, end = (datetime.combine(date, clock, STOCKHOLM) for clock in quiet)
         if local < end and local + timedelta(seconds=seconds) > start:
             return end.astimezone(UTC)
     return None
