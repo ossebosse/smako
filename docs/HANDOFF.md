@@ -2,7 +2,8 @@
 
 Ägarens beställning. Recept från kartbutiker som bara har kampanjpriser i Smako
 ger en fråga i Matplan, se [STORE-MAP.md](STORE-MAP.md), avsnittet Alternativ D.
-Provat mot betans data med grenens filer.
+Provat mot betans data med grenens filer. Ägaren 2026-12-27: ingen egen
+aktivering, men ta med detta nästa gång beta aktiveras.
 
 Samma gren rättar felen från genomgången av Alternativ D samma dag. `core.js`
 och `mine.js` är gemensamma, så B och C får rättelserna i sidan också.
@@ -25,6 +26,8 @@ och `mine.js` är gemensamma, så B och C får rättelserna i sidan också.
   "makrill i tomatsås" sägs det i listan (`sold_only_as`). Det som skrivs med
   "i", "med" eller "utan" ("tonfisk i vatten") hittas nu; förut söktes sista
   ordet. "Juice" ger inte tomat- eller grönsaksjuice.
+- Ägarbeslut 2026-12-27: oxbuljong är "Mörk Oxe", köttbuljong får bli oxbuljong
+  och hönsbuljong kycklingbuljong. Andra sorter byts aldrig (`_STOCK_KINDS`).
 - "Kycklingbuljong" hittar "Kyckling Buljong", en buljongtärning är 5 dl, och en
   rad som sparats i "st" räknas om till vad butikerna säljer (`sold_amount`).
 - Två öppna flikar, eller mobil och dator på samma konto, skriver inte längre

@@ -326,6 +326,13 @@ def test_the_search_answers_a_count_with_what_to_buy(monkeypatch, tmp_path):
     ("kycklingbuljong", [("Kyckling Buljong Tärningar", "Kryddor > Buljong"), ("Buljong Kyckling", "Skafferi")],
      [("Grönsaks Buljong", "Kryddor > Buljong")]),
     ("grönsaksbuljongtärningar", [("Buljong Grönsak", "Kryddor > Buljong")], [("Buljong Kyckling", "Kryddor > Buljong")]),
+    # Owner decision 2026-12-27: these three may be another kind, no others.
+    ("oxbuljong", [("Buljong Mörk Oxe", "Kryddor > Buljong"), ("Oxbuljong", "Skafferi")], [("Kött Buljong Tärningar", "Kryddor > Buljong")]),
+    ("köttbuljong", [("Kött Buljong Tärningar", "Kryddor > Buljong"), ("Buljong Mörk Oxe", "Kryddor > Buljong"), ("Oxbuljong", "Skafferi")],
+     [("Grönsaks Buljong Tärningar", "Kryddor > Buljong"), ("Buljong Kyckling", "Kryddor > Buljong")]),
+    ("hönsbuljong", [("Buljong Kyckling", "Kryddor > Buljong"), ("Hönsbuljong", "Skafferi"), ("Kycklingbuljong", "Skafferi")],
+     [("Grönsaks Buljong Tärningar", "Kryddor > Buljong")]),
+    ("kycklingbuljong", [("Buljong Kyckling", "Kryddor > Buljong")], [("Hönsbuljong", "Skafferi")]),
     ("buljong", [("Umami Buljongtärning", "Kryddor > Buljong"), ("Hönsbuljong", "Skafferi")], [("Buljong Grädde 13%", "Mejeri")])])
 def test_the_words_the_stores_use_are_the_goods(query, right, wrong):
     p = prepared(*(product(name, 500, "g", 20 + n, category=category) for n, (name, category) in enumerate([*right, *wrong])))

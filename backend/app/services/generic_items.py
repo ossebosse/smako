@@ -87,6 +87,9 @@ _MADE_OF = frozenset(["marmelad", "sylt", "gele", "saft", "juice", "paj", "soppa
 _NOT_IN_SAUCE = (*(fish for fish in _FISH if fish not in {"sill", "stromming", "fiskpinnar"}), "bonor")
 # The stores write "Kyckling Buljong Tärningar" and people kycklingbuljongtärningar: read both as separate words.
 _STOCK = re.compile(r"\b([a-z]*?)(buljong)(tarning[a-z]*)?\b")
+# Owner decision 2026-12-27: oxbuljong is "Mörk Oxe", köttbuljong may be oxbuljong and hönsbuljong
+# may be kycklingbuljong. Every other kind is only itself, and never the reverse.
+_STOCK_KINDS = {"ox": ("oxe",), "kott": ("ox", "oxe"), "hons": ("kyckling",)}
 # Never bought for the word, also from a brand with the word in its name ("Vika Bröd").
 _OTHER_GOODS = {"brod": frozenset({"knackebrod", "strobrod"}), "buljong": frozenset({"gradde"})}
 # A plain name here is the fresh food itself, whatever the shelf is called: "Apelsin Klass 1" lies under Citrusfrukt.
@@ -199,6 +202,12 @@ def _same_qualifier(first: str, second: str) -> bool:
     return same_word(first, second) or (first in _FROZEN and second in _FROZEN)
 
 
+def _kinds(wanted: tuple[str, ...]) -> tuple[tuple[str, ...], ...]:
+    """The words before the goods, each with the other words that may stand for it."""
+    stock = wanted[-1] == "buljong"
+    return tuple((word, *(_STOCK_KINDS.get(word, ()) if stock else ())) for word in wanted[:-1])
+
+
 @pure_memo(4096)
 def _shelves(words: tuple[str, ...]) -> frozenset[str]:
     """Shelf words that fit these goods although they do not name them."""
@@ -248,7 +257,8 @@ def _name_role(query: str, name: str, brand: str | None) -> str | None:
     brand_words = set(_words(brand or ""))
     if set(wanted) <= brand_words:
         return "core"  # the row names the brand itself
-    if any(not any(_same_qualifier(word, t) for t in (*words, *brand_words)) for word in wanted[:-1]):
+    kinds = _kinds(wanted)
+    if any(not any(_same_qualifier(word, t) for word in same for t in (*words, *brand_words)) for same in kinds):
         return None
     head = wanted[-1]
     hits = [i for i, t in enumerate(tokens) if _head_matches(head, t)]
@@ -261,7 +271,7 @@ def _name_role(query: str, name: str, brand: str | None) -> str | None:
                 break
     if not hits:
         return None
-    modifiers = set(wanted[:-1])
+    modifiers = {word for same in kinds for word in same}
     role = "flavour"
     for i in hits:
         before = tokens[i - 1] if i else None
@@ -423,10 +433,10 @@ def generic_search_positions(prepared, query: str) -> frozenset[int]:
     keys = set()
     for form in word_forms(query):
         keys.update(index.postings.get(form, ()))
-    for word in words[:-1]:
+    for same in _kinds(words):
         narrowed = set()
         for token in index.vocabulary:
-            if _same_qualifier(word, token):
+            if any(_same_qualifier(word, token) or words[-1] == "buljong" and token.startswith(word + "buljong") for word in same):
                 narrowed.update(index.postings[token])
         keys &= narrowed
     for key in keys:
