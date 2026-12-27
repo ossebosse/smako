@@ -34,6 +34,7 @@ from typing import Any
 
 from app.models.ingredient import NormalizedIngredient
 from app.models.product import Product, ProductCandidate
+from app.models.shared_parts import SharedParts
 from app.models.store import Store
 from app.providers.base import GroceryPriceProvider
 from app.services.economic_ingredient_selector import (
@@ -274,12 +275,20 @@ class PreparedPriceUniverseArtifact(BaseModel):
         from app.services.json_document_reader import JsonDocumentReader
         from app.services.price_universe import IndexEntry, StoreAvailabilityEntry
 
+        parts = SharedParts()
+
+        def product(raw):
+            return parts.adopt(Product.model_validate_json(raw))
+
+        def candidate(raw):
+            return parts.adopt(ProductCandidate.model_validate_json(raw))
+
         with path.open('r',encoding='utf8') as source:
             reader = JsonDocumentReader(source)
 
             def candidates():
                 value = reader.object({'candidates':lambda:reader.array(
-                    lambda:reader.value(ProductCandidate.model_validate_json))})
+                    lambda:reader.value(candidate))})
                 return CanonicalCandidateArtifact.model_validate(value)
 
             def indexes():
@@ -290,7 +299,7 @@ class PreparedPriceUniverseArtifact(BaseModel):
                 return reader.object(entries)
 
             def universe():
-                return reader.object({'products':lambda:reader.array(lambda:reader.value(Product.model_validate_json)),
+                return reader.object({'products':lambda:reader.array(lambda:reader.value(product)),
                                       'indexes':indexes})
 
             fields = {name:lambda:reader.array(candidates) for name in (
@@ -1286,11 +1295,12 @@ class PreparedPriceUniverseManager:
                 )
             with performance_span("load_promoted_products"):
                 semaphore = asyncio.Semaphore(self.max_load_concurrency)
+                parts = SharedParts()
 
                 async def load(store: Store) -> list[Product]:
                     async with semaphore:
                         rows = await provider.get_store_products(store.store_id)
-                    return [row for row in rows if row.store_id == store.store_id]
+                    return [parts.adopt(row) for row in rows if row.store_id == store.store_id]
 
                 product_groups = await asyncio.gather(*(load(store) for store in stores))
             products = [product for group in product_groups for product in group]
