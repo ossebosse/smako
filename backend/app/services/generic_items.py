@@ -53,6 +53,8 @@ _COMPOUNDS = {
     "arta": {"arter"},
     "artor": {"arter"},
     "spagetti": {"spaghetti"},
+    "vindruvor": {"druvor"},
+    "selleri": {"rotselleri", "blekselleri", "stjalkselleri"},
     "ris": {"jasminris", "basmatiris", "arborioris", "avorioris", "carnaroliris", "fullkornsris", "langkornsris"},
     "ost": {"hushallsost", "prastost", "herrgardsost", "greveost", "hardost"},
     "gradde": {"vispgradde", "matlagningsgradde", "mellangradde", "matgradde", "kaffegradde"},
@@ -76,7 +78,12 @@ _FISH = ("lax", "torsk", "sej", "kolja", "sill", "stromming", "makrill", "roding
 _SHELVES = {**{fish: _FROZEN | {"fisk"} for fish in _FISH}, "artor": _FROZEN | {"gronsaker"}}
 # After the goods' own word these say that it is something made of it: "Apelsin Marmelad" is no apelsin.
 _MADE_OF = frozenset(["marmelad", "sylt", "gele", "saft", "juice", "paj", "soppa", "sas", "pure", "glass", "yoghurt", "kvarg",
-                      "dryck", "lask", "godis", "kaka", "kakor", "chips", "vinager", "dressing", "buljong", "ketchup", "panerad", "panerade", "varmr"])
+                      "dryck", "lask", "godis", "kaka", "kakor", "chips", "vinager", "dressing", "buljong", "ketchup",
+                      "fruktdryck", "nektar", "granola", "musli", "panerad", "panerade", "varmr"])
+# Never bought for the word, also from a brand with the word in its name ("Vika Bröd").
+_OTHER_GOODS = {"brod": frozenset({"knackebrod", "strobrod"})}
+# A plain name here is the fresh food itself, whatever the shelf is called: "Apelsin Klass 1" lies under Citrusfrukt.
+_PRODUCE = frozenset({"frukt", "gront", "gronsaker"})
 _CURATED = {
     row["query"].casefold(): row
     for row in json.loads((Path(__file__).parents[1] / "data/shopping_generics.json").read_text(encoding="utf8"))
@@ -141,6 +148,7 @@ def _same_qualifier(first: str, second: str) -> bool:
     return same_word(first, second) or (first in _FROZEN and second in _FROZEN)
 
 
+@pure_memo(4096)
 def _shelves(words: tuple[str, ...]) -> frozenset[str]:
     """Shelf words that fit these goods although they do not name them."""
     head = words[-1]
@@ -168,11 +176,15 @@ def word_forms(query: str) -> tuple[str, ...]:
     return tuple(sorted(forms))
 
 
+@pure_memo(4096)
+def _compounds_of(head: str) -> frozenset[str]:
+    return frozenset(_COMPOUNDS.get(head, ())).union(*(compounds for base, compounds in _COMPOUNDS.items() if same_word(head, base)))
+
+
 def _head_matches(head: str, token: str) -> bool:
     if len(head) >= 3 and token.startswith(head) and token[len(head):] in _CUTS:
         return True
-    return same_word(head, token) or token in _COMPOUNDS.get(head, ()) or any(
-        same_word(head, base) and token in compounds for base, compounds in _COMPOUNDS.items())
+    return token in _compounds_of(head) or same_word(head, token)
 
 
 def _name_role(query: str, name: str, brand: str | None) -> str | None:
@@ -290,6 +302,8 @@ class GenericItemIndex:
         if not wanted:
             return None
         head = wanted[-1]
+        if _OTHER_GOODS.get(head, frozenset()) & set(_words(product.name)):
+            return "another kind of goods with the word in it"
         if set(wanted) & set(_words(product.brand or "")):
             # The row names a brand ("coca cola", "zoégas skånerost"); the
             # store's category is named after the goods, not the brand.
@@ -298,8 +312,11 @@ class GenericItemIndex:
         if any(_category_names(head, p.category) for p in related):
             return None
         # The last part of a path is the shelf: "Fisk > Rökt & gravat" is not where the raw fish is.
-        shelf = {w for p in related for w in _words((p.category or "").rsplit(" > ", 1)[-1])}
-        if role == "core" and _shelves(wanted) & shelf:
+        if role == "core" and (shelves := _shelves(wanted)) and any(
+                not shelves.isdisjoint(_words((p.category or "").rsplit(" > ", 1)[-1])) for p in related):
+            return None
+        if role == "core" and self.closeness(query, position) == 0 and any(
+                _PRODUCE & (shelf := set(_words(p.category or ""))) and "torkad" not in shelf for p in related):
             return None
         if any(self._specific(p) for p in related):
             return "the store's category is for other goods"

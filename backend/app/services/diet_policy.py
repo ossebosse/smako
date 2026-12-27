@@ -8,7 +8,6 @@ asks a provider for alternate products and never infers prices.
 from __future__ import annotations
 
 from collections.abc import Iterable
-from functools import lru_cache
 
 from app.models.plan import DietPreference
 from app.models.recipe import Recipe
@@ -19,6 +18,7 @@ from app.services.ingredient_normalizer import (
     diet_ingredient_names,
 )
 from app.services.product_semantics import semantic_requirement
+from app.services.pure_memo import pure_memo
 
 _MEAT_OR_FISH = frozenset(
     {
@@ -151,7 +151,7 @@ def implied_by_exclusion(term: str) -> tuple[str, ...]:
 _NOUN_ENDINGS = ("erna", "arna", "orna", "na", "er", "ar", "or", "en", "et", "n", "r")
 
 
-@lru_cache(maxsize=512)
+@pure_memo(512)
 def same_food_forms(term: str) -> tuple[str, ...]:
     """The other forms of one avoided word: champinjon and champinjoner, räka and räkor."""
     word = " ".join(str(term).casefold().split())
@@ -170,7 +170,7 @@ def same_food_forms(term: str) -> tuple[str, ...]:
     return tuple(sorted(forms - {word}))
 
 
-@lru_cache(maxsize=512)
+@pure_memo(512)
 def avoided_foods(term: str) -> tuple[str, ...]:
     """The foods one avoided word implies, in whatever form it is written ("svampar" is svamp)."""
     key = " ".join(str(term).casefold().split())

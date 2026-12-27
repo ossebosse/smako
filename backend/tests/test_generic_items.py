@@ -305,7 +305,10 @@ def test_the_search_answers_a_count_with_what_to_buy(monkeypatch, tmp_path):
     ("chips", [("Chips Salt & Vinäger", "Chips")], []),
     ("fryst broccoli", [("Broccoli Buketter Frysta", "Fryst")], [("Broccoli Klass 1", "Grönsaker")]),
     ("spagetti", [("Spaghetti", "Pasta > Spaghetti")], []),
-    ("apelsin", [("Apelsin Navel", "Skafferi")], [("Apelsin Marmelad Bitter", "Skafferi")])])
+    ("bröd", [("Lantbröd", "Bröd & kakor > Matbröd")], [("Knäckebröd", "Bröd & kakor > Knäckebröd")]),
+    ("vindruvor", [("Druvor Gröna", "Frukt & grönt > Druvor")], []),
+    ("apelsin", [("Apelsin Klass 1", "Frukt & grönt > Frukt > Citrusfrukt")],
+     [("Apelsin Marmelad Bitter", "Skafferi"), ("Apelsin Mango Passion Granola", "Skafferi")])])
 def test_the_words_the_stores_use_are_the_goods(query, right, wrong):
     p = prepared(*(product(name, 500, "g", 20 + n, category=category) for n, (name, category) in enumerate([*right, *wrong])))
     index = generic_item_index(p)

@@ -18,6 +18,7 @@ och `mine.js` är gemensamma, så B och C får rättelserna i sidan också.
 - Lax, sej, fiskpinnar, köttfärs, ärtor, kvarg och fryst broccoli "fanns inte"
   i en inköpslista: butikernas hyllor heter "Färsk fisk" och "Fryst", och de
   skriver nötfärs och ärter (`_SHELVES`, `_COMPOUNDS` i `generic_items.py`).
+  Samma sak gällde apelsin, kiwi, ingefära, spenat och palsternacka (`_PRODUCE`).
   En lista utan recept hoppade dessutom över kontrollen mot färdigrätter och
   korv, så "spagetti" blev en fryst rätt och "apelsin" marmelad (`_MADE_OF`).
 - Två öppna flikar, eller mobil och dator på samma konto, skriver inte längre
