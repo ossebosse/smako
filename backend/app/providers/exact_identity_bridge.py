@@ -3,9 +3,11 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections import defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from copy import copy
 from dataclasses import dataclass
 from datetime import date, datetime
+from itertools import chain as chain_iterables
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -109,9 +111,9 @@ def _table_exists(connection: sqlite3.Connection, table: str) -> bool:
     )
 
 
-def _database_targets(connection: sqlite3.Connection) -> list[ExactProductIdentity]:
-    rows = connection.execute(
-        """
+def _database_targets(connection: sqlite3.Connection) -> Iterator[ExactProductIdentity]:
+    """One row at a time: a municipality's shops have hundreds of thousands."""
+    statement = """
         SELECT
             p.id AS product_id,
             p.chain,
@@ -130,11 +132,10 @@ def _database_targets(connection: sqlite3.Connection) -> list[ExactProductIdenti
         WHERE cs.is_active = 1
           AND cs.state = 'promoted'
           AND cs.coverage IN (?, ?)
-        """,
-        (CoverageLevel.FULL_CATALOG.value, CoverageLevel.FULL_ONLINE_CATALOG.value),
-    ).fetchall()
+        """
+    coverage = (CoverageLevel.FULL_CATALOG.value, CoverageLevel.FULL_ONLINE_CATALOG.value)
     latest_snapshot_by_store: dict[str, tuple[str, str]] = {}
-    for row in rows:
+    for row in connection.execute(statement, coverage):  # the database cannot change meanwhile
         ordering = str(row["promoted_at"] or row["created_at"] or "")
         current = latest_snapshot_by_store.get(str(row["store_id"]))
         if current is None or ordering > current[0]:
@@ -163,8 +164,7 @@ def _database_targets(connection: sqlite3.Connection) -> list[ExactProductIdenti
             )
         ].add(str(row["identifier_value"]))
 
-    targets: list[ExactProductIdentity] = []
-    for row in rows:
+    for row in connection.execute(statement, coverage):
         latest = latest_snapshot_by_store.get(str(row["store_id"]))
         if latest is None or latest[1] != str(row["snapshot_id"]):
             continue
@@ -181,28 +181,24 @@ def _database_targets(connection: sqlite3.Connection) -> list[ExactProductIdenti
             if len(values) == 1:
                 gtin = next(iter(values))
                 evidence = IdentityEvidenceType.EXPLICIT_REGISTRY
-        targets.append(
-            ExactProductIdentity(
-                record_id=_target_record_id(
-                    source="own",
-                    chain=chain,
-                    context_id=context_id,
-                    product_id=product_id,
-                ),
-                source_provider="own",
+        yield ExactProductIdentity(
+            record_id=_target_record_id(
+                source="own",
                 chain=chain,
                 context_id=context_id,
-                retailer_product_id=retailer_product_id,
-                retailer_id_namespace=f"own:{chain.value}",
-                gtin=gtin,
-                gtin_evidence=evidence,
-            )
+                product_id=product_id,
+            ),
+            source_provider="own",
+            chain=chain,
+            context_id=context_id,
+            retailer_product_id=retailer_product_id,
+            retailer_id_namespace=f"own:{chain.value}",
+            gtin=gtin,
+            gtin_evidence=evidence,
         )
-    return targets
 
 
-def _external_targets(products: Iterable[Product]) -> list[ExactProductIdentity]:
-    targets: list[ExactProductIdentity] = []
+def _external_targets(products: Iterable[Product]) -> Iterator[ExactProductIdentity]:
     for product in products:
         chain = _chain(product.chain)
         provenance = product.source_provenance
@@ -211,31 +207,28 @@ def _external_targets(products: Iterable[Product]) -> list[ExactProductIdentity]
         )
         if chain is None or context_id is None:
             continue
-        targets.append(
-            ExactProductIdentity(
-                record_id=_target_record_id(
-                    source="external",
-                    chain=chain,
-                    context_id=context_id,
-                    product_id=product.product_id,
-                ),
-                source_provider=(
-                    provenance.source_provider
-                    if provenance is not None
-                    else "external"
-                ),
+        yield ExactProductIdentity(
+            record_id=_target_record_id(
+                source="external",
                 chain=chain,
                 context_id=context_id,
-                retailer_product_id=product.product_id,
-                retailer_id_namespace=(
-                    f"{provenance.source_provider}:{chain.value}"
-                    if provenance is not None
-                    else None
-                ),
-                gtin=product.gtin,
-            )
+                product_id=product.product_id,
+            ),
+            source_provider=(
+                provenance.source_provider
+                if provenance is not None
+                else "external"
+            ),
+            chain=chain,
+            context_id=context_id,
+            retailer_product_id=product.product_id,
+            retailer_id_namespace=(
+                f"{provenance.source_provider}:{chain.value}"
+                if provenance is not None
+                else None
+            ),
+            gtin=product.gtin,
         )
-    return targets
 
 
 def _offer_metadata(row: sqlite3.Row, chain: Chain) -> OfferMetadata | None:
@@ -378,16 +371,16 @@ def load_exact_identity_bridge(
     connection.row_factory = sqlite3.Row
     try:
         connection.execute("PRAGMA query_only=ON")
-        targets = [*_database_targets(connection), *_external_targets(external_products)]
         offers = [row for row in _database_member_offers(connection)
                   if row.identity.chain not in exclude_offer_chains]
+        return ExactIdentityBridgeProvider.from_evidence(
+            targets=chain_iterables(
+                _database_targets(connection), _external_targets(external_products)),
+            offers=offers,
+            on_date=on_date,
+        )
     finally:
         connection.close()
-    return ExactIdentityBridgeProvider.from_evidence(
-        targets=targets,
-        offers=offers,
-        on_date=on_date,
-    )
 
 
 class ExactIdentityBridgeProvider(GroceryPriceProvider):
@@ -400,25 +393,13 @@ class ExactIdentityBridgeProvider(GroceryPriceProvider):
         self,
         inner: GroceryPriceProvider | None,
         *,
-        targets: Sequence[ExactProductIdentity],
+        targets: Iterable[ExactProductIdentity],
         offers: Sequence[BridgeOffer],
         on_date: date | None = None,
         verified_at: datetime | None = None,
     ) -> None:
         super().__init__(use_member_prices=False)
-        self._inner = inner
-        if inner is not None:
-            self.source_name = getattr(
-                inner,
-                "source_name",
-                ExactIdentityBridgeProvider.source_name,
-            )
-            self.attribution_text = getattr(
-                inner,
-                "attribution_text",
-                ExactIdentityBridgeProvider.attribution_text,
-            )
-        self._targets = {target.record_id: target for target in targets}
+        self._set_inner(inner)
         self._offers = tuple(offers)
         self._verified_at = verified_at or datetime.now(tz=_STOCKHOLM)
         safe = [
@@ -426,11 +407,12 @@ class ExactIdentityBridgeProvider(GroceryPriceProvider):
             for row in self._offers
             if row.scope is SharedOfferScope.GENERIC_MEMBER and row.offer is not None
         ]
+        named = self._read_targets(targets, safe)
         self._decisions = {
             decision.source_record_id: decision
             for decision in reconcile_exact_identities(
                 safe,
-                list(targets),
+                named,
                 verified_at=self._verified_at,
             )
         }
@@ -445,11 +427,53 @@ class ExactIdentityBridgeProvider(GroceryPriceProvider):
                 assert row.offer is not None
                 self._offers_by_target[decision.target_record_id].append(row.offer)
         self._on_date = on_date or datetime.now(tz=_STOCKHOLM).date()
-        target_candidates: dict[
-            tuple[str, str, str],
-            list[ExactProductIdentity],
-        ] = defaultdict(list)
+        self._attached_contract_ids: set[str] = set()
+        self._registry_gtin_targets_applied: set[str] = set()
+
+    def _set_inner(self, inner: GroceryPriceProvider | None) -> None:
+        self._inner = inner
+        if inner is not None:
+            self.source_name = getattr(
+                inner,
+                "source_name",
+                ExactIdentityBridgeProvider.source_name,
+            )
+            self.attribution_text = getattr(
+                inner,
+                "attribution_text",
+                ExactIdentityBridgeProvider.attribution_text,
+            )
+
+    def _read_targets(
+        self,
+        targets: Iterable[ExactProductIdentity],
+        sources: Sequence[ExactProductIdentity],
+    ) -> list[ExactProductIdentity]:
+        """Pass every shop's products once; return those a member offer names.
+
+        Reconciliation only looks up identifiers of the offers, so no other
+        target can change a decision. Of the others only the GTIN is kept.
+        """
+
+        gtins = {(row.chain, row.gtin) for row in sources if row.gtin is not None}
+        retailer_ids = {
+            (row.chain, row.retailer_id_namespace, row.retailer_product_id)
+            for row in sources
+        }
+        named: dict[str, ExactProductIdentity] = {}
+        shared: dict[str, str] = {}
+        # (chain, context) -> product -> GTIN; None where two targets claim it.
+        self._target_gtins: dict[tuple[str, str], dict[str, str | None]] = defaultdict(dict)
+        # The few targets that need more than their GTIN when met.
+        self._target_ids: dict[tuple[str, str, str], str] = {}
+        self._registry_target_ids: set[str] = set()
+        self._target_count = 0
         for target in targets:
+            self._target_count += 1
+            registry = (
+                target.gtin is not None
+                and target.gtin_evidence is IdentityEvidenceType.EXPLICIT_REGISTRY
+            )
             # External provider product IDs are already the exact retailer ID
             # and may themselves contain a colon.  OWN provider rows use the
             # internal product UUID encoded as the record-id suffix.
@@ -459,22 +483,30 @@ class ExactIdentityBridgeProvider(GroceryPriceProvider):
                 and target.retailer_product_id is not None
                 else target.record_id.rsplit(":", 1)[-1]
             )
-            target_candidates[(target.chain.value, target.context_id, product_id)].append(
-                target
-            )
-        self._target_lookup = {
-            key: rows[0]
-            for key, rows in target_candidates.items()
-            if len(rows) == 1
-        }
-        self._attached_contract_ids: set[str] = set()
-        self._registry_gtin_targets_applied: set[str] = set()
+            key = (target.chain.value, target.context_id, product_id)
+            if (target.chain, target.gtin) in gtins or (
+                target.retailer_product_id is not None
+                and (target.chain, target.retailer_id_namespace, target.retailer_product_id)
+                in retailer_ids
+            ):
+                named[target.record_id] = target
+            shop = self._target_gtins[key[:2]]
+            if product_id in shop:
+                shop[product_id] = None  # claimed twice: neither is used
+                self._target_ids.pop(key, None)
+                continue
+            shop[product_id] = target.gtin and shared.setdefault(target.gtin, target.gtin)
+            if registry or target.record_id in named:
+                self._target_ids[key] = target.record_id
+            if registry:
+                self._registry_target_ids.add(target.record_id)
+        return list(named.values())
 
     @classmethod
     def from_evidence(
         cls,
         *,
-        targets: Sequence[ExactProductIdentity],
+        targets: Iterable[ExactProductIdentity],
         offers: Sequence[BridgeOffer],
         on_date: date | None = None,
         verified_at: datetime | None = None,
@@ -488,13 +520,11 @@ class ExactIdentityBridgeProvider(GroceryPriceProvider):
         )
 
     def bind(self, inner: GroceryPriceProvider) -> ExactIdentityBridgeProvider:
-        return type(self)(
-            inner,
-            targets=tuple(self._targets.values()),
-            offers=self._offers,
-            on_date=self._on_date,
-            verified_at=self._verified_at,
-        )
+        bound = copy(self)  # the evidence is never changed after it is read
+        bound._set_inner(inner)
+        bound._attached_contract_ids = set()
+        bound._registry_gtin_targets_applied = set()
+        return bound
 
     @staticmethod
     def _deduplicate_offers(offers: Sequence[OfferMetadata]) -> list[OfferMetadata]:
@@ -525,16 +555,14 @@ class ExactIdentityBridgeProvider(GroceryPriceProvider):
             if chain is None or context_id is None:
                 result.append(product)
                 continue
-            target = self._target_lookup.get((chain.value, context_id, product.product_id))
-            if target is None:
-                result.append(product)
-                continue
+            gtin = self._target_gtins.get((chain.value, context_id), {}).get(product.product_id)
+            record_id = self._target_ids.get((chain.value, context_id, product.product_id))
             updates: dict[str, object] = {}
-            if product.gtin is None and target.gtin is not None:
-                updates["gtin"] = target.gtin
-                if target.gtin_evidence is IdentityEvidenceType.EXPLICIT_REGISTRY:
-                    self._registry_gtin_targets_applied.add(target.record_id)
-            extra = self._offers_by_target.get(target.record_id, ())
+            if product.gtin is None and gtin is not None:
+                updates["gtin"] = gtin
+                if record_id in self._registry_target_ids:
+                    self._registry_gtin_targets_applied.add(record_id)
+            extra = self._offers_by_target.get(record_id, ()) if record_id is not None else ()
             if extra:
                 offers = self._deduplicate_offers([*product.offers, *extra])
                 updates["offers"] = offers
@@ -592,11 +620,7 @@ class ExactIdentityBridgeProvider(GroceryPriceProvider):
                 _period_state(row, self._on_date) for row in semantic_rows
             ]
             target_contexts = sorted(
-                {
-                    target.context_id
-                    for target in self._targets.values()
-                    if target.chain is chain
-                }
+                {context for name, context in self._target_gtins if name == chain.value}
             )
             report[chain.value] = {
                 "discovered": len(rows),
@@ -664,15 +688,10 @@ class ExactIdentityBridgeProvider(GroceryPriceProvider):
                 ),
                 "rejection_reasons": dict(sorted(reason_counts.items())),
             }
-        enriched = sum(
-            target.gtin is not None
-            and target.gtin_evidence is IdentityEvidenceType.EXPLICIT_REGISTRY
-            for target in self._targets.values()
-        )
         return {
             "member_offer_reconciliation": report,
-            "targets": len(self._targets),
-            "registry_gtins_available": enriched,
+            "targets": self._target_count,
+            "registry_gtins_available": len(self._registry_target_ids),
             "registry_gtins_applied": len(self._registry_gtin_targets_applied),
             "attached_contracts": len(self._attached_contract_ids),
             "fuzzy_matches": 0,
