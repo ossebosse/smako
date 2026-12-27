@@ -338,6 +338,8 @@ def execute(args):
         + "\n"
         + (WORKERS / "image_config.py").read_text(encoding="utf8")
         + "\n"
+        + (WORKERS / "prepared_lists.py").read_text(encoding="utf8")
+        + "\n"
         + (WORKERS / (args.command + ".py")).read_text(encoding="utf8")
     )
     # Workers print stages as they happen. Keep their final JSON as the portable
