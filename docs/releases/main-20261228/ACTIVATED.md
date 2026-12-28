@@ -93,3 +93,20 @@ visas först när ICA:s och Willys ordinarie priser är med.
   saknad vara, sökning på streckkod och den användningsstatistik i /admin som de skickade.
 - Alla sju köer startade igen efter bytet.
 - Tillbaka vid behov: app `app-54e18de8b70f-e87b5d81`, schemaläggare `source-ops-54e18de8b70f`.
+
+## Släppet 28 december 21:53
+
+| Ändring | Verkan |
+|---|---|
+| #192 | Butiker hittas i orter på Å, Ä och Ö. En Hemköpsbutik utan varor på nätet räknas som besvarad |
+| #193 | Varje kedja i hämtningskön har sitt eget lås, så att Hemköp inte håller upp de andra. Willys efterfrågas inte där ingen butik finns på nätet (Solna) |
+
+- Sidan var borta i ca 5 sekunder (21:52:52–21:52:57 UTC).
+- Bevarat vid bytet: 961 sparade planer, 479 personliga lägen och 4 konton.
+- Schemaläggaren byttes 22:01 UTC, när servern hade tagit emot Willys i Göteborg från ägarens
+  dator. Alla sju köer startade igen.
+- 22:13 UTC hämtades fem kedjor samtidigt. 22:28 UTC var Coop (27 av 27), City Gross, Lidl,
+  Willys reklamblad och ICA:s erbjudanden hämtade i alla 21 kommuner i kön. Hemköp hade 43 av
+  46 butiker och Willys fulla sortiment 2 av 20 kommuner. Servern hade 11,4 GB ledigt.
+- Hemköp 4265 i Västerås och Willys i Solna räknas nu som utan varor på nätet.
+- Tillbaka vid behov: app `app-23821b8d08bf-c49da798`, schemaläggare `source-ops-23821b8d08bf`.

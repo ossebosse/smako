@@ -215,6 +215,11 @@ Stockholms 122 670 rader från kön tog ca 1 GB och 3 minuter på utvecklingsdat
 snabbare kod. Rakt av räknat ger hela Stockholm med ICA och Willys (600 000–650 000 rader)
 ca 5 GB, 15–30 minuter och en fil på ca 1 GB. Det görs vid sidan om medan appen svarar från den förra listan.
 
+Med Willys (174 398 rader, mätt 2026-12-28 på utvecklingsdatorn) tog skrivningen 207 s och
+1,7 GB, och filen blev 282 MB. Samma räkning ger då ca 6 GB och 12–13 minuter för hela
+Stockholm. Före det ska `NEEDED_BYTES` i `lists_on_disk.py` höjas: skrivningen börjar i dag
+när 3 GB är ledigt. Gränsen för tiden är 20 minuter. Prova i full storlek först.
+
 Resten av avsnittet beskriver läget före det, med listorna i minnet.
 
 Nej, inte hela. Uppskattat från Lund, Malmö och provbygget (ca 16 kB per rad):
