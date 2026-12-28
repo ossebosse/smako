@@ -300,6 +300,7 @@ def status_report(root, live_codes, *, now) -> dict:
         lanes[lane] = {"enabled": lane in queue["lanes"], "units": len(rows), "collected_last_7_days": len(good),
                        "failing": sorted(r["id"] for r in rows if done.get(r["id"], {}).get("failures")),
                        "shops_missing": {r["id"]: missing for r in rows if (missing := done.get(r["id"], {}).get("missing"))},
+                       "no_online_catalog": sorted(r["id"] for r in good if done[r["id"]].get("facts", {}).get("no_online_catalog")),
                        "seconds_per_round": sum(done[r["id"]].get("seconds", 0) for r in good),
                        "paused_until": state.get("paused_until"), "waiting": state.get("waiting"),
                        "bytes": folder_bytes(Path(root) / lane)}

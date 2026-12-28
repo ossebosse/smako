@@ -745,3 +745,36 @@ def test_full_connector_requires_the_exact_allowlisted_context() -> None:
 
     assert connector.catalog_eligible(selected) is True
     assert connector.catalog_eligible(another) is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("collect, tree, answer", [
+    (False, {"id": "N00", "title": "Alla varor", "valid": False, "children": []}, "HemkopNoOnlineCatalogFetchError"),
+    (True, {"id": "N00", "title": "Alla varor", "valid": False, "children": []}, "ConnectorFetchError"),
+    (None, {"id": "N00", "title": "Alla varor", "valid": False, "children": []}, "ConnectorFetchError"),
+    (False, {"id": "N00", "title": "Alla varor", "children": []}, "ConnectorFetchError"),
+    (False, {"id": "N00", "title": "Alla varor", "valid": False}, "ConnectorFetchError"),
+])
+async def test_a_shop_without_an_online_catalogue_needs_both_of_hemkops_own_statements(collect, tree, answer) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path.endswith("/csrf-token"):
+            return httpx.Response(200, json="secret")
+        if path.endswith("/store/activate"):
+            return httpx.Response(200, json={})
+        if path.endswith("/store/active"):
+            return httpx.Response(200, json={"storeId": "4224"})
+        if path.endswith("/categorytree"):
+            return httpx.Response(200, json=tree)
+        raise AssertionError(f"unexpected request: {request.url}")
+
+    client, http_client = _client(handler, full=True)
+    store = _store().model_copy(update={"source_fields": {"clickAndCollect": collect}})
+    try:
+        with pytest.raises(ConnectorFetchError) as caught:
+            await client.fetch_catalog(store)
+    finally:
+        await http_client.aclose()
+    assert type(caught.value).__name__ == answer
+    completion = caught.value.partial_batch.catalog_completion
+    assert completion.complete is False and completion.products_observed == 0
