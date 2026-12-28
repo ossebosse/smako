@@ -215,11 +215,14 @@ class PrivacyErasureRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    anonymous_session_id: str
+    # Only browsers that used the earlier pages have a local ID of their own.
+    anonymous_session_id: str | None = None
 
     @field_validator("anonymous_session_id")
     @classmethod
-    def high_entropy_local_capability(cls, value: str) -> str:
+    def high_entropy_local_capability(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
         if _STORED_DIGEST.fullmatch(value):
             raise ValueError("stored digests are not accepted")
         if not _LOCAL_SESSION_ID.fullmatch(value) or len(set(value)) < 8:
@@ -573,9 +576,9 @@ def erase_anonymous_beta_data(
 ) -> PrivacyErasureResponse:
     """Erase one browser's beta data without accepting persisted digests.
 
-    The caller's local capability identifies feedback/community rows. Saved
-    plans use the independent HttpOnly request session established by the
-    middleware. Authoritative prices and evidence facts are never touched.
+    The visit's HttpOnly session, established by the middleware, identifies saved
+    plans and what the visit reported. A local ID from the earlier pages adds the
+    rows reported under it. Authoritative prices and evidence facts are never touched.
     """
 
     settings = _settings(request)
@@ -589,13 +592,14 @@ def erase_anonymous_beta_data(
             headers={"X-Error-Code": "privacy_erasure_invalid_session"},
         ) from exc
 
-    local_session_id = validated.anonymous_session_id
-    beta_actor_hash = pseudonymous_actor(local_session_id, settings)
-    community_actor_hash = pseudonymous_actor_hash(local_session_id)
+    sessions = {session_id for session_id in (validated.anonymous_session_id,
+        getattr(request.state, "anonymous_session_id", None)) if session_id}
+    beta_actor_hashes = {pseudonymous_actor(session_id, settings) for session_id in sessions} - {None}
+    community_actor_hashes = {pseudonymous_actor_hash(session_id) for session_id in sessions}
     from app.api.plan import _plan_actor_hash
 
     owner_actor_hash = _plan_actor_hash(request, settings)
-    if beta_actor_hash is None or owner_actor_hash is None:
+    if not beta_actor_hashes or owner_actor_hash is None:
         raise HTTPException(
             status_code=503,
             detail="Den anonyma sessionen kunde inte behandlas.",
@@ -608,7 +612,7 @@ def erase_anonymous_beta_data(
     feedback_rows = list(
         session.scalars(
             select(BetaFeedbackModel).where(or_(
-                BetaFeedbackModel.actor_hash == beta_actor_hash,
+                BetaFeedbackModel.actor_hash.in_(beta_actor_hashes),
                 # Version-bound recipe feedback can predate the tab's local
                 # capability or use the owned-session fallback. These plan IDs
                 # come from verified storage ownership, never the erase payload.
@@ -619,13 +623,13 @@ def erase_anonymous_beta_data(
     analytics_rows = list(
         session.scalars(
             select(ProductAnalyticsEventModel).where(
-                ProductAnalyticsEventModel.actor_hash == beta_actor_hash
+                ProductAnalyticsEventModel.actor_hash.in_(beta_actor_hashes)
             )
         )
     )
     frontend_rows = list(
         session.scalars(
-            select(FrontendErrorModel).where(FrontendErrorModel.actor_hash == beta_actor_hash)
+            select(FrontendErrorModel).where(FrontendErrorModel.actor_hash.in_(beta_actor_hashes))
         )
     )
     metric_rows = (
@@ -642,14 +646,14 @@ def erase_anonymous_beta_data(
     community_rows = list(
         session.scalars(
             select(CommunityEvidenceObservationModel).where(
-                CommunityEvidenceObservationModel.actor_hash == community_actor_hash
+                CommunityEvidenceObservationModel.actor_hash.in_(community_actor_hashes)
             )
         )
     )
     receipt_rows = list(
         session.scalars(
             select(CommunityReceiptIngestionModel).where(
-                CommunityReceiptIngestionModel.actor_hash == community_actor_hash
+                CommunityReceiptIngestionModel.actor_hash.in_(community_actor_hashes)
             )
         )
     )

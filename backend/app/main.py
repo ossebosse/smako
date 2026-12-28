@@ -213,30 +213,24 @@ def warm_preparation_status(request: Request) -> JSONResponse:
 
 
 @app.get("/", include_in_schema=False)
-async def index(request: Request) -> RedirectResponse:
-    """Send visitors to the personal planner; keep the query (e.g. return cases)."""
+async def index() -> FileResponse:
+    """The start page is Alternativ D (owner decision 2026-12-26)."""
 
-    query = request.url.query
-    return RedirectResponse(
-        "/personal" + (f"?{query}" if query else ""),
-        status_code=302,
-        headers={"Cache-Control": "no-store"},
-    )
-
-
-@app.get("/klassisk", include_in_schema=False)
-async def classic_planning_page() -> FileResponse:
-    return FileResponse(STATIC_DIR / "index.html")
+    return FileResponse(STATIC_DIR / "next" / "d.html", headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/personal", include_in_schema=False)
-async def personal_planning_page() -> FileResponse:
-    return FileResponse(STATIC_DIR / "personal.html", headers={"Cache-Control": "no-cache"})
+@app.get("/klassisk", include_in_schema=False)
+async def earlier_pages() -> RedirectResponse:
+    """The earlier pages are gone. Their bookmarks open Smako, and the browser keeps
+    the part after #, which next/choice.js turns into the matching screen."""
+
+    return RedirectResponse("/", status_code=302, headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/ui/{name}", include_in_schema=False)
 async def trial_interface_page(name: str) -> FileResponse:
-    """The trial interfaces chosen from /admin. They use the same API as /personal.
+    """The interfaces chosen from /admin.
     C (owner request 2026-12-19) joins the map and the meal plan on its own page;
     D (owner request 2026-12-25) builds on C with one slot per meal and is the
     default since 2026-12-26, when A was removed. Bookmarks of A open D."""

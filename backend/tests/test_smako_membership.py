@@ -240,9 +240,9 @@ def test_browser_guest_registration_pantry_migration_and_sign_in(membership, bro
     static = Path(__file__).resolve().parents[1] / "app/static"
     membership.mount("/static", StaticFiles(directory=static))
 
-    @membership.get("/personal")
+    @membership.get("/")
     def page_html():
-        return FileResponse(static / "personal.html")
+        return FileResponse(static / "next" / "d.html")
 
     sock = socket.socket()
     sock.bind(("127.0.0.1", 0))
@@ -266,31 +266,25 @@ def test_browser_guest_registration_pantry_migration_and_sign_in(membership, bro
             errors = []
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.route("**/scanner-assets/**", lambda route: route.fulfill(body=""))
-            page.route("**/api/recipe-library", lambda route: route.fulfill(json={"enabled": False}))
-            page.route("**/api/municipalities", lambda route: route.fulfill(json={"municipalities": []}))
-            # Alternativ D is the default (2026-12-26); this test covers the classic page chosen in /admin.
-            page.add_init_script('localStorage.setItem("smako.ui", "standard")')
-            page.goto(base + "/personal#pantry")
-            page.get_by_role("button", name="Lägg till manuellt").click()
-            dialog = page.locator("#personal-dialog")
-            dialog.get_by_label("Vara", exact=True).fill("Ris")
-            dialog.get_by_label("Faktisk mängd hemma").fill("500")
-            dialog.get_by_role("button", name="Spara skafferivara").click()
-            expect(page.locator("#pantry-list")).to_contain_text("Ris")
-            page.get_by_role("button", name="Spara skafferiet på mitt konto").click()
+            # Which recipes use the item is worked out from the whole library, which this test does not need.
+            page.route("**/api/personal/pantry-use*", lambda route: route.fulfill(
+                json={"unit": "g", "used_in_recipes": False, "usable": [0, 0], "food": True}))
+            page.goto(base + "/#skafferi")
+            page.get_by_label("Lägg till i skafferiet").fill("Kaffe 500 g")
+            page.get_by_role("button", name="Kaffe · 500 g Lägg i skafferiet", exact=True).click()
+            expect(page.locator(".pantry")).to_contain_text("ligger i skafferiet")
+            page.goto(base + "/#konto")
             page.get_by_role("button", name="Skapa ett konto", exact=True).click()
             page.get_by_label("E-postadress", exact=True).fill("browser@example.test")
             page.get_by_label("Lösenord (minst 12 tecken)", exact=True).fill(PASSWORD)
             page.get_by_role("button", name="Skapa konto", exact=True).click()
             expect(page.get_by_label("Din återställningskod")).to_be_visible()
             assert page.get_by_label("Din återställningskod").input_value()
-            page.get_by_role("button", name="Jag har sparat koden – fortsätt").click()
-            page.get_by_role("button", name="Spara mitt gästskafferi", exact=False).click()
-            page.get_by_role("button", name="Öppna mitt skafferi").click()
-            expect(page.locator("#pantry-list")).to_contain_text("Ris")
-            if page.locator(".menu-toggle").is_visible():
-                page.locator(".menu-toggle").click()
-            page.locator("#account-nav").click()
+            page.get_by_role("button", name="Jag har sparat koden").click()
+            page.get_by_role("button", name="Ja, flytta till kontot").click()
+            page.get_by_role("button", name="Öppna skafferiet (1 vara)").click()
+            expect(page.locator(".pantry")).to_contain_text("Kaffe")
+            page.goto(base + "/#konto")
             out = Path(".local/membership")
             out.mkdir(parents=True, exist_ok=True)
             page.screenshot(path=str(out / f"account-{browser_name}.png"), full_page=True)
@@ -299,8 +293,8 @@ def test_browser_guest_registration_pantry_migration_and_sign_in(membership, bro
             page.get_by_label("E-postadress", exact=True).fill("browser@example.test")
             page.get_by_label("Lösenord", exact=True).fill(PASSWORD)
             page.get_by_role("button", name="Logga in", exact=True).click()
-            page.get_by_role("button", name="Öppna mitt skafferi").click()
-            expect(page.locator("#pantry-list")).to_contain_text("Ris")
+            page.get_by_role("button", name="Öppna skafferiet (1 vara)").click()
+            expect(page.locator(".pantry")).to_contain_text("Kaffe")
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
             assert not errors
             browser.close()

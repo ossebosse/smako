@@ -1,6 +1,6 @@
 # Språk i Smakos användartexter
 
-Gäller allt som syns för användaren: texter i `/personal`, felmeddelanden från
+Gäller allt som syns för användaren: texter på sidorna, felmeddelanden från
 API:t och meddelanden som planeraren skickar till planen. Receptens språk styrs
 av [författarinstruktionen](recipes/AUTHORING.md).
 
@@ -46,8 +46,8 @@ av [författarinstruktionen](recipes/AUTHORING.md).
 | revision, planrevision | version |
 | session (i felmeddelanden) | webbläsaren, ladda om sidan |
 
-`backend/tests/test_ui_language.py` stoppar orden i tabellen i texterna som
-`/personal` laddar. Lägg till ett ord i testet och i tabellen samtidigt. Interna
+`backend/tests/test_ui_language.py` stoppar orden i tabellen i sidornas
+texter. Lägg till ett ord i testet och i tabellen samtidigt. Interna
 namn i kod, loggar, adminvyn och dokumentation påverkas inte.
 
 ## Exempel

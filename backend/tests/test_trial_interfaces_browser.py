@@ -839,13 +839,17 @@ def test_a_failed_plan_error_stays_on_its_own_tab(ui):
     expect(page.get_by_text("Välj fler butiker.")).to_have_count(0)
 
 
-def test_personal_opens_alternative_d_unless_admin_chose_classic():
+def test_the_start_page_is_d_unless_admin_chose_another_and_old_bookmarks_find_their_screen():
     class Handler(SimpleHTTPRequestHandler):
         def log_message(self, *_):
             pass
 
         def do_GET(self):
-            self.path = re.sub(r"^/ui/([b-d]).*", r"/next/\1.html", self.path).replace("/static/", "/")
+            if self.path == "/personal":
+                self.send_response(302)
+                self.send_header("Location", "/")
+                return self.end_headers()
+            self.path = "/next/d.html" if self.path == "/" else re.sub(r"^/ui/([b-d]).*", r"/next/\1.html", self.path).replace("/static/", "/")
             return super().do_GET()
 
     server = Server(("127.0.0.1", 0), partial(Handler, directory=str(STATIC)))
@@ -855,15 +859,20 @@ def test_personal_opens_alternative_d_unless_admin_chose_classic():
         browser = pw.chromium.launch()
         page = browser.new_page()
         page.route("**/api/**", lambda route: route.fulfill(status=503, content_type="application/json", body="{}"))
-        page.goto(f"{base}/personal.html")
-        page.wait_for_url(f"{base}/ui/d")
-        page.evaluate('localStorage.setItem("smako.ui", "a")')  # Chosen before A was removed.
-        page.goto(f"{base}/personal.html")
-        page.wait_for_url(f"{base}/ui/d")
-        page.evaluate('localStorage.setItem("smako.ui", "standard")')
-        page.goto(f"{base}/personal.html")
-        page.wait_for_timeout(300)
-        assert page.url == f"{base}/personal.html"
+        for stored in (None, "a", "standard"):  # The last two are interfaces that are gone.
+            if stored:
+                page.evaluate("value => localStorage.setItem('smako.ui', value)", stored)
+            page.goto(f"{base}/")
+            expect(page.get_by_role("heading", name="Vad vill du göra?")).to_be_visible()
+            assert page.url == f"{base}/"
+        for earlier, screen in (("account", "konto"), ("pantry", "skafferi"), ("plan=0123456789abcdef", "mat")):
+            page.goto("about:blank")
+            page.goto(f"{base}/personal#{earlier}")
+            page.wait_for_url(f"{base}/#{screen}")
+        page.evaluate('localStorage.setItem("smako.ui", "c")')
+        page.goto("about:blank")
+        page.goto(f"{base}/personal#account")
+        page.wait_for_url(f"{base}/ui/c#konto")
         browser.close()
     server.shutdown()
 

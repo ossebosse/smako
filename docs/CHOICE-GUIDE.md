@@ -1,5 +1,7 @@
 # Frågor: guiden som fyller i Mina val
 
+**Borttagen 2026-12-28** tillsammans med den klassiska sidan. Texten är kvar som historik.
+
 Den fjärde mobilvisningen av Mina val (`choice-guide.js`, kopplad i
 `configurator.js`). Väljs i mobilmenyn under "Visning av Mina val" → Frågor.
 Ägaren godkände förslaget 2026-11-09.

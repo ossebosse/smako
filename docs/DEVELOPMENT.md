@@ -20,7 +20,7 @@ På Linux/macOS: `python3.12 -m venv .venv` och `.venv/bin/python` i stället.
 `requirements-dev.txt` använder befintliga requirements och versionslås.
 Ingen Node-installation behövs för att köra de levererade webbassetsen.
 
-Öppna http://127.0.0.1:8000/personal. `scripts/dev.py` sätter lokal miljö,
+Öppna http://127.0.0.1:8000. `scripts/dev.py` sätter lokal miljö,
 stänger av dotenv-inläsning, migrerar `.local/dev/grocery.sqlite` och använder
 `.local/dev/plans.sqlite3` för planer. Priser är uttryckligen mock och komplett
 receptplanering är avstängd tills verifierat underlag konfigurerats. Vissa

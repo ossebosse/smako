@@ -378,6 +378,23 @@ def test_privacy_erasure_removes_owned_beta_data_and_unlinks_evidence(
     assert all(value == 0 for value in repeated.json().values())
 
 
+def test_a_visit_without_a_local_id_erases_what_it_saved_and_reported(tmp_path: Path) -> None:
+    """Alternativ D keeps no ID of its own; the page used to say that nothing was found."""
+    application, factory, settings = _application(tmp_path)
+    visit, other = str(uuid4()), str(uuid4())
+    with factory() as session:  # type: ignore[operator]
+        for actor in (visit, other):
+            session.add(BetaFeedbackModel(actor_hash=pseudonymous_actor(actor, settings), category="other", message="Hej",
+                                          page_context="/", app_version="1.2.3", build_id="privacy-test-build"))
+        session.commit()
+    answer = TestClient(application).post("/api/privacy/erase", json={}, headers={
+        "Cookie": f"beta_session={visit}", "Origin": "http://testserver", "Sec-Fetch-Site": "same-origin"})
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["feedback_deleted"] == 1
+    with factory() as session:  # type: ignore[operator]
+        assert [row.actor_hash for row in session.scalars(select(BetaFeedbackModel))] == [pseudonymous_actor(other, settings)]
+
+
 def test_privacy_erasure_rejects_digests_cross_origin_and_is_rate_limited(
     tmp_path: Path,
 ) -> None:

@@ -1,4 +1,4 @@
-"""/personal never shows the browser's JSON or network error text."""
+"""Smako never shows the browser's JSON or network error text."""
 
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ def site():
     server = ThreadingHTTPServer(("127.0.0.1", 0), partial(Handler, directory=str(STATIC)))
     thread = Thread(target=server.serve_forever, daemon=True)
     thread.start()
-    yield f"http://127.0.0.1:{server.server_port}/personal.html?ui=standard"
+    yield f"http://127.0.0.1:{server.server_port}/next/d.html"
     server.shutdown()
     server.server_close()
     thread.join()
@@ -58,10 +58,10 @@ def open_page(pw, url, state):
 
 @pytest.mark.parametrize("state,expected", [
     (lambda r: r.fulfill(status=502, content_type="text/html", body=HTML_ERROR),
-     "Servern svarar inte just nu"),
+     "Servern svarade oväntat"),
     (lambda r: r.fulfill(status=200, content_type="text/html", body=HTML_ERROR),
-     "Servern svarade på ett oväntat sätt"),
-    (lambda r: r.abort(), "Vi får ingen kontakt med servern"),
+     "Servern svarade oväntat"),
+    (lambda r: r.abort(), "Det gick inte att nå Smako. Kontrollera att du har internet"),
 ], ids=["html-502", "html-200", "offline"])
 def test_api_failures_show_plain_swedish(site, state, expected):
     with sync_playwright() as pw:
@@ -77,11 +77,11 @@ def test_postcode_lookup_with_html_response_is_plain(site):
     ok = {"revision": 0, "items": [], "reservations": {}, "profile": {}, "account": {"message": "Gäst"}}
     with sync_playwright() as pw:
         browser, page, errors = open_page(
-            pw, site + "#choices",
-            lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(ok)))
-        page.locator("#customer-postcode").fill("22350")
-        page.locator("#check-postcode").click()
-        expect(page.locator("#location-status")).to_contain_text("Servern svarade på ett oväntat sätt")
-        assert not any(raw in page.locator("#location-status").inner_text() for raw in RAW_TEXT)
+            pw, site, lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(ok)))
+        page.locator("#place").click()
+        page.get_by_label("Ditt postnummer").fill("22350")
+        page.get_by_role("button", name="Hitta butiker").click()
+        expect(page.locator("#place-dialog")).to_contain_text("Servern svarade oväntat")
+        assert not any(raw in page.locator("#place-dialog").inner_text() for raw in RAW_TEXT)
         assert not errors
         browser.close()

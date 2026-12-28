@@ -763,7 +763,7 @@ läses i dag som Smakos torkade rosmarin.
 
 ### Egna middagar i biblioteksläget
 
-`/personal` planerar alltid i biblioteksläget och skickar `recipe_choices`.
+Sidorna planerar alltid i biblioteksläget och skickar `recipe_choices`.
 Tidigare avvisades varje eget recept där med ”Receptet stämmer inte med dina
 val …”, och ännu tidigare kraschade planeraren (`design.base_id` på `None`).
 Sedan ägarbeslutet 2026-12-05 hoppar `clean_recipe` och `_check_final` över

@@ -1,0 +1,42 @@
+/* Integritet och betavillkor. */
+:root { color-scheme: light; --forest-950: #102d27; --forest-900: #173e35; --forest-800: #215246; --forest-700: #2d6859; --forest-100: #dcebe5; --forest-50: #edf5f1; --cream: #f8f4eb; --paper: #fffdf8; --white: #ffffff; --ink: #19211e; --muted: #65716c; --line: #d9dfdb; --sun: #f1b84b; --sun-soft: #fff0c8; --berry: #a33c4b; --berry-soft: #f8e8ea; --shadow: 0 20px 60px rgba(16, 45, 39, 0.1); --shadow-small: 0 8px 26px rgba(16, 45, 39, 0.08); --radius-large: 28px; --radius-medium: 18px; --radius-small: 11px; --content-width: 1180px; }
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; overflow-x: clip; }
+body { min-width: 320px; margin: 0; padding-right: env(safe-area-inset-right, 0px); padding-left: env(safe-area-inset-left, 0px); overflow-x: clip; color: var(--ink); background: radial-gradient(circle at 5% 8%, rgba(241, 184, 75, 0.12), transparent 25rem), var(--cream); font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; line-height: 1.55; -webkit-font-smoothing: antialiased; }
+button, input { font: inherit; }
+button { cursor: pointer; }
+a { color: var(--forest-700); }
+.site-header { position: relative; z-index: 5; padding-top: env(safe-area-inset-top, 0px); color: var(--white); background: var(--forest-950); border-bottom: 1px solid rgba(255, 255, 255, 0.1); }
+.header-inner, main { width: min(calc(100% - 40px), var(--content-width)); margin-inline: auto; }
+.header-inner { display: flex; align-items: center; justify-content: space-between; min-height: 72px; gap: 24px; }
+.brand { display: inline-flex; align-items: center; gap: 11px; color: inherit; font-size: 1rem; font-weight: 750; letter-spacing: -0.02em; text-decoration: none; }
+.brand-mark { display: grid; width: 34px; height: 34px; place-items: center; color: var(--forest-950); background: var(--sun); border-radius: 50% 50% 50% 15%; font-family: Georgia, serif; font-size: 1.2rem; }
+.eyebrow { margin: 0 0 10px; color: var(--forest-700); font-size: 0.73rem; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; }
+h1, h2, h3, p { margin-top: 0; }
+h1, h2, h3 { line-height: 1.12; }
+h1 { max-width: 760px; margin-bottom: 25px; font-family: Georgia, "Times New Roman", serif; font-size: clamp(2.8rem, 6vw, 5.5rem); font-weight: 500; letter-spacing: -0.055em; }
+.secondary-button { display: inline-flex; align-items: center; justify-content: center; min-height: 52px; padding: 12px 18px; border: 0; border-radius: var(--radius-small); font-weight: 750; transition: transform 150ms ease, background 150ms ease, box-shadow 150ms ease; }
+.secondary-button { color: var(--forest-900); background: transparent; border: 1px solid #afbeb8; }
+.secondary-button:hover { background: var(--forest-50); }
+button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid var(--sun); outline-offset: 3px; }
+.dialog-status { min-height: 1.5em; margin: 12px 0 0; color: var(--forest-800); font-size: 0.82rem; font-weight: 680; }
+.policy-page { background: var(--cream); }
+.policy-content { width: min(calc(100% - 48px), 820px); margin: 0 auto; padding: 70px 0 max(80px, calc(50px + env(safe-area-inset-bottom, 0px))); }
+.policy-content h1 { max-width: none; margin-bottom: 24px; font-size: clamp(2.7rem, 8vw, 5.5rem); }
+.policy-content h2 { margin-top: 34px; }
+.policy-content li, .policy-content p { max-width: 720px; line-height: 1.65; }
+.policy-back { display: inline-flex; width: auto; margin-top: 20px; text-decoration: none; }
+.privacy-erasure-card { margin: 24px 0; padding: 20px; border: 1px solid rgba(146, 68, 55, 0.38); border-radius: 18px; background: rgba(255, 245, 241, 0.92); }
+.privacy-erasure-card h3 { margin-top: 0; }
+.privacy-erasure-confirmation { display: flex; gap: 12px; align-items: flex-start; margin: 16px 0; }
+.privacy-erasure-confirmation input { width: 22px; height: 22px; flex: 0 0 auto; }
+[hidden] { display: none !important; }
+@media (max-width: 720px) {
+  .header-inner, main { width: min(calc(100% - 28px), var(--content-width)); }
+  h1 { font-size: clamp(2.55rem, 13vw, 4.3rem); }
+  .policy-content { width: calc(100% - 28px); padding-top: 46px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { scroll-behavior: auto !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+}

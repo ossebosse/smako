@@ -1,14 +1,13 @@
-/* Sends this browser to its Smako interface. Owner decision 2026-12-26: Alternativ D
-   (one slot per meal) is the default and Alternativ A is gone; /admin can choose B, C or the
-   classic page for this browser (stored as smako.ui). A stored "a" opens D. /personal?ui=standard always shows the classic page, and a
-   link to a saved plan is never redirected. */
+/* Read first on the start page. Alternativ D is Smako's interface (owner decision
+   2026-12-26); /admin can choose B or C for this browser (stored as smako.ui). Any
+   other stored value is from an interface that is gone and opens D. Bookmarks of the
+   earlier pages (/personal, /klassisk) arrive here with their own #-names. */
 (() => {
   "use strict";
+  const EARLIER = { account: "konto", pantry: "skafferi", shopping: "handla", choices: "mat", plan: "mat" };
+  const name = location.hash.slice(1).split(/[=&]/)[0], hash = EARLIER[name] ? `#${EARLIER[name]}` : location.hash;
   let stored = null;
   try { stored = localStorage.getItem("smako.ui"); } catch (_) { /* no storage: the default */ }
-  const choice = stored && stored !== "a" ? stored : "d", url = new URL(location.href);
-  if (!["b", "c", "d"].includes(choice) || url.searchParams.has("ui") || url.search) return;
-  // Sign-in with an outside provider returns to /personal#account; the chosen interface has its own account screen.
-  if (url.hash === "#account") location.replace(`/ui/${choice}#konto`);
-  else if (!url.hash) location.replace(`/ui/${choice}`);
+  if (location.pathname === "/" && ["b", "c"].includes(stored)) location.replace(`/ui/${stored}${hash}`);
+  else if (hash !== location.hash) history.replaceState(null, "", hash);
 })();

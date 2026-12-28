@@ -69,15 +69,15 @@ uttryckliga evidensfixturer per test.
 
 ## Webbläsartester
 
-`test_personal_choices_browser.py` kräver Playwright-webbläsare
+Testerna `*_browser.py` kräver Playwright-webbläsare
 (`python -m playwright install chromium webkit`); CI installerar dem. Lokalt
 utan webbläsare ger de ERROR vid uppsättning.
 
 ## Kända fel
 
-Tio tester fallerar redan på `main` (46d834b) av andra skäl än saknad evidens
+Åtta tester fallerar redan på `main` (46d834b) av andra skäl än saknad evidens
 (fyra i `test_purchase_planning_modes.py`, två i `test_public_menu_errors.py`,
-två i `test_public_beta_ui.py`, ett vardera i `test_municipal_runtime.py` och
+ett vardera i `test_municipal_runtime.py` och
 `test_plan_api.py`). De är markerade `xfail(strict=True)` i `conftest.py`. När ett av dem rättas blir CI rött tills det tas bort ur
 listan. `grocery_data/tests` ingår inte i CI ännu; de har egna kända fel som
 behöver klassas på samma sätt.

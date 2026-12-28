@@ -594,7 +594,7 @@
     },
     konto() {
       const head = el("div"); head.append(el("h1", "Konto"));
-      return [head, N.accountView({ onPantry: () => go("#skafferi") }), keyed(el("div"), foodKey, foodSection)];
+      return [head, N.accountView({ onPantry: () => go("#skafferi") }), keyed(el("div"), foodKey, foodSection), N.aboutLinks()];
     },
   };
 

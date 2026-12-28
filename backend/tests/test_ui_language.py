@@ -1,7 +1,7 @@
 """Stop internal planning vocabulary from returning to the consumer UI.
 
-See docs/UI-LANGUAGE.md. The scan covers string literals in the scripts that
-/personal loads and the visible text in personal.html. Server messages are
+See docs/UI-LANGUAGE.md. The scan covers string literals in the scripts of the
+interfaces and the visible text in their pages. Server messages are
 covered by their own tests. Add a word here only together with the guide.
 """
 
@@ -12,16 +12,9 @@ from pathlib import Path
 
 STATIC = Path(__file__).resolve().parents[1] / "app" / "static"
 FILES = (
-    "personal.html",
-    "personal.js",
-    "complete-recipes.js",
-    "plan-progress.js",
-    "product-search.js",
-    "shopping-location.js",
-    "choice-controls.js",
-    "configurator.js",
-    "choice-guide.js",
     "next/b.html",
+    "next/c.html",
+    "next/c.js",
     "next/core.js",
     "next/mine.js",
     "next/map.js",

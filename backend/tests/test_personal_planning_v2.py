@@ -739,10 +739,9 @@ def test_own_item_nonfood_words():
     from app.services.product_search import search_text
 
     static = Path(__file__).resolve().parents[1] / "app" / "static"
-    for path in ("personal.js", "next/core.js"):
-        source = (static / path).read_text(encoding="utf-8")
-        stems = re.search(r"const NONFOOD\s*=\s*/\(([^)]+)\)/i", source)[1].split("|")
-        assert len(stems) >= 9
-        for stem in stems:
-            assert any(word.startswith(search_text(stem)) for word in NONFOOD_WORDS), (path, stem)
+    source = (static / "next/core.js").read_text(encoding="utf-8")
+    stems = re.search(r"const NONFOOD\s*=\s*/\(([^)]+)\)/i", source)[1].split("|")
+    assert len(stems) >= 9
+    for stem in stems:
+        assert any(word.startswith(search_text(stem)) for word in NONFOOD_WORDS), stem
     assert is_nonfood("Tandborste") and is_nonfood("Tandkräm Mint 75 ml") and not is_nonfood("Mjölk")

@@ -2,7 +2,7 @@
    Smako's existing API, the saved choices, and the building blocks both
    layouts arrange in their own way (postcode, own items, meal choices,
    recipes, and the shopping list per store). No planning or pricing happens
-   here; requests have the same shape as the ones /personal sends. */
+   here; see app/models/personal.py for the requests. */
 (() => {
   "use strict";
   const el = (tag, text, cls, attrs) => {
@@ -26,7 +26,7 @@
   const persist = () => { try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch (_) { /* private mode: choices last for this visit */ } };
   const DEFAULTS = { diet: "mixed", cooking: "free", ingredients: "any", avoid: [], allergies: [], likes: [], cuisines: [], variety: "low", maxStores: 2, organic: 0, usePantry: true, surplus: "minimize", popularity: "popular", radius: 3, staples: ["salt", "svartpeppar", "rapsolja"] };
   saved.settings = { ...DEFAULTS, ...(saved.settings || {}) };
-  // Each meal type has its own count, portions, distribution and limits, as in /personal.
+  // Each meal type has its own count, portions, distribution and limits.
   // Choices saved before that (one count per meal type, limits for dinners) carry over.
   if (!saved.settings.meals) {
     const o = saved.settings, blank = () => ({ distribution: {}, limits: {} });
@@ -85,7 +85,7 @@
   // ---- API -----------------------------------------------------------------
   async function read(response) {
     const text = await response.text();
-    try { return text ? JSON.parse(text) : {}; } catch (_) { return { detail: "Servern svarade oväntat. Försök igen." }; }
+    try { return text ? JSON.parse(text) : {}; } catch (_) { return { detail: "Servern svarade oväntat. Försök igen.", unreadable: true }; }
   }
   function message(data, status) {
     if (typeof data?.detail === "string") return data.detail;
@@ -102,7 +102,8 @@
       headers: body === undefined ? { Accept: "application/json" } : { "Content-Type": "application/json", Accept: "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body) });
     const data = await read(response);
-    if (!response.ok) { const error = new Error(message(data, response.status)); error.status = response.status; error.data = data; throw error; }
+    // A page instead of data (a proxy's, say) is not an answer, whatever its status.
+    if (!response.ok || data.unreadable) { const error = new Error(message(data, response.status)); error.status = response.status; error.data = data; throw error; }
     return data;
   }
   const STAGES = { queued: "Väntar på en ledig plats.", product_facts: "Kontrollerar varor, priser och erbjudanden.", candidate_qualification: "Kontrollerar att varorna passar recepten.",
@@ -922,7 +923,7 @@
     row.append(button("−", () => change(Math.max(min, value - 1)), "step", { "aria-label": `Färre ${unit}`, disabled: value <= min }), el("span", `${value}`, "step-value"), button("+", () => change(Math.min(max, value + 1)), "step", { "aria-label": `Fler ${unit}`, disabled: value >= max }));
     group.append(row); return group;
   }
-  // One card per meal type in use, and a card to add breakfasts and snacks, the way /personal lays them out.
+  // One card per meal type in use, and a card to add breakfasts and snacks, one under the other.
   function mealCards() {
     const ms = saved.settings.meals, cap = limit("recipes", 21), used = type => MEAL_TYPES.filter(([t]) => t !== type && ms[t].on).reduce((a, [t]) => a + ms[t].count, 0);
     const box = el("div", null, "settings meals");
@@ -1133,7 +1134,7 @@
     return change("Byter recept och räknar om inköpen", "edit", { slot_id: where, recipe: data.recipe });
   }
   // Owner decision 2026-12-06: a recipe from a link is always added. Read the same way as
-  // the dialog "Redigera recept" on /personal: rows without an amount get an unknown price.
+  // the dialog "Redigera recept": rows without an amount get an unknown price.
   const LINK_UNITS = { g: "gram", ml: "milliliter", st: "styck" };
   const APPROX = /^ungefärlig vikt enligt Matvaretabellen/i;
   // What a row of a linked recipe tells the person: the recipe's own words, what Smako did
@@ -1357,7 +1358,7 @@
   const pickedKey = () => `smako.next.picked.${S.plan?.plan_id}.${S.plan?.revision}`;
   const picked = () => { try { return new Set(JSON.parse(localStorage.getItem(pickedKey())) || []); } catch (_) { return new Set(); } };
   function basket() { const b = S.plan?.plan?.optimized_basket; return b ? { ...b, estimated: b.verification_status === "VERIFIED_WITH_ESTIMATES" } : null; }
-  // How much of what you pay goes into the recipes (as in /personal's "Inköp och förbrukning").
+  // How much of what you pay goes into the recipes (as under "Inköp och förbrukning").
   function usedView() {
     const c = S.plan?.plan?.personal?.checks, b = basket();
     const used = c?.new_purchase_used_cost ?? c?.used_ingredient_cost;
