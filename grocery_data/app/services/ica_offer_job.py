@@ -6,7 +6,6 @@ a failed attempt cannot replace the previous reviewable candidate pointer.
 from __future__ import annotations
 
 import json
-import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
@@ -78,14 +77,13 @@ async def run_structured_offer_job(*, city: str, root: Path, now=None, force=Fal
         return {**previous, 'status': 'not_due', 'network_requests': 0, 'changed': False}
     attempt = base / (now.strftime('%Y%m%dT%H%M%S') + '-' + uuid4().hex[:8])
     database = attempt.with_suffix('.sqlite')
+    copied = None
     if previous.get('database'):
         source = Path(previous['database']).resolve(strict=True)
         if not source.is_relative_to(base.resolve()):
             raise ValueError('ICA source database escaped its owned root')
-        with sqlite3.connect(f'file:{source}?mode=ro', uri=True) as src, sqlite3.connect(database) as dst:
-            src.backup(dst)
-        from grocery_data.app.services.snapshot_retention import compact_candidate_copy
-        compact_candidate_copy(database, attempt.with_name(attempt.name + '-raw'), now=now)
+        from grocery_data.app.services.ica_offer_copy import copy_offers
+        copied = copy_offers(source, database, now=now)
     engine = create_database_engine('sqlite:///' + database.resolve().as_posix())
     create_schema(engine)
     try:
@@ -146,7 +144,7 @@ async def run_structured_offer_job(*, city: str, root: Path, now=None, force=Fal
             ids = sorted(municipal_stores(coverage))
         current = {'status': 'partial_structured_source', 'changed': True,
             'inventory_checked_at': now.isoformat(),
-            'database': str(database), 'coverage': coverage, 'store_schedule': schedules,
+            'database': str(database), 'database_copy': copied, 'coverage': coverage, 'store_schedule': schedules,
             'ica_offer_store_ids': ids, 'excluded_store_ids': sorted(excluded),
             'inventory_approved': proposal['inventory_approved'], 'observed_at': now.isoformat(),
             'next_inventory_at': (now + timedelta(hours=72 if coverage.get('inventory', {}).get('complete') else 1)).isoformat(),
