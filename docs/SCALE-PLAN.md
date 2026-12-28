@@ -51,9 +51,10 @@ Siffror för 20 kommuner är kvar från den första versionen.
 
 ## Kort svar
 
-Dagens lösning bygger en komplett prislista per kommun. Hela Stockholms kommun ryms
-inte på dagens server förrän appen använder mindre minne. Förslaget är att spara varje vara en
-gång för hela landet, spara priser per butik och bara läsa in användarens butiker.
+Prislistorna ligger på disk sedan 2026-12-28 och appen läser bara det ett besök behöver.
+Minnet följer därför antalet samtidiga användare, inte antalet kommuner. Kvar är att
+bygga listorna snabbare: Smako bygger fortfarande en komplett prislista per kommun.
+Förslaget är att tolka varje vara en gång för hela landet och spara priser per butik.
 
 Största enskilda beslutet är Primat: med dagens kvot är ICA omöjligt i 20 kommuner,
 oavsett hur bra vi bygger.
@@ -93,8 +94,10 @@ butiker per kommun måste räknas innan steg 5.
    reglerna ändras.
 2. **Priser per butik.** Pris, kampanj, källa och hämtningstid. En butik byts för sig.
    Misslyckas den behålls dess senaste godkända priser.
-3. **Appen läser bara valda butiker.** Ofta använda butiker ligger kvar i minnet upp
-   till en fast gräns. Minnet följer då antalet aktiva användare, inte kommunerna.
+3. **Appen läser bara det den behöver från disk** (byggt 2026-12-28, se
+   [PLANNING-ARCHITECTURE.md](PLANNING-ARCHITECTURE.md), "Prislistan ligger på disk").
+   Det senast lästa ligger kvar i minnet upp till en fast gräns. Minnet följer då antalet
+   aktiva användare, inte kommunerna.
 4. **Hämtning per kedja.** Kedjorna hämtas samtidigt, var och en i sin egen takt.
    Basen hämtas natten mot måndag och kampanjer varje morgon, som i dag.
 
@@ -160,10 +163,21 @@ ICA-filen kontrolleras en vara i taget och skrivs butik för butik. Gränsen 15 
 kommun gäller bara sökningarna; en större kommun kräver att alla dess butiker är hämtade i
 ICA-katalogen.
 
-Kvar till 40 kommuner: en publicerad lista får vara högst 500 MB, och appen laddar hela kommuner.
-Uppskattningarna nedan är från före detta.
+Kvar till 40 kommuner: en publicerad lista får vara högst 500 MB, och varje kommun byggs
+om i sin helhet. Uppskattningarna nedan är från före detta.
 
 ## Ryms Stockholm i dag?
+
+**I appen: ja** (2026-12-28). Stockholms lista från hämtningskön (132 510 rader) är 187 MB på
+disk, öppnas på 10 ms och appens process stannar på 119 MB efter några sökningar. Med
+prislistan i minnet krävdes 1 054 MB.
+
+**Att bygga och skriva den: inte prövat i full storlek.** Lund (65 000 rader) och Malmö
+(157 000) tog 2,2 respektive 2,5 GB och 3 respektive 7 minuter att skriva på servern. Rakt av
+räknat ger hela Stockholm med ICA och Willys (600 000–650 000 rader) ca 3,5 GB, 25–30 minuter
+och en fil på ca 1,5 GB. Det görs vid sidan om medan appen svarar från den förra listan.
+
+Resten av avsnittet beskriver läget före det, med listorna i minnet.
 
 Nej, inte hela. Uppskattat från Lund, Malmö och provbygget (ca 16 kB per rad):
 
@@ -204,7 +218,7 @@ Varje steg går att släppa för sig. Nästa börjar när kravet är uppfyllt.
 | 1. Städa disken | Spara ICA:s oförändrade nattkopior en gång | Lagringen per natt följer ändringarna, och återställning är provad | Liten |
 | 2. Varuregister | Tolka varje vara en gång, delat mellan kommuner | Lund och Malmö ger samma prislistor som i dag | Medel |
 | 3. Priser per butik | Lagra och aktivera en butik i taget | Samma recept, varor och summor som i dag i Lund och Malmö | Stor |
-| 4. Appen läser valda butiker | Ta bort gamla sökningen och uppvärmningen | Minnet håller sig under en fast gräns när fler kommuner läggs till | Stor |
+| 4. Appen läser det den behöver | Prislistorna på disk (byggt 2026-12-28), uppvärmningen borttagen | Minnet håller sig under en fast gräns när fler kommuner läggs till | Stor |
 | 5. Hämtning per kedja | En arbetare per kedja, och Primat enligt beslutet | En hel måndagsnatt för Stockholm, Malmö och Lund ryms i fönstret | Medel |
 | 6. Fler kommuner | Resten av länet, sedan övriga i omgångar om 3–5 | Varje omgång har godkända priser i en vecka | Löpande |
 
@@ -225,11 +239,10 @@ varje hämtning och de hämtade sidorna finns kvar. Mätt på serverns egna data
 Aktiva kampanjer och ordinarie priser (1 831 i Lund och 3 453 i Malmö) var desamma i dag
 och efter 1, 7, 13, 30 och 59 dagar.
 
-Steg 1 och 2 kan göras samtidigt. Steg 4 väntar också på att Alternativ C är provat
-och godkänt, eftersom den gamla sökningen tas bort där.
+Steg 1 och 2 kan göras samtidigt.
 
-Hela Stockholm ryms inte ännu. Borttagningen av den gamla sökningen flyttas därför
-från steg 4 till före steg 0. Räcker det inte går steg 2–4 före hela Stockholm.
+Steg 4 gjordes före steg 2 och 3, eftersom det var minnet i appen som stoppade fler
+kommuner. Steg 2 och 3 avgör hur länge en natt med många kommuner tar att bygga.
 
 ## Så byter vi utan risk
 
@@ -240,8 +253,11 @@ från steg 4 till före steg 0. Räcker det inte går steg 2–4 före hela Stoc
 ## Kostnad
 
 - **Primat:** 0–1 999 kr per månad plus moms, enligt tabellen.
-- **Server:** målet är att klara fler kommuner på nuvarande 16 GB. Det kan lovas
-  först efter mätningen i steg 4. Priset för en större server är inte undersökt.
+- **Server:** appens minne växer inte längre med kommunerna, så nuvarande 16 GB räcker
+  för att visa dem. Det som kan kräva mer är många samtidiga användare och att bygga
+  om stora kommuner samma natt. Priset för en större server är inte undersökt.
+- **Disk för prislistorna:** ca 2,5 kB per prisrad, plus lika mycket medan en ny version
+  skrivs. 40 kommuner med 2–3 miljoner rader blir 5–7 GB, tillfälligt det dubbla.
 - **Disk:** utan steg 1 skulle 20 kommuner kräva ungefär 500 GB bara för ICA:s
   nattkopior, räknat rakt av från dagens två kommuner.
 

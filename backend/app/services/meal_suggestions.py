@@ -674,8 +674,9 @@ def _in_the_same_shops(adding, groups, places, terms, library, choose):
     for kind, rows in groups.items():
         if places.get(kind, 0) or named:
             kept = rows[:SAMPLE] + [w for w in rows[SAMPLE:] if any(w[3] in n for n in named)][:SAMPLE]
-            sample[kind] = [(w[1], w[2], w[3], [[p[0] if p else NOWHERE for p in column]
-                                                for column in zip(*(row for _, row in w[5]), strict=True)]) for w in kept]
+            sample[kind] = [(w[0], w[1], w[2], tuple(n for n, those in enumerate(named) if w[3] in those),
+                             [[p[0] if p else NOWHERE for p in column] for column in zip(*(row for _, row in w[5]), strict=True)])
+                            for w in kept]
 
     def rank(here):
         cost = adding.chosen_cost(here)
@@ -683,14 +684,22 @@ def _in_the_same_shops(adding, groups, places, terms, library, choose):
             return None
         found, liked = cost + adding.extra * len(here), set()
         for kind, dishes in sample.items():
-            prices = {}
-            for factor, base, index, columns in dishes:
+            prices, wanted = {}, places.get(kind, 0)
+            # The dishes come with the lowest price they have anywhere first. Once that is above
+            # what the last meal costs here, only a like that is still missing is looked for.
+            enough = NOWHERE if wanted else 0.0
+            for least, factor, base, likes, columns in dishes:
+                if least >= enough and liked.issuperset(likes):
+                    continue
                 price = sum(map(min, *(columns[c] for c in here)) if len(here) > 1 else columns[here[0]])
                 if price < NOWHERE:
-                    prices[base] = min(price * factor, prices.get(base, NOWHERE))
-                    liked.update(n for n, those in enumerate(named) if index in those)
-            cheapest = sorted(prices.values())[:places.get(kind, 0)]
-            found += sum(cheapest) + MISSING * (places.get(kind, 0) - len(cheapest))
+                    liked.update(likes)
+                    if price * factor < min(enough, prices.get(base, NOWHERE)):
+                        prices[base] = price * factor
+                        if len(prices) >= wanted:
+                            enough = sorted(prices.values())[wanted - 1]
+            cheapest = sorted(prices.values())[:wanted]
+            found += sum(cheapest) + MISSING * (wanted - len(cheapest))
         return found + MISSING * (len(named) - len(liked))
 
     def ranked(groups):
