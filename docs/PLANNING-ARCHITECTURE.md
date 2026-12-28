@@ -686,19 +686,20 @@ summor.
 
 | | I minnet | På disk |
 |---|---|---|
-| Appens minne efter start | 1 260 MB | 407 MB |
-| Alla processer efter provet | 5 328 MB | 2 504 MB |
-| Första receptsökningen | 61 s | 6,5 s |
-| Allt förberett efter start | 8 min | 1,5 min |
+| Appens minne efter start | 1 260 MB | 348 MB |
+| Alla processer efter provet | 5 328 MB | 2 327 MB |
+| Första receptsökningen | 61 s | 6 s |
+| Allt förberett efter start | 8 min | 49 s |
 | Fem recept i Lund, en användare | 1,6–6,7 s | 0,6–2,8 s |
-| Fem recept i Lund, sex samtidigt | 3,4–7,2 s | 1,2–4,0 s |
-| Fem recept i Malmö, en användare | 1,3–6,7 s | 2,5–8,2 s |
-| Fem recept i Malmö, sex samtidigt | 1,6–13,9 s | 1,6–10,2 s |
-| Andra anrop under tiden, i mitten | 51–60 ms | 6–11 ms |
-| Andra anrop under tiden, som mest | 930 ms | 150 ms |
+| Fem recept i Lund, sex samtidigt | 3,4–7,2 s | 1,2–3,9 s |
+| Fem recept i Malmö, en användare | 1,3–6,7 s | 2,7–8,1 s |
+| Fem recept i Malmö, sex samtidigt | 1,6–13,9 s | 1,0–10,1 s |
+| Andra anrop under tiden, i mitten | 51–60 ms | 6 ms |
+| Andra anrop under tiden, som mest | 930 ms | 106 ms |
 
-En ensam användare i Malmö väntar alltså lite längre än förut, flera samtidiga kortare.
-Ett förslag i Malmö tar 0,2–0,3 s, också med alla 66 butiker valda. Att skriva en ny lista
+Den längsta tiden gäller första listan efter en start. En ensam användare i Malmö väntar
+alltså någon sekund längre än förut (3–4 s efter den första), flera samtidiga kortare.
+Ett förslag i Malmö tar 0,3–0,4 s, och sex samtidiga 2,6–3,2 s. Att skriva en ny lista
 tog 3 minuter för Lund och 7 för Malmö, med 2,2 och 2,5 GB minne som mest.
 
 Ersätter lösningen från 27 december, där en planprocess läste in bara de valda butikerna.
