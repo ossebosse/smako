@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 from math import ceil
+from operator import le
 
 MOST_PACKAGES = 12
 LARGEST_SERVINGS = 8  # As OfferRequest.servings in api/store_map.py.
@@ -117,47 +118,93 @@ def to_buy(recipe, needs, home):
     return rows + [(number, input_quantity(method, parts)) for method, (number, parts) in prepared.items()]
 
 
+_NOTHING = (float("inf"), 0.0)
+_NOWHERE = 1e6  # The price of a row that no shop has, so that shops can still be compared.
+_SLACK = 1e-6  # Rounding never hides a cheaper choice.
+
+
+def _merged(a, b):
+    return [min(x, y) for x, y in zip(a, b, strict=True)]
+
+
+def _worth_trying(columns, only_equal):
+    """The columns to try, cheapest first, without those that can never be the better choice."""
+    different, kept = {}, []
+    for column in columns:  # Whole chains have the same prices.
+        different.setdefault(tuple(column) if only_equal else tuple(p[0] for p in column), column)
+    for prices, column in sorted(different.items(), key=lambda row: sum(min(p[0], _NOWHERE) for p in row[1])):
+        if only_equal or not any(all(map(le, have, prices)) for have, _ in kept):
+            kept.append((prices, column))
+    return [column for _, column in kept]
+
+
+def best_shops(columns, most, extra=0.0, *, counted=None, price=None):
+    """The purchases in the shops where it all costs least, one per row, or None.
+
+    ``columns`` has one list per shop: (to pay, used) or None per row. The first shop is always
+    used and at most ``most`` others; each of them has to save ``extra`` kronor. ``price`` tells
+    what a column really costs (None: it cannot be bought) when that is more than the sum of its
+    first ``counted`` rows.
+
+    Two hundred shops make over a million groups of three, so most are never looked at. A shop
+    saves at most as much beside others as it does alone. One that alone saves less than ``extra``
+    is left out, and so is a group whose shops together cannot save enough to be the best.
+    """
+    here = [p or _NOTHING for p in columns[0]]
+    kept = _worth_trying([_merged(here, [p or _NOTHING for p in column]) for column in columns[1:]], price is not None)
+    prices = [[min(p[0], _NOWHERE) for p in column[:counted]] for column in (*kept, here)]
+    best = [_NOWHERE, None]
+
+    def look(cost, chosen):
+        if cost >= best[0]:
+            return
+        if price is not None:
+            column = here
+            for i in chosen:
+                column = _merged(column, kept[i])
+            if (found := price(column)) is None or (cost := found + extra * len(chosen)) >= best[0]:
+                return
+        best[:] = cost, chosen
+
+    def search(shops, column, cost, chosen):
+        used = len(chosen) + 1
+        tried = [(i, found := [x if x <= y else y  # noqa: FURB136 -- min() takes twice the time.
+                               for x, y in zip(column, prices[i], strict=True)], sum(found)) for i in shops]
+        if price is None:
+            tried = [row for row in tried if cost - row[2] > extra - _SLACK]
+        more = most - used
+        # What the ``more`` shops after each one save at most.
+        saved, top = [], []
+        for _, _, total in reversed(tried):
+            saved.append(sum(top))
+            top = sorted([*top, max(0.0, cost - total - extra)], reverse=True)[:more]
+        for (n, (i, found, total)), saving in zip(enumerate(tried, 1), reversed(saved), strict=True):
+            look(total + extra * used, (*chosen, i))
+            if more and total + extra * used - saving < best[0] + _SLACK:
+                search([row[0] for row in tried[n:]], found, total, (*chosen, i))
+
+    look(sum(prices[-1]), ())
+    if kept and most > 0:
+        search(range(len(kept)), prices[-1], sum(prices[-1]), ())
+    if best[1] is None:
+        return None
+    for i in best[1]:
+        here = _merged(here, kept[i])
+    return here
+
+
 def cheapest(columns, limit, extra=0.0):
     """The best (to pay, used) with at most ``limit`` more shops; None when they cannot cover it.
 
     ``columns`` has one list per shop, the first being the tapped one: (to pay, used) or None per
     ingredient. Another shop has to save ``extra`` kronor, as in the plan (owner decision 2026-11-15).
     """
-    nothing = (float("inf"), 0.0)
-
-    def merged(a, b):
-        return [min(x, y) for x, y in zip(a, b, strict=True)]
-
-    def total(column):
-        return sum(p[0] for p in column)
-
-    here = [p or nothing for p in columns[0]]
-    others = [merged(here, [p or nothing for p in column]) for column in columns[1:]]
-    # A shop that is nowhere cheaper than another one is never the better choice.
-    kept = []
-    for column in sorted(others, key=lambda c: sum(min(p[0], 1e6) for p in c)):
-        if not any(all(k[0] <= c[0] for k, c in zip(have, column, strict=True)) for have in kept):
-            kept.append(column)
-
-    best = (total(here), here)
-
-    def search(start, column, used):
-        nonlocal best
-        for i in range(start, len(kept)):
-            found = merged(column, kept[i])
-            if (cost := total(found) + extra * used) < best[0]:
-                best = (cost, found)
-            if used < most:
-                search(i + 1, found, used + 1)
-
-    most = min(len(kept), MOST_EXTRA_SHOPS if limit is None else limit)
-    if most:
-        search(0, here, 1)
-    if best[0] == float("inf") and limit is None:  # Spread over more shops than that.
-        for column in kept:
-            here = merged(here, column)
-        best = (total(here), here)
-    return None if best[0] == float("inf") else (total(best[1]), sum(p[1] for p in best[1]))
+    best = best_shops(columns, MOST_EXTRA_SHOPS if limit is None else limit, extra)
+    if best is None and limit is None:  # Spread over more shops than that.
+        best = [min((p for p in row if p), default=_NOTHING) for row in zip(*columns, strict=True)]
+        if _NOTHING in best:
+            return None
+    return None if best is None else (sum(p[0] for p in best), sum(p[1] for p in best))
 
 
 @lru_cache(maxsize=LARGEST_SERVINGS)

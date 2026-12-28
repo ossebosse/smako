@@ -34,6 +34,7 @@ LESS_POPULAR = 0.05
 # For the shops of a whole week: dishes of each kind that rank them, how many get the real choice.
 SAMPLE, TRIED = 120, 8
 NOWHERE, MISSING = 1e9, 1e4  # The price where nobody sells it, and of a meal or a like left out.
+_NOBODY = (NOWHERE, 0.0)
 POOL = 8  # Dishes priced exactly for each one shown, so that variety has a choice.
 
 
@@ -99,7 +100,7 @@ class Adding:
         self.together = [row for (key, amount) in self.needed.items()
                          if any(row := self._in_shops(self.numbers[key][0], max(0.0, amount - self.stock.get(key, 0)),
                                                        self.needed_for[key]))]
-        self.only, self._shops = None, None
+        self.only, self._least = None, None
 
     def _suitable(self, position):
         if self.accepted is None:
@@ -226,20 +227,25 @@ class Adding:
     def organic_total(self, index, recipe, rows):
         """As ``total``, with ``share`` of what the dish costs being organic; None when that is impossible."""
         amounts = self.links.to_buy(index, recipe, self.home) or ()
-        pairs = [(row, self._organic_row(number, amount, recipe))
-                 for (number, row), (_, amount) in zip(rows, amounts, strict=True)]
-        best = None
-        for before, dearer, here in self.shops():
-            if best is not None and before >= best[0]:
-                break
-            plain = [min((row[c] for c in here if row[c]), default=None) for row, _ in pairs]
-            if None in plain or (best is not None and sum(p[0] for p in plain) + before >= best[0]):
-                continue
-            organic = [min((row[c] for c in here if row[c]), default=None) for _, row in pairs]
-            found = _with_share(plain, organic, self.share)
-            if found is not None and (best is None or found[0] + before < best[0]):
-                best = (found[0] + before, (found[0] + dearer, found[1]))
-        return None if best is None else best[1]
+        plain = [row for _, row in rows]
+        organic = [self._organic_row(number, amount, recipe)
+                   for (number, _), (_, amount) in zip(rows, amounts, strict=True)]
+
+        def shared(bought):
+            """What the dish costs of ``bought``: its cheapest purchases, then its organic ones."""
+            return _with_share(bought[:len(plain)], [p if p[0] < NOWHERE else None for p in bought[len(plain):]], self.share)
+
+        if self.only is not None:
+            bought = self._bought(plain, self.only)
+            return None if None in bought else shared(bought + [p or _NOBODY for p in self._bought(organic, self.only)])
+        chosen = len(self.together)
+        found = self._best((*plain, *organic), len(plain), lambda bought: (
+            cost[0] + sum(p[0] for p in bought[:chosen]) if (cost := shared(bought[chosen:])) else None))
+        if found is None:
+            return self.organic_total(index, recipe, rows) if chosen and not self.together else None
+        dearer, bought = found
+        cost = shared(bought)
+        return cost[0] + dearer, cost[1]
 
     def rows(self, index, recipe):
         found = self.links.to_buy(index, recipe, self.home)
@@ -247,18 +253,45 @@ class Adding:
 
     def total(self, rows):
         """(more to pay, used) in the week's shops and as many more as the plan may use, or None."""
-        if self.only is None and not self.together:
-            columns = [list(c) for c in zip(*(row for _, row in rows), strict=True)]
-            return recipe_costs.cheapest(columns, self.limit, self.extra)
-        best = None
-        for before, dearer, here in self.shops():
-            if best is not None and before >= best[0]:
-                break
-            bought = [min((row[c] for c in here if row[c]), default=None) for _, row in rows]
-            if None not in bought and (best is None or before + sum(b[0] for b in bought) < best[0]):
-                cost = sum(b[0] for b in bought)
-                best = (before + cost, (cost + dearer, sum(b[1] for b in bought)))
-        return None if best is None else best[1]
+        rows = [row for _, row in rows]
+        if self.only is not None:
+            bought = self._bought(rows, self.only)
+            return None if None in bought else (sum(b[0] for b in bought), sum(b[1] for b in bought))
+        if self.together and (found := self._best(rows, len(rows))) is not None:
+            dearer, bought = found
+            return sum(b[0] for b in bought) + dearer, sum(b[1] for b in bought)
+        if self.together:
+            return None
+        return recipe_costs.cheapest([list(c) for c in zip(*rows, strict=True)], self.limit, self.extra)
+
+    @staticmethod
+    def _bought(rows, here):
+        """[the cheapest purchase of each row in these shops]"""
+        return [min((row[c] for c in here if row[c]), default=None) for row in rows]
+
+    def _best(self, rows, counted, price=None):
+        """(how much dearer the chosen dishes get, the purchases of ``rows``) where it all costs least.
+
+        One plan buys everything in the same few shops, so shops that do not sell what the chosen
+        dishes need are left out. An extra shop has to save ``extra`` kronor, which nobody pays.
+        When the chosen dishes cannot be bought together at all they are forgotten, and the answer is
+        None: the plan will say so.
+        """
+        def shops(rows):
+            return [list(c) for c in zip(*rows, strict=True)]
+
+        if self.together and self._least is None:
+            alone = recipe_costs.best_shops(shops(self.together), self.most, self.extra)
+            if alone is None:
+                self.together = []
+                return None
+            self._least = sum(p[0] for p in alone)
+        chosen = len(self.together)
+        found = recipe_costs.best_shops(shops((*self.together, *rows)), self.most, self.extra,
+                                        counted=chosen + counted, price=price)
+        if found is None:
+            return None
+        return max(0.0, sum(p[0] for p in found[:chosen]) - (self._least or 0.0)), found[chosen:]
 
     def chosen_cost(self, here):
         """What the chosen dishes cost in these shops, or None when they do not sell it all."""
@@ -279,25 +312,6 @@ class Adding:
     def most(self):
         return min(self.columns - 1, recipe_costs.MOST_EXTRA_SHOPS if self.limit is None else
                    min(self.limit, recipe_costs.MOST_EXTRA_SHOPS))
-
-    def shops(self):
-        """[(to rank by, how much dearer the chosen dishes get, shops)], best first.
-
-        One plan buys everything in the same few shops, so shops that do not sell what the chosen
-        dishes need are left out. An extra shop has to save ``extra`` kronor, which nobody pays.
-        """
-        if self.only is not None:
-            return [(0.0, 0.0, self.only)]
-        if self._shops is None:
-            groups = [(self.extra * size, here) for size in range(0 if self.has_week else 1, self.most + 1)
-                      for here in self.groups(size)]
-            priced = [(cost + extra, cost, here) for extra, here in groups if (cost := self.chosen_cost(here)) is not None]
-            if not priced:  # They cannot be bought together; the plan will say so.
-                self.together = []
-                priced = [(extra, 0.0, here) for extra, here in groups]
-            best = min(priced, default=(0.0, 0.0))
-            self._shops = sorted((rank - best[0], max(0.0, cost - best[1]), here) for rank, cost, here in priced)
-        return self._shops
 
     def from_pantry(self, index, recipe):
         names = []

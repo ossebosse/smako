@@ -208,6 +208,23 @@ Varje steg går att släppa för sig. Nästa börjar när kravet är uppfyllt.
 | 5. Hämtning per kedja | En arbetare per kedja, och Primat enligt beslutet | En hel måndagsnatt för Stockholm, Malmö och Lund ryms i fönstret | Medel |
 | 6. Fler kommuner | Resten av länet, sedan övriga i omgångar om 3–5 | Varje omgång har godkända priser i en vecka | Löpande |
 
+**Steg 1 (2026-12-28):** varje hämtning av ICA:s erbjudanden börjar med en kopia av
+databasen från gången före. Kopian tar inte längre med historik som ingen läser
+(`ica_offer_copy.py`). Kvar är de aktiva kampanjerna, den senaste veckan och det
+nyaste ordinarie priset per butik och streckkod. Kopian jämförs med källan innan den
+används, och vid minsta skillnad kopieras hela databasen som förut. Uppgifterna om
+varje hämtning och de hämtade sidorna finns kvar. Mätt på serverns egna databaser:
+
+| | Lund (12 butiker) | Malmö (24 butiker) |
+|---|---|---|
+| Databasen före | 1 468 MB | 2 813 MB |
+| Databasen efter | 226 MB | 441 MB |
+| Första kopian, som rensar all gammal historik | 3 min | 6 min |
+| Kopian natten efter | 2 s | 7 s |
+
+Aktiva kampanjer och ordinarie priser (1 831 i Lund och 3 453 i Malmö) var desamma i dag
+och efter 1, 7, 13, 30 och 59 dagar.
+
 Steg 1 och 2 kan göras samtidigt. Steg 4 väntar också på att Alternativ C är provat
 och godkänt, eftersom den gamla sökningen tas bort där.
 
