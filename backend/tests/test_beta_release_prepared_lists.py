@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import importlib.util
 import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -66,6 +67,23 @@ def test_a_failure_never_stops_the_release() -> None:
     assert _prepare(execute=failed)[0] == "lists_not_prepared_failed"
 
 
+def test_the_recipe_library_leaves_the_memory_before_the_lists_are_written(monkeypatch) -> None:
+    """2026-12-28: it stayed, 1.8 GB of the container's 5, and the lists were never begun."""
+    from app import main
+    from app.services import lists_on_disk, price_universe_snapshot, recipe_library_saved
+
+    steps = []
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    monkeypatch.setattr(price_universe_snapshot, "remove_others", None)
+    monkeypatch.setattr(main, "get_settings", lambda: "settings")
+    monkeypatch.setattr(main, "load_configured_price_universe", lambda _s: steps.append("whole lists"))
+    monkeypatch.setattr(recipe_library_saved, "write_if_missing", lambda: steps.append("library in this process"))
+    monkeypatch.setattr(lists_on_disk, "write_before_release", lambda _s: steps.append("lists") or True)
+    monkeypatch.setattr(subprocess, "run", lambda command, **_k: steps.append(command))
+    exec(compile(lists._CODE, "prepare", "exec"), {})  # noqa: S102 - our own code, with its steps replaced
+    assert steps == [[sys.executable, "-c", lists._LIBRARY], "lists"]
+
+
 def test_the_code_uses_what_the_app_offers() -> None:
     from app import main
     from app.services import price_universe_snapshot
@@ -75,6 +93,7 @@ def test_the_code_uses_what_the_app_offers() -> None:
     compile(lists._CODE, "prepare", "exec")
     from app.services import recipe_library_saved
     assert callable(recipe_library_saved.write_if_missing)
-    assert "recipe_library_saved import write_if_missing" in lists._CODE
+    assert "recipe_library_saved import write_if_missing" in lists._LIBRARY
+    compile(lists._LIBRARY, "library", "exec")
     worker = (WORKERS / "activate.py").read_text(encoding="utf8")
     assert worker.index("operation_lock_acquired") < worker.index("prepare_lists(") < worker.index("app_replaced")
