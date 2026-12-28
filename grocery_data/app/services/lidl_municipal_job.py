@@ -169,7 +169,7 @@ def approved_reference(database, identity, *, root, outcome):
 async def run_source_job(*, environment=None, now=None):
     from grocery_data.app.connectors.lidl.municipality_inventory import discover
     from grocery_data.app.domain import GeographicArea
-    from grocery_data.scripts.collect_lidl_municipality import collect
+    from grocery_data.scripts.collect_lidl_municipality import collect, recent_bundle
 
     now = now or datetime.now(UTC)
     env = os.environ if environment is None else environment
@@ -217,10 +217,12 @@ async def run_source_job(*, environment=None, now=None):
     outcomes, references, partial_references = {}, {}, {}
     if chosen:
         try:
-            result = await collect(inventory, chosen, attempt / "collection")
+            result = await collect(inventory, chosen, attempt / "collection", bundle=recent_bundle(root, now=now))
             outcomes = {r["store_id"]: r for r in result["stores"] if r["store_id"] in chosen}
         except Exception as exc:  # noqa: BLE001
-            outcomes = {identity: {"status": "failed", "error_type": type(exc).__name__, "reason": str(exc)[:200]} for identity in chosen}
+            cause = f"{type(exc.__cause__).__name__}: {exc.__cause__}"[:200] if exc.__cause__ else None
+            outcomes = {identity: {"status": "failed", "error_type": type(exc).__name__, "reason": str(exc)[:200],
+                                   **({"cause": cause} if cause else {})} for identity in chosen}
         for identity in chosen:
             row = outcomes.setdefault(identity, {"status": "failed", "reason": "collector_outcome_missing"})
             if row["status"] == "success":

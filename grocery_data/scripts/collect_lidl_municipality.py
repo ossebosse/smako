@@ -5,20 +5,23 @@ import argparse
 import asyncio
 import hashlib
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx
 from bs4 import BeautifulSoup
 
+from grocery_data.app.connectors.base import ConnectorFetchError
 from grocery_data.app.connectors.lidl.client import LidlClient
 from grocery_data.app.connectors.lidl.document_qualification import national_metadata
+from grocery_data.app.connectors.lidl.models import LidlSchemaError
 from grocery_data.app.connectors.lidl.municipal_offers import (
     MunicipalLidlOfferConnector,
 )
 from grocery_data.app.connectors.lidl.municipality_inventory import approved_lidl_stores, discover
 from grocery_data.app.connectors.lidl.parser import LidlParser
 from grocery_data.app.domain import GeographicArea, RawBatch, RawFetch
+from grocery_data.app.domain.campaign_validity import STOCKHOLM
 from grocery_data.app.domain.municipality import municipality_name
 from grocery_data.app.services.collector import GroceryCollector
 from grocery_data.app.services.manual_refresh_operations import (
@@ -28,6 +31,8 @@ from grocery_data.app.services.manual_refresh_operations import (
 from grocery_data.app.services.raw_storage import FilesystemRawSnapshotStore
 from grocery_data.app.storage import create_database_engine, create_schema, create_session_factory
 from grocery_data.scripts.collect_citygross_municipality import _accepted_details
+
+NATIONAL_LIST_SHARED = timedelta(hours=4)
 
 
 def write(path, value):
@@ -72,12 +77,48 @@ async def fetch_bundle(output):
             "sha256": hashlib.sha256(pdf).hexdigest(), "network_requests": 1})
         national_metadata(publication, pdf)
         regional = LidlParser._regional_offer_context(reference=listing.url, requested_city="Sverige")
-        catalog = await client.fetch_catalog(regional)
+        catalog = await _whole_list(client, regional)
         write(output / "catalog.json", catalog.model_dump(mode="json"))
         return {"catalog": catalog, "publication": publication, "pdf": pdf,
                 "mode": "fresh_network", "network_requests": client._request_count + 1}
     finally:
         await client.aclose()
+
+
+async def _whole_list(client, regional):
+    """Lidl's search answers a little differently from one moment to the next, and a list that
+    changes while it is read is refused. It is then read from the start once more; the second
+    reading has to pass the same checks. A shop that says no is never asked again."""
+    try:
+        return await client.fetch_catalog(regional)
+    except ConnectorFetchError as exc:
+        if not isinstance(exc.__cause__, LidlSchemaError):
+            raise
+    return await client.fetch_catalog(regional)
+
+
+def recent_bundle(root, *, now):
+    """The national list another municipality has just fetched, or None.
+
+    Lidl has one list and one leaflet for the whole country. Every municipality used to fetch
+    them anew, 53 MB each time. The documents keep the time they were fetched, and the leaflet
+    must be valid today.
+    """
+    for path in sorted(Path(root).glob("*/attempts/*/collection/source/catalog.json"),
+                       key=lambda p: p.stat().st_mtime, reverse=True)[:3]:
+        try:
+            bundle = retained_bundle(path.parent)
+            observed = [bundle["publication"].fetched_at, *(d.fetched_at for d in bundle["catalog"].documents)]
+            leaflet = national_metadata(bundle["publication"], bundle["pdf"])
+            today = now.astimezone(STOCKHOLM).date().isoformat()
+        except (OSError, ValueError, KeyError):
+            continue  # Half written, or no longer readable: fetch it anew.
+        if (timedelta(0) <= now - min(observed) <= NATIONAL_LIST_SHARED
+                and {at.astimezone(STOCKHOLM).date().isoformat() for at in observed} == {today}
+                and leaflet["offer_start"] <= today <= leaflet["offer_end"]
+                and bundle["catalog"].catalog_completion and bundle["catalog"].catalog_completion.complete):
+            return {**bundle, "mode": "shared_national_list"}
+    return None
 
 
 def retained_bundle(path):
