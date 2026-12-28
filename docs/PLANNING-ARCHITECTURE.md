@@ -736,6 +736,33 @@ recept som väger chilin fryst tar inte färsk jalapeño, och det svaret använd
 för alla recept med grön chili (eller tvärtom, beroende på vilket recept som kom
 först). `RecipeComputationCache.forms_for` skiljer dem nu åt.
 
+### Förslag som inte gör sidan långsam för andra (2026-12-28)
+
+Förslagen räknas i appen, som bara gör en sak i taget. Sex samtidiga förslag i Malmö tog
+3,1–3,7 s och höll upp andra anrop lika länge. Nästan all tid gick till att leta upp
+butikernas billigaste vara för samma mängd om och om igen: 21 000 gånger per förslag för
+1 900 olika mängder. Nu:
+
+- **Billigaste köpet per butik sparas för alla** (`Links.lowest`). Den som undviker just
+  den varan får butikens näst billigaste, som förut.
+- **Samma vara och mängd räknas en gång per förfrågan** (`Adding.row`).
+- **Kampanjvarorna läses en gång per prislista** (`campaign_recipes.once`), inte vid varje
+  förslag och kartbesök.
+- **Efter en start eller en ny prislista** räknas ett vanligt hushålls mängder och priser i
+  bakgrunden (`meal_suggestions.warm`), för två och fyra portioner.
+
+Mätt på en utvecklingsdator med en provlista för Stockholm (120 000 rader, 11 butiker med
+hela eller delar av sortimentet), en kärna:
+
+| | Före | Efter |
+|---|---|---|
+| Sex förslag, inget valt | 0,28 s | 0,06 s |
+| Sex förslag, tre valda rätter | 0,51–0,56 s | 0,12–0,13 s |
+| Sex förslag, något man inte äter | 0,42–0,46 s | 0,18 s |
+| Fyll tre tomma måltider | 0,57–0,60 s | 0,18–0,19 s |
+
+Nio olika fall gav exakt samma förslag och priser som förut.
+
 ### Billigare prissättning och näringskontroll (#112, 2026-11-19)
 
 Profil av en varm vanlig Malmöplan (en kärna, profilerad 45 s):
