@@ -92,20 +92,13 @@ def load_configured_price_universe(
     return prepared
 
 
-@asynccontextmanager
-async def lifespan(application: FastAPI) -> AsyncIterator[None]:
-    from app.services import loop_watchdog
-    loop_watchdog.favour_event_loop()  # before the prewarm threads below start
-    settings = get_settings()
-    application.state.beta_settings = settings
-    application.state.plan_store = PlanStore(settings.plan_store_path)
-    application.state.planner_admission = PlannerAdmissionController(
-        max_concurrent=settings.planner_max_concurrent_requests,
-        max_queued=settings.planner_max_queued_requests,
-    )
-    application.state.plan_jobs = PlanJobs(
-        max_pending=settings.planner_max_concurrent_requests + settings.planner_max_queued_requests,
-    )
+def _prepare_price_lists(application: FastAPI, settings: Settings) -> None:
+    """Read the active price lists and start the background work for them.
+
+    Not inside ``lifespan``: its local names live as long as the app, so the
+    lists from the start (Lund's and Malmö's, up to 2 GB together) stayed in
+    memory after they were replaced, whatever was collected (2026-12-28).
+    """
     prepared = load_configured_price_universe(settings)
     # The selector-dependent but membership-independent semantic projection is
     # process-local. Build it after the immutable artifact is active so the
@@ -130,7 +123,24 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         from app.services.plan_prewarm import schedule_plan_prewarm
         for active in GLOBAL_PREPARED_PRICE_UNIVERSES.active_universes():
             schedule_plan_prewarm(application, settings, active)
-    else:
+
+
+@asynccontextmanager
+async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+    from app.services import loop_watchdog
+    loop_watchdog.favour_event_loop()  # before the prewarm threads below start
+    settings = get_settings()
+    application.state.beta_settings = settings
+    application.state.plan_store = PlanStore(settings.plan_store_path)
+    application.state.planner_admission = PlannerAdmissionController(
+        max_concurrent=settings.planner_max_concurrent_requests,
+        max_queued=settings.planner_max_queued_requests,
+    )
+    application.state.plan_jobs = PlanJobs(
+        max_pending=settings.planner_max_concurrent_requests + settings.planner_max_queued_requests,
+    )
+    _prepare_price_lists(application, settings)
+    if not settings.price_universe_prewarm_enabled:
         application.state.plan_prewarm = await prewarm_active_price_universe(settings)
     loop_watchdog.start(application)
     try:
@@ -140,6 +150,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         background = getattr(application.state, 'background_plan_prewarm', None)
         if background is not None:
             await background.close()
+        from app.services import campaign_recipes
         await campaign_recipes.close(application)
         await application.state.plan_jobs.close()
         community_engine = getattr(application.state, "community_evidence_engine", None)

@@ -778,7 +778,9 @@ appen medan de pågick:
 
 En ersatt prislista försvinner ur minnet direkt vid bytet. Sökregistret pekade tidigare
 tillbaka på sin lista, så den gamla låg kvar tills nästa fulla städning. Pekaren är nu
-svag (`ProductSearchIndex.belong_to`). Därför räcker en full städning per dygn, räknat
+svag (`ProductSearchIndex.belong_to`). Listorna från appens start låg till och med kvar
+tills appen startades om, eftersom startrutinens egna variabler lever lika länge som
+appen. Starten gör därför det arbetet i `main._prepare_price_lists`. Därför räcker en full städning per dygn, räknat
 från starten. Den tar 5 s på servern och körs bara efter en matplan.
 
 Inläsningen av Malmös lista för sig, en kärna: 102 s före och 96 s efter. Längsta
