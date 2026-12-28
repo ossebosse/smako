@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import html
 import json
 import re
 from collections.abc import Iterable
@@ -7,6 +8,8 @@ from dataclasses import dataclass
 from html.parser import HTMLParser
 from typing import Any
 from xml.etree import ElementTree
+
+from bs4 import BeautifulSoup
 
 
 class CoopSchemaError(ValueError):
@@ -110,6 +113,7 @@ _STORE_ALLOWLIST = (
     "routeSegment",
     "url",
     "disableStoreOffersFlyer",
+    "disableStoreOfferListing",
     "contentType",
 )
 
@@ -136,6 +140,19 @@ def _safe_grocery_store(row: dict[str, Any]) -> dict[str, Any]:
     return safe
 
 
+def _notice_headings(payload: bytes) -> list[str]:
+    """The headings of Coop's own notices on the page ("Coop Norrtull är tillfälligt stängd")."""
+
+    headings = []
+    for element in BeautifulSoup(payload, "html.parser").select('[data-react-component="HeaderAlerts"]'):
+        try:
+            alerts = json.loads(element.get("data-react-props") or "{}").get("alerts") or []
+            headings += [alert["heading"] for alert in alerts if isinstance(alert.get("heading"), str)]
+        except (AttributeError, TypeError, ValueError):
+            continue  # An unknown notice says nothing.
+    return headings
+
+
 def sanitized_store_page_html(payload: bytes) -> bytes:
     """Discard executable/runtime config before store evidence is persisted."""
 
@@ -154,10 +171,14 @@ def sanitized_store_page_html(payload: bytes) -> bytes:
     # source string from terminating the script element.
     encoded = encoded.replace("<", "\\u003c")
     encoded_locations = encoded_locations.replace("<", "\\u003c")
+    notices = ""
+    if headings := _notice_headings(payload):
+        props = html.escape(json.dumps({"alerts": [{"heading": h} for h in headings]}, ensure_ascii=False))
+        notices = f'<div data-react-component="HeaderAlerts" data-react-props="{props}"></div>'
     return (
         '<!doctype html><html><body><script type="application/json">'
         f'{encoded}</script><script type="application/ld+json">'
-        f"{encoded_locations}</script></body></html>"
+        f"{encoded_locations}</script>{notices}</body></html>"
     ).encode()
 
 

@@ -125,6 +125,20 @@ class CoopClient:
             rate_limit_count=self._rate_limit_count - before[2],
         )
 
+    @staticmethod
+    def _moved_store_page(response: httpx.Response) -> str | None:
+        """Another of Coop's own shop pages, when the shop's address has changed.
+
+        Coop's store list still gives Coop Västerhaninge its old address (2026-12-28). One
+        step only, and the caller still checks that the page is the same shop's.
+        """
+        if not response.is_redirect:
+            return None
+        target = response.request.url.join(response.headers.get("location", ""))
+        same_site = (target.scheme, target.host) == (response.request.url.scheme, response.request.url.host)
+        path = target.path
+        return path if same_site and path.startswith("/butiker-erbjudanden/") and path != response.request.url.path else None
+
     async def _get(
         self,
         path: str,
@@ -148,6 +162,10 @@ class CoopClient:
             path,
             on_attempt=self._observe,
         )
+        moved = self._moved_store_page(response) if kind == "store_page" else None
+        if moved is not None:
+            response = await bounded_request(
+                self._client, self._limiter, self._retry, "GET", moved, on_attempt=self._observe)
         payload = (
             sanitized_store_page_html(response.content)
             if kind == "store_page"

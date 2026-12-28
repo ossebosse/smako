@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 import httpx
 from bs4 import BeautifulSoup
 
+from grocery_data.app.connectors.coop.models import store_page_records
 from grocery_data.app.connectors.coop.store_locator import CoopBrowserStoreLocatorTransport
 from grocery_data.app.domain import SourceStore
 from grocery_data.app.services.area_membership import assess_area
@@ -40,24 +41,10 @@ def offers_only_in_leaflet(html, ledger_account_number):
 
     Read from the page's own data for exactly this shop (Vintertullen and Ekeby 2026-12-28).
     """
-    def shops(value):
-        if isinstance(value, dict):
-            if "disableStoreOfferListing" in value:
-                yield value
-            value = list(value.values())
-        for row in value if isinstance(value, list) else ():
-            yield from shops(row)
-
     wanted = str(ledger_account_number or "").lstrip("0")
-    for element in BeautifulSoup(html, "html.parser").select("script.js-serverData"):
-        try:
-            data = json.loads(element.string or "")
-        except ValueError:
-            continue
-        if any(row["disableStoreOfferListing"] is True and wanted
-               and str(row.get("ledgerAccountNumber") or "").lstrip("0") == wanted for row in shops(data)):
-            return True
-    return False
+    return bool(wanted) and any(
+        row.get("disableStoreOfferListing") is True and str(row["ledgerAccountNumber"]).lstrip("0") == wanted
+        for row in store_page_records(html))
 
 
 def xtra_records(html):
