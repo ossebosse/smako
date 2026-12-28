@@ -1,0 +1,54 @@
+# Betan: släppen 24–28 december 2026
+
+Ägaren godkände varje släpp till och med den 26 december. Samma dag gav ägaren ett stående
+godkännande för insamlingsplanen: slå ihop, släppa och starta hämtningar inom planen utan
+att fråga för varje steg.
+
+## Appen
+
+Tider i UTC. Schemaläggaren `source-ops-<commit>` byttes i samma omgång där det står.
+
+| Aktiverad | App | Innehåll |
+|---|---|---|
+| 24 dec 09:38 | `app-6612bec99e98-7f91d2c2` | #127, #129, #130: börja om i Matplan, misslyckade butiker försöks igen, Hemköps kampanjer |
+| 24 dec 21:32 | `app-7053a235256d-f7ee3c8f` | #131, #132: Alternativ C fyller veckan med förslag och räknar inköpen en gång |
+| 25 dec 13:50 | `app-7909fe8f9fa2-ced6e11d` | #133, se [egen journal](../main-20261225/ACTIVATED.md) |
+| 25 dec 21:52 | `app-5e894a82b6ac-13652d18` | #134, se [egen journal](../main-20261225b/ACTIVATED.md) |
+| 26 dec 11:34 | `app-42213beb9b59-9e6ce99b` | #135–#140: Alternativ D är standard och A är borta, hämtningskön, uppvärmningen för den gamla sökningen borta. Med schemaläggare |
+| 27 dec 10:45 | `app-9fe0be0c0437-e3276a71` | #141–#154: Coop och Hemköp i kön, kampanjer från Coop-butikens egen sida, kort viloperiod. Med schemaläggare |
+| 27 dec 12:45 | `app-97d41022f918-640b37d3` | #156: tillfälligt stängda Coop-butiker känns igen. Med schemaläggare |
+| 27 dec 18:28 | `app-d89d929c252c-82139b60` | #155, #157–#159: lista med eller utan priser, lika delar av varor sparas en gång, prislistan byggs butik för butik. Med schemaläggare |
+| 27 dec 19:41 | `app-cf1ca1f1ee1f-a6b49508` | #160: ICA-filen kontrolleras en vara i taget. Med schemaläggare |
+| 28 dec 08:08 | `app-4e311fcfa40f-45052759` | #161–#170: inköpslista för valda recept på någon sekund, listor som fastnade, förslag som inte håller upp andra, X:-tras blad över nyår. Med schemaläggare |
+| 28 dec 13:36 | `app-58341c45e0ca-9da4084f` | #171–#177: se nedan. Med schemaläggare |
+
+## Bara schemaläggaren
+
+| Aktiverad | Schemaläggare | Innehåll |
+|---|---|---|
+| 26 dec | `source-ops-c79f2c2bc54c` | #141: Hemköps datum över nyår |
+| 26 dec | `source-ops-83c2fad9d190` | #142: mindre nätbutiker godkänns efter uppmätt storlek |
+| 26 dec | `source-ops-ba6a66664b8e` | #143–#145: Coop, Willys Hemma och ICA en butik i taget |
+| 27 dec | `source-ops-ba640599da1e` | #146: kampanjer först i kön |
+| 27 dec | `source-ops-28f108e5127a` | #147: butiker som inte svarat frågas snart igen |
+| 27 dec | `source-ops-2ede3748d54a` | #148–#151: kort viloperiod, Coop utan reklamblad |
+
+Hämtningskön startade på prov den 26 december med Stockholms län och hämtar sedan dess
+från sex kedjor. Ingen ny kommun visas i appen. Ägaren beslutade 27 december att Stockholm
+visas först när ICA:s och Willys ordinarie priser är med.
+
+## Släppet 28 december 13:36
+
+| Ändring | Verkan |
+|---|---|
+| #171–#174 | Coop: olästa och avstängda reklamblad räknas inte som avvisning eller misslyckad hämtning, och flyttade butikssidor läses. Lidl: en vara som visas två gånger stoppar inte listan |
+| #175, #176 | Sidan står inte stilla när Python går igenom prislistorna, och svarar tidigare efter en start |
+| #177 | ICA:s nattkopior utan historik som ingen läser |
+
+- Sidan var borta i 17 sekunder (13:35:43–13:36:00 UTC). Före #176 tog det 52 sekunder.
+- Bevarat vid bytet: 961 sparade planer, 479 personliga lägen och 4 konton.
+- Efter starten fanns inga `event_loop_stall` i loggen. Varornas fakta var klara efter 2,5 minuter.
+- Säkerhetskopian före bytet tog 20 minuter. Övervakningen av släppet frågade sidan varannan
+  sekund, varje fråga skrev en rad i databasen, och SQLite började då om kopian från början.
+  Rättas i #180. Övervakningen frågar sedan dess efter en fil i stället.
+- Tillbaka vid behov: app `app-4e311fcfa40f-45052759`, schemaläggare `source-ops-4e311fcfa40f`.
