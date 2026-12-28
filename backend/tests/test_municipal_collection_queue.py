@@ -332,6 +332,31 @@ def test_willys_full_catalogue_is_awaited_from_the_owners_computer_and_never_fet
     assert scopes("--queued") == [live]
 
 
+def test_a_municipality_without_an_online_willys_is_not_asked_for(root, monkeypatch):
+    """Solna, 2026-12-28: one Willys with a leaflet only, and the computer failed there at every start."""
+    enable(root, "0184", "1480", "0180", lanes=("willys", "willys_flyer"))
+    monkeypatch.setenv("MUNICIPAL_QUEUE_ENABLED", "true")
+    now = datetime(2026, 12, 28, 21, tzinfo=UTC)
+
+    def store_list(code, *online):
+        cq.write_json(root / "willys_flyer/willys-flyer" / code / "source-state.json",
+                      {"inventory": {"stores": [{"online_collection_selected": value} for value in online]}})
+
+    def awaited():
+        return set(cq.awaited_deliveries(root, "willys", set()))
+
+    assert awaited() == {"0184", "1480", "0180"}  # no list yet: nobody knows
+    store_list("0184", False, False)
+    store_list("1480", False, True)
+    store_list("0180")  # an empty list is no answer
+    assert awaited() == {"1480", "0180"}
+    lanes = cq.status_report(root, set(), now=now)["lanes"]
+    assert (lanes["willys"]["units"], lanes["willys"]["no_online_catalog"]) == (2, ["0184"])
+    assert (lanes["willys_flyer"]["units"], lanes["willys_flyer"]["no_online_catalog"]) == (3, [])  # its leaflet is still collected
+    store_list("0184", False, True)  # it opened online: the next leaflet round shows it
+    assert awaited() == {"0184", "1480", "0180"}
+
+
 def _in_the_lane(root, monkeypatch, code, lane="willys"):
     from grocery_data.app.storage import create_database_engine, create_schema
 

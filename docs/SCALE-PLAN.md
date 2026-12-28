@@ -39,7 +39,10 @@ Willys fulla sortiment (2026-12-28) hämtas av samma relä på ägarens dator so
 och Malmös. Servern frågar aldrig Willys själv.
 
 - Reläet frågar servern vilka kommuner som väntar (`municipal_cli relay-scopes --queued`).
-  Listan är tom tills `willys` är påslagen i kön.
+  Listan är tom tills `willys` är påslagen i kön. En kommun där Willys egen butikslista
+  inte har någon nätbutik (Solna, 28 december) står inte med. `status` visar den under
+  `no_online_catalog`. Kampanjbladet hämtas ändå, och det är den hämtningen som håller
+  butikslistan aktuell.
 - Kommuner i drift hämtas alltid först. Säger Willys nej till datorn vilar kön till nästa
   natt. Kön startar inte när en kommun i drift snart ska försöka igen, eller när hämtningen
   skulle bli klar under nattens tysta timmar.
