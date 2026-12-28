@@ -22,8 +22,10 @@ from grocery_data.app.services import collection_queue as cq
 
 # Words the source jobs use when a shop's site has refused us.
 REFUSED = ("access_stop", "accesschallenge", "access_challenge", "ratelimitstop", "blocked", "forbidden")
-# X:-tra shops without a current flyer; the edition's own reason still tells a real refusal.
-NOT_REFUSED = {"blocked_publication", "blocked_or_incomplete_publications"}
+# Smako's own words for what it could not read or use: an X:-tra flyer that is missing or cannot
+# be read, or rows it would not take. The row's own reason and error type still tell a real refusal.
+NOT_REFUSED = {"blocked_publication", "blocked_or_incomplete_publications", "blocked_layout_or_shared_evidence",
+               "blocked_import", "blocked_projection"}
 GOOD = {"success", "approved", "partial_candidate", "confirmed_no_qualified_rows", "partial_text_candidate", "partial_offers_retained_full_lkg",
         "temporarily_closed"}
 

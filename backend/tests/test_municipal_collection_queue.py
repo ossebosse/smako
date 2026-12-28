@@ -222,6 +222,23 @@ def test_a_missing_flyer_is_not_a_refusal_and_one_answer_is_not_a_municipality()
     assert cli.judge({"status": "completed", "outcomes": {**good, **failed}})["status"] == "failed"
 
 
+@pytest.mark.parametrize("unread", [
+    {"status": "blocked_or_incomplete_publications", "editions": [
+        {"status": "text_ready", "import_status": "blocked_layout_or_shared_evidence",
+         "blockers": ["unclassified_parser_or_shared_source_failure:explicit campaign period missing"]}]},
+    {"status": "blocked_or_incomplete_publications", "editions": [
+        {"status": "text_ready", "import_status": "blocked_import", "error_type": "ValueError", "reason": "bad page"}]},
+    {"status": "blocked_projection"},
+])
+def test_what_smako_could_not_read_is_not_a_refusal(unread):
+    """2026-12-28: a flyer over New Year could not be read, and all of Coop was paused for a day."""
+    good = {str(n): {"status": "partial_candidate"} for n in range(3)}
+    assert cli.judge({"status": "completed", "outcomes": {**good, "x": unread}})["status"] == "ok"
+    assert cli.judge({"status": "completed", "outcomes": {"x": unread}})["status"] == "failed"
+    refused = {**unread, "error_type": "AccessChallengeError"}
+    assert cli.judge({"status": "completed", "outcomes": {**good, "x": refused}})["status"] == "blocked"
+
+
 def test_enable_pause_and_status_fetch_nothing(root, capsys):
     assert cli.main(["enable", "--largest", "3", "--lane", "lidl"]) == 0
     report = json.loads(capsys.readouterr().out)
