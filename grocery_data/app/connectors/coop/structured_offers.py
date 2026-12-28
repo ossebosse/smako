@@ -231,7 +231,7 @@ def parse_structured(envelope, *, store, document, reference):
         for parent in top:
             children = parent.get("clusterInteriorOffers") or []
             variants = children or [parent]
-            ids = [v["externalId"] for v in variants]
+            ids = [v["externalId"] for v in variants if v["externalId"] is not None]  # unnumbered goods are held back below
             if len(set(ids)) != len(ids):
                 raise ValueError("duplicate variant in campaign group")
             rows.extend((parent, variant, len(variants)) for variant in variants)
