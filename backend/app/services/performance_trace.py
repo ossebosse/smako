@@ -18,6 +18,8 @@ from functools import wraps
 from threading import Lock
 from time import perf_counter_ns, process_time_ns
 
+from app.services.pure_memo import pure_memo
+
 
 @dataclass(frozen=True, slots=True)
 class PerformanceSnapshot:
@@ -114,7 +116,10 @@ _ACTIVE_TRACE: ContextVar[PerformanceTrace | None] = ContextVar(
 )
 
 
+@pure_memo(1024)
 def _metric_name(value: str) -> str:
+    """The same few names come back millions of times: checking their letters was a
+    fifth of a price build (2026-12-28)."""
     normalized = value.casefold().strip().replace("-", " ").replace("/", " ")
     normalized = "_".join(normalized.split())
     if not normalized or not all(character.isalnum() or character == "_" for character in normalized):

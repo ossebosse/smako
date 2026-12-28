@@ -23,6 +23,7 @@ from app.models.product import ProductCandidate, QuantityConfidence, SaleModel
 from app.services.ingredient_normalizer import _search_text
 from app.services.price_universe_runtime import normalized_memberships
 from app.services.product_lookup import _package_description
+from app.services.pure_memo import pure_memo
 from app.services.search_words import (
     NOT_COMPOUNDS,
     alternatives,
@@ -79,6 +80,7 @@ _CHAIN_LABELS = {
 }
 
 
+@pure_memo(16384)
 def search_text(value: str) -> str:
     """Reuse Swedish metadata normalization; normalize explicit query quantities."""
 

@@ -752,7 +752,7 @@ class OwnGroceryPriceProvider(GroceryPriceProvider):
                 or product.source_provenance.source_channel != "offers"
             )
         ]
-        priced = self.apply_price_policy(selected)
+        priced = self.apply_price_policy(selected, owned=True)
         self._product_search_cache[cache_key] = tuple(priced)
         return [product.model_copy(deep=True) for product in priced]
 

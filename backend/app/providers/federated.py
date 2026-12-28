@@ -855,7 +855,7 @@ class FederatedGroceryPriceProvider(GroceryPriceProvider):
                 checkout_updates["piece_price"] = public_checkout_price
                 checkout_updates["sale_price"] = public_checkout_price
 
-        return rewritten.model_copy(update=checkout_updates, deep=True)
+        return rewritten.model_copy(update=checkout_updates)  # ``rewritten`` is ours alone
 
     @staticmethod
     def _product_key(product: Product) -> tuple[str, str]:
