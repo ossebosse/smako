@@ -63,6 +63,50 @@ async def test_build_city_price_universe_is_offline_read_only_and_inactive(
     assert result["provider_metrics"]["own_asgi"]["network_requests"] == 0  # type: ignore[index]
 
 
+def test_a_build_asks_once_for_a_snapshots_oldest_price_and_the_live_api_every_time(tmp_path: Path) -> None:
+    from datetime import timedelta
+
+    from app.services.production_price_universe_build import _read_only_engine
+    from sqlalchemy import event, select
+
+    from grocery_data.app.api.common import freshness_for_snapshot
+    from grocery_data.app.storage.models import CatalogSnapshotModel, PriceObservationModel
+
+    live_engine, live = _contract_database()
+    database = tmp_path / "source.sqlite3"
+    _copy_sqlite_database(live_engine, database)
+    build_engine, build, _ = _read_only_engine(database)
+    asked: list[str] = []
+
+    def oldest(sessions, engine) -> tuple[object, int]:
+        asked.clear()
+
+        def seen(_connection, _cursor, statement, *_rest) -> None:
+            asked.extend(["asked"] * ("min(price_observations.observed_at)" in statement))
+
+        event.listen(engine, "before_cursor_execute", seen)
+        try:
+            for _ in range(3):  # every page of products has a session of its own
+                with sessions() as session:
+                    snapshot = session.scalars(select(CatalogSnapshotModel).where(CatalogSnapshotModel.is_active)).first()
+                    answer = freshness_for_snapshot(session, snapshot)["observed_at"]
+        finally:
+            event.remove(engine, "before_cursor_execute", seen)
+        return answer, len(asked)
+
+    try:
+        first, times = oldest(live, live_engine)
+        assert times == 3 and first is not None
+        assert oldest(build, build_engine) == (first, 1)
+        with live() as session:
+            session.scalars(select(PriceObservationModel)).first().observed_at = first - timedelta(hours=5)
+            session.commit()
+        assert oldest(live, live_engine) == (first - timedelta(hours=5), 3)
+    finally:
+        build_engine.dispose()
+        live_engine.dispose()
+
+
 def test_external_cache_sanitization_rejects_transport_secrets() -> None:
     with pytest.raises(ValueError, match="forbidden field"):
         _assert_sanitized({"stores": [], "Authorization": "secret"})

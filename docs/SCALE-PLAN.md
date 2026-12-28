@@ -184,6 +184,13 @@ kommungräns och varutolkning gång på gång, extra kopior av varje pris och r�
 kostade mer än det de räknade. En färdig fil som redan är godkänd läses inte igenom en
 andra och tredje gång vid publiceringen.
 
+**Med Willys (2026-12-28).** När Stockholms fem nätbutiker hos Willys hade kommit in från
+ägarens dator byggdes listan med dem: 174 398 rader i 97 butiker. Toppen blev 787 MB och
+filen 35 MB. Bygget tog 590 s, varav en fjärdedel var samma fråga 1 446 gånger: när
+hämtningens äldsta pris sågs. Willys levererar alla butiker i en enda hämtning, så varje
+sida varor gick igenom alla 52 082 priser. Ett bygge läser en databas som inte kan ändras
+och frågar nu en gång per hämtning. Det tog 402 s, med samma innehåll rad för rad.
+
 ICA-filen kontrolleras en vara i taget och skrivs butik för butik. Gränsen 15 butiker per
 kommun gäller bara sökningarna; en större kommun kräver att alla dess butiker är hämtade i
 ICA-katalogen.

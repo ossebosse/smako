@@ -198,6 +198,31 @@ def clean_metrics(raw: dict[str, Any] | None) -> dict[str, int | float]:
     return result
 
 
+# A session of a database that cannot change (a price list's build opens it that way)
+# carries a dict under this name, shared by all its sessions: snapshot id -> oldest price.
+OLDEST_PRICE_IN_UNCHANGING_DATABASE = "oldest_price_in_unchanging_database"
+
+
+def _oldest_price_at(session: Session, snapshot_id: str) -> datetime | None:
+    """When the snapshot's oldest price was observed.
+
+    The answer needs every price of the snapshot, and every page of products states it. For
+    Stockholm (2026-12-28) five Willys shops share a snapshot of 52,000 prices, and a quarter
+    of the build was this question with the same answer 1,446 times.
+    """
+    known = session.info.get(OLDEST_PRICE_IN_UNCHANGING_DATABASE)
+    if known is not None and snapshot_id in known:
+        return known[snapshot_id]
+    observed_at = session.scalar(
+        select(func.min(PriceObservationModel.observed_at)).where(
+            PriceObservationModel.catalog_snapshot_id == snapshot_id
+        )
+    )
+    if known is not None:
+        known[snapshot_id] = observed_at
+    return observed_at
+
+
 def _freshness(
     session: Session,
     chain: Chain | str,
@@ -213,11 +238,7 @@ def _freshness(
     health = connector_health(session, chain_value)
     observed_at = None
     if snapshot is not None:
-        observed_at = session.scalar(
-            select(func.min(PriceObservationModel.observed_at)).where(
-                PriceObservationModel.catalog_snapshot_id == snapshot.id
-            )
-        )
+        observed_at = _oldest_price_at(session, snapshot.id)
         # A productless snapshot is never a useful catalog, but retaining the
         # collection start as a conservative provenance fallback is safer than
         # calling a newly promoted/replayed snapshot freshly observed.
