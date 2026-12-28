@@ -763,6 +763,30 @@ hela eller delar av sortimentet), en kärna:
 
 Nio olika fall gav exakt samma förslag och priser som förut.
 
+### Sidan står inte still när en ny prislista läses in (2026-12-28)
+
+Efter varje start och varje ny prislista stod hela appen still flera gånger. Vid en
+omläsning av Malmö på servern var stoppen 2,6, 2,8, 3,2 och 4,8 s. Två saker höll hela
+appen medan de pågick:
+
+- **Pythons städning av minnet** gick igenom allt som just hade byggts, fast allt skulle
+  vara kvar. Den hittade högst två tusen små objekt. Arbete som bygger sådant som blir
+  kvar (prislistan, varufakta, kartans rätter, de första förslagen) läggs nu undan i
+  stället (`planner_memory.building_what_stays`).
+- **Stora faktablock blev text i ett enda anrop** (1–3,5 s). De skrivs nu 500 rader i
+  taget med exakt samma text (`meal_prepared_artifacts.rows_text`).
+
+En ersatt prislista försvinner ur minnet direkt vid bytet. Sökregistret pekade tidigare
+tillbaka på sin lista, så den gamla låg kvar tills nästa fulla städning. Pekaren är nu
+svag (`ProductSearchIndex.belong_to`). Därför räcker en full städning per dygn, räknat
+från starten. Den tar 5 s på servern och körs bara efter en matplan.
+
+Inläsningen av Malmös lista för sig, en kärna: 102 s före och 96 s efter. Längsta
+städning: 1,07 s före och 0,00 s efter.
+
+Den som skriver nytt bakgrundsarbete ska alltså använda `building_what_stays()` när
+resultatet blir kvar, och aldrig göra om en hel stads rader till text i ett anrop.
+
 ### Billigare prissättning och näringskontroll (#112, 2026-11-19)
 
 Profil av en varm vanlig Malmöplan (en kärna, profilerad 45 s):

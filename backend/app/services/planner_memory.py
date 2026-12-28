@@ -88,10 +88,12 @@ def release_idle_memory(*, generation=2):
 # little in the app; and writing the collector's marks into every object of
 # the app copies each page it still shares with the warm plan processes.
 # After a job only what was created since the last freeze is collected; the
-# frozen state is collected in full at most this often. A replaced price list
-# does not wait for it: nothing in the list points back at it (product_search).
-FULL_RECLAIM_INTERVAL_SECONDS = 3600.0
-_last_full_reclaim = 0.0
+# frozen state is collected in full at most this often, counted from the start.
+# On the server that takes 5 s and found 37 objects in a whole city's list
+# (2026-12-28). A replaced price list does not wait for it: nothing in the list
+# points back at it (product_search), so it is freed at the swap.
+FULL_RECLAIM_INTERVAL_SECONDS = 24 * 3600.0
+_last_full_reclaim = monotonic()
 _reclaim_lock = Lock()
 
 

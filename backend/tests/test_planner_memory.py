@@ -60,7 +60,7 @@ def test_nested_or_failed_scope_does_not_consume_or_leak_another_jobs_credit():
 def test_after_a_job_the_frozen_state_is_not_collected_again_until_the_interval(monkeypatch):
     """Owner report 2026-12-04: a full collection after every plan stopped the
     app for 4-5 s. After a job only new objects are collected; the frozen state
-    once an hour (and after each price reload)."""
+    once a day."""
     import gc
     import time
 
@@ -79,6 +79,21 @@ def test_after_a_job_the_frozen_state_is_not_collected_again_until_the_interval(
         assert full == [1]
         planner_memory.reclaim_after_job()  # the full one counts from now
         assert full == [1]
+    finally:
+        gc.unfreeze()
+
+
+def test_the_first_job_after_a_start_does_not_collect_everything(monkeypatch):
+    import importlib.util
+    import sys
+
+    spec = importlib.util.spec_from_file_location("planner_memory_after_a_start", planner_memory.__file__)
+    started = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, spec.name, started)
+    spec.loader.exec_module(started)
+    started.reclaim_and_freeze = lambda: pytest.fail("a full collection right after a start")
+    try:
+        started.reclaim_after_job()
     finally:
         gc.unfreeze()
 

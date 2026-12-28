@@ -1085,18 +1085,16 @@ def _load_retained_catalog_facts(prepared, *, database=None, raw_root=None):
     # A telemetry/profile write in this same SQLite database changes its
     # mtime, but cannot change these public source facts. Key the actual
     # relevant join rows, not the entire database's write activity.
+    from app.services.meal_prepared_artifacts import rows_text
+    fact_targets = [
+        (p.store_id, p.product_id, p.name, p.brand, p.gtin, p.chain,
+         p.package_quantity, p.package_unit, p.usable_quantity, p.usable_unit,
+         str(p.sale_model), p.coverage, p.price_context_type,
+         p.source_provenance.model_dump(mode="json"))
+        for p in targets]
     revision = hashlib.sha256(
-        json.dumps(
-            {"source_rows": [(snapshot, tuple(row)) for snapshot, row, _, _ in source_rows],
-             "fact_targets": [
-                 (p.store_id, p.product_id, p.name, p.brand, p.gtin, p.chain,
-                  p.package_quantity, p.package_unit, p.usable_quantity, p.usable_unit,
-                  str(p.sale_model), p.coverage, p.price_context_type,
-                  p.source_provenance.model_dump(mode="json"))
-                 for p in targets]},
-            ensure_ascii=False,
-            separators=(",", ":"),
-        ).encode()
+        ('{"source_rows":' + rows_text([(snapshot, tuple(row)) for snapshot, row, _, _ in source_rows])
+         + ',"fact_targets":' + rows_text(fact_targets) + "}").encode()
     ).hexdigest()
     key = (
         str(Path(database).resolve()),

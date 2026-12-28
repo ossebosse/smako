@@ -491,7 +491,23 @@ def prepare_ingredient_search(prepared_universe):
     return prepared_universe.product_search_cache.get_or_compute(key, load)
 
 
+ROWS_AT_A_TIME = 500
+
+
+def rows_text(rows, *, sort_keys=False):
+    """The same text as json.dumps gives for the whole list, some rows at a time.
+
+    One call holds the interpreter until it is done. A city's product facts took
+    1-3.5 s in one call, and the whole site waited (measured 2026-12-28).
+    """
+    return "[" + ",".join(
+        json.dumps(rows[at:at + ROWS_AT_A_TIME],ensure_ascii=False,sort_keys=sort_keys,separators=(",", ":"))[1:-1]
+        for at in range(0, len(rows), ROWS_AT_A_TIME)) + "]"
+
+
 def payload_bytes(value):
+    if type(value) is list:
+        return rows_text(value, sort_keys=True).encode()
     return json.dumps(value,ensure_ascii=False,sort_keys=True,separators=(",", ":")).encode()
 
 

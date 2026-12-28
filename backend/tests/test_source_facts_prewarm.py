@@ -1,3 +1,4 @@
+import json
 import threading
 from types import SimpleNamespace
 
@@ -200,3 +201,20 @@ def test_what_is_prepared_is_set_aside_so_no_collection_stops_the_site_for_it(mo
         loader=lambda prepared: steps.append(prepared.universe.universe_id) or {},
         library_warmer=lambda: steps.append("library"))
     assert steps == ["start", "library", "lund", "aside"]
+
+
+@pytest.mark.parametrize("sort_keys", [False, True])
+@pytest.mark.parametrize("count", [0, 1, 499, 500, 501, 1203])
+def test_large_lists_are_written_some_rows_at_a_time_with_the_same_text(monkeypatch, count, sort_keys):
+    """One json.dumps of a city's facts held the interpreter for 3.5 s and the whole site waited."""
+    from app.services import meal_prepared_artifacts as artifacts
+
+    rows = [{"vara": f"Ägg [{i}], \"stora\"", "b": [i, None, 1.5], "a": {"ö": "å", "c": []}} for i in range(count)]
+    whole = json.dumps(rows, ensure_ascii=False, sort_keys=sort_keys, separators=(",", ":"))
+    largest = []
+    dumps = json.dumps
+    monkeypatch.setattr(artifacts.json, "dumps", lambda value, **how: largest.append(len(value)) or dumps(value, **how))
+    assert artifacts.rows_text(rows, sort_keys=sort_keys) == whole
+    assert max(largest, default=0) <= artifacts.ROWS_AT_A_TIME
+    if sort_keys:
+        assert artifacts.payload_bytes(rows) == whole.encode()
