@@ -19,6 +19,7 @@ from grocery_data.app.connectors.http import (
 )
 from grocery_data.app.connectors.lidl.models import (
     LidlSchemaError,
+    LidlSearchPage,
     sanitized_store_detail,
     sanitized_store_index,
     store_detail_urls,
@@ -377,7 +378,8 @@ class LidlClient:
             )
         before = self._metrics_snapshot()
         documents: list[RawFetch] = []
-        seen_ids: set[str] = set()
+        seen: dict[str, dict[str, Any]] = {}
+        repeats = overlaps = 0
         total: int | None = None
         expected_pages: int | None = None
         raw_rows = 0
@@ -385,23 +387,7 @@ class LidlClient:
         effective_fetch_size: int | None = None
         try:
             while True:
-                document = await self._request(
-                    "/q/api/search",
-                    kind="offer_page",
-                    store_external_id=store.external_id,
-                    params={
-                        "fetchsize": self.page_size,
-                        "offset": offset,
-                        "locale": "sv_SE",
-                        "assortment": "SE",
-                        "version": "2.1.0",
-                    },
-                    page_number=len(documents),
-                )
-                if not (document.content_type or "").casefold().startswith(
-                    "application/mindshift.search+json"
-                ):
-                    raise LidlHttpError("Lidl offer endpoint changed content type", document)
+                document = await self._offer_page(store, self.page_size, offset, len(documents))
                 documents.append(document)
                 page = validated_search_page(document.payload, requested_offset=offset)
                 if total is None:
@@ -412,15 +398,20 @@ class LidlClient:
                     raise LidlSchemaError("Lidl numFound changed during traversal")
                 elif page.fetch_size != effective_fetch_size:
                     raise LidlSchemaError("Lidl fetchsize changed during traversal")
+                earlier_pages = frozenset(seen)
                 for row in page.items:
                     raw_rows += 1
                     product_id = str(row["productId"])
-                    if product_id in seen_ids:
-                        raise LidlSchemaError("Lidl offer traversal repeated a product ID")
-                    seen_ids.add(product_id)
-                if len(seen_ids) == page.total:
+                    if seen.setdefault(product_id, row) != row:
+                        raise LidlSchemaError("Lidl offer traversal repeated a product ID with other content")
+                    if seen[product_id] is not row:
+                        repeats += 1
+                        overlaps += product_id in earlier_pages
+                if raw_rows == page.total:
+                    if repeats:
+                        await self._same_products_on_other_pages(store, frozenset(seen), page)
                     break
-                if len(seen_ids) > page.total:
+                if raw_rows > page.total:
                     raise LidlSchemaError("Lidl offer traversal exceeded numFound")
                 if self.max_pages is not None and len(documents) >= self.max_pages:
                     break
@@ -436,11 +427,11 @@ class LidlClient:
                     expected_categories=1,
                     completed_categories=0,
                     pages_fetched=len(documents),
-                    products_observed=len(seen_ids),
+                    products_observed=len(seen),
                     expected_products=total,
                     raw_rows=raw_rows,
-                    unique_products=len(seen_ids),
-                    duplicate_products=raw_rows - len(seen_ids),
+                    unique_products=len(seen),
+                    duplicate_products=raw_rows - len(seen),
                     expected_pages=expected_pages,
                     reason=type(exc).__name__,
                 )
@@ -454,7 +445,14 @@ class LidlClient:
                 completion=completion,
             ) from exc
         assert total is not None and expected_pages is not None
-        complete = len(seen_ids) == total
+        complete = raw_rows == total
+        exact_repeats = {
+            "within_partition_duplicates": repeats,
+            "cross_partition_duplicates": 0,
+            "exact_duplicates_removed": repeats,
+            "conflicting_duplicates": 0,
+            "pagination_overlaps": overlaps,
+        } if repeats else {}
         return RawBatch(
             chain=Chain.LIDL,
             documents=tuple(documents),
@@ -468,15 +466,58 @@ class LidlClient:
                 expected_categories=1,
                 completed_categories=1 if complete else 0,
                 pages_fetched=len(documents),
-                products_observed=len(seen_ids),
+                products_observed=len(seen),
                 expected_products=total,
                 raw_rows=raw_rows,
-                unique_products=len(seen_ids),
-                duplicate_products=raw_rows - len(seen_ids),
+                unique_products=len(seen),
+                duplicate_products=raw_rows - len(seen),
                 expected_pages=expected_pages,
                 reason=None if complete else "explicit bounded canary",
+                **exact_repeats,
             ),
         )
+
+    async def _offer_page(self, store: SourceStore, size: int, offset: int, number: int) -> RawFetch:
+        document = await self._request(
+            "/q/api/search",
+            kind="offer_page",
+            store_external_id=store.external_id,
+            params={
+                "fetchsize": size,
+                "offset": offset,
+                "locale": "sv_SE",
+                "assortment": "SE",
+                "version": "2.1.0",
+            },
+            page_number=number,
+        )
+        if not (document.content_type or "").casefold().startswith("application/mindshift.search+json"):
+            raise LidlHttpError("Lidl offer endpoint changed content type", document)
+        return document
+
+    async def _same_products_on_other_pages(
+        self, store: SourceStore, found: frozenset[str], first: LidlSearchPage
+    ) -> None:
+        """Prove that a repeated row did not push another product out of the list.
+
+        On 2026-12-28 Lidl declared 425 rows and showed one of its 424 products twice in a row,
+        with the same content. Which one depends on where the pages end, so the list is read once
+        more with other page ends: it must hold the same number of rows and exactly the same products.
+        """
+        size = max(1, first.fetch_size * 4 // 5)
+        again: dict[str, dict[str, Any]] = {}
+        rows = 0
+        while rows < first.total:
+            document = await self._offer_page(store, size, rows, rows // size)
+            page = validated_search_page(document.payload, requested_offset=rows)
+            if page.total != first.total:
+                raise LidlSchemaError("Lidl numFound changed during traversal")
+            for row in page.items:
+                if again.setdefault(str(row["productId"]), row) != row:
+                    raise LidlSchemaError("Lidl offer traversal repeated a product ID with other content")
+            rows += len(page.items)
+        if rows != first.total or again.keys() != found:
+            raise LidlSchemaError("Lidl offer traversal repeated a product ID and the list is not stable")
 
     async def fetch_offers(self, store: SourceStore) -> RawBatch:
         return await self.fetch_catalog(store)
