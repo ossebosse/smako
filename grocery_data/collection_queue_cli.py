@@ -27,7 +27,7 @@ REFUSED = ("access_stop", "accesschallenge", "access_challenge", "ratelimitstop"
 NOT_REFUSED = {"blocked_publication", "blocked_or_incomplete_publications", "blocked_layout_or_shared_evidence",
                "blocked_import", "blocked_projection"}
 GOOD = {"success", "approved", "partial_candidate", "confirmed_no_qualified_rows", "partial_text_candidate", "partial_offers_retained_full_lkg",
-        "temporarily_closed"}
+        "temporarily_closed", "leaflet_only"}
 
 
 def live_codes() -> set[str]:

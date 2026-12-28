@@ -178,7 +178,7 @@ def note_problems(selection, outcomes, *, previous=None):
 
     old = {r["store_id"]: r for r in (previous or {}).get("stores", [])}
     for row in selection["stores"]:
-        if row["store_id"] in outcomes and row.get("selected") and row.get("status") != "temporarily_closed":
+        if row["store_id"] in outcomes and row.get("selected") and row.get("status") not in {"temporarily_closed", "leaflet_only"}:
             outcome = outcomes[row["store_id"]]
             note(row, outcome.get("offer_counts"), outcome.get("unreviewed_fields"),
                  usual=old.get(row["store_id"], {}).get("usual_offers"))

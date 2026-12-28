@@ -11,7 +11,10 @@ from pathlib import Path
 from time import perf_counter
 
 from grocery_data.app.connectors.coop.connector import CoopConnector, CoopRowApprovedOfferConnector
-from grocery_data.app.connectors.coop.municipality_inventory import temporarily_closed
+from grocery_data.app.connectors.coop.municipality_inventory import (
+    offers_only_in_leaflet,
+    temporarily_closed,
+)
 from grocery_data.app.domain import GeographicArea, RawBatch, SourceStore
 from grocery_data.app.services.collector import GroceryCollector
 from grocery_data.app.services.manual_refresh_operations import (
@@ -78,9 +81,12 @@ async def collect(inventory, store_ids, output):
                             # The campaign service is addressed with the leading zero.
                             "ledger_account_number": prior.source_fields["ledger_account_number"],
                             "retained_address_reference": prior.raw_reference if not fresh.address else None}})
-                    if temporarily_closed(doc.payload, fresh.name):
-                        # Nobody can shop there. The page has no campaigns, which is not a failed fetch.
-                        row.update(status="temporarily_closed", stage="complete", observed_at=doc.fetched_at.isoformat(),
+                    closed = temporarily_closed(doc.payload, fresh.name)
+                    if closed or offers_only_in_leaflet(doc.payload, prior.source_fields["ledger_account_number"]):
+                        # Nobody can shop there, or its campaigns are in the PDF leaflet only.
+                        # The page has no campaigns, which is not a failed fetch.
+                        row.update(status="temporarily_closed" if closed else "leaflet_only", stage="complete",
+                                   observed_at=doc.fetched_at.isoformat(),
                                    last_fetched_at=doc.fetched_at.isoformat(), source_hash=doc.payload_hash)
                         continue
                     row["stage"] = "public_offer_fetch"
