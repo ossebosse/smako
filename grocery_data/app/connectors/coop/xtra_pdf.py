@@ -65,6 +65,16 @@ def read_layout(pdf):
         return doc.metadata, pages
 
 
+_DAY = r"(\d{1,2})/(\d{1,2})(?:\s+(20\d{2})\b)?"  # "28/12", or "28/12 2026" around New Year
+
+
+def _day_in_period(day, month, year, start, end):
+    """A printed day without a year belongs to the year that puts it in, or nearest, the period."""
+    years = [int(year)] if year else sorted({start.year, end.year})
+    days = [date(y, int(month), int(day)) for y in years]
+    return min(days, key=lambda d: max(start - d, d - end))
+
+
 def bound_period(metadata, pages, store, document):
     fields = store.source_fields
     link = fields.get("offers_url", "")
@@ -85,15 +95,18 @@ def bound_period(metadata, pages, store, document):
         raise ValueError("PDF/store/link/hash/observation evidence mismatch")
     year = int(re.fullmatch(r"D:(\d{4})\d{10}.*", metadata["creationDate"])[1])
     headers = " ".join(s["text"] for s in pages[0]["spans"])
-    m = re.search(r"v\.(\d{1,2}),\s*(\d{1,2})/(\d{1,2})[–-](\d{1,2})/(\d{1,2})", headers)
+    m = re.search(rf"v\.(\d{{1,2}}),\s*{_DAY}\s*[–-]\s*{_DAY}", headers)
     if not m:
         raise ValueError("explicit campaign period missing")
-    start, end = date(year, int(m[3]), int(m[2])), date(year, int(m[5]), int(m[4]))
-    if start > end or start.isocalendar().week != int(m[1]):
+    start = date(int(m[4] or year), int(m[3]), int(m[2]))
+    over_new_year = start.month == 12 and int(m[6]) == 1
+    end = date(int(m[7] or start.year + over_new_year), int(m[6]), int(m[5]))
+    week = start.isocalendar()
+    if not 0 <= (end - start).days <= 13 or week.week != int(m[1]):
         raise ValueError("campaign week/date mismatch")
     for p in pages:
         editions = re.findall(r"cx_(\d{2})(\d{2})_[^\s]+", " ".join(s["text"] for s in p["spans"]))
-        if editions != [(str(year)[2:], m[1].zfill(2))]:
+        if editions != [(str(week.year)[2:], m[1].zfill(2))]:
             raise ValueError("page edition missing or disagrees with period")
     return start, end
 
@@ -135,16 +148,19 @@ def page_ads(page, start, end):
     ]
     page_text = " ".join(s["text"] for s in spans if s["bbox"][1] < 190)
     specific = re.search(
-        r"Gäller endast\s+\w+\s+(\d{1,2})/(\d{1,2})\s*[–-]\s*\w+\s+(\d{1,2})/(\d{1,2})", page_text
+        rf"Gäller endast\s+\w+\s+{_DAY}\s*[–-]\s*\w+\s+{_DAY}", page_text
     )
-    if "Gäller endast" in page_text and not specific:
+    if specific:
+        first = max(start, _day_in_period(*specific.group(1, 2, 3), start, end))
+        last = min(end, _day_in_period(*specific.group(4, 5, 6), start, end))
+    else:
+        first, last = start, end
+    if ("Gäller endast" in page_text and not specific) or first > last:
         return [], {
             "shared_blocker": "page_validity_unparsed",
             "unclassified_price_spans": [p["id"] for p in prices],
         }
-    if specific:
-        start = max(start, date(start.year, int(specific[2]), int(specific[1])))
-        end = min(end, date(end.year, int(specific[4]), int(specific[3])))
+    start, end = first, last
     ads = []
     used = set()
     condition_used = set()
