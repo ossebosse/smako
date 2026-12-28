@@ -537,7 +537,7 @@ class PersonalPlanner:
         # Owner decision 2026-12-06: an ingredient of a recipe added from a link that
         # no shop sells is listed with an unknown price; the plan is made without it.
         self.unpriced_ingredients = {}
-        from app.services.personal_source_facts import FactsCollection, cached_retained_facts
+        from app.services.personal_source_facts import cached_retained_facts
 
         needs_facts = (
             self.complete
