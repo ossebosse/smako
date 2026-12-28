@@ -1,12 +1,14 @@
 """Tables in one file, read a value at a time."""
 from __future__ import annotations
 
+import pickle
+import sys
 import threading
 from datetime import date
 from enum import Enum
 
 import pytest
-from app.services.disk_tables import DamagedTables, TablesWriter, open_tables
+from app.services.disk_tables import DamagedTables, TablesWriter, _SharingPickler, open_tables
 
 
 class Kind(Enum):
@@ -43,6 +45,15 @@ def test_common_text_is_written_and_kept_once(tmp_path):
     assert (tmp_path / "t").stat().st_size < 2_000 * len(name)
     rows = tables.rows("rows", kept=10)
     assert rows[1_000]["shop"] is rows[1_900]["shop"]
+
+
+def test_a_large_value_does_not_slow_down_the_small_ones_after_it():
+    """The pickler wipes all its room before every value, so it must not keep a large value's room."""
+    small, large = {"a": [1, "två"]}, [(n, f"vara {n}") for n in range(50_000)]
+    fresh, used = _SharingPickler(), _SharingPickler()
+    before = fresh.value(small), sys.getsizeof(fresh)
+    assert pickle.loads(used.value(large)) == large
+    assert (used.value(small), sys.getsizeof(used)) == before
 
 
 def test_the_values_used_last_stay_and_the_others_leave(tmp_path):

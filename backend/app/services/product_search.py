@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, NamedTuple
 from zoneinfo import ZoneInfo
 
 from app.models.product import ProductCandidate, QuantityConfidence, SaleModel
@@ -216,6 +216,34 @@ class _ContractRows(Mapping):
         )
 
 
+class _Words(NamedTuple):
+    """What the search needs to know about how a product is worded."""
+
+    names: frozenset[str]
+    with_coffee: bool
+    tokens: frozenset[str]
+
+
+def _words(name, brand, package_text, category) -> _Words:
+    names = frozenset(
+        search_text(text)
+        for text in (name, f"{name} {package_text}", f"{brand or ''} {name} {package_text}")
+    )
+    text = search_text(f"{name} {brand or ''} {package_text}")
+    tokens = set(text.split())
+    # Compound heads match goods, not accessories or flavoured sweets.
+    tokens.update(
+        {
+            term
+            for term in _COMPOUNDS
+            if term != "kaffe" and any(t.endswith(term) for t in tokens)
+        }
+    )
+    if tokens & _COFFEE_TERMS or set(search_text(category).split()) & _COFFEE_TERMS:
+        tokens.add("kaffe")
+    return _Words(names, bool(re.search(r"\b(?:till|for|med) kaffe\b", text)), frozenset(tokens))
+
+
 class ProductSearchIndex:
     """Immutable postings and prevalidated contracts prepared before activation."""
 
@@ -223,7 +251,7 @@ class ProductSearchIndex:
         self.belong_to(prepared)
         self.stores = MappingProxyType({s.store_id: s for s in prepared.stores})
         postings, names, groups, gtins = (defaultdict(set) for _ in range(4))
-        row_keys, contracts, supplied_sets = {}, {}, {}
+        row_keys, contracts, supplied_sets, worded = {}, {}, {}, {}
         coffee_related = set()
         non_human_food = set()
         for i, product in enumerate(prepared.universe.products):
@@ -252,28 +280,15 @@ class ProductSearchIndex:
             groups[key].add(i)
             if gtin:
                 gtins[gtin].add(key)
-            package_text = _package_description(product) or ""
-            for name in (
-                product.name,
-                f"{product.name} {package_text}",
-                f"{product.brand or ''} {product.name} {package_text}",
-            ):
-                names[search_text(name)].add(key)
-            text = search_text(f"{product.name} {product.brand or ''} {package_text}")
-            if re.search(r"\b(?:till|for|med) kaffe\b", text):
+            # The shops of a municipality sell the same goods; a text is worked out once.
+            wording = (product.name, product.brand, _package_description(product) or "", product.category)
+            if (words := worded.get(wording)) is None:
+                words = worded[wording] = _words(*wording)
+            for name in words.names:
+                names[name].add(key)
+            if words.with_coffee:
                 coffee_related.add(key)
-            tokens = set(text.split())
-            # Compound heads match goods, not accessories or flavoured sweets.
-            tokens.update(
-                {
-                    term
-                    for term in _COMPOUNDS
-                    if term != "kaffe" and any(t.endswith(term) for t in tokens)
-                }
-            )
-            if tokens & _COFFEE_TERMS or set(search_text(product.category).split()) & _COFFEE_TERMS:
-                tokens.add("kaffe")
-            for token in tokens:
+            for token in words.tokens:
                 postings[token].add(key)
             candidate = ProductCandidate.from_product(product, 1)
             try:

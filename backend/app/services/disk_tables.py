@@ -44,6 +44,7 @@ _LENGTH, _CHECKSUM = struct.Struct("<I"), struct.Struct("<I")
 # Text and times that occur this often are written once; rarer ones stay with their value.
 _COMMON_FROM = 16
 _COUNTED = (str, date, datetime)
+_LARGE_VALUE = 4096
 
 
 class DamagedTables(RuntimeError):
@@ -90,7 +91,12 @@ class _SharingPickler(_Pickler):
         self.clear_memo()
         self._values.clear()  # The snapshot's own sharing, which keeps every value it has seen.
         self.dump(obj)
-        return self._buffer.getvalue()
+        payload = self._buffer.getvalue()
+        if len(payload) > _LARGE_VALUE:
+            # Python's pickler keeps the room a large value needed and wipes all of it before
+            # every value after it: 550 µs instead of 1 µs for each small one (2026-12-28).
+            _Pickler.__init__(self, self._buffer, pickle.HIGHEST_PROTOCOL)
+        return payload
 
 
 class TablesWriter:

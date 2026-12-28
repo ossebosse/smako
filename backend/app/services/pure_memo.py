@@ -3,7 +3,7 @@
 ``functools.lru_cache`` locks on every call when Python runs without the GIL,
 so threads calling the same hot function (ingredient names are canonicalized
 hundreds of thousands of times per plan) take turns. Here a hit is a plain
-dict read; only a miss writes, and the oldest entry is dropped when full
+dict read; only a miss writes, and the oldest entries are dropped when full
 (first in, first out instead of least recently used: the answer is the same,
 only which entry is recomputed later can differ). For pure functions of
 hashable positional arguments, exactly like ``lru_cache(maxsize=n)``, with
@@ -15,6 +15,7 @@ from __future__ import annotations
 import functools
 from collections import namedtuple
 from collections.abc import Callable
+from itertools import islice
 
 CacheInfo = namedtuple("CacheInfo", ["hits", "misses", "maxsize", "currsize"])
 _MISSING = object()
@@ -36,11 +37,15 @@ def pure_memo(maxsize: int) -> Callable[[Callable], Callable]:
                 return value
             counts[1] += 1
             value = function(*args)  # an exception is not cached, as with lru_cache
-            while len(values) >= maxsize:
+            if len(values) >= maxsize:
                 try:
-                    values.pop(next(iter(values)), None)
-                except (StopIteration, RuntimeError):  # emptied or changed meanwhile
-                    break
+                    # Several of the oldest at once: every look for the oldest walks past
+                    # the places of all that have already left.
+                    oldest = list(islice(values, len(values) - maxsize + 1 + maxsize // 16))
+                except RuntimeError:  # changed meanwhile
+                    oldest = ()
+                for key in oldest:
+                    values.pop(key, None)
             values[args] = value
             return value
 

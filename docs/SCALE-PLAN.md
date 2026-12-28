@@ -199,9 +199,10 @@ disk, öppnas på 10 ms och appens process stannar på 119 MB efter några sökn
 prislistan i minnet krävdes 1 054 MB.
 
 **Att bygga och skriva den: inte prövat i full storlek.** Lund (65 000 rader) och Malmö
-(157 000) tog 2,2 respektive 2,5 GB och 3 respektive 7 minuter att skriva på servern. Rakt av
-räknat ger hela Stockholm med ICA och Willys (600 000–650 000 rader) ca 3,5 GB, 25–30 minuter
-och en fil på ca 1,5 GB. Det görs vid sidan om medan appen svarar från den förra listan.
+(157 000) tog 2,2 respektive 2,5 GB och 3 respektive 7 minuter att skriva på servern.
+Stockholms 122 670 rader från kön tog ca 1 GB och 3 minuter på utvecklingsdatorn med
+snabbare kod. Rakt av räknat ger hela Stockholm med ICA och Willys (600 000–650 000 rader)
+ca 5 GB, 15–30 minuter och en fil på ca 1 GB. Det görs vid sidan om medan appen svarar från den förra listan.
 
 Resten av avsnittet beskriver läget före det, med listorna i minnet.
 
