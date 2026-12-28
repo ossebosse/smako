@@ -68,7 +68,7 @@ visas först när ICA:s och Willys ordinarie priser är med.
 - Bevarat vid bytet: 961 sparade planer, 479 personliga lägen och 4 konton.
 - Appen använde 1,2 GB minne efter starten, mot 3,1 GB före. Servern hade 11,4 GB ledigt.
 - Listorna skrevs medan den gamla versionen svarade, 3 minuter för Lund och 7 för Malmö.
-  Innan dess stod skrivningen still i tio minuter. Receptbiblioteket låg kvar i minnet, så
+  Innan dess stod skrivningen still i nio minuter. Receptbiblioteket låg kvar i minnet, så
   behållarens 5 GB räckte inte. Gränsen höjdes för hand till 7 GB. Rättas i #189.
 - Efter bytet lades Linköping, Västerås, Örebro och Helsingborg till i kön, som nu har 17
   kommuner. Samma dag hade Solna, Täby, Sollentuna och Norrtälje lagts till.
