@@ -491,8 +491,9 @@ def demand_refresh_plan(*, now: datetime, environment=None) -> dict:
                 "state_path": str(state_path), "due_sources": [], "external_price_requests": 0}
     required = set(filter(None, env.get("PRICE_UNIVERSE_REQUIRED_CONTEXT_IDS", "").split(",")))
     if not state.get("base_scope") or state.get("scope_universe_id") != manifest.universe_id:
-        artifact = json.loads(store.resolve_active_artifact(city, verify_hash=True).read_bytes())
-        state["base_scope"] = [s for s in artifact["stores"]
+        from grocery_data.app.services.packed_json import list_stores
+
+        state["base_scope"] = [s for s in list_stores(store.resolve_active_artifact(city, verify_hash=True))
             if (not required or s['store_id'] in required)
             and s.get('source_provenance', {}).get('source_channel') == 'catalog']
         if not state["base_scope"]:

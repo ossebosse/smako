@@ -20,7 +20,10 @@ from app.providers.base import GroceryPriceProvider
 from app.services import price_universe_by_store as by_store
 from app.services.economic_ingredient_selector import EconomicIngredientSelector
 from app.services.price_universe import PriceUniverseError
-from app.services.price_universe_runtime import PreparedPriceUniverseManager
+from app.services.price_universe_runtime import (
+    PreparedPriceUniverseArtifact,
+    PreparedPriceUniverseManager,
+)
 
 SEEN = datetime(2026, 12, 27, 5, 0, tzinfo=UTC)
 FOODS = (("Tofu Naturell", "tofu", 270, "g"), ("Gul lök", "yellow_onion", 1000, "g"),
@@ -285,3 +288,61 @@ async def test_publication_reads_the_file_shop_by_shop_with_the_same_result(tmp_
         store.activate(path, city="Lund")
     assert store.active_manifest_bytes("Lund") == before
     assert len(list((tmp_path / "root" / "artifacts").iterdir())) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_large_list_is_packed_and_read_like_any_other(tmp_path, monkeypatch):
+    """Whole Stockholm would be over the 500 MB a published list may be (2026-12-28)."""
+    import gzip
+
+    from app.services import price_universe_runtime
+
+    from grocery_data.app.services import packed_json
+    from grocery_data.app.services import prepared_universe_activation as activation
+
+    stores, products = _shops()
+    whole, plain = await _whole(tmp_path, stores, products)
+    files = []
+    for name, limit in (("small", 300_000_000), ("large", 1000), ("again", 1000)):
+        monkeypatch.setattr(packed_json, "PACK_ABOVE_BYTES", limit)
+        files.append(tmp_path / f"{name}.json")
+        await by_store.build_list_by_store(files[-1], provider=_Provider(stores, products),
+                                           selector=EconomicIngredientSelector(), **ARGUMENTS)
+    small, large, _again = files
+    assert _without_duration(small.read_bytes()) == _without_duration(plain.read_bytes())  # as before: a rollback reads it
+    assert _without_duration(gzip.decompress(large.read_bytes())) == _without_duration(plain.read_bytes())
+    assert large.stat().st_size < small.stat().st_size / 5
+
+    by_store.forget_checked_list()
+    assert by_store.check_list_by_store(large).economic_pool == whole.economic_pool
+    assert PreparedPriceUniverseArtifact.from_file(large).universe.products == whole.universe.products
+    assert packed_json.list_stores(large) == packed_json.list_stores(small) == json.loads(plain.read_bytes())["stores"]
+
+    monkeypatch.setattr(price_universe_runtime, "PRECOMPUTED_CANONICAL_REQUIREMENTS", tuple(
+        need for need in price_universe_runtime.PRECOMPUTED_CANONICAL_REQUIREMENTS
+        if need.canonical_name in {"milk", "pasta", "yellow_onion"}))
+    store = activation.PreparedUniverseArtifactStore(tmp_path / "root", max_artifact_bytes=small.stat().st_size // 2)
+    validator = activation.validate_backend_prepared_universe_file
+    with pytest.raises(ValueError, match="bounded size"):
+        store.activate(small, city="Lund", activated_at=SEEN, file_validator=validator)
+    store.activate(large, city="Lund", activated_at=SEEN, file_validator=validator)
+    assert store.resolve_active_artifact("Lund").read_bytes() == large.read_bytes()
+
+    damaged = tmp_path / "damaged.json"
+    damaged.write_bytes(large.read_bytes()[:-2000])
+    for read in (by_store.check_list_by_store, packed_json.list_stores, PreparedPriceUniverseArtifact.from_file):
+        with pytest.raises(ValueError, match="damaged"):
+            read(damaged)
+
+
+def test_packing_the_same_content_gives_the_same_bytes(tmp_path):
+    from grocery_data.app.services import packed_json
+
+    packed = []
+    for name in ("a", "b"):
+        with (tmp_path / name).open("wb") as file, packed_json.packed_into(file) as out:
+            out.write(b"goods" * 1000)
+        packed.append((tmp_path / name).read_bytes())
+    assert packed[0] == packed[1] and len(packed[0]) < 200
+    with packed_json.open_text(tmp_path / "a") as source:
+        assert source.read() == "goods" * 1000

@@ -289,7 +289,7 @@ class PreparedUniverseArtifactStore:
             raise ValueError("previous prepared-universe artifact escapes cache root") from exc
         if not artifact.is_file() or artifact.stat().st_size != manifest.artifact_bytes:
             raise ValueError("previous prepared-universe artifact is missing or truncated")
-        if hashlib.sha256(artifact.read_bytes()).hexdigest() != manifest.artifact_sha256:
+        if _file_sha256(artifact) != manifest.artifact_sha256:
             raise ValueError("previous prepared-universe artifact hash mismatch")
         _atomic_write(path, previous)
 
@@ -310,9 +310,7 @@ class PreparedUniverseArtifactStore:
             artifact.relative_to(self.root)
         except ValueError as exc:
             raise ValueError("active artifact escapes its cache root") from exc
-        if verify_hash and hashlib.sha256(artifact.read_bytes()).hexdigest() != (
-            manifest.artifact_sha256
-        ):
+        if verify_hash and _file_sha256(artifact) != manifest.artifact_sha256:
             raise ValueError("active prepared-universe artifact hash mismatch")
         return artifact
 
