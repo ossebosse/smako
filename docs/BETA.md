@@ -1,7 +1,7 @@
 # 2026-12-28: Julveckans släpp: hämtningskön, Alternativ D som standard, snabbare inköpslistor
 
-App `app-58341c45e0ca-9da4084f`, schemaläggare **source-ops-58341c45e0ca**.
-Senaste bytet aktiverades 28 december 13:36 UTC.
+App `app-54e18de8b70f-e87b5d81`, schemaläggare **source-ops-54e18de8b70f**.
+Senaste bytet aktiverades 28 december 16:17 UTC.
 [Aktiveringsjournal](releases/main-20261228/ACTIVATED.md) för alla släpp 24–28 december.
 
 # 2026-12-25 kväll: Rättningar i Alternativ D efter ägarens test

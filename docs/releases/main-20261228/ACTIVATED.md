@@ -21,6 +21,7 @@ Tider i UTC. Schemaläggaren `source-ops-<commit>` byttes i samma omgång där d
 | 27 dec 19:41 | `app-cf1ca1f1ee1f-a6b49508` | #160: ICA-filen kontrolleras en vara i taget. Med schemaläggare |
 | 28 dec 08:08 | `app-4e311fcfa40f-45052759` | #161–#170: inköpslista för valda recept på någon sekund, listor som fastnade, förslag som inte håller upp andra, X:-tras blad över nyår. Med schemaläggare |
 | 28 dec 13:36 | `app-58341c45e0ca-9da4084f` | #171–#177: se nedan. Med schemaläggare |
+| 28 dec 16:17 | `app-54e18de8b70f-e87b5d81` | #179, #180, #183–#186: se nedan. Med schemaläggare |
 
 ## Bara schemaläggaren
 
@@ -52,3 +53,24 @@ visas först när ICA:s och Willys ordinarie priser är med.
   sekund, varje fråga skrev en rad i databasen, och SQLite började då om kopian från början.
   Rättas i #180. Övervakningen frågar sedan dess efter en fil i stället.
 - Tillbaka vid behov: app `app-4e311fcfa40f-45052759`, schemaläggare `source-ops-4e311fcfa40f`.
+
+## Släppet 28 december 16:17
+
+| Ändring | Verkan |
+|---|---|
+| #183 | Prislistorna ligger på disk och appen läser det en plan behöver |
+| #179 | Förslagen hittar de bästa butikerna utan att pröva varje grupp |
+| #180 | En säkerhetskopia tas en gång, också medan någon skriver |
+| #184 | Kön tar emot Willys fulla sortiment från ägarens dator (`willys`, påslagen efter bytet) |
+| #185, #186 | Prislistor byggs en tredjedel snabbare, och listor över 300 MB packas på disk |
+
+- Sidan var borta i 8 sekunder (16:17:03–16:17:11 UTC).
+- Bevarat vid bytet: 961 sparade planer, 479 personliga lägen och 4 konton.
+- Appen använde 1,2 GB minne efter starten, mot 3,1 GB före. Servern hade 11,4 GB ledigt.
+- Listorna skrevs medan den gamla versionen svarade, 3 minuter för Lund och 7 för Malmö.
+  Innan dess stod skrivningen still i nio minuter. Receptbiblioteket låg kvar i minnet, så
+  behållarens 5 GB räckte inte. Gränsen höjdes för hand till 7 GB. Rättas i #189.
+- Efter bytet lades Linköping, Västerås, Örebro och Helsingborg till i kön, som nu har 17
+  kommuner. Samma dag hade Solna, Täby, Sollentuna och Norrtälje lagts till.
+- Ägarens dator hämtar för kön först när dess uppgifter pekar på reläversion `4d50517a65d0`.
+- Tillbaka vid behov: app `app-58341c45e0ca-9da4084f`, schemaläggare `source-ops-58341c45e0ca`.
