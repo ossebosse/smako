@@ -67,12 +67,12 @@ def warm_recipe_library(servings=(1, 2, 3, 4), *, current_only=False) -> None:
 
 
 def schedule_source_facts_prewarm(settings, universes, *, loader=None, start=True,
-                                  library_warmer=None, preparer=None) -> dict[str, Any]:
+                                  library_warmer=None, preparer=None, first=None) -> dict[str, Any]:
+    """``first`` runs before the rest in the same thread, also when the rest is switched off."""
     report: dict[str, Any] = {"status": "not_run", "universes": [], "library": None}
-    if not (settings.complete_recipes_enabled and settings.source_facts_prewarm_enabled):
-        return report
-    targets = list(universes)
-    if not targets:
+    wanted = settings.complete_recipes_enabled and settings.source_facts_prewarm_enabled
+    targets = list(universes) if wanted else []
+    if not targets and first is None:
         return report
     if loader is None:
         # The planner reads cached_retained_facts; warming load_retained_facts
@@ -125,9 +125,16 @@ def schedule_source_facts_prewarm(settings, universes, *, loader=None, start=Tru
         # admission slot or user profile is involved, and warm-ups cannot race
         # each other through the full current library.
         with _PREPARATION_LOCK, building_what_stays():
-            prepare()
+            if first is not None:
+                try:
+                    first()
+                except Exception:  # Whoever asks first works it out instead.
+                    logging.getLogger("uvicorn.error").exception("first_preparation_failed")
+            if targets:
+                prepare()
 
-    report["status"] = "scheduled"
+    if targets:
+        report["status"] = "scheduled"
     if start:
         threading.Thread(target=run, name="source-facts-prewarm", daemon=True).start()
     else:

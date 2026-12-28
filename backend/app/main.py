@@ -100,18 +100,20 @@ def _prepare_price_lists(application: FastAPI, settings: Settings) -> None:
     memory after they were replaced, whatever was collected (2026-12-28).
     """
     prepared = load_configured_price_universe(settings)
-    # The selector-dependent but membership-independent semantic projection is
-    # process-local. Build it after the immutable artifact is active so the
-    # first unseen user request only performs its cheap eligibility projection.
-    application.state.pricing_projection_prewarm = precompute_pricing_semantics(
-        settings,
-        prepared,
-    )
-    # Shared product facts for complete recipes, loaded in a background thread
-    # that never holds the planner admission slot (see source_facts_prewarm).
+
+    def pricing_projection() -> None:
+        # The selector-dependent but membership-independent semantic projection is
+        # process-local. With it the first unseen user request only performs its
+        # cheap eligibility projection. The site answered 35 s later when the
+        # start waited for it (2026-12-28); a request that arrives first shares
+        # or does the same work (PricingProjectionCache).
+        application.state.pricing_projection_prewarm = precompute_pricing_semantics(settings, prepared)
+
+    # Then shared product facts for complete recipes. All of it in one background
+    # thread that never holds the planner admission slot (see source_facts_prewarm).
     from app.services.source_facts_prewarm import schedule_source_facts_prewarm
     application.state.source_facts_prewarm = schedule_source_facts_prewarm(
-        settings, GLOBAL_PREPARED_PRICE_UNIVERSES.active_universes())
+        settings, GLOBAL_PREPARED_PRICE_UNIVERSES.active_universes(), first=pricing_projection)
     # This fills only process-local caches against the artifact activated
     # above.  It is disabled by default, makes no provider request and its
     # per-profile failure boundary never swaps or invalidates the universe.

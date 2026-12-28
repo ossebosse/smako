@@ -218,3 +218,25 @@ def test_large_lists_are_written_some_rows_at_a_time_with_the_same_text(monkeypa
     assert max(largest, default=0) <= artifacts.ROWS_AT_A_TIME
     if sort_keys:
         assert artifacts.payload_bytes(rows) == whole.encode()
+
+
+def test_what_the_start_no_longer_waits_for_runs_first_and_never_stops_the_rest():
+    steps = []
+
+    def first():
+        steps.append("first")
+        raise RuntimeError("no projection")
+
+    report = schedule_source_facts_prewarm(
+        _settings(), [_universe("lund")], start=False, preparer=_prepare, first=first,
+        loader=lambda prepared: steps.append(prepared.universe.universe_id) or {},
+        library_warmer=lambda: steps.append("library"))
+    assert steps == ["first", "library", "lund"] and report["status"] == "ready"
+
+
+def test_it_also_runs_when_the_rest_is_switched_off():
+    steps = []
+    settings = _settings()
+    settings.source_facts_prewarm_enabled = False
+    report = schedule_source_facts_prewarm(settings, [_universe("lund")], start=False, first=lambda: steps.append(1))
+    assert steps == [1] and report["status"] == "not_run"

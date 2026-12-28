@@ -786,6 +786,10 @@ från starten. Den tar 5 s på servern och körs bara efter en matplan.
 Inläsningen av Malmös lista för sig, en kärna: 102 s före och 96 s efter. Längsta
 städning: 1,07 s före och 0,00 s efter.
 
+Appen svarar nu så snart prislistorna är inlästa. Uträkningen som gör den första
+matplanen snabb (cirka 35 s) och receptbiblioteket görs i bakgrunden, före varufakta
+(`schedule_source_facts_prewarm(first=...)`). Den som hinner före gör samma arbete själv.
+
 Den som skriver nytt bakgrundsarbete ska alltså använda `building_what_stays()` när
 resultatet blir kvar, och aldrig göra om en hel stads rader till text i ett anrop.
 
