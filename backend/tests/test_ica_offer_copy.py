@@ -189,13 +189,29 @@ def test_a_collection_in_a_published_list_or_incident_is_kept_whole(offers, tmp_
             assert _rows(target, f"SELECT 1 FROM {table} WHERE catalog_snapshot_id='{names[name]}'")
 
 
-@pytest.mark.parametrize("fault", ["lost row", "unreadable pointer", "other table"])
-def test_anything_unexpected_copies_the_whole_database(offers, tmp_path, monkeypatch, fault):
+def test_losing_any_row_that_is_needed_copies_the_whole_database(offers, monkeypatch):
+    source, target, _ = offers
+    trim, lost = ica_offer_copy._trim, []
+
+    def trim_too_much(db, *, kept, rows, now):
+        # The others are in collections that are kept whole; nothing can take them away.
+        old = sorted(identity for identity, snapshot in db.execute(
+            "SELECT id,catalog_snapshot_id FROM products") if identity in rows and snapshot not in kept)
+        lost.append((old[len(lost)], len(old)))
+        trim(db, kept=kept, rows=rows - {lost[-1][0]}, now=now)
+
+    monkeypatch.setattr(ica_offer_copy, "_trim", trim_too_much)
+    while not lost or len(lost) < lost[0][1]:
+        copy = target.with_name(f"2026122{len(lost)}T060000-dddddddd.sqlite")
+        assert copy_offers(source, copy, now=NOW)["history"] == "kept"
+        assert _rows(copy, "SELECT * FROM products") == _rows(source, "SELECT * FROM products")
+    assert len({row for row, _ in lost}) == lost[0][1] >= 5
+
+
+@pytest.mark.parametrize("fault", ["unreadable pointer", "other table"])
+def test_anything_unexpected_copies_the_whole_database(offers, tmp_path, fault):
     source, target, names = offers
-    if fault == "lost row":
-        real = ica_offer_copy.rows_still_needed
-        monkeypatch.setattr(ica_offer_copy, "rows_still_needed", lambda db, *, now: set(list(real(db, now=now))[1:]))
-    elif fault == "unreadable pointer":
+    if fault == "unreadable pointer":
         active = tmp_path / "universes" / "active"
         active.mkdir(parents=True)
         (active / "city-lund.json").write_text("{")
