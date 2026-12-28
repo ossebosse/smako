@@ -261,6 +261,44 @@ async def test_an_offer_that_names_no_goods_holds_back_only_itself():
         empty[0].source_fields["purchase_blockers"])
 
 
+@pytest.mark.parametrize("part,field", [
+    ("article", "materialId"), ("article", "onlineName"), ("article", "unitOfMeasurement"),
+    ("article", "valueOfMeasurement"), ("offer", "dealRole"), ("offer", "isPil"), ("offer", "offerHeading")])
+@pytest.mark.parametrize("copies", [1, 2])
+async def test_an_offer_without_a_usual_field_holds_back_only_itself(part, field, copies):
+    """2026-12-28: loose sweets without an article number hid every campaign in three Stora Coop shops."""
+    data = copy.deepcopy(FIXTURE["2696"]["offers_response"]["data"])
+    _, approved, _ = await read("2696")
+    single = {str(o["offerId"]) for o in data["categories"][0]["offers"] if len(o["articles"]) == 1}
+    number = next(n for p in approved.products for o in p.offers
+                  if (n := str(o.source_payload["source_offer_id"]).split("-")[1]) in single)
+    for offer in (o for c in data["categories"] for o in c["offers"] if str(o["offerId"]) == number):
+        if part == "offer":
+            del offer[field]
+        else:
+            del offer["articles"][0][field]
+            # Two unnumbered goods in one campaign are two goods, not the same one twice.
+            offer["articles"] = [dict(offer["articles"][0]) for _ in range(copies if field == "materialId" else 1)]
+    parsed, left, _ = await read("2696", offers=data)
+    assert not parsed.failures
+    held = {p.external_product_id for p in approved.products} - {p.external_product_id for p in left.products}
+    assert len(held) == 1 and f"-{number}-" in next(iter(held))
+    assert {p.external_product_id for p in left.products} < {p.external_product_id for p in approved.products}
+    records = [o.source_payload["source_record"] for p in parsed.products for o in p.offers
+               if o.source_payload["source_record"].get("unreviewedFields")]
+    assert len(records) == (copies if field == "materialId" else 1)
+    assert records[0]["unreviewedFields"] == [{"field": f"{part}.{field}", "value": "missing"}]
+
+
+async def test_an_offer_without_dates_or_price_still_stops_the_shop():
+    for field in ("validityStart", "priceTerm"):
+        data = copy.deepcopy(FIXTURE["2696"]["offers_response"]["data"])
+        for offer in (c["offers"][0] for c in data["categories"][:1]):
+            del offer[field]
+        parsed, left, _ = await read("2696", offers=data)
+        assert parsed.failures and not left.products
+
+
 def test_a_changed_response_still_stops_the_shop():
     for change in ({"newPart": 1}, {"categories": [{"name": "Alla", "count": 0, "offers": [], "rule": "x"}]}):
         data = copy.deepcopy(FIXTURE["2696"]["offers_response"]["data"]) | change
