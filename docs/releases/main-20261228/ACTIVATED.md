@@ -22,6 +22,7 @@ Tider i UTC. Schemaläggaren `source-ops-<commit>` byttes i samma omgång där d
 | 28 dec 08:08 | `app-4e311fcfa40f-45052759` | #161–#170: inköpslista för valda recept på någon sekund, listor som fastnade, förslag som inte håller upp andra, X:-tras blad över nyår. Med schemaläggare |
 | 28 dec 13:36 | `app-58341c45e0ca-9da4084f` | #171–#177: se nedan. Med schemaläggare |
 | 28 dec 16:17 | `app-54e18de8b70f-e87b5d81` | #179, #180, #183–#186: se nedan. Med schemaläggare |
+| 28 dec 17:52 | `app-23821b8d08bf-c49da798` | #181, #187–#190: se nedan. Med schemaläggare |
 
 ## Bara schemaläggaren
 
@@ -74,3 +75,21 @@ visas först när ICA:s och Willys ordinarie priser är med.
   kommuner. Samma dag hade Solna, Täby, Sollentuna och Norrtälje lagts till.
 - Ägarens dator hämtar för kön först när dess uppgifter pekar på reläversion `4d50517a65d0`.
 - Tillbaka vid behov: app `app-58341c45e0ca-9da4084f`, schemaläggare `source-ops-58341c45e0ca`.
+
+## Släppet 28 december 17:52
+
+| Ändring | Verkan |
+|---|---|
+| #181 | Alternativ D är startsidan. De gamla sidorna är borttagna; ägaren godkände det samma dag |
+| #187 | Lidls rikslista hämtas en gång och delas av kommunerna |
+| #188 | Prislistor läses och skrivs snabbare |
+| #189 | Släppverktyget lämnar receptbibliotekets minne innan listorna skrivs |
+
+- Sidan var borta i 6 sekunder (17:52:31–17:52:37 UTC).
+- Bevarat vid bytet: 961 sparade planer, 479 personliga lägen och 4 konton.
+- Appen använde 1,2 GB minne efter starten. Listorna skrevs utan att minnesgränsen höjdes för hand.
+- `/personal` och `/klassisk` skickar vidare till startsidan, och `/ui/a` till `/ui/d`.
+- Med de gamla sidorna försvann formuläret "Skicka feedback", rapporter om fel pris eller
+  saknad vara, sökning på streckkod och den användningsstatistik i /admin som de skickade.
+- Alla sju köer startade igen efter bytet.
+- Tillbaka vid behov: app `app-54e18de8b70f-e87b5d81`, schemaläggare `source-ops-54e18de8b70f`.
