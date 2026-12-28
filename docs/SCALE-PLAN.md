@@ -159,6 +159,13 @@ butiker. Mätt på utvecklingsdatorn. Filen är byte för byte densamma, utom by
 På servern ger Lund och Malmö byte för byte samma listor som förut. Toppen gick från
 1 447 till 579 MB i Lund och från 3 015 till 961 MB i Malmö.
 
+**Tid (2026-12-28).** Stockholms lista ur hämtningskön, 122 670 rader i 91 butiker, byggd
+med gammal och ny kod samtidigt på utvecklingsdatorn: 553 s blev 360 s, med samma innehåll
+rad för rad. Det som togs bort var arbete som gjordes om i onödan: samma butikssökning,
+kommungräns och varutolkning gång på gång, extra kopior av varje pris och räknare som
+kostade mer än det de räknade. En färdig fil som redan är godkänd läses inte igenom en
+andra och tredje gång vid publiceringen.
+
 ICA-filen kontrolleras en vara i taget och skrivs butik för butik. Gränsen 15 butiker per
 kommun gäller bara sökningarna; en större kommun kräver att alla dess butiker är hämtade i
 ICA-katalogen.
