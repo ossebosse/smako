@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 import httpx
 from bs4 import BeautifulSoup
 
+from grocery_data.app.connectors.coop.models import store_page_records
 from grocery_data.app.connectors.coop.store_locator import CoopBrowserStoreLocatorTransport
 from grocery_data.app.domain import SourceStore
 from grocery_data.app.services.area_membership import assess_area
@@ -33,6 +34,17 @@ def temporarily_closed(html, store_name):
         except (AttributeError, TypeError, ValueError):
             continue  # An unknown notice is not a closed shop.
     return False
+
+
+def offers_only_in_leaflet(html, ledger_account_number):
+    """Coop has switched off the campaign list on this shop's page; only the PDF leaflet is left.
+
+    Read from the page's own data for exactly this shop (Vintertullen and Ekeby 2026-12-28).
+    """
+    wanted = str(ledger_account_number or "").lstrip("0")
+    return bool(wanted) and any(
+        row.get("disableStoreOfferListing") is True and str(row["ledgerAccountNumber"]).lstrip("0") == wanted
+        for row in store_page_records(html))
 
 
 def xtra_records(html):

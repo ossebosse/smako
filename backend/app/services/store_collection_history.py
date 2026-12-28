@@ -96,7 +96,7 @@ def offer_collection_history(city, database, *, now=None):
             raw_status = raw_status if isinstance(raw_status, str) else None
             succeeded = raw_status in {
                 "success", "confirmed_empty", "partial_candidate", "partial_text_candidate",
-                "confirmed_no_qualified_rows", "temporarily_closed",
+                "confirmed_no_qualified_rows", "temporarily_closed", "leaflet_only",
             }
             failed = failures > 0 or raw_status in {
                 "failed", "blocked_or_incomplete_publications", "inventory_failed", "rejected",

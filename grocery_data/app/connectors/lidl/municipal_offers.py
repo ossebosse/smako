@@ -104,7 +104,9 @@ class MunicipalLidlOfferConnector(LidlConnector):
         for document in raw.documents:
             for item in document.json_payload().get("items", []):
                 row = item.get("gridbox", {}).get("data", {})
-                source_rows.setdefault(str(row.get("productId")), []).append(row)
+                same = source_rows.setdefault(str(row.get("productId")), [])
+                if row not in same:  # Lidl can list one product twice with the same content.
+                    same.append(row)
         reviewed = {r["product_id"]: r for r in self.review["products"]}
         automatic, self.document_decisions = qualify(self.publication, self.pdf, extracted.products, source_rows)
         for proof in automatic:

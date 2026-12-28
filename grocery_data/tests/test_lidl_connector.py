@@ -538,6 +538,62 @@ async def test_pagination_fails_closed_if_effective_fetchsize_changes() -> None:
     assert completion.expected_pages == 2
 
 
+async def _read_list(listing) -> RawBatch:
+    """``listing(size)`` is Lidl's whole list as it is shown with that many products on a page."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        size, offset = (int(request.url.params[name]) for name in ("fetchsize", "offset"))
+        rows = listing(size)
+        body = _page(rows[offset:offset + size], total=len(rows), offset=offset)
+        body["fetchsize"] = size
+        return httpx.Response(200, json=body, headers={"content-type": "application/mindshift.search+json;version=2"})
+
+    async with httpx.AsyncClient(base_url="https://public.example", transport=httpx.MockTransport(handler)) as http:
+        return await LidlClient(base_url="https://public.example", requests_per_second=10000, page_size=5,
+                                retry_policy=RetryPolicy(attempts=1), client=http).fetch_catalog(_offer_store())
+
+
+def _products(count: int) -> list[dict]:
+    first = json.loads((FIXTURES / "offer_samples.json").read_bytes())["items"][0]
+    rows = [json.loads(json.dumps(first)) for _ in range(count)]
+    for number, row in enumerate(rows):
+        row["gridbox"]["data"]["productId"] = 1000 + number
+    return rows
+
+
+@pytest.mark.asyncio
+async def test_a_product_shown_twice_is_one_product_when_another_reading_finds_the_same_ones() -> None:
+    """Lidl declared 425 rows for 424 products, one of them shown twice in a row (2026-12-28)."""
+    rows = _products(9)
+    # Which one is repeated depends on where the pages end, as on Lidl's site.
+    batch = await _read_list(lambda size: [*rows[:size - 1], rows[size - 2], *rows[size - 1:]])
+    completion = batch.catalog_completion
+    assert completion is not None and completion.is_full_traversal
+    assert (completion.expected_products, completion.unique_products, completion.exact_duplicates_removed) == (10, 9, 1)
+    assert len(batch.documents) == 2  # The other reading is only a check.
+    parsed = LidlParser().parse_catalog(batch, ["raw:1", "raw:2"], _offer_store())
+    assert parsed.failures == [] and len(parsed.products) == 9
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["other content", "pushed out"])
+async def test_a_repeated_product_stops_the_reading_when_something_may_be_missing(case) -> None:
+    rows = _products(9)
+    repeated = json.loads(json.dumps(rows[3]))
+    if case == "other content":
+        repeated["gridbox"]["data"]["title"] = "Something else"
+
+    def listing(size):
+        if case == "pushed out" and size != 5:
+            return [*_products(10)]  # The other reading shows a tenth product.
+        return [*rows[:4], repeated, *rows[4:]]
+
+    with pytest.raises(ConnectorFetchError) as caught:
+        await _read_list(listing)
+    assert "repeated a product ID" in str(caught.value.__cause__)
+    assert caught.value.partial_batch.catalog_completion.complete is False
+
+
 @pytest.mark.asyncio
 async def test_store_transport_discovers_lund_without_persisting_page_runtime() -> None:
     city_html = b"""

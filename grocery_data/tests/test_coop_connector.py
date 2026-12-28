@@ -16,7 +16,7 @@ from grocery_data.app.connectors.coop import (
     CoopConnector,
     CoopParser,
 )
-from grocery_data.app.connectors.coop.models import sanitized_store_page_html
+from grocery_data.app.connectors.coop.models import CoopSchemaError, sanitized_store_page_html
 from grocery_data.app.domain import (
     Chain,
     Confidence,
@@ -193,6 +193,37 @@ async def test_a_store_page_address_without_its_last_slash_is_still_read() -> No
     stores = CoopParser().parse_stores(
         RawBatch(chain=Chain.COOP, documents=(document,)), ["raw:store"], GeographicArea(city="Uppsala"))
     assert [(s.external_id, s.source_fields["store_page_path"]) for s in stores] == [("212", path + "/")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("location, read", [
+    ("/butiker-erbjudanden/coop/coop-vasterhaninge-c/", True),
+    ("https://www.coop.se/butiker-erbjudanden/coop/coop-vasterhaninge-c/", True),
+    ("https://example.com/butiker-erbjudanden/coop/coop-vasterhaninge-c/", False),
+    ("/butiker-erbjudanden/coop-konsum/coop-vasterhaninge-c/", False),
+    ("/", False),
+])
+async def test_a_shop_page_that_moved_is_read_at_its_new_address_only_on_coops_own_shop_pages(location, read) -> None:
+    """Coop Västerhaninge Centrum is listed under coop-konsum but answers under coop (2026-12-28)."""
+    record = {"storeID": "25", "name": "Coop Västerhaninge Centrum", "ledgerAccountNumber": 15320}
+    asked = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        asked.append(str(request.url))
+        if request.url.path == "/butiker-erbjudanden/coop/coop-vasterhaninge-c/":
+            return httpx.Response(200, text=f'<script type="application/json">{json.dumps(record)}</script>')
+        return httpx.Response(301, headers={"location": location})
+
+    async with httpx.AsyncClient(base_url="https://www.coop.se", transport=httpx.MockTransport(handler)) as http:
+        reading = CoopClient(client=http, requests_per_second=1000)._get(
+            "/butiker-erbjudanden/coop-konsum/coop-vasterhaninge-c/", kind="store_page")
+        if read:
+            document = await reading
+            assert document.url == "https://www.coop.se/butiker-erbjudanden/coop/coop-vasterhaninge-c/" and len(asked) == 2
+        else:
+            with pytest.raises(CoopSchemaError):
+                await reading
+            assert len(asked) == 1
 
 
 def test_fixed_package_card_preserves_sale_and_comparison_price() -> None:
