@@ -73,5 +73,8 @@ def test_the_code_uses_what_the_app_offers() -> None:
     assert callable(main.load_configured_price_universe) and callable(main.get_settings)
     assert callable(price_universe_snapshot.remove_others)
     compile(lists._CODE, "prepare", "exec")
+    from app.services import recipe_library_saved
+    assert callable(recipe_library_saved.write_if_missing)
+    assert "recipe_library_saved import write_if_missing" in lists._CODE
     worker = (WORKERS / "activate.py").read_text(encoding="utf8")
     assert worker.index("operation_lock_acquired") < worker.index("prepare_lists(") < worker.index("app_replaced")

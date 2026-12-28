@@ -11,7 +11,8 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from functools import lru_cache
+
+from app.services.computed_once import computed_once
 
 MAX_RESULTS = 30
 STAPLES = frozenset({"salt", "svartpeppar", "vatten"})
@@ -22,7 +23,7 @@ def _norm(text: str) -> str:
     return " ".join(re.sub(r"[^\wåäöéü]+", " ", text).split())
 
 
-@lru_cache(maxsize=12)
+@computed_once(maxsize=12)
 def _dishes(servings: int):
     from app.services.recipe_library import _registered_portions
 

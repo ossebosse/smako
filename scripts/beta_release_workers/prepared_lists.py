@@ -1,7 +1,8 @@
 """Write the new version's saved price lists while the old app still answers.
 
 A saved list belongs to one code version, so every release used to rebuild
-them with the site down (2026-12-27: 157 of 197 s). Runs inside the operation
+them with the site down (2026-12-27: 157 of 197 s). The recipe library is saved
+the same way (90 s to work out, 3 s to read back). Runs inside the operation
 lock, so the lists cannot change before the swap. Failure only means the slow
 start as before.
 """
@@ -18,6 +19,12 @@ from app.services import price_universe_snapshot
 # The running app's own lists stay until the new app has started.
 price_universe_snapshot.remove_others = lambda *_args, **_kwargs: None
 load_configured_price_universe(get_settings())
+try:
+    from app.services.recipe_library_saved import write_if_missing
+except ImportError:  # An older version, for example when a release is taken back.
+    write_if_missing = None
+if write_if_missing:
+    write_if_missing()
 """
 
 

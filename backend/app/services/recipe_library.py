@@ -17,6 +17,7 @@ from types import MappingProxyType
 
 from app.models.recipe import Recipe, RecipePreparation
 from app.models.recipe_preferences import RecipePreferences
+from app.services.computed_once import computed_once
 
 LIBRARY_VERSION = "smako-complete-dinners-v1"
 LIBRARY_PATH = Path(__file__).parents[1] / "data/recipes/complete-dinners-v1.json"
@@ -168,6 +169,9 @@ def current_recipes(generation=None):
 
 
 def reset_library_caches():
+    from app.services import meal_library_content
+    meal_library_content._SAVED_PACKS.clear()
+    _SAVED_PORTIONS.clear()
     for function in (_registered, _registered_history, _registered_portions,
                      _registered_historical_portions, _issued_index, _current_issued_index):
         function.cache_clear()
@@ -202,8 +206,29 @@ def _revocations():
     return manifest_entries().get("revocations", {})
 
 
-@lru_cache(maxsize=1)
+# Portions that came with the saved library.
+_SAVED_PORTIONS: dict[int, tuple[Recipe, ...]] = {}
+
+
+def _use_saved(packs, registered, portions):
+    """Take over a saved library: every cache gets the objects it would have worked out."""
+    from app.services import meal_library_content
+    meal_library_content._SAVED_PACKS.clear()
+    meal_library_content._SAVED_PACKS.update(packs)
+    for servings, scaled in portions.items():
+        sources = (r for r in registered if supports_servings(r, servings))
+        for source, recipe in zip(sources, scaled, strict=True):
+            _SCALED[(id(source), servings)] = (source, recipe)
+    _SAVED_PORTIONS.clear()
+    _SAVED_PORTIONS.update(portions)
+    return registered
+
+
+@computed_once(maxsize=1)
 def _registered() -> tuple[Recipe, ...]:
+    from app.services import recipe_library_saved
+    if (saved := recipe_library_saved.read()) is not None:
+        return _use_saved(*saved)
     result = current_recipes()
     from app.services.meal_prepared_artifacts import prepare_content
     prepare_content(result)
@@ -216,7 +241,7 @@ def _registered() -> tuple[Recipe, ...]:
     return result
 
 
-@lru_cache(maxsize=1)
+@computed_once(maxsize=1)
 def _registered_history() -> tuple[Recipe, ...]:
     """Retain validation of issued plans when current authoring advances."""
     from app.services.meal_library_content import load_entries, manifest_entries
@@ -385,14 +410,17 @@ def _scaled_uncached(recipe: Recipe, servings: int) -> Recipe:
     )})
 
 
-@lru_cache(maxsize=12)
+@computed_once(maxsize=12)
 def _registered_portions(servings: int) -> tuple[Recipe, ...]:
     if not 1 <= servings <= 12:
         raise ValueError("Antal portioner måste vara mellan 1 och 12.")
-    return tuple(_scaled(r, servings) for r in _registered() if supports_servings(r, servings))
+    registered = _registered()
+    if servings in _SAVED_PORTIONS:
+        return _SAVED_PORTIONS[servings]
+    return tuple(_scaled(r, servings) for r in registered if supports_servings(r, servings))
 
 
-@lru_cache(maxsize=12)
+@computed_once(maxsize=12)
 def _registered_historical_portions(servings: int) -> tuple[Recipe, ...]:
     if not 1 <= servings <= 12:
         raise ValueError("Antal portioner måste vara mellan 1 och 12.")
@@ -462,7 +490,7 @@ def _exact_value(recipe):
     return (*value[:4], prep, value[5])
 
 
-@lru_cache(maxsize=12)
+@computed_once(maxsize=12)
 def _current_issued_index(servings):
     """Public exact current values; historical plans keep their fallback index."""
     from app.services.plan_jobs import check_cancelled
@@ -473,7 +501,7 @@ def _current_issued_index(servings):
     return rows
 
 
-@lru_cache(maxsize=12)
+@computed_once(maxsize=12)
 def _issued_index(servings):
     result = {}
     for recipe in _registered_historical_portions(servings):

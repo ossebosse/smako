@@ -94,6 +94,22 @@ def _entry_recipes(root, file, sha256):
     return tuple(Recipe.model_validate(row) for row in pack["recipes"])
 
 
+# Packs that came with the saved library (recipe_library_saved), by exact file and hash.
+_SAVED_PACKS: dict[tuple[str, str], tuple[Recipe, ...]] = {}
+
+
+def _pack(root, file, sha256):
+    if (file, sha256) in _SAVED_PACKS and Path(root).resolve() == ROOT.resolve():
+        return _SAVED_PACKS[file, sha256]
+    return _entry_recipes(str(Path(root).resolve()), file, sha256)
+
+
+def current_packs():
+    """The recipes of each current pack, by exact file and hash."""
+    return {(entry["file"], entry["sha256"]): _pack(ROOT, entry["file"], entry["sha256"])
+            for entry in manifest_entries()["current"]}
+
+
 def load_entries(entries, root=ROOT):
     # Every planning request reads the whole library (generations and current
     # versions). A pack is verified and parsed once per exact file and hash;
@@ -102,7 +118,7 @@ def load_entries(entries, root=ROOT):
     for entry in entries:
         if set(entry) != {"file", "sha256"}:
             raise ValueError("Felaktig manifestpost")
-        for recipe in _entry_recipes(str(Path(root).resolve()), entry["file"], entry["sha256"]):
+        for recipe in _pack(root, entry["file"], entry["sha256"]):
             key = identity(recipe)
             if key in recipes and recipes[key] is not recipe and recipes[key].model_dump() != recipe.model_dump():
                 raise ValueError(f"{entry['file']}: motstridigt innehåll för {key}")

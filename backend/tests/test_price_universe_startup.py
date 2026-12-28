@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import gc
+import threading
 import weakref
 from pathlib import Path
 from types import SimpleNamespace
@@ -125,10 +127,12 @@ async def test_lifespan_loads_before_optional_process_local_prewarm(
     def pricing_projection(received: Settings, prepared: object) -> object:
         assert received is settings
         assert prepared is loaded
+        assert answering.wait(5)
         events.append("pricing_projection")
         return SimpleNamespace(status="miss_filled")
 
     loaded = object()
+    answering = threading.Event()
 
     monkeypatch.setattr(main_module, "get_settings", lambda: settings)
     monkeypatch.setattr(
@@ -141,9 +145,17 @@ async def test_lifespan_loads_before_optional_process_local_prewarm(
     application = SimpleNamespace(state=SimpleNamespace())
 
     async with main_module.lifespan(application):  # type: ignore[arg-type]
-        assert events == ["load", "pricing_projection", "prewarm"]
-        assert application.state.pricing_projection_prewarm.status == "miss_filled"
+        # The site answers now; the projection was not waited for.
+        assert events == ["load", "prewarm"]
+        assert not hasattr(application.state, "pricing_projection_prewarm")
         assert application.state.plan_prewarm.status == "disabled"
+        answering.set()
+        for _ in range(200):
+            if hasattr(application.state, "pricing_projection_prewarm"):
+                break
+            await asyncio.sleep(0.01)
+        assert events == ["load", "prewarm", "pricing_projection"]
+        assert application.state.pricing_projection_prewarm.status == "miss_filled"
 
 
 @pytest.mark.asyncio
@@ -175,5 +187,9 @@ async def test_the_list_from_the_start_is_freed_when_new_prices_are_read(monkeyp
             application, settings,
             artifact_store_factory=lambda _root: SimpleNamespace(resolve_active_artifact=lambda _city: paths["second"]))
         assert report["changed"] is True and len(lists.active_universes()) == 1
-        gc.collect()
+        for _ in range(500):  # The start's own background work still reads its list.
+            gc.collect()
+            if first() is None:
+                break
+            await asyncio.sleep(0.01)
         assert first() is None
