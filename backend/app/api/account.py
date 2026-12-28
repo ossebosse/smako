@@ -208,7 +208,7 @@ async def callback(request: Request):
         request.session["account_owner"] = owner
         member_store(request).logout(request.cookies.get(COOKIE))
         response = RedirectResponse(
-            "/personal#account", status_code=303, headers={"Cache-Control": "no-store"}
+            "/#konto", status_code=303, headers={"Cache-Control": "no-store"}
         )
         response.delete_cookie(COOKIE, path="/")
         return response

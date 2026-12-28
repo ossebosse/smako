@@ -135,16 +135,13 @@ def test_optimized_plan_exposes_search_metadata_and_legacy_comparison(
 
 def test_static_frontend_and_health_are_served() -> None:
     client = TestClient(app)
-    redirect = client.get("/?return_case=x", follow_redirects=False)
-    root = client.get("/klassisk")
+    root = client.get("/")
+    earlier = [client.get(path, follow_redirects=False) for path in ("/personal", "/klassisk")]
     health = client.get("/api/health")
 
-    assert redirect.status_code == 302
-    assert redirect.headers["location"] == "/personal?return_case=x"
     assert root.status_code == 200
-    assert "Billigaste veckomenyn" in root.text
-    assert 'id="recipes"' in root.text
-    assert 'max="7"' in root.text
+    assert root.text == client.get("/ui/d").text and "/static/next/d.js" in root.text
+    assert all(page.status_code == 302 and page.headers["location"] == "/" for page in earlier)
     assert health.json() == {"status": "ok"}
 
 

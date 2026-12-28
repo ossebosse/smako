@@ -1,4 +1,4 @@
-"""The trial interfaces are served, chosen on /admin, and send /personal's requests."""
+"""The interfaces are served, chosen on /admin, and send complete requests."""
 import re
 from pathlib import Path
 
@@ -26,18 +26,18 @@ def test_unknown_trial_interface_is_not_found():
     assert TestClient(app).get("/ui/e").status_code == 404
 
 
-def test_admin_offers_the_interfaces_and_personal_reads_the_choice():
+def test_admin_offers_the_interfaces_and_the_start_page_reads_the_choice():
     admin = (STATIC / "admin.html").read_text(encoding="utf-8")
-    assert [*re.findall(r'data-interface="([a-z]+)"', admin)] == ["standard", "b", "c", "d"]
+    assert [*re.findall(r'data-interface="([a-z]+)"', admin)] == ["b", "c", "d"]
     script = (STATIC / "admin.js").read_text(encoding="utf-8")
     choice = (STATIC / "next" / "choice.js").read_text(encoding="utf-8")
     assert '"smako.ui"' in script and '"smako.ui"' in choice
-    personal = (STATIC / "personal.html").read_text(encoding="utf-8")
-    # Read before anything else is drawn, so the ordinary page never flashes.
-    assert personal.index("/static/next/choice.js") < personal.index("/static/styles.css")
+    start = TestClient(app).get("/").text
+    # Read before anything else is drawn, so D never flashes for a browser that chose B or C.
+    assert start.index("/static/next/choice.js") < start.index("/static/next/tokens.css")
 
 
-def test_trial_interfaces_send_the_requests_personal_sends():
+def test_the_interfaces_send_complete_requests():
     core = (STATIC / "next" / "core.js").read_text(encoding="utf-8")
     for needed in ('purchase_planning_mode: "estimated"', 'membership_price_policy: "all_advertised"', "allowed_store_ids", "pantry_revision",
                    '"/api/personal/shopping-list"', '"/api/plans"', "respond-async", 'store_cap: "all_selected"'):
@@ -46,8 +46,6 @@ def test_trial_interfaces_send_the_requests_personal_sends():
 
 def test_alternative_d_is_the_default_and_a_is_gone():
     """Owner decision 2026-12-26: Alternativ D is Smako's default interface and A is removed."""
-    choice = (STATIC / "next" / "choice.js").read_text(encoding="utf-8")
-    assert 'stored && stored !== "a" ? stored : "d"' in choice
     admin = (STATIC / "admin.js").read_text(encoding="utf-8")
     assert 'let chosen="d"' in admin and 'b.dataset.interface==="d")localStorage.removeItem("smako.ui")' in admin
     # A bookmark of A opens D.

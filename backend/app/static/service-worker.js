@@ -2,28 +2,9 @@
 
 // Only the versioned, presentation-only shell is cached. Plan responses,
 // prices and every API request deliberately stay on the network.
-const SHELL_CACHE = "billigaste-veckomenyn-shell-v51";
+const SHELL_CACHE = "billigaste-veckomenyn-shell-v52";
 const SHELL_ASSETS = Object.freeze([
-  "/static/styles.css",
-  "/static/complete-recipes.css?v=complete-recipes-1",
-  "/static/frontend-bootstrap.js?v=loading-hotfix-20260909",
-  "/static/complete-recipes.js?v=20261117-steps",
-  "/static/municipal-areas.js?v=1",
-  "/static/app.js?v=20261102-language",
-  "/static/product-search.js?v=comparability-20261010",
-  "/static/styles.css?v=personal-v2-1",
-  "/static/personal.css?v=20261206-link",
-  "/static/choices.css?v=20261105-dinmat2",
-  "/static/configurator.css?v=20261109-guide",
-  "/static/plan-progress.css?v=progress-20261031b",
-  "/static/plan-view.css?v=planview-20261110",
-  "/static/shopping-location.js?v=20261117-search",
-  "/static/choice-controls.js?v=option3-1",
-  "/static/plan-progress.js?v=20261102-language",
-  "/static/personal.js?v=20261210-gast",
-  "/static/product-search.js?v=20261103-errors",
-  "/static/choice-guide.js?v=20261114-fixes",
-  "/static/configurator.js?v=20261114-fixes",
+  "/static/policy.css",
   "/static/privacy.js",
   "/static/icons/app-icon.svg",
   "/static/icons/app-icon-maskable.svg",

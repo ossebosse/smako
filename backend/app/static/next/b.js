@@ -48,7 +48,7 @@
       return { side: true, nodes: [head("Skafferi", "Det du har hemma. Recepten använder det först, så du handlar mindre."), N.pantryView()] };
     },
     konto() {
-      return { side: true, nodes: [head("Konto"), N.accountView({ onPantry: () => go("skafferi") })] };
+      return { side: true, nodes: [head("Konto"), N.accountView({ onPantry: () => go("skafferi") }), N.aboutLinks()] };
     },
   };
 

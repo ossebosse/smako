@@ -73,6 +73,9 @@ def test_lossless_owned_read_revisions_and_denied_operations(tmp_path, monkeypat
             r = client.post(route, json={})
             assert r.status_code == 503 and r.json()["code"] == "recovery_read_only"
         assert client.get("/ready").json()["planning"] is False
+        for page in ("/", "/personal", "/ui/d"):
+            shown = client.get(page)
+            assert shown.status_code == 200 and "/static/next/d.js" in shown.text, page
     assert path.read_bytes() == before
 
 

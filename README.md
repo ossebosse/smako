@@ -25,7 +25,7 @@ py -3.12 -m venv .venv
 .venv/Scripts/python.exe scripts/dev.py --reload
 ```
 
-Öppna **http://127.0.0.1:8000/personal**. Hjälparen migrerar en separat lokal
+Öppna **http://127.0.0.1:8000**. Hjälparen migrerar en separat lokal
 databas under `.local/dev` och startar UI/API med mockpriser. Fullständig
 planering med riktiga butiker kräver ett separat prisunderlag; se utvecklingsguiden.
 På Linux/macOS används `python3.12` och `.venv/bin/python`.

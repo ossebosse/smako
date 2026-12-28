@@ -98,7 +98,7 @@
 
 - Write consumer copy and user-visible server messages by `docs/UI-LANGUAGE.md`:
   plain Swedish to the user, what happened and what to do, no internal terms.
-  `backend/tests/test_ui_language.py` guards the /personal UI vocabulary.
+  `backend/tests/test_ui_language.py` guards the vocabulary of the pages.
 
 ## Application rules retained from the source projects
 

@@ -14,7 +14,7 @@ från butikernas lojalitetsprogram och påverkar inte prisunderlag eller prisreg
 
 ## Kontoflöde
 
-Öppna `/personal#account`. Registrera e-postadress och ett lösenord med 12–128
+Öppna **Konto** (`/#konto`). Registrera e-postadress och ett lösenord med 12–128
 tecken. Registrering loggar in direkt och visar en återställningskod en gång.
 Spara koden i en lösenordshanterare. E-post skickas inte och adressen är inte
 verifierad. Återställning kräver adressen och koden, utfärdar en ny kod och

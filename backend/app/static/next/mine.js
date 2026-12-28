@@ -135,6 +135,12 @@
     draw();
     return box;
   }
+  // What Smako saves and how to erase it, and what the beta means: last under Konto.
+  function aboutLinks() {
+    const row = el("p", null, "links about");
+    row.append(el("a", "Integritet och radera mina data", "text-link", { href: "/static/privacy.html" }), el("a", "Om betan", "text-link", { href: "/static/beta-terms.html" }));
+    return row;
+  }
 
   // ---- Points for receipts (owner request 2026-11-22) -----------------------
   // A receipt is read here: a photo with text recognition in the browser (the
@@ -511,5 +517,5 @@
     return box;
   }
 
-  Object.assign(N, { signedIn, accountLabel, accountView, pantryView, pantrySummary, pantryUsed, afterShopping, receiptDialog, pointsView });
+  Object.assign(N, { signedIn, accountLabel, accountView, aboutLinks, pantryView, pantrySummary, pantryUsed, afterShopping, receiptDialog, pointsView });
 })();

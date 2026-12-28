@@ -99,8 +99,6 @@ _KNOWN_FAILURES = {
     "backend/tests/test_purchase_planning_modes.py::test_measured_purchase_is_required_and_retained_in_private_ledger",
     "backend/tests/test_municipal_runtime.py::test_two_cities_restart_selection_and_no_cross_city_contexts",
     "backend/tests/test_plan_api.py::test_mock_plan_is_complete_and_package_priced",
-    "backend/tests/test_public_beta_ui.py::test_beta_geography_and_online_scope_are_explicit",
-    "backend/tests/test_public_beta_ui.py::test_planner_fails_closed_with_swedish_readiness_copy",
     "backend/tests/test_public_menu_errors.py::test_offline_preflight_distinguishes_area_from_data_failure[missing_required-503-price_universe_unusable-/api/plan]",
     "backend/tests/test_public_menu_errors.py::test_offline_preflight_distinguishes_area_from_data_failure[missing_required-503-price_universe_unusable-/api/plans]",
 }

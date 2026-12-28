@@ -959,8 +959,10 @@ I Alternativ C väljer personen rätterna och Smako fyller bara i. "Skapa matpla
 kan bytas ett i taget och räknas först när personen trycker "Räkna ut inköpen".
 Recept som läggs till i en färdig plan väntar på samma sätt och räknas en gång
 (`add_recipes`). Sedan 2026-12-26 är Alternativ A borta,
-Alternativ B är bara inköpslistan och Alternativ D är standard. Den gamla sökningen
-finns kvar på den klassiska sidan tills den tas bort där.
+Alternativ B är bara inköpslistan och Alternativ D är standard. Sedan 2026-12-28 är
+de klassiska sidorna (`/personal` och `/klassisk`) borta: `/` öppnar Alternativ D och
+gamla länkar leds dit (`next/choice.js`). Ingen sida ber längre servern att välja
+veckans rätter; det finns kvar i API:t tills vidare.
 
 - `fill` delar platserna efter personens egen fördelning, annars efter reglerna i
   `planning_rules.py`. Kött och kyckling är ett slag i reglerna.
@@ -1053,7 +1055,7 @@ senare.
 
 - **Portionsvikt dold i provgränssnitten** (C1) tills recepten anger färdig
   vikt: en gräns som inget recept kan uppfylla gav bara "ingen plan". Sparade
-  viktgränser skickas inte. API:t och /personal är oförändrade.
+  viktgränser skickas inte. API:t är oförändrat.
 - **Butikens kategori i sökningen:** en vara vars kategori nämner det sökta
   ("Mejeri > Ost") rangordnas före varor som bara nämner det i namnet ("Ost &
   Broccoli soppa"). "ost" visar nu ostar först, även Hushållsost.
@@ -1674,7 +1676,7 @@ tak: `1 <= K <= |S|`. ”Alla valda” betyder att taket inte begränsar urvalet
 utöver S; det betyder inte obligatoriska inköp i varje butik. Vid tomt eller
 otillgängligt underlag lämnas rätt besked, aldrig köp utanför S.
 
-UI har i dag tak tre (`personal.js`), requestmodellen tak fyra (`plan.py`).
+Requestmodellen har i dag tak fyra (`plan.py`).
 Att enbart höja dessa är otillräckligt: `_eligible_store_subsets` materialiserar
 delmängder och personliga närings-/ekospår har ytterligare kombinationsloopar.
 Den nya sökvägen får inte skapa alla delmängder upp till K. Modellera använda
