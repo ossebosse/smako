@@ -14,6 +14,7 @@ from collections import OrderedDict
 from threading import Lock, Thread
 
 from app.services import recipe_costs
+from app.services.planner_processes import register_fork_safe
 
 MACROS = ("protein_g", "carbs_g", "fat_g", "kcal")
 WAIT = 5.0  # Seconds a request waits for the first reading; after that the page asks again.
@@ -32,7 +33,11 @@ class Evidence:
         self.planner = PersonalPlanner(plain_request(prepared), settings, prepared, {
             "id": "suggestions", "revision": 0, "profile": None, "items": [], "reservations": {}, "events": {}})
         self._declared, self._lock = {}, Lock()
+        register_fork_safe(self)
         self._reader, self._failed = None, None
+
+    def _after_fork(self):
+        self._lock = Lock()
 
     def ready(self, wait=None):
         """Whether every library dish is read. The first time takes most of a minute for a whole city."""

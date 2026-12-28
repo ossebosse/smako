@@ -329,6 +329,28 @@ def _derived_write_batch(directory, lease):
         yield budget
 
 
+def own_facts(facts):
+    """product -> its facts when they were read from this very observation of it, else None."""
+    def fact_of(product):
+        fact = facts.get((product.store_id, product.product_id))
+        return fact if (fact and fact.source and fact.source_product_id == product.product_id
+            and product.source_provenance and fact.source_snapshot_id == product.source_provenance.source_snapshot_id) else None
+    return fact_of
+
+
+def found_ahead(prepared_universe, facts):
+    """{how: {food: positions}}: the products recipes can be bought as, in every shop of the list.
+
+    Each goes through the whole list. Done when the list is taken into use, so that
+    no plan process has to do it again (first Malmö list after a pause, 2026-12-28).
+    """
+    from app.services import intake_product_links, owner_product_approvals
+
+    return {"library": prepare_ingredient_search(prepared_universe),
+            "reviewed": intake_product_links.search_positions(prepared_universe, facts),
+            "approved": owner_product_approvals.all_positions(prepared_universe)}
+
+
 def prepare_current_sources(prepared_universe, facts, *, portions=(4,), progress=None):
     """One current public catalog; no profile, meal winner or price approval."""
     from app.services.meal_library_content import library_signature
@@ -348,16 +370,12 @@ def prepare_current_sources(prepared_universe, facts, *, portions=(4,), progress
         if progress:
             progress("portion_views")
         counts = {str(n):len(_current_issued_index(n)) for n in sorted(set(portions))}
-        def source_fact(product):
-            fact = facts.get((product.store_id,product.product_id))
-            return fact if (fact and fact.source and fact.source_product_id == product.product_id
-                and product.source_provenance and fact.source_snapshot_id == product.source_provenance.source_snapshot_id) else None
         if progress:
             progress("declarations")
-        declarations = declaration_index(prepared_universe.universe, facts, source_fact, verified_version=version)
+        declarations = declaration_index(prepared_universe.universe, facts, own_facts(facts), verified_version=version)
         if progress:
             progress("ingredient_search")
-        searches = prepare_ingredient_search(prepared_universe)
+        searches = found_ahead(prepared_universe, facts)["library"]
     cache = root()
     storage = {directory.name:{"files":sum(1 for p in directory.glob("*.json")),
         "bytes":sum(p.stat().st_size for p in directory.iterdir() if p.is_file())}
@@ -421,6 +439,8 @@ def prepare_ingredient_search(prepared_universe):
     complete inventory, exact aliases and method code bind both hits and
     absences. A replacement universe owns a fresh in-memory cache.
     """
+    if (part := getattr(prepared_universe, "part", None)) is not None:
+        return part.found["library"]
     from app.services.ingredient_normalizer import (
         CANONICAL_ALIASES,
         SEARCH_SPELLINGS,

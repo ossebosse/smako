@@ -12,6 +12,10 @@ together and go with every piece or the frame, or a part would answer differentl
 - the product facts, which one chain's listing completes for another's,
 - the store categories of the same product, which say what kind of goods it is.
 
+What the app works out ahead for the whole list goes with the pieces too (the products
+found for each food of the library, and the kind of food each declaration names). A
+part without them was right but slow: every new choice of shops worked them out again.
+
 Members' receipts can show that a chosen shop sells a barcode only another shop
 lists (receipt_prices): that shop and those rows are lent to the part. So the
 part may hold more shops than the chosen ones, and a request always names its own.
@@ -52,9 +56,11 @@ class ListPart:
     facts: Mapping
     # Position in the part -> ((store category, whether it is narrow), ...) of the same product anywhere.
     categories: tuple[tuple[tuple[str | None, bool], ...], ...]
-    elsewhere: tuple[Store, ...] = ()  # The list's other shops, without their products.
-    receipts: int = 0  # What members' receipts had taught Smako when the part was made.
-    links: Any = None  # campaign_recipes.Links, once they are worked out
+    elsewhere: tuple[Store, ...]  # The list's other shops, without their products.
+    receipts: int  # What members' receipts had taught Smako when the part was made.
+    links: Any  # campaign_recipes.Links, once they are worked out
+    found: Mapping[str, Mapping[str, frozenset[int]]]  # found_ahead
+    declared: Mapping[int, str]  # declaration_index
 
 
 @dataclass(frozen=True)
@@ -75,6 +81,7 @@ class ListFrame:
     oldest_observed_at: datetime
     facts_version: str
     source_manifests: tuple
+    library_foods: tuple[str, ...]  # What the library's recipes ask for, also what nobody sells.
     needs: tuple | None  # campaign_recipes.Need without prices; None before they are worked out.
 
 
@@ -91,6 +98,8 @@ class ShopPiece:
     facts: Mapping
     prices: Mapping[int, tuple]  # number of the need -> ((place in the list, position, *terms), ...)
     links: Mapping
+    found: Mapping[str, Mapping[str, tuple[int, ...]]]  # found_ahead: how -> food -> the shop's products
+    declared: Mapping[int, str]
 
 
 def _with_companions(store_ids, stand_ins, companions) -> frozenset[str]:
@@ -113,6 +122,7 @@ def frame_of(prepared: PreparedPriceUniverse, *, facts, links=None) -> ListFrame
     """What every part of the list needs. ``facts`` and ``links`` are those of the whole list."""
     from dataclasses import replace
 
+    from app.services.meal_prepared_artifacts import prepare_ingredient_search
     from app.services.personal_source_facts import facts_version
     from app.services.receipt_prices import gtin_key
 
@@ -135,16 +145,22 @@ def frame_of(prepared: PreparedPriceUniverse, *, facts, links=None) -> ListFrame
         oldest_observed_at=prepared.oldest_observed_at,
         facts_version=getattr(facts, "version", None) or facts_version(facts),
         source_manifests=tuple(getattr(facts, "source_manifests", ())),
+        library_foods=tuple(prepare_ingredient_search(prepared)),
         needs=None if links is None else tuple(replace(need, prices=()) for need in links.needs))
 
 
 def pieces_of(prepared: PreparedPriceUniverse, store_ids: Iterable[str], *, facts, links=None) -> dict[str, ShopPiece]:
     """{shop: its piece}. Goes through the list once, however many shops."""
     from app.services.generic_items import generic_item_index
+    from app.services.meal_prepared_artifacts import (
+        declaration_index,
+        found_ahead,
+        own_facts,
+    )
 
     shops = dict.fromkeys(store_ids)
     whole, evidence = prepared.universe, generic_item_index(prepared)
-    products, categories, own, prices, linked = ({shop: {} for shop in shops} for _ in range(5))
+    products, categories, own, prices, linked, ahead, declared = ({shop: {} for shop in shops} for _ in range(7))
     entries = {shop: {field: {} for field in _POSITIONS} for shop in shops}
     candidates = {shop: {kind: {} for kind in _POOLS} for shop in shops}
     shop_at = {}
@@ -174,13 +190,25 @@ def pieces_of(prepared: PreparedPriceUniverse, store_ids: Iterable[str], *, fact
         for key, needs in links.products.items():
             if key[0] in shops:
                 linked[key[0]][key] = needs
+    for how, foods in found_ahead(prepared, facts).items():
+        for shop in shops:
+            ahead[shop][how] = {}
+        for food, positions in foods.items():
+            for n in positions:
+                if n in shop_at:
+                    ahead[shop_at[n]][how].setdefault(food, []).append(n)
+    for n, kind in declaration_index(whole, facts, own_facts(facts)).items():
+        if n in shop_at:
+            declared[shop_at[n]][n] = kind
     search = prepared.product_search_index.divided(shops)
     return {shop: ShopPiece(
         shop, products[shop], categories[shop],
         {field: {key: tuple(found) for key, found in entries[shop][field].items()} for field in _POSITIONS},
         search[shop],
         {kind: {food: tuple(found) for food, found in candidates[shop][kind].items()} for kind in _POOLS},
-        own[shop], {number: tuple(found) for number, found in prices[shop].items()}, linked[shop]) for shop in shops}
+        own[shop], {number: tuple(found) for number, found in prices[shop].items()}, linked[shop],
+        {how: {food: tuple(positions) for food, positions in foods.items()} for how, foods in ahead[shop].items()},
+        declared[shop]) for shop in shops}
 
 
 def shops_needed(frame: ListFrame, store_ids: Iterable[str]) -> tuple[frozenset[str], frozenset[str], frozenset[str]]:
@@ -234,6 +262,12 @@ def join(frame: ListFrame, pieces: Iterable[ShopPiece], shops: frozenset[str],
                     prices=tuple((place[n], *terms) for _, n, *terms in sorted(prices.get(number, ()), key=_rank)))
             for number, need in enumerate(frame.needs)),
             {key: needs for piece in chosen for key, needs in piece.links.items()})
+    ahead = {"library": defaultdict(set, {food: set() for food in frame.library_foods}),
+             "reviewed": defaultdict(set), "approved": defaultdict(set)}
+    for piece in pieces:
+        for how, foods in piece.found.items():
+            for food, positions in foods.items():
+                ahead[how][food].update(place[n] for n in positions if n in place)
     result = object.__new__(PreparedPriceUniverse)
     result.__setstate__({field: None for field in PreparedPriceUniverse._SNAPSHOT_FIELDS} | {
         "universe": universe,
@@ -250,7 +284,9 @@ def join(frame: ListFrame, pieces: Iterable[ShopPiece], shops: frozenset[str],
         tuple(kept[n][1] for n in order),
         tuple(store for store in frame.stores
               if store.store_id not in present and store.store_id not in frame.stand_ins),
-        receipts, links))
+        receipts, links, {how: {food: frozenset(positions) for food, positions in foods.items()}
+                          for how, foods in ahead.items()},
+        {place[n]: kind for piece in pieces for n, kind in piece.declared.items() if n in place}))
     object.__setattr__(result, "product_search_index", ProductSearchIndex.joined(
         result, [piece.search for piece in pieces], place, vocabulary=frame.vocabulary, chains=frame.chains))
     result._set_observations({store.store_id for store in result.stores}, *context_observations(products))

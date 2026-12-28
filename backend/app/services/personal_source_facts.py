@@ -32,6 +32,8 @@ FACTS_VERSION = "retained-catalog-facts-v14-store-allergens"
 _CACHE = {}
 _LOCK = RLock()
 _KEY_LOCKS = {}
+if hasattr(os, "register_at_fork"):  # In a plan process nobody would release one that is held.
+    os.register_at_fork(after_in_child=_KEY_LOCKS.clear)
 
 
 @lru_cache(maxsize=1)

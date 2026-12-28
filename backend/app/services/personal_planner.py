@@ -630,8 +630,12 @@ class PersonalPlanner:
         from app.services.meal_prepared_artifacts import declaration_index
         self.declared_classes = {}
         self.declared_positions = defaultdict(set)
-        self.declared_classes = declaration_index(prepared.universe,self.facts,self.source_facts,
-            verified_version=self.facts_version if self.current_library_search else None)
+        part = getattr(prepared, "part", None)
+        if part is not None and loaded:
+            self.declared_classes = part.declared
+        elif self.facts:  # Without facts nothing is declared.
+            self.declared_classes = declaration_index(prepared.universe,self.facts,self.source_facts,
+                verified_version=self.facts_version if self.current_library_search else None)
         for i, food_class in self.declared_classes.items():
             self.declared_positions[food_class].add(i)
         self.lookup_cache = {}

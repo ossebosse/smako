@@ -39,12 +39,9 @@ def gtin_key(value) -> str | None:
 
 
 def _path():
-    try:
-        from app.config import get_settings
+    from app.config import plan_store_path
 
-        return get_settings().plan_store_path
-    except (ImportError, AttributeError, ValueError):  # no settings in this process: nothing learned
-        return None
+    return plan_store_path()
 
 
 def _rows(path):

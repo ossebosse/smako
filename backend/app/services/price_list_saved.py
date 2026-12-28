@@ -9,6 +9,7 @@ never changed once its frame is there.
 from __future__ import annotations
 
 import hashlib
+import re
 import shutil
 import threading
 from collections import OrderedDict
@@ -26,9 +27,10 @@ KEPT_ROWS = 150_000
 _AT_A_TIME = 8
 
 
-def folder_for(root: Path, source_sha256: str, facts_version: str) -> Path:
+def folder_for(root: Path, scope_id: str, source_sha256: str, facts_version: str) -> Path:
     facts = hashlib.sha256(str(facts_version).encode()).hexdigest()
-    return root / FOLDER / f"{source_sha256[:32]}-{facts[:16]}-{snapshot.code_fingerprint()[:24]}"
+    return (root / FOLDER / re.sub(r"[^\w-]+", "-", scope_id)
+            / f"{source_sha256[:32]}-{facts[:16]}-{snapshot.code_fingerprint()[:24]}")
 
 
 def _file(folder: Path, store_id: str) -> Path:
@@ -37,7 +39,7 @@ def _file(folder: Path, store_id: str) -> Path:
 
 def save(root: Path, prepared: PreparedPriceUniverse, *, facts, links, source_sha256: str) -> Path:
     """Write the list's shops and return their folder. Nothing is written when it is there already."""
-    folder = folder_for(root, source_sha256, facts.version)
+    folder = folder_for(root, prepared.universe.key.scope_id, source_sha256, facts.version)
     frame_file = folder / "frame.pickle"
     if frame_file.is_file():
         return folder
@@ -49,11 +51,10 @@ def save(root: Path, prepared: PreparedPriceUniverse, *, facts, links, source_sh
     return folder
 
 
-def remove_others(root: Path, keep: Iterable[Path]) -> None:
-    """Drop the shops of lists that are no longer used."""
-    keep = {path.name for path in keep}
-    for path in (root / FOLDER).glob("*"):
-        if path.is_dir() and path.name not in keep:
+def remove_siblings(folder: Path) -> None:
+    """Drop the area's lists that ``folder`` replaced."""
+    for path in folder.parent.iterdir():
+        if path.is_dir() and path != folder:
             shutil.rmtree(path, ignore_errors=True)
 
 
@@ -70,6 +71,7 @@ class SavedList:
         self._pieces: OrderedDict = OrderedDict()
         self._parts: OrderedDict = OrderedDict()
         self._lock = threading.Lock()
+        self.joined = 0  # How many parts have been put together.
 
     def _read(self, path, source):
         found = snapshot.read(path, source_sha256=source)
@@ -91,10 +93,15 @@ class SavedList:
             if key not in self._parts:
                 self._parts[key] = join(self.frame, [self._piece(shop) for shop in sorted(shops | lenders)],
                                         shops, barcodes)
+                self.joined += 1
             self._parts.move_to_end(key)
             # A part shares its rows with the pieces, so both are counted and the oldest go first.
             for kept, rows in ((self._parts, lambda part: len(part.universe.products)),
                                (self._pieces, lambda piece: len(piece.products))):
                 while len(kept) > 1 and sum(map(rows, kept.values())) > self._kept_rows:
-                    kept.popitem(last=False)
+                    _, left = kept.popitem(last=False)
+                    if kept is self._parts:
+                        # They point at each other, and a plan process keeps its shops out of the
+                        # garbage collection (chosen_shops), so nothing else would free them.
+                        left.product_search_index.prepared = None
             return self._parts[key]

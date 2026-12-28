@@ -417,7 +417,7 @@ class Settings:
                 os.getenv("PRICE_UNIVERSE_CACHE_ROOT", "price_universes")
             ),
             price_universe_city=os.getenv("PRICE_UNIVERSE_CITY", "Lund").strip() or "Lund",
-            plan_store_path=Path(os.getenv("PLAN_STORE_PATH", "data/consumer_plans.sqlite3")),
+            plan_store_path=plan_store_path(),
             price_universe_prewarm_enabled=_as_bool(
                 os.getenv("PRICE_UNIVERSE_PREWARM_ENABLED"),
                 False,
@@ -480,6 +480,11 @@ class Settings:
             allow_unknown_quantities=_as_bool(os.getenv("ALLOW_UNKNOWN_QUANTITIES"), False),
             allow_unknown_sale_model=_as_bool(os.getenv("ALLOW_UNKNOWN_SALE_MODEL"), False),
         )
+
+
+def plan_store_path() -> Path:
+    """Alone, for what is asked once per product: all settings take 0.4 ms to read."""
+    return Path(os.getenv("PLAN_STORE_PATH", "data/consumer_plans.sqlite3"))
 
 
 def get_settings() -> Settings:
