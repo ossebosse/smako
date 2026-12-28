@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import json
 import subprocess
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from time import monotonic, sleep
@@ -73,7 +74,7 @@ def remote_activate(digest: str, transport: RelayTransport | None = None):
         timeout=ACTIVATION_TIMEOUT_SECONDS,
     )
     value = json.loads(result.stdout.strip().splitlines()[-1])
-    if value.get("activation") not in {"normal_managed_refresh", "already_active"}:
+    if value.get("activation") not in {"normal_managed_refresh", "already_active", "collected_for_queue"}:
         raise ValueError("server did not confirm active source")
     return {k: value[k] for k in ("activation", "snapshot_id", "universe_id") if k in value}
 
@@ -301,6 +302,25 @@ def main():
         capacity_check=lambda: receiver_capacity(transport, args.workspace))
 
 
+def queue_transport(transport):
+    """Deliveries for the queue have their own folder: the nightly job imports whatever is in the ordinary one."""
+    return replace(transport, inbox=transport.inbox.rpartition("/")[0] + "/queued")
+
+
+def registered_scopes(transport):
+    """The live municipalities, and those the server's collection queue waits for."""
+    command = ["ssh", "-oBatchMode=yes", "-oConnectTimeout=15", transport.ssh_host,
+               "docker", "exec", "--user", "10001:10001", transport.container,
+               "python", "-m", "grocery_data.municipal_cli", "relay-scopes"]
+    try:
+        proc = _receiver_command([*command, "--queued"], capture_output=True, text=True, check=True, timeout=30)
+    except subprocess.CalledProcessError as exc:
+        if exc.returncode != 2:  # 2: a server from before the queue took deliveries.
+            raise
+        proc = _receiver_command(command, capture_output=True, text=True, check=True, timeout=30)
+    return json.loads(proc.stdout.strip().splitlines()[-1])["municipalities"]
+
+
 def run_municipalities(workspace, transport, *, scopes=None, run_scope=run, budget_seconds=10200):
     """Use the server's one registry; each municipality keeps its own receipts."""
     from grocery_data.app.domain.municipality import municipality_name
@@ -313,12 +333,9 @@ def run_municipalities(workspace, transport, *, scopes=None, run_scope=run, budg
     from grocery_data.relay_storage import receiver_capacity
 
     if scopes is None:
-        proc = _receiver_command(["ssh", "-oBatchMode=yes", "-oConnectTimeout=15", transport.ssh_host,
-            "docker", "exec", "--user", "10001:10001", transport.container,
-            "python", "-m", "grocery_data.municipal_cli", "relay-scopes"],
-            capture_output=True, text=True, check=True, timeout=30)
-        scopes = json.loads(proc.stdout.strip().splitlines()[-1])["municipalities"]
+        scopes = registered_scopes(transport)
     codes = [scope["municipality_code"] for scope in scopes]
+    queued = {scope["municipality_code"] for scope in scopes if scope.get("queued")}
     if not codes or len(set(codes)) != len(codes):
         raise ValueError("no unique enabled municipal relay scopes")
     for code in codes:
@@ -336,7 +353,7 @@ def run_municipalities(workspace, transport, *, scopes=None, run_scope=run, budg
         journal = workspace / "municipal-schedule.json"
         state = read_state(journal)
         started = monotonic()
-        items = []
+        items, live_again_soon = [], False
         now = datetime.now(UTC)
         for code in codes:
             receipt = read_state(workspace / ("municipality-" + code) / "last-success.json")
@@ -344,19 +361,27 @@ def run_municipalities(workspace, transport, *, scopes=None, run_scope=run, budg
             stamp = datetime.fromisoformat(observed) if observed else None
             retry = state.get("jobs", {}).get(code, {}).get("retry_at")
             waiting = bool(twice_weekly() and retry and datetime.fromisoformat(retry) > now)
+            live_again_soon |= waiting and code not in queued and datetime.fromisoformat(retry) < now + timedelta(hours=2)
             items.append({"municipality_code": code,
                 "work_due": not waiting and base_fetch_due(stamp, now=now, catch_up=True) <= now if twice_weekly() else not stamp or now >= stamp + timedelta(hours=35),
                 "deadline": (stamp + price_max_age()).isoformat() if stamp else None})
         ordered = order_work(items, state, now=now)
+        # The municipalities people use come first, whatever waited the longest.
+        ordered.sort(key=lambda item: item["municipality_code"] in queued)
+        paused = state.get("queue_paused_until")
+        paused = bool(paused and datetime.fromisoformat(paused) > now)
         save_state(journal, state)
         for item in ordered:
             code = item["municipality_code"]
+            if code in queued and (paused or live_again_soon):  # Never risk or delay the live ones' next try.
+                outcomes.append({**item, "exit_code": 0, "status": "refused_by_the_shop" if paused else "live_municipality_retries_soon"})
+                continue
             remaining = budget_seconds - (monotonic() - started)
             if not item["work_due"]:
                 outcomes.append({**item, "exit_code": 0, "status": "not_due"})
                 continue
             if remaining < ACTIVATION_TIMEOUT_SECONDS + 600:
-                outcomes.append({**item, "exit_code": 2, "status": "deferred", "reason": "run_window"})
+                outcomes.append({**item, "exit_code": 0 if code in queued else 2, "status": "deferred", "reason": "run_window"})
                 mark_squeezed(state, code, True)
                 save_state(journal, state)
                 continue
@@ -370,9 +395,10 @@ def run_municipalities(workspace, transport, *, scopes=None, run_scope=run, budg
             record_attempt(state, code, started=attempt, seconds=0, result=None)
             save_state(journal, state)  # A killed task must still yield the next fair turn.
             # Reserve transport/import time within the existing three-hour task.
+            to = queue_transport(transport) if code in queued else transport
             result = run_scope(scope_root, collection_seconds=min(7200, remaining - ACTIVATION_TIMEOUT_SECONDS),
-                push=lambda a: source_cli.push(SimpleNamespace(artifact=a.artifact, host=transport.ssh_host, transport=transport)),
-                activate=lambda digest: remote_activate(digest, transport),
+                push=lambda a, to=to: source_cli.push(SimpleNamespace(artifact=a.artifact, host=to.ssh_host, transport=to)),
+                activate=lambda digest, to=to: remote_activate(digest, to),
                 capacity_check=lambda root=scope_root: receiver_capacity(transport, root))
             outcomes.append({"municipality_code": code, "exit_code": result})
             record_attempt(state, code, started=attempt, seconds=monotonic() - began, result=result)
@@ -386,6 +412,8 @@ def run_municipalities(workspace, transport, *, scopes=None, run_scope=run, budg
             else:
                 job["failures"] = job.get("failures", 0) + 1
                 job["retry_at"] = failure_retry_at(datetime.now(UTC), job["failures"], blocked=result == REFUSED).isoformat()
+                if result == REFUSED:  # The shop has said no to this computer, not to one municipality.
+                    paused, state["queue_paused_until"] = True, job["retry_at"]
             save_state(journal, state)
         atomic_write_bytes(workspace / "municipal-relay-status.json", json.dumps({
             "checked_at": datetime.now(UTC).isoformat(), "municipalities": outcomes}).encode())

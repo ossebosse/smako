@@ -265,3 +265,118 @@ def test_a_step_refuses_to_run_outside_its_folder(monkeypatch):
     monkeypatch.delenv("MUNICIPAL_QUEUE_LANE", raising=False)
     with pytest.raises(RuntimeError, match="own chain"):
         cli.asyncio.run(cli.run_unit("lidl", "1480", None))
+
+
+def test_willys_full_catalogue_is_awaited_from_the_owners_computer_and_never_fetched_here(root, monkeypatch, capsys):
+    from grocery_data import municipal_cli
+
+    enable(root, "1480", "0180", "1280", lanes=("lidl", "willys"))
+    monkeypatch.setattr(cli, "live_codes", lambda: {"1280"})
+    monkeypatch.setattr(municipal_cli, "refresh_scopes", lambda: [{"municipality_code": "1280", "city": "Malmö", "sources": ["willys"]}])
+    asked = []
+    monkeypatch.setattr(worker, "run_lane", lambda root, lane, live: asked.append(lane))
+    monkeypatch.setenv("MUNICIPAL_QUEUE_ENABLED", "true")
+    assert worker.main() == 0 and asked == ["lidl"]
+    monkeypatch.undo()
+    monkeypatch.setenv("GROCERY_DATABASE_URL", f"sqlite+pysqlite:///{(root.parent / 'grocery_data.sqlite').as_posix()}")
+    with pytest.raises(ValueError, match="delivered"):
+        run(root, "willys", None)
+
+    monkeypatch.setattr(cli, "live_codes", lambda: {"1280"})
+    monkeypatch.setattr(municipal_cli, "refresh_scopes", lambda: [{"municipality_code": "1280", "city": "Malmö", "sources": ["willys"]}])
+
+    monkeypatch.setattr(cq, "quiet_until", lambda now, *, seconds: None)
+
+    def scopes(*extra):
+        assert municipal_cli.main(["relay-scopes", *extra]) == 0
+        return json.loads(capsys.readouterr().out)["municipalities"]
+
+    live = {"municipality_code": "1280", "city": "Malmö"}
+    monkeypatch.setenv("MUNICIPAL_QUEUE_ENABLED", "false")
+    assert scopes("--queued") == [live]
+    monkeypatch.setenv("MUNICIPAL_QUEUE_ENABLED", "true")
+    assert scopes() == [live]  # a relay from before 2026-12-28 would treat them as live
+    assert scopes("--queued") == [live, {"municipality_code": "0180", "city": "Stockholm", "queued": True},
+                                  {"municipality_code": "1480", "city": "Göteborg", "queued": True}]
+    monkeypatch.setattr(cq, "quiet_until", lambda now, *, seconds: now if seconds == 3 * 3600 else None)
+    assert scopes("--queued") == [live]  # the delivery would arrive while the live ones are collected
+    monkeypatch.setattr(cq, "quiet_until", lambda now, *, seconds: None)
+    enable(root, "1480", "0180", lanes=("lidl",))
+    assert scopes("--queued") == [live]
+
+
+def _in_the_lane(root, monkeypatch, code):
+    from grocery_data.app.storage import create_database_engine, create_schema
+
+    for name, value in cq.lane_environment(root, "willys", code).items():
+        monkeypatch.setenv(name, value)
+    cq.write_lane_registry(root, "willys", cq.read_queue(root), [code])
+    engine = create_database_engine(cq.os.environ["GROCERY_DATABASE_URL"])
+    create_schema(engine)
+    engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_delivery_is_checked_and_kept_in_the_queues_own_folder(root, monkeypatch, tmp_path):
+    import sqlite3
+
+    from grocery_data.tests.test_willys_municipality import municipal_artifact
+
+    enable(root, "1280", "1480", lanes=("willys",))
+    artifact = municipal_artifact(tmp_path, monkeypatch, "1280")
+    _in_the_lane(root, monkeypatch, "1280")
+    first = await cli.run_unit("willys", "1280", None, str(artifact))
+    assert first["status"] == "ok" and first["facts"]["shops"] == 4 and first["facts"]["products"] == 400
+    again = await cli.run_unit("willys", "1280", None, str(artifact))
+    assert again["facts"] == {**first["facts"], "import": "duplicate"}
+    with sqlite3.connect(root / "willys/grocery_data.sqlite") as db:
+        assert db.execute("SELECT chain, scope_key, state, is_active FROM catalog_snapshots").fetchall() == [("willys", "malmö", "promoted", 1)]
+    assert not (root.parent / "grocery_data.sqlite").exists() and not (root.parent / "raw").exists()
+
+    with pytest.raises(RuntimeError, match="from its file"):
+        await cli.run_unit("willys", "1280", None)
+    _in_the_lane(root, monkeypatch, "1480")
+    with pytest.raises(ValueError, match="another municipality"):
+        await cli.run_unit("willys", "1480", None, str(artifact))
+
+
+def test_only_the_queues_own_inbox_goes_to_the_queue(root, monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from grocery_data import source_cli
+
+    enable(root, "1480", lanes=("willys",))
+    monkeypatch.setenv("MUNICIPAL_QUEUE_ENABLED", "true")
+    monkeypatch.setattr(cli, "live_codes", lambda: {"1280"})
+    area = SimpleNamespace(mode="municipality", municipality_code="1480")
+    monkeypatch.setattr(source_cli, "verify_source_artifact", lambda path: SimpleNamespace(
+        manifest=SimpleNamespace(source_scope=SimpleNamespace(geographic_area=area))))
+    answer, tidied = {"status": "failed", "facts": {"error_type": "SourceArtifactError"}}, []
+    monkeypatch.setattr(worker, "run_step", lambda root, lane, unit: {**answer, "facts": dict(answer["facts"])})
+    monkeypatch.setattr(worker, "tidy_lane", lambda root, lane, code: tidied.append((lane, code)))
+    monkeypatch.setenv("MUNICIPAL_QUEUE_MIN_FREE_GB", "0")
+    ordinary, sent = (tmp_path / "source-inbox" / folder / "x.smako-source" for folder in ("willys", "queued"))
+    for path in (ordinary, sent):
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"pages")
+    assert source_cli.take_in_for_queue(ordinary) is None and ordinary.exists()
+
+    with pytest.raises(source_cli.SourceArtifactError, match="did not take in"):
+        source_cli.take_in_for_queue(sent)
+    assert sent.exists() and not tidied
+
+    monkeypatch.setenv("MUNICIPAL_QUEUE_MIN_FREE_GB", "10000000")
+    with pytest.raises(source_cli.SourceArtifactError, match="disk_floor"):
+        source_cli.take_in_for_queue(sent)
+    monkeypatch.setenv("MUNICIPAL_QUEUE_MIN_FREE_GB", "0")
+
+    area.municipality_code = "1280"  # went live after the file was sent
+    with pytest.raises(source_cli.SourceArtifactError, match="does not wait"):
+        source_cli.take_in_for_queue(sent)
+    area.municipality_code = "1480"
+
+    answer.update(status="ok", facts={"snapshot_id": "s1", "products": 5})
+    assert source_cli.take_in_for_queue(sent) == {"snapshot_id": "s1", "products": 5, "activation": "collected_for_queue"}
+    assert tidied == [("willys", "1480")] and not sent.exists()
+    report = cq.status_report(root, {"1280"}, now=datetime.now(UTC))["lanes"]["willys"]
+    assert (report["units"], report["collected_last_7_days"], report["failing"]) == (1, 1, [])

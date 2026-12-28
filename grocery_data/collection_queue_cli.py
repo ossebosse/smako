@@ -63,7 +63,42 @@ def judge(result: dict) -> dict:
     return {"status": "blocked" if stopped else "failed" if bad else "ok", "facts": summary}
 
 
-async def run_unit(lane: str, code: str, shop: str | None) -> dict:
+async def take_in(code: str, artifact) -> dict:
+    """The same checks as a live delivery: the file is verified again from its own raw pages."""
+    from pathlib import Path
+
+    from sqlalchemy import func, select
+
+    from grocery_data.app.services.raw_storage import FilesystemRawSnapshotStore
+    from grocery_data.app.services.snapshot_manager import SnapshotManager
+    from grocery_data.app.services.source_artifact import (
+        import_source_candidate,
+        verify_source_artifact,
+    )
+    from grocery_data.app.storage import create_database_engine, create_session_factory
+    from grocery_data.app.storage.models import ProductModel
+
+    manifest = verify_source_artifact(artifact).manifest
+    area = manifest.source_scope.geographic_area
+    if area.mode != "municipality" or area.municipality_code != code:
+        raise ValueError("the delivery belongs to another municipality")
+    engine = create_database_engine(os.environ["GROCERY_DATABASE_URL"])
+    try:
+        factory = create_session_factory(engine)
+        result = await import_source_candidate(artifact, factory, FilesystemRawSnapshotStore(Path(os.environ["GROCERY_RAW_SNAPSHOT_ROOT"])))
+        manager = SnapshotManager(factory)
+        snapshot = manager.get(result["snapshot_id"])
+        if snapshot.state != "promoted":
+            manager.promote(snapshot.id)
+        with factory() as session:
+            rows = session.scalar(select(func.count()).select_from(ProductModel).where(ProductModel.catalog_snapshot_id == snapshot.id))
+    finally:
+        engine.dispose()
+    return {"status": "ok", "facts": {"snapshot_id": result["snapshot_id"], "import": result.get("status", "imported"),
+                                      "products": rows, "shops": len(manifest.context_ids), "observed_from": manifest.observed_from.isoformat()}}
+
+
+async def run_unit(lane: str, code: str, shop: str | None, artifact: str | None = None) -> dict:
     """Runs with lane_environment() already set; see deploy/scripts/run_municipal_collection.py."""
     if os.environ.get("MUNICIPAL_QUEUE_LANE") != lane or os.environ.get("MUNICIPAL_REFRESH_SCOPE") != code:
         raise RuntimeError("a queue step only runs in its own chain's folder")
@@ -79,6 +114,10 @@ async def run_unit(lane: str, code: str, shop: str | None) -> dict:
     create_schema(engine)
     engine.dispose()
     city = municipality_name(code)
+    if (lane in cq.DELIVERED) != bool(artifact):
+        raise RuntimeError("a delivered chain is taken in from its file, and no other is")
+    if artifact:
+        return await take_in(code, Path(artifact))
     if shop:
         from grocery_data.__main__ import _run_collect_all
 
@@ -145,6 +184,7 @@ def main(argv=None) -> int:
     step.add_argument("--lane", required=True, choices=sorted(cq.LANES))
     step.add_argument("--municipality", required=True)
     step.add_argument("--shop")
+    step.add_argument("--artifact", help="the file the owner's computer delivered")
     args = parser.parse_args(argv)
     if args.command == "largest":
         print(json.dumps(cq.largest_municipalities(), ensure_ascii=False))
@@ -154,7 +194,7 @@ def main(argv=None) -> int:
         return 0
     if args.command == "unit":
         try:
-            result = asyncio.run(run_unit(args.lane, args.municipality, args.shop))
+            result = asyncio.run(run_unit(args.lane, args.municipality, args.shop, args.artifact))
         except Exception as exc:  # noqa: BLE001 - the queue records the class only and goes on
             result = {"status": "blocked" if refused(type(exc).__name__) else "failed", "facts": {"error_type": type(exc).__name__}}
         print(json.dumps(result, ensure_ascii=False))
