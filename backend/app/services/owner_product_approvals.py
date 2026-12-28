@@ -104,8 +104,8 @@ def search_positions(prepared, canonical):
     """Positions of approved products for this ingredient (retrieval only)."""
     if canonical not in ingredients_with_approvals():
         return set()
-    if (part := getattr(prepared, "part", None)) is not None:
-        return set(part.found["approved"].get(canonical, ()))
+    if (ahead := getattr(prepared, "ahead", None)) is not None:
+        return set(ahead.found["approved"].get(canonical, ()))
     return set(all_positions(prepared).get(canonical, ()))
 
 

@@ -69,6 +69,12 @@ def _allocator_trim():
     return function
 
 
+def give_back() -> bool:
+    """Return unused pages to the system without looking through any objects."""
+    function = _allocator_trim()
+    return bool(function(0)) if function is not None else False
+
+
 def release_idle_memory(*, generation=2):
     collected = gc.collect(generation)
     function = _allocator_trim()

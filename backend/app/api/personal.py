@@ -816,8 +816,6 @@ async def _change_plan_body(plan_id, payload, request, response):
     plan_request = allow_pick_stores(saved.request.model_copy(update=updates), prepared)
     from app.services.membership import require_membership_limits
     require_membership_limits(plan_request, request)
-    from app.services import chosen_shops
-    chosen = chosen_shops.saved_for(prepared)
     plan = _with_release(
         await _run_personal_work(
             plan_request,
@@ -826,10 +824,9 @@ async def _change_plan_body(plan_id, payload, request, response):
             state["revision"],
             lambda: _run_personal_thread(
                 lambda: PersonalPlanner(
-                    plan_request, settings, chosen_shops.of_request(prepared, plan_request, chosen), state,
-                    plan_id=plan_id
+                    plan_request, settings, prepared, state, plan_id=plan_id
                 ).create(replace_slot=replace_slot),
-                warm=warm_personal(plan_request, settings, prepared, state, chosen,
+                warm=warm_personal(plan_request, settings, prepared, state,
                                    plan_id=plan_id, replace_slot=replace_slot),
             ),
             operation=f"{plan_id}:{saved.revision}:{payload.action}:{replace_slot}",

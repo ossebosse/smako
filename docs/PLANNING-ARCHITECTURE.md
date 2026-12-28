@@ -651,71 +651,60 @@ Mätt på servern med betans prislistor, en kärna, samma svar i alla 30 jämfö
 
 Mål för fem valda recept: under 3 s ensam och under 10 s när sex räknar samtidigt.
 
-### En prislista med bara de valda butikerna (2026-12-27)
+### Prislistan ligger på disk (2026-12-28)
 
-Ägaren: 40 kommuner ska få plats och en lista ska ändå gå fort. I dag ligger varje
-kommuns hela lista i minnet (Malmö: 157 812 rader, cirka 1,9 GB med allt runt omkring).
-En person handlar i några få butiker, så `price_list_part.part_of` gör en lista med bara
-dem. Varor, träffar och priser hör till en butik var och följer med rakt av. Fyra saker
-lär sig Smako av alla butiker tillsammans, och de måste följa med för att svaret ska bli
-detsamma:
+Ägaren: 40 kommuner ska få plats och en lista ska ändå gå fort. Tidigare låg varje kommuns
+hela lista i appens minne (Malmö: 157 812 rader, cirka 1,9 GB med allt runt omkring). Nu är
+listan en fil, och appen läser en vara, ett sökord eller ett pris först när någon behöver det.
 
-- **Orden.** Sökningen vidgar ett ord ("äggula" → "äggulan …") bara när ingen butik har
-  det. En lista utan övriga butikers ord hittade 7–13 ägg och pastor som hela listan inte
-  godkänner. Delen har därför hela listans ordlista (`ProductSearchIndex.part_for`).
-- **Varufakta.** En kedjas uppgifter kan fylla i en annan kedjas samma vara.
-- **Butikernas kategorier** för samma vara, som säger vad det är för slags vara
-  (`GenericItemIndex.categories`).
-- **Kvitton.** Medlemmars kvitton kan visa att en vald butik säljer en streckkod som bara
-  en annan butik har i sin lista. De raderna, och den andra butiken, lånas ut till delen.
-  En förfrågan på en del måste därför alltid säga vilka butiker den gäller.
+- **Filen** (`disk_tables`) har tabeller med värden efter plats eller nyckel. Den öppnas med
+  `mmap`, så planprocesserna delar samma sidor. Varje värde har en kontrollsumma. Filen hör
+  till en publicerad lista, en version av varufakta och en kodversion; annars öppnas den inte.
+- **Listan** (`price_list_on_disk`) beter sig som listan i minnet: samma positioner, samma
+  ordning, samma svar. Allt som räknas fram en gång per lista följer med i filen: varufakta,
+  sökningens ord, vad varje livsmedel träffar, granskade kopplingar och vad rätterna kostar i
+  varje butik (`prepared.ahead`). Smako lär sig av alla butiker tillsammans, så filen gäller
+  hela kommunen och inte bara de butiker någon valt.
+- **Skrivs vid sidan om** (`lists_on_disk`). En egen process läser den publicerade filen,
+  räknar fram allt och skriver. Under tiden svarar appen från den gamla listan. Sedan öppnar
+  appen den nya filen och byter. En process i taget, och bara när minnet räcker.
+- **Vid ett släpp** skriver den nya versionen sina filer innan den gamla appen stoppas
+  (`scripts/beta_release_workers/prepared_lists.py`).
+- **Saknas filen** läses hela listan in i minnet som förut. Appen skriver då filen i
+  bakgrunden och byter till den.
+- **Det senast lästa** ligger kvar i minnet, högst 12 000 varor per lista. En lista som ingen
+  frågat efter på tio minuter släpper det också.
+- `SMAKO_LISTS_ON_DISK=0` stänger av allt detta. Utan `SMAKO_PREPARED_SNAPSHOT_ROOT` ligger
+  listorna också i minnet.
 
-Delen vet också namnen på kommunens övriga butiker (`part.elsewhere`) för tipset om en
-butik med fullt sortiment.
+`test_price_list_on_disk.py` jämför varje tabell, sökning, varufakta, recept och matplan med
+samma lista i minnet.
 
-Jämfört på servern med betans listor i Malmö och Lund, slumpade val av 3, 8 och 14
-butiker, recept och egna varor: 48 av 48 listor och förslag lika (varor, summor och
-texter) och ingen av 2 058 ingredienser hade andra varor eller priser. Delarna hade
-959–55 547 rader och tog 0–71 MB extra i samma process.
+Mätt på servern 28 december i en egen container med betans listor för Lund (65 000 rader)
+och Malmö (157 000 rader). Samma 21 inköpslistor räknades på båda sätten och fick samma
+summor.
 
-En lista delas i en **ram** (det butikerna har gemensamt) och en **bit per butik**
-(`frame_of`, `pieces_of`). `join` sätter ihop de valda butikernas bitar. Bitarna har
-kvar hela listans positioner, så varor, kandidater och priser kommer i samma ordning
-som i hela listan. `price_list_saved` sparar ramen och varje bit som en egen fil och
-läser tillbaka de butiker någon valt. Ramen skrivs sist: finns den är alla butiker
-sparade. De senast använda butikerna ligger kvar i minnet, högst 150 000 rader
-(drygt 1 GB).
-
-Mätt på servern med betans listor (27 december):
-
-| | Malmö (64 butiker) | Lund (32 butiker) |
+| | I minnet | På disk |
 |---|---|---|
-| Hela listan i minnet, med allt runt omkring | cirka 1,9 GB | cirka 1,8 GB |
-| Spara alla butiker | 40 s, 244 MB | 15 s, 101 MB |
-| Läsa in 3 butiker första gången | 2,2 s (22 665 rader) | 0,5 s (7 619 rader) |
-| Läsa in 8 butiker första gången | 2,1 s (13 029 rader) | 1,9 s (32 144 rader) |
-| Läsa in 14 butiker första gången | 6,2 s (59 607 rader) | 3,0 s (33 417 rader) |
+| Appens minne efter start | 1 260 MB | 348 MB |
+| Alla processer efter provet | 5 328 MB | 2 327 MB |
+| Första receptsökningen | 61 s | 6 s |
+| Allt förberett efter start | 8 min | 49 s |
+| Fem recept i Lund, en användare | 1,6–6,7 s | 0,6–2,8 s |
+| Fem recept i Lund, sex samtidigt | 3,4–7,2 s | 1,2–3,9 s |
+| Fem recept i Malmö, en användare | 1,3–6,7 s | 2,7–8,1 s |
+| Fem recept i Malmö, sex samtidigt | 1,6–13,9 s | 1,0–10,1 s |
+| Andra anrop under tiden, i mitten | 51–60 ms | 6 ms |
+| Andra anrop under tiden, som mest | 930 ms | 106 ms |
 
-En rad tar cirka 8 kB i minnet med allt som hör till. Samma 48 listor och förslag jämfördes
-en gång till, nu lästa från fil: alla lika. Bara grön chili skilde bland ingredienserna,
-eftersom betans sparade underlag har felet nedan.
+Den längsta tiden gäller första listan efter en start. En ensam användare i Malmö väntar
+alltså någon sekund längre än förut (3–4 s efter den första), flera samtidiga kortare.
+Ett förslag i Malmö tar 0,3–0,4 s, och sex samtidiga 2,6–3,2 s. Att skriva en ny lista
+tog 3 minuter för Lund och 7 för Malmö, med 2,2 och 2,5 GB minne som mest.
 
-**I appen, men avstängt (2026-12-28).** `chosen_shops` sparar butikerna när en lista är
-förberedd, och en planprocess kan läsa bara de valda. `SMAKO_SAVED_SHOP_AREAS` säger i
-vilka kommuner ("city:lund,city:malmö" eller "all"); utan den används hela listan. Samma
-svar, men i dag inte snabbare för personen (en process, fem valda recept, första listan
-och sedan median av de tre följande):
-
-| | Hela listan | Läsa in butikerna | Sedan, med bara dem |
-|---|---|---|---|
-| Lund, 4 butiker | 2,5 s / 0,9 s | 1,9 s | 1,8 s / 0,7 s |
-| Malmö, 4 butiker | 4,4 s / 1,3 s | 3,6 s | 2,1 s / 0,7 s |
-| Malmö, 15 butiker | 6,2 s / 2,5 s | 11,1 s | 6,2 s / 2,4 s |
-
-Vinsten kommer när hela listor inte längre behöver ligga i appens minne. Det krävs för 40
-kommuner, och då måste även kartan, sökningen och statusen klara sig utan hela listan.
-Inläsningen kan också bli kortare: bara 52 000 av Malmös 153 500 rader (20 000 av Lunds
-62 300) kan komma med i ett recept. Resten behövs bara när någon söker en egen vara.
+Ersätter lösningen från 27 december, där en planprocess läste in bara de valda butikerna.
+Den gjorde inte listan snabbare, och hela listan måste ändå finnas i minnet för kartan och
+sökningen.
 
 ### Snabbare första lista och inga listor som fastnar (2026-12-28)
 

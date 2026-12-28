@@ -328,10 +328,10 @@ class GenericItemIndex:
         self._whole = None
 
     @classmethod
-    def for_part(cls, prepared):
-        """The index of a part of a list (price_list_part), with the evidence of the whole one."""
+    def read_ahead(cls, prepared):
+        """The index of a list on disk (price_list_on_disk), worked out when it was written."""
         index = object.__new__(cls)
-        index.products, index._whole = prepared.universe.products, prepared.part.categories
+        index.products, index._whole = prepared.universe.products, prepared.ahead.categories
         return index
 
     def categories(self, position) -> tuple:
@@ -426,8 +426,8 @@ def generic_item_index(prepared) -> GenericItemIndex:
     products = prepared.universe.products
     index = _INDEXES.get(id(products))
     if index is None or index.products is not products:
-        whole = getattr(prepared, "part", None) is None
-        index = _INDEXES[id(products)] = GenericItemIndex(prepared) if whole else GenericItemIndex.for_part(prepared)
+        in_memory = getattr(prepared, "ahead", None) is None
+        index = _INDEXES[id(products)] = GenericItemIndex(prepared) if in_memory else GenericItemIndex.read_ahead(prepared)
         while len(_INDEXES) > 4:
             _INDEXES.popitem(last=False)
     else:
@@ -666,6 +666,8 @@ _SAME: OrderedDict[int, SameProductIndex] = OrderedDict()
 
 
 def same_product_index(prepared) -> SameProductIndex:
+    if (ahead := getattr(prepared, "ahead", None)) is not None:
+        return ahead.same_products
     products = prepared.universe.products
     index = _SAME.get(id(products))
     if index is None or index.products is not products:

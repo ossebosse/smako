@@ -435,6 +435,8 @@ class RequestPriceUniverseView:
     usable_context_ids: tuple[str, ...]
     excluded_stale_context_ids: tuple[str, ...]
     cache_identity: str
+    # (kind of candidates in the pool, food) -> positions of the usable products.
+    positions: Callable[[str, str], Iterable[int]] = field(repr=False, compare=False)
 
 
 def menu_search_cache_key(
@@ -526,14 +528,17 @@ class PreparedPriceUniverse:
         init=False,
         repr=False,
     )
-    _campaign_products: tuple[Product, ...] = field(init=False, repr=False)
+    # The campaigns of each shop without a base range; {shop: products}.
+    _shop_campaigns: Mapping[str, Sequence[Product]] = field(init=False, repr=False)
     _base_context_ids: frozenset[str] = field(init=False, repr=False)
     _campaign_days: OrderedDict[date, frozenset[str]] = field(default_factory=OrderedDict, init=False, repr=False, compare=False)
     _campaign_days_lock: Any = field(default_factory=RLock, init=False, repr=False, compare=False)
     _online_stand_ins: Any = field(default=None, init=False, repr=False, compare=False)
     _store_companions: Any = field(default=None, init=False, repr=False, compare=False)
-    # Set when this holds only some shops of a list: what it knows from the whole one (price_list_part).
-    part: Any = field(default=None, init=False, repr=False, compare=False)
+    _position_of: Any = field(default=None, init=False, repr=False, compare=False)
+    _product_keys: Any = field(default=None, init=False, repr=False, compare=False)
+    # Set when the list is read from its file (price_list_on_disk): what was worked out for it before.
+    ahead: Any = field(default=None, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         """Freeze per-context freshness once; health checks stay O(contexts)."""
@@ -547,7 +552,11 @@ class PreparedPriceUniverse:
         self._set_observations(store_ids, campaigns, base_ids, observed)
 
     def _set_observations(self, store_ids, campaigns, base_ids, observed) -> None:
-        object.__setattr__(self, "_campaign_products", campaigns)
+        by_shop: dict[str, list[Product]] = {}
+        for product in campaigns:
+            if product.store_id not in base_ids:
+                by_shop.setdefault(product.store_id, []).append(product)
+        object.__setattr__(self, "_shop_campaigns", {shop: tuple(rows) for shop, rows in by_shop.items()})
         object.__setattr__(self, "_base_context_ids", base_ids)
         object.__setattr__(
             self,
@@ -578,7 +587,7 @@ class PreparedPriceUniverse:
             "oldest_observed_at": artifact.oldest_observed_at.astimezone(UTC),
             "product_search_index": None,
             "_context_oldest_observed_at": (),
-            "_campaign_products": (),
+            "_shop_campaigns": {},
             "_base_context_ids": frozenset(),
         })
         prepared._set_observations(
@@ -590,7 +599,7 @@ class PreparedPriceUniverse:
     # JSON load, and register themselves with the planner processes again.
     _SNAPSHOT_FIELDS = ("universe", "stores", "economic_pool", "source_name", "source_diagnostics",
                         "oldest_observed_at", "product_search_index", "_context_oldest_observed_at",
-                        "_campaign_products", "_base_context_ids")
+                        "_shop_campaigns", "_base_context_ids")
 
     def __getstate__(self) -> dict[str, Any]:
         return {name: getattr(self, name) for name in self._SNAPSHOT_FIELDS}
@@ -607,6 +616,12 @@ class PreparedPriceUniverse:
                 object.__setattr__(self, item.name, item.default)
         if self.product_search_index is not None:
             self.product_search_index.belong_to(self)
+
+    def forget_answers(self) -> None:
+        """Empty the caches of answers; whoever is using them now keeps them until done."""
+        for item in dataclass_fields(self):
+            if item.name.endswith("_cache") and item.default_factory is not MISSING:
+                object.__setattr__(self, item.name, item.default_factory())
 
     @property
     def oldest_base_observed_at(self) -> datetime | None:
@@ -630,13 +645,9 @@ class PreparedPriceUniverse:
             if cached is not None:
                 self._campaign_days.move_to_end(on_date)
                 return cached
-            contexts = set()
-            for product in self._campaign_products:
-                if (product.store_id not in self._base_context_ids
-                        and product.store_id not in contexts
-                        and (is_remembered_price(product) or has_active_campaign(product, on_date))):
-                    contexts.add(product.store_id)
-            result = frozenset(contexts)
+            result = frozenset(
+                shop for shop, products in self._shop_campaigns.items()
+                if any(is_remembered_price(p) or has_active_campaign(p, on_date) for p in products))
             self._campaign_days[on_date] = result
             if len(self._campaign_days) > 2:
                 self._campaign_days.popitem(last=False)
@@ -793,6 +804,44 @@ class PreparedPriceUniverse:
         object.__setattr__(self, "_store_companions", result)
         return result
 
+    def campaign_only_products(self, context_id: str) -> tuple[Product, ...]:
+        """The shop's products with a campaign and no ordinary price."""
+        if self.ahead is None:
+            return tuple(p for p in self.universe.products_for_context(context_id) if is_campaign_only(p))
+        # A list on disk knows which they are, so the shop's whole range is not read.
+        return tuple(self.universe.products[n] for n in self.universe.indexes.positions("context", context_id)
+                     if n in self.ahead.campaign_only)
+
+    @property
+    def position_of(self) -> Mapping[tuple[str, str], int]:
+        """{(shop, product id): position}, the same for every plan."""
+        if self._position_of is None:
+            object.__setattr__(self, "_position_of", {
+                (p.store_id, p.product_id): n for n, p in enumerate(self.universe.products)})
+        return self._position_of
+
+    @property
+    def product_keys(self) -> Mapping[int, str]:
+        """{position: the search index's key of the product}"""
+        if self._product_keys is None:
+            object.__setattr__(self, "_product_keys", {
+                n: key for key, positions in self.product_search_index.groups.items() for n in positions})
+        return self._product_keys
+
+    def _usable_pool(self, allowed: frozenset[str], evaluated_at: datetime):
+        """(the pool with candidates from the allowed shops, the view's ``positions``)"""
+        kinds = ("candidates_by_name", "semantic_candidates_by_name", "matched_candidates_by_name",
+                 "projection_shortlist_support_by_name")
+        maps = {kind: self._filter_candidates(getattr(self.economic_pool, kind), allowed, evaluated_at) for kind in kinds}
+        retained = set().union(*(rows.keys() for rows in maps.values()))
+
+        def positions(kind, food):
+            found = (self.position_of.get((c.store_id, c.product_id)) for c in maps[kind].get(food, ()))
+            return [n for n in found if n is not None]
+
+        return self.economic_pool.model_copy(update={
+            **maps, "ingredients": [s for s in self.economic_pool.ingredients if s.canonical in retained]}), positions
+
     def request_view(
         self,
         *,
@@ -822,39 +871,8 @@ class PreparedPriceUniverse:
             allowed = frozenset(selected)
         allowed -= stand_ins.keys()
         usable = tuple(identity for identity in usable if identity in allowed)
-        filtered_maps = {
-            "candidates_by_name": self._filter_candidates(
-                self.economic_pool.candidates_by_name,
-                allowed,
-                evaluated_at,
-            ),
-            "semantic_candidates_by_name": self._filter_candidates(
-                self.economic_pool.semantic_candidates_by_name,
-                allowed,
-                evaluated_at,
-            ),
-            "matched_candidates_by_name": self._filter_candidates(
-                self.economic_pool.matched_candidates_by_name,
-                allowed,
-                evaluated_at,
-            ),
-            "projection_shortlist_support_by_name": self._filter_candidates(
-                self.economic_pool.projection_shortlist_support_by_name,
-                allowed,
-                evaluated_at,
-            ),
-        }
-        retained_canonicals = set().union(*(rows.keys() for rows in filtered_maps.values()))
-        pool = self.economic_pool.model_copy(
-            update={
-                **filtered_maps,
-                "ingredients": [
-                    signal
-                    for signal in self.economic_pool.ingredients
-                    if signal.canonical in retained_canonicals
-                ],
-            }
-        )
+        read_ahead = self.ahead.usable_pool if self.ahead is not None else self._usable_pool
+        pool, positions = read_ahead(allowed, evaluated_at)
         return RequestPriceUniverseView(
             stores=tuple(store for store in self.stores if store.store_id in allowed),
             economic_pool=pool,
@@ -862,6 +880,7 @@ class PreparedPriceUniverse:
             excluded_stale_context_ids=stale,
             cache_identity=self.request_freshness_identity(now=evaluated_at, stale_age_hours=stale_age_hours)
                 + (":selection:" + hashlib.sha256(json.dumps(sorted(allowed)).encode()).hexdigest() if allowed_context_ids else ""),
+            positions=positions,
         )
 
     def to_artifact(self) -> PreparedPriceUniverseArtifact:
@@ -934,8 +953,7 @@ class PreparedPriceUniverse:
         else:
             status = "fresh"
         return PriceUniverseDataStatus(
-            # A plan from the chosen shops belongs to the published list, like any other.
-            price_universe_id=self.part.whole_id if self.part is not None else self.universe.universe_id,
+            price_universe_id=self.universe.universe_id,
             built_at=self.universe.built_at,
             snapshot_ids=self.universe.key.snapshot_ids,
             product_count=self.universe.stats.post_pruning_products,
@@ -1052,6 +1070,7 @@ class PreparedPriceUniverseManager:
         self._active: dict[str, PreparedPriceUniverse] = {}
         self._build_locks: dict[str, asyncio.Lock] = {}
         self.loaded_snapshots: set[Path] = set()
+        self.artifacts: dict[str, Path] = {}  # {scope: the published file its list was read from}
 
     def get_active(self, scope_id: str) -> PreparedPriceUniverse | None:
         with self._lock:
@@ -1120,16 +1139,27 @@ class PreparedPriceUniverseManager:
         increment_performance_counter("price_universe_serialized_loads")
         return prepared
 
-    def load_file_and_activate(self, path: Path) -> PreparedPriceUniverse:
+    def load_file_and_activate(self, path: Path, *, whole: bool = False) -> PreparedPriceUniverse:
+        """The published list. Read from its file on disk (lists_on_disk) when there is one;
+        ``whole`` always reads all of it into memory."""
         # The site answers while a new list is read, and the list stays: no
         # collection looks through it, now or during the first plan. The list
         # it replaces is still in use here; it is freed when the app swaps them.
+        from app.services import lists_on_disk
         from app.services.planner_memory import building_what_stays
-        with building_what_stays():
-            return self._load_file_and_activate(path)
-
-    def _load_file_and_activate(self, path: Path) -> PreparedPriceUniverse:
         resolved = path.resolve(strict=True)
+        prepared = None if whole else lists_on_disk.open_saved(resolved)
+        if prepared is not None:
+            with performance_span("price_universe_atomic_activation"):
+                self.activate(prepared)
+            increment_performance_counter("price_universe_disk_loads")
+        else:
+            with building_what_stays():
+                prepared = self._load_file_and_activate(resolved, keep_snapshot=not whole)
+        self.artifacts[prepared.universe.key.scope_id] = resolved
+        return prepared
+
+    def _load_file_and_activate(self, resolved: Path, *, keep_snapshot: bool) -> PreparedPriceUniverse:
         snapshot = self._snapshot_for(resolved)
         if snapshot is not None:
             from app.services import price_universe_snapshot
@@ -1151,7 +1181,7 @@ class PreparedPriceUniverseManager:
         # are restored; only validated domain values cross that boundary.
         with performance_span("load_serialized_price_universe"):
             prepared = self._restore_and_activate(read_artifact())
-        if snapshot is not None:
+        if snapshot is not None and keep_snapshot:
             from app.services import price_universe_snapshot
 
             try:

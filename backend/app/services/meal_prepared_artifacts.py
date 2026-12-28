@@ -348,17 +348,39 @@ def found_ahead(prepared_universe, facts):
 
     return {"library": prepare_ingredient_search(prepared_universe),
             "reviewed": intake_product_links.search_positions(prepared_universe, facts),
+            "reviewed without facts": intake_product_links.search_positions(prepared_universe),
             "approved": owner_product_approvals.all_positions(prepared_universe)}
+
+
+_ready_content: tuple[tuple, int, dict] | None = None
+
+
+def _current_content(library, lease):
+    """(number of recipes, their prepared content). It does not depend on the prices: worked out
+    once per process, not once per municipality and price list (30-45 s each, 2026-12-28)."""
+    global _ready_content
+    from app.services.recipe_library import current_recipes
+
+    key = (library, method_signature(), str(root()))
+    if _ready_content is None or _ready_content[0] != key:
+        recipes = current_recipes()
+        found = key, len(recipes), prepare_content(recipes)
+        if lease.failures:  # Tried again for the next list.
+            return found[1:]
+        _ready_content = found
+    return _ready_content[1:]
 
 
 def prepare_current_sources(prepared_universe, facts, *, portions=(4,), progress=None):
     """One current public catalog; no profile, meal winner or price approval."""
     from app.services.meal_library_content import library_signature
     from app.services.personal_source_facts import facts_version
-    from app.services.recipe_library import _current_issued_index, current_recipes
+    from app.services.recipe_library import _current_issued_index
     if progress:
         progress("facts_identity")
-    version = facts_version(facts)
+    ahead = getattr(prepared_universe, "ahead", None)
+    # The version of the facts on disk was worked out from them when the file was written.
+    version = ahead.facts.version if ahead is not None and facts is ahead.facts else facts_version(facts)
     identity = {"library":library_signature(), "universe":prepared_universe.universe.universe_id,
                 "facts":version, "portions":sorted(set(portions)),
                 "scope":"current_content_declarations_ingredient_positions"}
@@ -366,16 +388,17 @@ def prepare_current_sources(prepared_universe, facts, *, portions=(4,), progress
     with shared_preparation(identity) as lease:
         if progress:
             progress("current_content")
-        content = prepare_content(current_recipes())
+        variants, content = _current_content(identity["library"], lease)
         if progress:
             progress("portion_views")
         counts = {str(n):len(_current_issued_index(n)) for n in sorted(set(portions))}
         if progress:
             progress("declarations")
-        declarations = declaration_index(prepared_universe.universe, facts, own_facts(facts), verified_version=version)
+        declarations = ahead.declared if ahead is not None else declaration_index(
+            prepared_universe.universe, facts, own_facts(facts), verified_version=version)
         if progress:
             progress("ingredient_search")
-        searches = found_ahead(prepared_universe, facts)["library"]
+        searches = ahead.found["library"] if ahead is not None else found_ahead(prepared_universe, facts)["library"]
     cache = root()
     storage = {directory.name:{"files":sum(1 for p in directory.glob("*.json")),
         "bytes":sum(p.stat().st_size for p in directory.iterdir() if p.is_file())}
@@ -383,7 +406,7 @@ def prepare_current_sources(prepared_universe, facts, *, portions=(4,), progress
     total_bytes = sum(p.stat().st_size for p in cache.rglob("*") if p.is_file())
     return {"identity":identity, "ready":lease.ready, "persistence_failures":lease.failures,
             "storage":storage, "total_storage_bytes":total_bytes,
-            "content_variants":len(current_recipes()), "portion_views":counts,
+            "content_variants":variants, "portion_views":counts,
             "declarations":len(declarations), "ingredient_queries":len(searches),
             "stats":{key:value-before.get(key,0) for key,value in STATS.items()},
             "purchase_qualification":"not_performed", "method_signature":content["method_signature"]}
@@ -428,7 +451,11 @@ def shelf_positions(prepared_universe, canonical):
     if canonical != "bröd":
         return ()
     from app.services.complete_recipes import soft_bread_shelf
-    return [i for i, product in enumerate(prepared_universe.universe.products)
+    products, ahead = prepared_universe.universe.products, getattr(prepared_universe, "ahead", None)
+    # A list on disk has found everything for the library's own "bröd", this shelf included.
+    known = ahead.found["library"].get(canonical) if ahead is not None else None
+    places = range(len(products)) if known is None else sorted(known)
+    return [i for i in places for product in (products[i],)
             if soft_bread_shelf(product.category, " ".join(product.name.casefold().split()))]
 
 
@@ -439,8 +466,8 @@ def prepare_ingredient_search(prepared_universe):
     complete inventory, exact aliases and method code bind both hits and
     absences. A replacement universe owns a fresh in-memory cache.
     """
-    if (part := getattr(prepared_universe, "part", None)) is not None:
-        return part.found["library"]
+    if (ahead := getattr(prepared_universe, "ahead", None)) is not None:
+        return ahead.found["library"]
     from app.services.ingredient_normalizer import (
         CANONICAL_ALIASES,
         SEARCH_SPELLINGS,

@@ -14,8 +14,11 @@ def recipe_identity(recipe):
     return {"id": hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()[:20], "name": recipe.name}
 
 
+LIMIT = 256
+
+
 class ProductPlanningTrace:
-    def __init__(self, prepared, *, limit=256, event_limit=4096, recipe_cache=None):
+    def __init__(self, prepared, *, limit=LIMIT, event_limit=4096, recipe_cache=None):
         self.limit, self.event_limit = limit, event_limit
         self.products = {}
         self.omitted_products = 0
@@ -26,6 +29,9 @@ class ProductPlanningTrace:
         self.comparisons = []
         self.search = {}
         self._recipe_values = recipe_cache if recipe_cache is not None else RecipeComputationCache()
+        if (ahead := getattr(prepared, "ahead", None)) is not None and limit == LIMIT:
+            self.products, self.omitted_products = ahead.followed()
+            return
         indexes = {}
         pool = prepared.economic_pool
         for label, index in (("economic", pool.candidates_by_name),

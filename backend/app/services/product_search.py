@@ -308,31 +308,6 @@ class ProductSearchIndex:
             }
         )
 
-    def divided(self, shops):
-        """{shop: its own entries}, in the positions of the whole list (price_list_part)."""
-        products = self.universe.products
-        found = {shop: {"groups": {}, "contracts": {}, "postings": {}, "names": {}, "gtins": {}} for shop in shops}
-        sold_in = {}
-        for key, positions in self.groups.items():
-            for n in positions:
-                if (shop := products[n].store_id) in found:
-                    found[shop]["groups"].setdefault(key, []).append(n)
-                    found[shop]["contracts"][n] = self.contracts._rows[n]
-                    sold_in.setdefault(key, set()).add(shop)
-        for field in ("postings", "names", "gtins"):
-            for word, keys in getattr(self, field).items():
-                for key in keys:
-                    for shop in sold_in.get(key, ()):
-                        found[shop][field].setdefault(word, set()).add(key)
-        return {shop: {
-            "groups": {key: tuple(positions) for key, positions in entries["groups"].items()},
-            "contracts": entries["contracts"],
-            **{field: {word: frozenset(keys) for word, keys in entries[field].items()}
-               for field in ("postings", "names", "gtins")},
-            "coffee_related": self.coffee_related.intersection(entries["groups"]),
-            "non_human_food": self.non_human_food.intersection(entries["groups"]),
-        } for shop, entries in found.items()}
-
     def belong_to(self, prepared) -> None:
         """Know the list without keeping it: a replaced list is then freed at once.
 
@@ -349,45 +324,6 @@ class ProductSearchIndex:
     def __getstate__(self):
         # A saved list says so again when it is read (PreparedPriceUniverse.__setstate__).
         return {name: value for name, value in self.__dict__.items() if name not in {"_list", "universe"}}
-
-    @classmethod
-    def joined(cls, prepared, shops, place, *, vocabulary, chains):
-        """The index of the divided ``shops`` together, without reading their rows again.
-
-        ``place`` is {position in the whole list: position in the part}. ``vocabulary`` has the
-        words of the whole list, also those no shop of the part has: a search widens a word only
-        when nobody has it, and must do so for a part exactly when it does for the whole list.
-        """
-        part = object.__new__(cls)
-        part.belong_to(prepared)
-        part.stores = MappingProxyType({s.store_id: s for s in prepared.stores})
-        groups = {}
-        for shop in shops:
-            for key, positions in shop["groups"].items():
-                if kept := [place[n] for n in positions if n in place]:
-                    groups.setdefault(key, []).extend(kept)
-        part.groups = MappingProxyType({key: tuple(sorted(positions)) for key, positions in groups.items()})
-        keys = frozenset(groups)
-
-        def together(field, words=()):
-            found = dict.fromkeys(words, frozenset())
-            for shop in shops:
-                for word, own in shop[field].items():
-                    if own := own & keys:
-                        found[word] = found.get(word, frozenset()) | own
-            return MappingProxyType(found)
-
-        part.postings = together("postings", vocabulary)
-        part.names, part.gtins = together("names"), together("gtins")
-        part.contracts = _ContractRows({place[n]: row for shop in shops for n, row in shop["contracts"].items()
-                                        if n in place})
-        part.vocabulary = tuple(vocabulary)
-        part.row_count = len(part.contracts)
-        part.coffee_related = frozenset().union(*(shop["coffee_related"] for shop in shops)) & keys
-        part.non_human_food = frozenset().union(*(shop["non_human_food"] for shop in shops)) & keys
-        part.chain_contexts = MappingProxyType({
-            chain: frozenset(s.store_id for s in prepared.stores if s.chain == chain) for chain in chains})
-        return part
 
     def retrieve(self, request: ProductSearchRequest):
         query = search_text(request.query)

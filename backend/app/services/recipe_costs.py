@@ -232,6 +232,12 @@ def in_portions(recipe, servings):
     return _portions(servings, id(campaign_recipes.library())).get(identity(recipe), recipe)
 
 
+def shop_at(products):
+    """position -> the shop's id. A list on disk knows it without reading the product."""
+    shops = getattr(products, "shops", None)
+    return shops.__getitem__ if shops is not None else lambda position: products[position].store_id
+
+
 class Prices:
     """Prices for one person and one tapped item; used for every recipe of the item."""
 
@@ -241,6 +247,7 @@ class Prices:
 
         self.links, self.home = links, frozenset(home)
         self.products, self.accepted = prepared.universe.products, accepted
+        self.shop_at = shop_at(self.products)
         self.identity = (product.store_id, product.product_id)
         self.at_least = offer.required_packages if offer is not None else 1
         online = {s.store_id for s in prepared.stores if str(s.price_context_type or "").casefold() == "online_fulfillment"}
@@ -273,7 +280,8 @@ class Prices:
         if tapped:
             # Without a price for the item itself there is none for the dish either: another
             # product would be somebody else's price.
-            own = [t for p, *t in options if (self.products[p].store_id, self.products[p].product_id) == self.identity]
+            own = [t for p, *t in options
+                   if self.shop_at(p) == self.identity[0] and self.products[p].product_id == self.identity[1]]
             bought = [(b, t[0], t[2]) for t in own if (b := buy(t, amount, at_least=self.at_least))]
             if bought:
                 row[0], size, group = min(bought)
@@ -282,7 +290,7 @@ class Prices:
             self._rows[key] = row
             return row
         for position, *terms in options:
-            shop = self.shop.get(self.products[position].store_id)
+            shop = self.shop.get(self.shop_at(position))
             if shop is None or (found := buy(terms, amount)) is None:
                 continue
             if (row[shop] is None or found < row[shop]) and self._suitable(position):
