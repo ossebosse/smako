@@ -5,7 +5,10 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from grocery_data.app.connectors.coop.municipality_inventory import temporarily_closed
+from grocery_data.app.connectors.coop.municipality_inventory import (
+    offers_only_in_leaflet,
+    temporarily_closed,
+)
 from grocery_data.app.services import coop_offer_job as job
 from grocery_data.collection_queue_cli import judge
 from grocery_data.tests.test_coop_municipality import inventory
@@ -26,6 +29,19 @@ def test_only_the_shops_own_notice_closes_it():
                   b'<div data-react-component="HeaderAlerts" data-react-props="[1]"></div>',
                   b'<div data-react-component="HeaderAlerts" data-react-props="{"></div>'):
         assert not temporarily_closed(other, "Coop Norrtull")
+
+
+def shop_page(**fields):
+    data = {"model": {"currentPage": {"storeID": 47, "ledgerAccountNumber": 16021, "disableStoreOfferListing": True, **fields}}}
+    return f'<script class="js-serverData initial-query-data" type="application/json">{json.dumps(data)}</script>'.encode()
+
+
+def test_only_the_shops_own_page_says_that_its_campaigns_are_in_the_leaflet():
+    assert offers_only_in_leaflet(shop_page(), "016021")
+    for other in (shop_page(disableStoreOfferListing=False), shop_page(ledgerAccountNumber=16020), shop_page(ledgerAccountNumber=None),
+                  b"", b'<script class="js-serverData">{</script>'):
+        assert not offers_only_in_leaflet(other, "016021")
+    assert not offers_only_in_leaflet(shop_page(ledgerAccountNumber=None), None)
 
 
 @pytest.mark.parametrize("concept", ["Coop", "Stora Coop"])
@@ -87,3 +103,9 @@ async def test_a_closed_shop_loses_its_prices_until_it_opens(tmp_path, monkeypat
     answer = "partial_candidate"
     _, row, offers, base = await run(later + timedelta(days=8))
     assert (offers, base) == (1, ["3839"]) and "closed" not in row
+
+    # Its campaigns are in the PDF leaflet only: answered, not failed, and what was read before keeps its own dates.
+    answer = "leaflet_only"
+    result, row, offers, base = await run(later + timedelta(days=12))
+    assert (offers, base) == (1, ["3839"]) and row["failed_attempts"] == 0 and not row.get("problem")
+    assert judge(result)["status"] == "ok" and judge(result)["facts"]["answers"] == {"3839": True}

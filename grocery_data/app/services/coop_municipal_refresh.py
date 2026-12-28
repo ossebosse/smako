@@ -27,7 +27,7 @@ def update_selection(inventory, outcomes=None, *, previous=None, now=None):
         if identity not in approved:
             row.update(status="not_selected",reason="municipality_or_identity_not_verified")
         elif identity in outcomes:
-            result=outcomes[identity];failed=result["status"] not in {"partial_candidate","partial_text_candidate","confirmed_no_qualified_rows","temporarily_closed"}
+            result=outcomes[identity];failed=result["status"] not in {"partial_candidate","partial_text_candidate","confirmed_no_qualified_rows","temporarily_closed","leaflet_only"}
             count=(old.get(identity,{}).get("failed_attempts",0)+1) if failed else 0
             schedule=campaign_schedule(result.get("windows",[]),now=now,failed_attempts=count)
             row.update({k:v for k,v in old.get(identity,{}).items() if k=="usual_offers"})
