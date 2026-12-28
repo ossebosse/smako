@@ -186,6 +186,48 @@ async def test_a_changed_file_is_refused_like_a_whole_load_refuses_it(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_the_same_bytes_are_read_through_once(tmp_path, monkeypatch):
+    stores, products = _shops(3)
+    _prepared, path = await _whole(tmp_path, stores, products)
+    read, check = [], by_store._check_list
+    monkeypatch.setattr(by_store, "_check_list", lambda path, rule: read.append(rule) or check(path, rule))
+    by_store.forget_checked_list()
+
+    def rule(_key):
+        return None
+
+    plain = by_store.check_list_by_store(path)
+    assert by_store.check_list_by_store(path) is plain and read == [None]
+    strict = by_store.check_list_by_store(path, check_key=rule)  # A rule for keys that nobody has applied yet.
+    assert strict is not plain and read == [None, rule]
+    copy = tmp_path / "published.json"
+    copy.write_bytes(path.read_bytes())
+    assert by_store.check_list_by_store(copy) is by_store.check_list_by_store(copy, check_key=rule) is strict
+    assert len(read) == 2
+
+    document = json.loads(path.read_bytes())
+    document["universe"]["products"].pop()
+    copy.write_text(json.dumps(document), encoding="utf8")
+    with pytest.raises(ValueError):
+        by_store.check_list_by_store(copy)
+    assert len(read) == 3 and by_store._last_checked is None
+    by_store.check_list_by_store(path)
+    by_store.forget_checked_list()
+    by_store.check_list_by_store(path)
+    assert len(read) == 5
+
+    def changing(path, _rule):
+        path.write_bytes(path.read_bytes() + b" ")
+        return strict
+
+    monkeypatch.setattr(by_store, "_check_list", changing)
+    by_store.forget_checked_list()
+    with pytest.raises(ValueError, match="changed while"):
+        by_store.check_list_by_store(path)
+    assert by_store._last_checked is None
+
+
+@pytest.mark.asyncio
 async def test_a_failed_build_leaves_no_file(tmp_path):
     stores, products = _shops(3)
     provider = _Provider(stores, products)

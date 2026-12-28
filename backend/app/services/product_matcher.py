@@ -219,6 +219,7 @@ class ProductMatcher:
         # One verdict per distinct food, not per store (2026-12-25): the price
         # build judged the same product again for every store that sells it.
         verdicts = {} if verdicts is None else verdicts
+        compared = 0
 
         for product in products:
             if product.purchase_terms and product.purchase_terms.usage in {"variant_selection_required", "blocked"}:
@@ -226,9 +227,7 @@ class ProductMatcher:
             if allowed_stores is not None and product.store_id not in allowed_stores:
                 continue
 
-            increment_performance_counter("semantic_comparisons")
-            increment_performance_counter("product_match_calculations")
-
+            compared += 1
             key = _verdict_key(product)
             verdict = verdicts.get(key)
             if verdict is None:
@@ -323,6 +322,9 @@ class ProductMatcher:
             candidates.append(ProductCandidate.model_validate(candidate.model_dump()))
 
         ordered = sorted(candidates, key=match_order)
+        if compared:
+            increment_performance_counter("semantic_comparisons", compared)
+            increment_performance_counter("product_match_calculations", compared)
         increment_performance_counter("semantic_candidates_returned", len(ordered))
         return ordered
 

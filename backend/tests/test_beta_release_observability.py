@@ -5,6 +5,7 @@ import json
 import logging
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from threading import Event
 from time import perf_counter, sleep
 from types import SimpleNamespace
 from typing import Any
@@ -474,7 +475,7 @@ def test_probes_skip_metrics_and_slow_telemetry_never_delays_response(
 
     def slow_persist(*args: object, **kwargs: object) -> None:
         calls.append((args, kwargs))
-        sleep(0.3)
+        sleep(5)  # far more than a slow test machine needs for two answers
 
     monkeypatch.setattr(
         beta_observability_module,
@@ -489,7 +490,7 @@ def test_probes_skip_metrics_and_slow_telemetry_never_delays_response(
 
     assert health.status_code == 200
     assert ready.status_code == 200
-    assert elapsed < 0.2
+    assert elapsed < 5
     assert calls == []
     session = factory()
     try:
@@ -510,8 +511,12 @@ def test_normal_metric_write_is_off_request_thread_and_still_persists(
 
     real_persist = beta_observability_module._persist_request_metric
 
+    answered, waited = Event(), []
+
     def delayed_persist(*args: Any, **kwargs: Any) -> None:
-        sleep(0.25)
+        # The write goes on only once the answer has come. On the request's own thread
+        # it would never come. Measured in seconds, a slow test machine failed this.
+        waited.append(answered.wait(timeout=10))
         real_persist(*args, **kwargs)
 
     monkeypatch.setattr(
@@ -519,13 +524,12 @@ def test_normal_metric_write_is_off_request_thread_and_still_persists(
         "_persist_request_metric",
         delayed_persist,
     )
-    started = perf_counter()
     response = TestClient(application).get("/api/nonblocking-metric")
-    elapsed = perf_counter() - started
+    answered.set()
 
     assert response.status_code == 200
-    assert elapsed < 0.2
-    application.state.beta_last_metric_future.result(timeout=2)
+    application.state.beta_last_metric_future.result(timeout=10)
+    assert waited == [True]
     session = factory()
     try:
         metric = session.scalars(select(BetaRequestMetricModel)).one()

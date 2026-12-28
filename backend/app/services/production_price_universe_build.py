@@ -901,6 +901,8 @@ async def build_city_price_universe(
     staging = output.with_name(f".{output.name}.{uuid4().hex}.candidate")
     staging_temporary = staging.with_name(staging.name + ".tmp")
     sources = [own, *extra_sources, *packed_sources]
+    for source in (own, *extra_sources):
+        source.serves_a_build = True
 
     def release_sources() -> None:
         for source in sources:
@@ -917,6 +919,8 @@ async def build_city_price_universe(
         service.economic_selector.concurrency = 1
         from app.services.price_universe_by_store import build_list_by_store, check_list_by_store
         from app.services.price_universe_runtime import SOURCE_STRATEGY_VERSION
+
+        from grocery_data.app.services.prepared_universe_activation import _assert_allowed_key
 
         strategy_version = SOURCE_STRATEGY_VERSION
         if coop_syd_base_inventory is not None:
@@ -980,7 +984,8 @@ async def build_city_price_universe(
         release_idle_memory()
 
         validation_started = perf_counter()
-        restored = check_list_by_store(staging)
+        # With publication's own rule for keys, so that it need not read the same file again.
+        restored = check_list_by_store(staging, check_key=_assert_allowed_key)
         if restored.universe.universe_id != built["price_universe_id"]:
             raise RuntimeError("serialized PriceUniverse identity changed during validation")
         if restored.universe.stats.raw_products != product_count:

@@ -76,8 +76,24 @@ def position_membership(longitude, latitude, evidence):
     x, y = float(longitude), float(latitude)
     if not (math.isfinite(x) and math.isfinite(y) and -180 <= x <= 180 and -90 <= y <= 90):
         return "unknown", "invalid_position"
-    features = validate_boundary(evidence)
-    bounds = _bounds(evidence["payload"])
+    # Every store in the country is placed against the same few municipalities, once per
+    # source; the whole boundary was checked and read again for each of them.
+    return _placed(x, y, *(evidence[key] for key in _BOUND))
+
+
+_BOUND = ("source_url", "version", "source_sha256", "municipality_code", "payload")
+
+
+@lru_cache(maxsize=4)
+def _features(*bound):
+    """The checked boundary; the same text under the same claims is checked once. Read only."""
+    return validate_boundary(dict(zip(_BOUND, bound, strict=True)))
+
+
+@lru_cache(maxsize=8192)
+def _placed(x, y, *bound):
+    features = _features(*bound)
+    bounds = _bounds(bound[-1])
     if x < bounds[0]-.001 or x > bounds[2]+.001 or y < bounds[1]-.001 or y > bounds[3]+.001:
         return "outside", "official_position_outside_scb_municipality"
     hit, near = False, False

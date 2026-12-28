@@ -33,8 +33,14 @@ def _contains_phrase(text: str, phrase: str) -> bool:
     return f" {_search_text(phrase)} " in f" {text} "
 
 
+@pure_memo(8192)
+def _as_whole_words(phrases: tuple[str, ...]) -> tuple[str, ...]:
+    return tuple(f" {_search_text(phrase)} " for phrase in phrases)
+
+
 def _contains_any(text: str, phrases: tuple[str, ...]) -> bool:
-    return any(_contains_phrase(text, phrase) for phrase in phrases)
+    words = f" {text} "
+    return any(phrase in words for phrase in _as_whole_words(phrases))
 
 
 @dataclass(frozen=True, slots=True)
@@ -1285,18 +1291,24 @@ _PRESERVED_PRODUCE_CATEGORY_TERMS = (
 )
 
 
-def _identity_term_visible(text: str, term: str) -> bool:
-    normalized = _search_text(term)
-    if _contains_phrase(text, normalized):
-        return True
-    # Retail compounds such as ``koppnudlar`` are product-class nouns.  Only
-    # suffix matching is allowed here; broad substring matching would turn a
-    # flavour word back into product identity.
-    return (
-        " " not in normalized
-        and len(normalized) >= 4
-        and any(token.endswith(normalized) for token in text.split())
-    )
+@pure_memo(8192)
+def _terms_to_see(terms: tuple[str, ...]) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    found = [_search_text(term) for term in terms]
+    return (tuple(f" {_search_text(term)} " for term in found),
+            tuple(term for term in found if " " not in term and len(term) >= 4))
+
+
+def _any_identity_term_visible(text: str, terms: tuple[str, ...]) -> bool:
+    """Whether the text names one of the foods.
+
+    Retail compounds such as ``koppnudlar`` are product-class nouns. Only
+    suffix matching is allowed for them; broad substring matching would turn a
+    flavour word back into product identity.
+    """
+    phrases, endings = _terms_to_see(terms)
+    words = f" {text} "
+    return any(phrase in words for phrase in phrases) or (
+        bool(endings) and any(token.endswith(endings) for token in text.split()))
 
 
 def _frozen_corn_identity(name_text, category_text):
@@ -1351,7 +1363,7 @@ def _infer_primary_product_identity(
                         ("fars", "kott", "fisk", "kyckling", "lax", "lins", "bon", "banan", "kaka", "mix"))):
         return "brod", "grain", "bread", "ready"
     for rule in _PRIMARY_PRODUCT_IDENTITIES:
-        if any(_identity_term_visible(name_text, term) for term in rule.name_terms):
+        if _any_identity_term_visible(name_text, rule.name_terms):
             return (
                 rule.canonical_food,
                 rule.food_family,
@@ -1384,6 +1396,7 @@ def _infer_primary_product_identity(
     return None
 
 
+@pure_memo(8192)
 def _classify_produce_category_form(category_text: str) -> str | None:
     if _contains_any(category_text, _PRESERVED_PRODUCE_CATEGORY_TERMS):
         return "canned"
@@ -1445,20 +1458,27 @@ def _sequence_positions(tokens: list[str], sequence: tuple[str, ...]) -> list[in
     ]
 
 
+@pure_memo(65536)
+def _component_cues(name_text: str) -> tuple[tuple[int, int], ...]:
+    """Where the name says that a component or flavour follows: the same for every ingredient."""
+    tokens = name_text.split()
+    return tuple(
+        (start, start + len(cue) - 1)
+        for cue in _SECONDARY_COMPONENT_CUES
+        for start in _sequence_positions(tokens, cue)
+    )
+
+
 def _component_position(
     requirement: SemanticRequirement,
     name_text: str,
 ) -> str | None:
     """Return whether target evidence is primary or only a secondary component."""
 
-    tokens = name_text.split()
-    cue_ranges = [
-        (start, start + len(cue) - 1)
-        for cue in _SECONDARY_COMPONENT_CUES
-        for start in _sequence_positions(tokens, cue)
-    ]
+    cue_ranges = _component_cues(name_text)
     if not cue_ranges:
         return None
+    tokens = name_text.split()
 
     rule = _RULES.get(requirement.canonical_name)
     terms = {
@@ -1612,6 +1632,7 @@ def _complete_plain_label(requirement: SemanticRequirement, product: Any) -> boo
         rf"(?:{_PLAIN_LABEL_NEUTRAL} )*(?:{identity})(?: {_PLAIN_LABEL_NEUTRAL})*", label))
 
 
+@pure_memo(4096)
 def semantic_requirement(canonical_name: str) -> SemanticRequirement:
     """Resolve an external canonical ingredient to food/role constraints."""
 
@@ -1636,9 +1657,11 @@ def semantic_requirement(canonical_name: str) -> SemanticRequirement:
 def _normalize_food_identity(value: Any) -> str | None:
     """Accept both external canonical names and internal food identifiers."""
 
-    if value is None:
-        return None
-    raw = str(value).strip()
+    return None if value is None else _food_identity(str(value).strip())
+
+
+@pure_memo(65536)
+def _food_identity(raw: str) -> str | None:
     if not raw:
         return None
     internal = _search_text(raw).replace(" ", "_")
@@ -2100,24 +2123,11 @@ _STRICT_EXCLUSION_SCOPES["tortillas"] = tuple((phrase, True) for phrase in STRIC
 
 
 def _visible_generic_identity(name_text: str, canonical: str) -> bool:
-    aliases = CANONICAL_ALIASES.get(canonical, (canonical,))
-    tokens = name_text.split()
-    for alias in aliases:
-        normalized = _search_text(alias)
-        if _contains_phrase(name_text, normalized):
-            return True
-        # Swedish product identities are commonly compounds
-        # (``mellanmjölk``, ``matlagningsgrädde``, ``spetspaprika``).
-        # Only accept a sufficiently specific one-token suffix here; prefix
-        # matches such as ``potatissallad`` remain metadata-only and are not
-        # promoted to a safe food identity.
-        if (
-            " " not in normalized
-            and len(normalized) >= 4
-            and any(token.endswith(normalized) for token in tokens)
-        ):
-            return True
-    return False
+    # Swedish product identities are commonly compounds (``mellanmjölk``,
+    # ``matlagningsgrädde``, ``spetspaprika``). Only a sufficiently specific
+    # one-token suffix counts; prefix matches such as ``potatissallad`` remain
+    # metadata-only and are not promoted to a safe food identity.
+    return _any_identity_term_visible(name_text, tuple(CANONICAL_ALIASES.get(canonical, (canonical,))))
 
 
 def _structured_red_lentils_have_dry_package_evidence(
@@ -2194,6 +2204,27 @@ def _requires_red_lentil_identity(canonical_name: str) -> bool:
     }
 
 
+@pure_memo(65536)
+def _visible_facts(name: str, category: str) -> tuple:
+    """What the name and category say, whatever is asked for.
+
+    A price build judges each food against every ingredient; this is worked out once per food.
+    """
+    name_text, category_text = _search_text(name), _search_text(category)
+    prepared_form = _classify_prepared_form(name_text)
+    if prepared_form is None and _is_filled_dough_dish(name_text):
+        prepared_form = "ready_meal"
+    if prepared_form == "mixture" and _is_pepper_colour_mix(name_text):
+        prepared_form = None
+    # A specific compound product-class label is stronger than a flavour in
+    # a short name. Broad navigation such as "Ost & kex" is not such proof.
+    if prepared_form is None and _contains_any(category_text, ("ostkex", "smörgåskex")):
+        prepared_form = _classify_prepared_form(category_text)
+    return (name_text, category_text, prepared_form, is_non_human_food(name, category),
+            _infer_primary_product_identity(name_text, category_text),
+            _infer_special_identity(name_text, category_text))
+
+
 def evaluate_product_semantics(
     canonical_name: str,
     product: Any,
@@ -2237,17 +2268,8 @@ def evaluate_product_semantics(
             product_role="feta", product_form="cheese", evidence=["exact_plain_culinary_product_label"])
     requires_red_lentils = _requires_red_lentil_identity(canonical_name)
     name = str(_value(product, "name", _value(product, "product_name", "")))
-    name_text = _search_text(name)
-    category_text = _search_text(str(_value(product, "category", "") or ""))
-    prepared_form = _classify_prepared_form(name_text)
-    if prepared_form is None and _is_filled_dough_dish(name_text):
-        prepared_form = "ready_meal"
-    if prepared_form == "mixture" and _is_pepper_colour_mix(name_text):
-        prepared_form = None
-    # A specific compound product-class label is stronger than a flavour in
-    # a short name. Broad navigation such as "Ost & kex" is not such proof.
-    if prepared_form is None and _contains_any(category_text, ("ostkex", "smörgåskex")):
-        prepared_form = _classify_prepared_form(category_text)
+    (name_text, category_text, prepared_form, non_human, primary_identity, special_identity,
+     ) = _visible_facts(name, str(_value(product, "category", "") or ""))
     if prepared_form is None and requirement.canonical_name in _FRESH_PRODUCE_CANONICALS:
         prepared_form = _classify_produce_category_form(category_text)
     if (
@@ -2283,15 +2305,13 @@ def evaluate_product_semantics(
             evidence=["distinct_dairy_variant_requires_explicit_identity"],
         )
 
-    if is_non_human_food(name, str(_value(product, "category", "") or "")):
+    if non_human:
         return SemanticMatchResult(
             compatible=False,
             confidence=SemanticConfidence.REJECTED,
             evidence=["excluded_audience:non_human_food"],
         )
 
-    primary_identity = _infer_primary_product_identity(name_text, category_text)
-    special_identity = _infer_special_identity(name_text, category_text)
     # Existing role/form inference is more specific when both classifiers
     # agree on the food (for example cheese sauce versus generic cheese). A
     # different dominant product class still wins over a flavour/component:
@@ -2401,7 +2421,7 @@ def evaluate_product_semantics(
     declared_canonical = canonicalize_ingredient_name(str(declared)) if declared else None
     target_rule = _RULES.get(requirement.canonical_name)
     visible_identity = (
-        any(_identity_term_visible(name_text, term) for term in target_rule.identity_terms)
+        _any_identity_term_visible(name_text, target_rule.identity_terms)
         if target_rule is not None
         else _visible_generic_identity(name_text, requirement.canonical_name)
     )

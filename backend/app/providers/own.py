@@ -174,6 +174,11 @@ class OwnGroceryPriceProvider(GroceryPriceProvider):
         # Set only by the explicit ICA row-contract provider after reading
         # promoted OWN snapshot identity. Never affects ordinary catalogues.
         self.campaign_snapshot_ids: frozenset[str] = frozenset()
+        # Set by a price build, whose data is a closed copy. It asks for a town's shops once
+        # per shop in it, so they are remembered; it reads each shop's range once, so that is
+        # handed over instead of kept and copied. Live data may change and is asked for again.
+        self.serves_a_build = False
+        self._found_stores: dict[tuple, list[Store]] = {}
         self._catalog_cache: dict[str, tuple[Product, ...]] = {}
         self.offer_projection_diagnostics: dict[str, dict[str, int]] = {}
         self._product_search_cache: dict[tuple[str, tuple[str, ...]], tuple[Product, ...]] = {}
@@ -449,6 +454,9 @@ class OwnGroceryPriceProvider(GroceryPriceProvider):
         digits = "".join(character for character in postal_code if character.isdigit())
         if source_locality is None and len(digits) != 5:
             raise ValueError("postal_code must contain exactly five digits")
+        asked = (source_locality, None if source_locality is not None else digits, frozenset(accepted_coverage))
+        if self.serves_a_build and asked in self._found_stores:
+            return list(self._found_stores[asked])
         payload = await self._request(
             "/stores",
             params={**({"city": source_locality} if source_locality is not None else {"postal_code": digits}), "limit": 500, "offset": 0},
@@ -547,6 +555,8 @@ class OwnGroceryPriceProvider(GroceryPriceProvider):
             stores.append(store)
         if not stores:
             raise PriceProviderError(f"{empty_message} {digits}")
+        if self.serves_a_build:
+            self._found_stores[asked] = list(stores)
         return stores
 
     async def find_stores(self, postal_code: str) -> list[Store]:
@@ -742,7 +752,7 @@ class OwnGroceryPriceProvider(GroceryPriceProvider):
                 or product.source_provenance.source_channel != "offers"
             )
         ]
-        priced = self.apply_price_policy(selected)
+        priced = self.apply_price_policy(selected, owned=True)
         self._product_search_cache[cache_key] = tuple(priced)
         return [product.model_copy(deep=True) for product in priced]
 
@@ -764,7 +774,9 @@ class OwnGroceryPriceProvider(GroceryPriceProvider):
         products = [
             product for product in self._parse_products(rows) if product.store_id == store_id
         ]
-        priced = self.apply_price_policy(products)
+        priced = self.apply_price_policy(products, owned=True)
+        if self.serves_a_build:
+            return priced
         self._catalog_cache[store_id] = tuple(priced)
         return [product.model_copy(deep=True) for product in priced]
 
