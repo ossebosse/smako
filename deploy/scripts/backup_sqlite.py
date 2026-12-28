@@ -404,6 +404,14 @@ def _backup_database(source: Path, destination: Path) -> None:
     source_connection = sqlite3.connect(f"file:{source.as_posix()}?mode=ro", uri=True)
     destination_connection = sqlite3.connect(destination)
     try:
+        # SQLite starts the copy over whenever somebody else has written since the last
+        # step. On 2026-12-28 one small write every other second made it copy 535 GB of a
+        # 7 GB database. An open read holds one version of a WAL database for the whole
+        # copy, and does not keep anybody from writing. Without WAL it would, so there the
+        # copy goes on in steps as before.
+        if source_connection.execute("PRAGMA journal_mode").fetchone()[0] == "wal":
+            source_connection.execute("BEGIN")
+            source_connection.execute("SELECT count(*) FROM sqlite_master").fetchone()
         source_connection.backup(destination_connection, pages=2048, sleep=0.05)
         # SQLite backup copies the source journal mode too. A later read-only
         # inventory of a WAL-mode copy can leave undeclared -wal/-shm files in
