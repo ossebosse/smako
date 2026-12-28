@@ -171,18 +171,33 @@ def online_shops(root, lane, code) -> list[str]:
     return []
 
 
+def nothing_to_deliver(root, lane, code) -> bool:
+    """The chain's official store list has no shop with a catalogue online in this municipality.
+
+    Solna, 2026-12-28: its only Willys has a leaflet and no online shop, so the owner's
+    computer failed there at every start. The leaflet round keeps the list up to date. No
+    list yet means that nobody knows, and then the computer asks.
+    """
+    if lane != "willys":
+        return False
+    state = read_json(Path(root) / "willys_flyer" / SOURCE_ROOTS["WILLYS_FLYER_ROOT"] / code / "source-state.json", {})
+    stores = state.get("inventory", {}).get("stores")
+    return bool(stores) and not any(row.get("online_collection_selected", True) for row in stores)
+
+
 def awaited_deliveries(root, lane, live_codes) -> list[str]:
     """Municipalities whose catalogue the owner's computer should fetch for the queue."""
     queue = read_queue(root)
     if os.getenv("MUNICIPAL_QUEUE_ENABLED", "false").casefold() != "true" or lane not in DELIVERED or lane not in queue["lanes"]:
         return []
-    return queued_municipalities(queue, live_codes)
+    return [code for code in queued_municipalities(queue, live_codes) if not nothing_to_deliver(root, lane, code)]
 
 
 def units(root, lane, codes) -> list[dict]:
     """What a round consists of: the store list and campaigns first, then each full catalogue."""
     if lane in DELIVERED:
-        return [{"id": code, "municipality_code": code, "kind": "delivery", "shop": None} for code in codes]
+        return [{"id": code, "municipality_code": code, "kind": "delivery", "shop": None} for code in codes
+                if not nothing_to_deliver(root, lane, code)]
     first = "stores" if lane == "hemkop" else "offers"
     rows = [{"id": code, "municipality_code": code, "kind": first, "shop": None} for code in codes]
     return rows + [{"id": f"{code}:{shop}", "municipality_code": code, "kind": "shop", "shop": shop}
@@ -300,7 +315,8 @@ def status_report(root, live_codes, *, now) -> dict:
         lanes[lane] = {"enabled": lane in queue["lanes"], "units": len(rows), "collected_last_7_days": len(good),
                        "failing": sorted(r["id"] for r in rows if done.get(r["id"], {}).get("failures")),
                        "shops_missing": {r["id"]: missing for r in rows if (missing := done.get(r["id"], {}).get("missing"))},
-                       "no_online_catalog": sorted(r["id"] for r in good if done[r["id"]].get("facts", {}).get("no_online_catalog")),
+                       "no_online_catalog": sorted([*(r["id"] for r in good if done[r["id"]].get("facts", {}).get("no_online_catalog")),
+                                                    *(code for code in codes if nothing_to_deliver(root, lane, code))]),
                        "seconds_per_round": sum(done[r["id"]].get("seconds", 0) for r in good),
                        "paused_until": state.get("paused_until"), "waiting": state.get("waiting"),
                        "bytes": folder_bytes(Path(root) / lane)}

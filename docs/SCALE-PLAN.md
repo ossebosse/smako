@@ -10,7 +10,7 @@ Därför finns en separat hämtningskö (`collection_queue.py`) för kommuner so
 i drift. Den är avstängd tills ägaren startar den.
 
 - Varje kedja har en egen mapp med egen databas, butikslista och lås. Kedjorna går
-  samtidigt. Inget i Lund och Malmö läses eller ändras, och ingen prislista byggs.
+  samtidigt, och ingen väntar på att en annan ska bli klar. Inget i Lund och Malmö läses eller ändras, och ingen prislista byggs.
 - En butik i taget per kedja, i kedjans vanliga takt. Varje butik hämtas en gång i
   veckan, utspritt över dygnen.
 - Kön står still när Lund och Malmö hämtas: 02.30–06.45 natten till måndag (alla
@@ -39,7 +39,10 @@ Willys fulla sortiment (2026-12-28) hämtas av samma relä på ägarens dator so
 och Malmös. Servern frågar aldrig Willys själv.
 
 - Reläet frågar servern vilka kommuner som väntar (`municipal_cli relay-scopes --queued`).
-  Listan är tom tills `willys` är påslagen i kön.
+  Listan är tom tills `willys` är påslagen i kön. En kommun där Willys egen butikslista
+  inte har någon nätbutik (Solna, 28 december) står inte med. `status` visar den under
+  `no_online_catalog`. Kampanjbladet hämtas ändå, och det är den hämtningen som håller
+  butikslistan aktuell.
 - Kommuner i drift hämtas alltid först. Säger Willys nej till datorn vilar kön till nästa
   natt. Kön startar inte när en kommun i drift snart ska försöka igen, eller när hämtningen
   skulle bli klar under nattens tysta timmar.

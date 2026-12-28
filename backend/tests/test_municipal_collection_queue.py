@@ -261,6 +261,27 @@ def test_the_queue_is_off_until_somebody_turns_it_on(root, monkeypatch):
     assert dict(scheduled_jobs())["MUNICIPAL_QUEUE_CRON"] == "run_municipal_collection.py"
 
 
+def test_a_chain_at_work_does_not_hold_up_the_others(root, monkeypatch):
+    """2026-12-28: Lidl's second try and four new municipalities waited hours for Hemköp's shops."""
+    from grocery_data.app.services.manual_refresh_operations import RefreshRunLock
+
+    enable(root, "1480", lanes=("hemkop", "lidl", "coop"))
+    monkeypatch.setattr(cli, "live_codes", set)
+    monkeypatch.setenv("MUNICIPAL_QUEUE_ENABLED", "true")
+    asked = []
+
+    def run_lane(root, lane, live):
+        asked.append(lane)
+        if lane == "coop":
+            raise OSError("this chain stops, and lets go of its lock")
+
+    monkeypatch.setattr(worker, "run_lane", run_lane)
+    with RefreshRunLock(root / "hemkop/lane.lock"):
+        assert worker.main() == 2 and sorted(asked) == ["coop", "lidl"]
+    asked.clear()
+    assert worker.main() == 2 and sorted(asked) == ["coop", "hemkop", "lidl"]
+
+
 def test_a_step_refuses_to_run_outside_its_folder(monkeypatch):
     monkeypatch.delenv("MUNICIPAL_QUEUE_LANE", raising=False)
     with pytest.raises(RuntimeError, match="own chain"):
@@ -330,6 +351,31 @@ def test_willys_full_catalogue_is_awaited_from_the_owners_computer_and_never_fet
     monkeypatch.setattr(cq, "quiet_until", lambda now, *, seconds: None)
     enable(root, "1480", "0180", lanes=("lidl",))
     assert scopes("--queued") == [live]
+
+
+def test_a_municipality_without_an_online_willys_is_not_asked_for(root, monkeypatch):
+    """Solna, 2026-12-28: one Willys with a leaflet only, and the computer failed there at every start."""
+    enable(root, "0184", "1480", "0180", lanes=("willys", "willys_flyer"))
+    monkeypatch.setenv("MUNICIPAL_QUEUE_ENABLED", "true")
+    now = datetime(2026, 12, 28, 21, tzinfo=UTC)
+
+    def store_list(code, *online):
+        cq.write_json(root / "willys_flyer/willys-flyer" / code / "source-state.json",
+                      {"inventory": {"stores": [{"online_collection_selected": value} for value in online]}})
+
+    def awaited():
+        return set(cq.awaited_deliveries(root, "willys", set()))
+
+    assert awaited() == {"0184", "1480", "0180"}  # no list yet: nobody knows
+    store_list("0184", False, False)
+    store_list("1480", False, True)
+    store_list("0180")  # an empty list is no answer
+    assert awaited() == {"1480", "0180"}
+    lanes = cq.status_report(root, set(), now=now)["lanes"]
+    assert (lanes["willys"]["units"], lanes["willys"]["no_online_catalog"]) == (2, ["0184"])
+    assert (lanes["willys_flyer"]["units"], lanes["willys_flyer"]["no_online_catalog"]) == (3, [])  # its leaflet is still collected
+    store_list("0184", False, True)  # it opened online: the next leaflet round shows it
+    assert awaited() == {"0184", "1480", "0180"}
 
 
 def _in_the_lane(root, monkeypatch, code, lane="willys"):

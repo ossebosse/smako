@@ -1,7 +1,9 @@
 """Collection for municipalities that are not live: one worker per chain, side by side.
 
-Started every quarter of an hour by cron when ``MUNICIPAL_QUEUE_ENABLED=true``; a copy that
-finds another one running exits at once. Each step is its own process with the chain's own
+Started every quarter of an hour by cron when ``MUNICIPAL_QUEUE_ENABLED=true``. Every chain
+has its own lock: a new copy takes the chains no other copy is working on, and exits at once
+if there are none. Until 2026-12-28 one lock held the whole queue, and a new municipality or
+a second try waited up to six hours for another chain's full catalogues. Each step is its own process with the chain's own
 folder (see grocery_data/app/services/collection_queue.py), so a step that hangs or runs out
 of memory takes nothing else with it. No price list is built and the app is never called.
 """
@@ -125,31 +127,26 @@ def main() -> int:
 
     root = cq.queue_root()
     root.mkdir(parents=True, exist_ok=True)
-    lock = RefreshRunLock(root / "queue.lock")
-    try:
-        lock.acquire()
-    except RefreshAlreadyRunningError:
-        return 0
-    try:
-        live, failed = live_codes(), []
+    live, failed = live_codes(), []
 
-        def work(lane):
-            try:
+    def work(lane):
+        try:
+            with RefreshRunLock(root / lane / "lane.lock"):
                 run_lane(root, lane, live)
-            except Exception as exc:  # noqa: BLE001 - one chain never stops the others
-                failed.append(lane)
-                print(json.dumps({"event": "municipal_collection_lane_failed", "lane": lane,
-                                  "error_type": type(exc).__name__}), flush=True)
+        except RefreshAlreadyRunningError:
+            return  # An earlier copy is still working on this chain.
+        except Exception as exc:  # noqa: BLE001 - one chain never stops the others
+            failed.append(lane)
+            print(json.dumps({"event": "municipal_collection_lane_failed", "lane": lane,
+                              "error_type": type(exc).__name__}), flush=True)
 
-        workers = [threading.Thread(target=work, args=(lane,), name=lane)
-                   for lane in cq.read_queue(root)["lanes"] if lane not in cq.DELIVERED]
-        for worker in workers:
-            worker.start()
-        for worker in workers:
-            worker.join()
-        return 2 if failed else 0
-    finally:
-        lock.release()
+    workers = [threading.Thread(target=work, args=(lane,), name=lane)
+               for lane in cq.read_queue(root)["lanes"] if lane not in cq.DELIVERED]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join()
+    return 2 if failed else 0
 
 
 if __name__ == "__main__":
