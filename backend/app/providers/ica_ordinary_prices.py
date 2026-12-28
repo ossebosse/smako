@@ -8,72 +8,23 @@ Shops with a collected catalogue keep using that and get nothing from here.
 """
 from __future__ import annotations
 
-import json
 import sqlite3
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 
 from app.providers.base import GroceryPriceProvider
 
 from grocery_data.app.domain.campaign_validity import REMEMBERED_PRICE_ROLE
-
-# Checked 2026-12-17 against the two collected ICA catalogues: prices from ended
-# campaigns were still right for most packaged goods two months later, while
-# nearly every large miss was fresh fruit or vegetables.
-MAX_AGE = timedelta(days=60)
-MAX_AGE_FRESH = timedelta(days=14)
-FRESH_CATEGORY = "Frukt & Grönt"
-PARSERS = ("ica-parser-v7", "ica-parser-v8", "ica-parser-v9")
-
-
-def _observed(value) -> datetime:
-    result = datetime.fromisoformat(str(value))
-    return result if result.tzinfo else result.replace(tzinfo=UTC)
+from grocery_data.app.services.ica_shown_prices import shown_prices, young_enough
 
 
 def remembered_rows(database: Path, accounts, *, now: datetime) -> dict[str, list[dict]]:
     """The newest usable ordinary price per shop and barcode, from promoted observations only."""
-    accounts = sorted(accounts)
     if not accounts:
         return {}
-    marks = lambda values: ",".join("?" for _ in values)
     with sqlite3.connect(f"file:{Path(database).resolve().as_posix()}?mode=ro&immutable=1", uri=True) as db:
-        db.row_factory = sqlite3.Row
-        rows = db.execute(f"""
-            SELECT p.id, p.store_external_id, p.gtin, p.name, p.brand, p.category_path, p.canonical_food,
-                   p.product_role, p.product_form, p.semantic_confidence, p.sale_model, p.quantity_confidence,
-                   p.package_quantity, p.package_unit, p.usable_quantity, p.usable_unit, p.sale_unit,
-                   p.observed_at, p.catalog_snapshot_id, sp.source_fields
-            FROM products p JOIN source_products sp ON sp.id=p.source_product_id
-            JOIN catalog_snapshots cs ON cs.id=p.catalog_snapshot_id
-            WHERE cs.state='promoted' AND cs.chain='ica' AND cs.coverage='offers_only'
-              AND cs.parser_version IN ({marks(PARSERS)}) AND cs.scope_key LIKE '%:offer-rows'
-              AND p.store_external_id IN ({marks(accounts)}) AND p.gtin IS NOT NULL
-              AND p.sale_model='fixed_package' AND p.quantity_confidence='exact'
-              AND substr(p.observed_at, 1, 10) >= ?
-            ORDER BY p.observed_at, p.id""",
-            (*PARSERS, *accounts, (now - MAX_AGE).date().isoformat()))
-        newest: dict[tuple[str, str], dict] = {}
-        for raw in rows:
-            fields = json.loads(raw["source_fields"] or "{}")
-            evidence, terms = fields.get("price_evidence") or {}, fields.get("purchase_terms") or {}
-            if (fields.get("variant_count") != 1 or fields.get("verified_store_scope") is not True
-                    or evidence.get("reference_label") != "stores.regularPrice"
-                    or terms.get("critical_blockers") or terms.get("identity_scope") not in {None, "product"}
-                    or terms.get("deposit_status") not in {None, "not_applicable"}):
-                continue
-            try:
-                price, observed = float(evidence.get("reference_regular") or 0), _observed(raw["observed_at"])
-            except ValueError:
-                continue
-            categories = json.loads(raw["category_path"] or "[]")
-            limit = MAX_AGE_FRESH if FRESH_CATEGORY in categories else MAX_AGE
-            if not 0 < price < 100_000 or not now - limit <= observed <= now + timedelta(hours=1):
-                continue
-            row = dict(raw)
-            row.pop("source_fields")
-            newest[(raw["store_external_id"], raw["gtin"])] = {
-                **row, "category_path": categories, "regular_price": price, "observed_at": observed}
+        newest = {(row["store_external_id"], row["gtin"]): row
+                  for row in shown_prices(db, accounts, now=now) if young_enough(row, now=now)}
     result: dict[str, list[dict]] = {}
     for (account, _), row in sorted(newest.items()):
         result.setdefault(account, []).append(row)
