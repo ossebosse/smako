@@ -494,20 +494,25 @@ def prepare_ingredient_search(prepared_universe):
 ROWS_AT_A_TIME = 500
 
 
-def rows_text(rows, *, sort_keys=False):
-    """The same text as json.dumps gives for the whole list, some rows at a time.
+def rows_in_pieces(rows, *, sort_keys=False):
+    """The pieces of what json.dumps gives for the whole list, some rows in each.
 
     One call holds the interpreter until it is done. A city's product facts took
     1-3.5 s in one call, and the whole site waited (measured 2026-12-28).
+    Encoding the joined text took another 0.6-1.9 s, so each piece is bytes.
     """
-    return "[" + ",".join(
-        json.dumps(rows[at:at + ROWS_AT_A_TIME],ensure_ascii=False,sort_keys=sort_keys,separators=(",", ":"))[1:-1]
-        for at in range(0, len(rows), ROWS_AT_A_TIME)) + "]"
+    yield b"["
+    for at in range(0, len(rows), ROWS_AT_A_TIME):
+        if at:
+            yield b","
+        yield json.dumps(rows[at:at + ROWS_AT_A_TIME],ensure_ascii=False,sort_keys=sort_keys,
+                         separators=(",", ":"))[1:-1].encode()
+    yield b"]"
 
 
 def payload_bytes(value):
     if type(value) is list:
-        return rows_text(value, sort_keys=True).encode()
+        return b"".join(rows_in_pieces(value, sort_keys=True))
     return json.dumps(value,ensure_ascii=False,sort_keys=True,separators=(",", ":")).encode()
 
 

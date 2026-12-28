@@ -214,7 +214,7 @@ def test_large_lists_are_written_some_rows_at_a_time_with_the_same_text(monkeypa
     largest = []
     dumps = json.dumps
     monkeypatch.setattr(artifacts.json, "dumps", lambda value, **how: largest.append(len(value)) or dumps(value, **how))
-    assert artifacts.rows_text(rows, sort_keys=sort_keys) == whole
+    assert b"".join(artifacts.rows_in_pieces(rows, sort_keys=sort_keys)) == whole.encode()
     assert max(largest, default=0) <= artifacts.ROWS_AT_A_TIME
     if sort_keys:
         assert artifacts.payload_bytes(rows) == whole.encode()

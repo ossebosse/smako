@@ -773,8 +773,8 @@ appen medan de pågick:
   vara kvar. Den hittade högst två tusen små objekt. Arbete som bygger sådant som blir
   kvar (prislistan, varufakta, kartans rätter, de första förslagen) läggs nu undan i
   stället (`planner_memory.building_what_stays`).
-- **Stora faktablock blev text i ett enda anrop** (1–3,5 s). De skrivs nu 500 rader i
-  taget med exakt samma text (`meal_prepared_artifacts.rows_text`).
+- **Stora faktablock blev text i ett enda anrop** (1–3,5 s). De skrivs och kodas nu 500
+  rader i taget med exakt samma text (`meal_prepared_artifacts.rows_in_pieces`).
 
 En ersatt prislista försvinner ur minnet direkt vid bytet. Sökregistret pekade tidigare
 tillbaka på sin lista, så den gamla låg kvar tills nästa fulla städning. Pekaren är nu
