@@ -60,7 +60,7 @@ def test_nested_or_failed_scope_does_not_consume_or_leak_another_jobs_credit():
 def test_after_a_job_the_frozen_state_is_not_collected_again_until_the_interval(monkeypatch):
     """Owner report 2026-12-04: a full collection after every plan stopped the
     app for 4-5 s. After a job only new objects are collected; the frozen state
-    once an hour (and after each price reload)."""
+    once a day."""
     import gc
     import time
 
@@ -82,3 +82,46 @@ def test_after_a_job_the_frozen_state_is_not_collected_again_until_the_interval(
     finally:
         gc.unfreeze()
 
+
+def test_the_first_job_after_a_start_does_not_collect_everything(monkeypatch):
+    import importlib.util
+    import sys
+
+    spec = importlib.util.spec_from_file_location("planner_memory_after_a_start", planner_memory.__file__)
+    started = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, spec.name, started)
+    spec.loader.exec_module(started)
+    started.reclaim_and_freeze = lambda: pytest.fail("a full collection right after a start")
+    try:
+        started.reclaim_after_job()
+    finally:
+        gc.unfreeze()
+
+
+def test_a_full_collection_while_background_work_builds_looks_through_nothing():
+    """After every new price list the site stood still for 1-2 s, four times (2026-12-28)."""
+    looked_at = []
+
+    def note(phase, info):
+        if phase == "stop" and info["generation"] == 2:
+            looked_at.append(sum(len(gc.get_objects(n)) for n in range(3)))
+
+    try:
+        with planner_memory.building_what_stays():
+            gc.callbacks.append(note)
+            with planner_memory.building_what_stays():  # two pieces of work at once
+                stays = [[number] for number in range(50_000)]
+                gc.collect()
+            gc.collect()
+            gc.callbacks.remove(note)
+            assert max(looked_at) < len(stays) / 10
+            waiting = State()
+            waiting.cycle = waiting
+            gone = weakref.ref(waiting)
+            del waiting
+            gc.collect(1)  # Young garbage is still collected.
+            assert gone() is None
+        assert planner_memory._aside_before_full_collection not in gc.callbacks
+        assert gc.get_freeze_count() >= len(stays)
+    finally:
+        gc.unfreeze()

@@ -1,10 +1,14 @@
 """A price universe from its binary snapshot is the one from its JSON artifact."""
 from __future__ import annotations
 
+import gc
 import hashlib
+import weakref
+from contextlib import nullcontext
 from pathlib import Path
 
 import pytest
+from app.services import planner_memory
 from app.services import price_universe_snapshot as snapshots
 from app.services.price_universe_runtime import PreparedPriceUniverseManager
 
@@ -161,3 +165,34 @@ def test_snapshot_shares_equal_evidence_inside_product_facts(tmp_path):
     # Equal but in another key order: kept apart, so its JSON stays as it was.
     assert list(reordered.field_sources["nutrition.kcal"][0]) == ["kind", "url"]
     assert reordered.field_sources["nutrition.kcal"] is not first.field_sources["nutrition.kcal"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("saved", [False, True])
+async def test_a_replaced_list_is_freed_at_once_and_loading_looks_through_nothing(tmp_path, monkeypatch, saved):
+    """A full collection stops the whole site (4.3 s at a price reload on the server 2026-12-28)."""
+    _, prepared, _, _ = await _build_prepared()
+    artifact = _artifact(prepared, tmp_path)
+    del prepared
+    monkeypatch.setenv("SMAKO_PREPARED_SNAPSHOT_ROOT", str(tmp_path / "snapshots"))
+    if saved:
+        PreparedPriceUniverseManager().load_file_and_activate(artifact)
+    monkeypatch.setattr(planner_memory, "reclaim_and_freeze", lambda: pytest.fail("a full collection"))
+    aside = []
+    monkeypatch.setattr(planner_memory, "building_what_stays", lambda: aside.append(1) or nullcontext())
+    manager = PreparedPriceUniverseManager()
+    replaced = manager.load_file_and_activate(artifact)
+    search = replaced.product_search_index
+    assert search.prepared is replaced and search.universe is replaced.universe
+    gone = [weakref.ref(replaced), weakref.ref(replaced.universe)]
+    enabled = gc.isenabled()
+    gc.disable()
+    try:
+        candidate = PreparedPriceUniverseManager().load_file_and_activate(artifact)
+        assert len(aside) == 2
+        assert manager.activate(candidate) is replaced
+        del replaced, search
+        assert [ref() for ref in gone] == [None, None]
+    finally:
+        if enabled:
+            gc.enable()

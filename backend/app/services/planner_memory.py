@@ -88,11 +88,63 @@ def release_idle_memory(*, generation=2):
 # little in the app; and writing the collector's marks into every object of
 # the app copies each page it still shares with the warm plan processes.
 # After a job only what was created since the last freeze is collected; the
-# frozen state is collected in full after a price reload (price_universe_
-# runtime) and otherwise at most this often.
-FULL_RECLAIM_INTERVAL_SECONDS = 3600.0
-_last_full_reclaim = 0.0
+# frozen state is collected in full at most this often, counted from the start.
+# On the server that takes 5 s and found 37 objects in a whole city's list
+# (2026-12-28). A replaced price list does not wait for it: nothing in the list
+# points back at it (product_search), so it is freed at the swap.
+FULL_RECLAIM_INTERVAL_SECONDS = 24 * 3600.0
+_last_full_reclaim = monotonic()
 _reclaim_lock = Lock()
+
+
+def set_aside():
+    """Keep what background work has built out of later collections; nobody waits for this.
+
+    Python's collector holds the interpreter while it looks at every object
+    that is not frozen, so the whole site stands still. Measured on the server
+    2026-12-28: the first suggestions after a start stopped it for 2.3 s,
+    twice, to look through the product facts and the dishes' prices that the
+    warm-up had built and that stay anyway. Nothing is collected here: objects
+    without cycles are freed as before, and the few cycles that were waiting
+    (about two thousand small objects) go with the next full collection.
+    """
+    gc.freeze()
+    increment_performance_counter("planner_memory_set_aside")
+
+
+_building_lock = Lock()
+_building = 0
+
+
+def _aside_before_full_collection(phase, info):
+    if phase == "start" and info["generation"] == 2:
+        gc.freeze()  # So this collection has nothing to look through.
+
+
+@contextmanager
+def building_what_stays():
+    """Background work that builds millions of objects that all stay.
+
+    Python starts full collections by itself as the objects grow, and each one
+    looks at everything built so far: after every new price list the site
+    stood still for 1.0, 1.5, 1.7 and 2.0 s within a minute (2026-12-28). In
+    here such a collection first sets everything aside. Young objects are
+    collected as usual, so only cycles that live that long wait for the next
+    full collection.
+    """
+    global _building
+    with _building_lock:
+        _building += 1
+        if _building == 1:
+            gc.callbacks.append(_aside_before_full_collection)
+    try:
+        yield
+    finally:
+        with _building_lock:
+            _building -= 1
+            if _building == 0:
+                gc.callbacks.remove(_aside_before_full_collection)
+        set_aside()
 
 
 def reclaim_after_job():

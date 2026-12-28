@@ -605,6 +605,8 @@ class PreparedPriceUniverse:
                 object.__setattr__(self, item.name, item.default_factory())
             elif item.default is not MISSING:
                 object.__setattr__(self, item.name, item.default)
+        if self.product_search_index is not None:
+            self.product_search_index.belong_to(self)
 
     @property
     def oldest_base_observed_at(self) -> datetime | None:
@@ -1115,16 +1117,18 @@ class PreparedPriceUniverseManager:
         release_idle_memory()
         with performance_span("price_universe_atomic_activation"):
             self.activate(prepared)
-        # Freeze the new universe out of later collections now, not only after
-        # the first job (planner_admission): the first plan after a start or a
-        # swap otherwise scans it again and again. The unfreeze inside lets a
-        # replaced universe be collected.
-        from app.services.planner_memory import reclaim_and_freeze
-        reclaim_and_freeze()
         increment_performance_counter("price_universe_serialized_loads")
         return prepared
 
     def load_file_and_activate(self, path: Path) -> PreparedPriceUniverse:
+        # The site answers while a new list is read, and the list stays: no
+        # collection looks through it, now or during the first plan. The list
+        # it replaces is still in use here; it is freed when the app swaps them.
+        from app.services.planner_memory import building_what_stays
+        with building_what_stays():
+            return self._load_file_and_activate(path)
+
+    def _load_file_and_activate(self, path: Path) -> PreparedPriceUniverse:
         resolved = path.resolve(strict=True)
         snapshot = self._snapshot_for(resolved)
         if snapshot is not None:
@@ -1136,8 +1140,6 @@ class PreparedPriceUniverseManager:
                 self.loaded_snapshots.add(snapshot[0])
                 with performance_span("price_universe_atomic_activation"):
                     self.activate(prepared)
-                from app.services.planner_memory import reclaim_and_freeze
-                reclaim_and_freeze()
                 increment_performance_counter("price_universe_snapshot_loads")
                 return prepared
 

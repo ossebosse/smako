@@ -20,6 +20,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from functools import cached_property
 
+from app.services.planner_memory import building_what_stays
 from app.services.universe_retirement import on_retire
 
 logger = logging.getLogger(__name__)
@@ -309,7 +310,8 @@ def load_or_build(prepared, settings):
         path = _path(prepared)
         links = _read(path, prepared) if path is not None and path.is_file() else None
         if links is None:
-            links = build(prepared, settings)
+            with building_what_stays():
+                links = build(prepared, settings)
             if path is not None:
                 try:
                     _write(path, links)
@@ -382,7 +384,8 @@ def _with_links(prepared):
     from app.services import chosen_shops, meal_suggestions
 
     try:
-        meal_suggestions.warm(prepared, pause=_PAUSE)
+        with building_what_stays():
+            meal_suggestions.warm(prepared, pause=_PAUSE)
     except Exception as exc:  # noqa: BLE001 - the first person who asks waits for it instead.
         logger.warning("first_suggestions_failed error_type=%s", type(exc).__name__)
     if chosen_shops.used_for(prepared):  # Then plans can read the chosen shops only.

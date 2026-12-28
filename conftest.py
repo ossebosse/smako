@@ -158,6 +158,7 @@ def _clear_qualification_memory():
 # collection and the real counters. Memory tests use the real collector, and
 # SMAKO_TEST_FULL_GC=1 restores it everywhere.
 _REAL_GC_MODULES = ("test_planner_memory", "test_planner_admission")
+_NO_GC_CALLBACKS: list = []
 
 
 @_pytest.fixture(autouse=True)
@@ -176,5 +177,6 @@ def _young_generation_planner_gc(request, monkeypatch):
         return
     monkeypatch.setattr(_planner_memory, "gc",
                         _Namespace(collect=lambda generation=2: _gc.collect(0),
-                                   freeze=lambda: None, unfreeze=lambda: None))
+                                   freeze=lambda: None, unfreeze=lambda: None,
+                                   callbacks=_NO_GC_CALLBACKS))
     yield
