@@ -30,7 +30,8 @@ Listan med de 40 kommunerna kommer från SCB, folkmängd 30 september 2026
 |---|---|---|
 | Hemköp | Butiker, kampanjer och fullt sortiment per nätbutik | Nätbutiker under 8 000 varor godkänns i kön när två fullständiga hämtningar visar samma storlek. Före drift läggs gränsen in i koden efter granskning |
 | Coop, X:-tra | Butiker och kampanjer. Fullt sortiment för de godkända nätbutikerna | Nya nätbutiker måste hittas och godkännas en och en |
-| City Gross, Lidl | Butiker och det kedjan publicerar per butik | – |
+| City Gross | Butiker och det kedjan publicerar per butik | – |
+| Lidl | Butiker | Rikslistan och reklambladet: en hämtning delas av alla kommuner samma dag, i högst fyra timmar |
 | Willys | Kampanjblad. Fullt sortiment tas emot från ägarens dator (`willys`) | Datorn måste vara igång |
 | ICA | Butiker och erbjudanden | Fullt sortiment kräver en större Primat-nivå |
 
