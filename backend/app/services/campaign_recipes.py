@@ -296,6 +296,8 @@ def schedule(application, settings, prepared, manager, *, delay=20.0):
     import asyncio
     import contextlib
 
+    from app.services import chosen_shops
+
     if os.getenv("SMAKO_STORE_MAP_PREWARM", "1") == "0":
         return "disabled"
     tasks = getattr(application.state, "store_map_tasks", None)
@@ -310,6 +312,14 @@ def schedule(application, settings, prepared, manager, *, delay=20.0):
             await after_source_preparation(application, delay)
             if manager.get_active(prepared.universe.key.scope_id) is prepared:
                 await asyncio.to_thread(prepare, prepared, settings)
+                # With the dishes worked out, plans can read the chosen shops only.
+                while (chosen_shops.used_for(prepared) and id(prepared) not in _retry_at
+                       and manager.get_active(prepared.universe.key.scope_id) is prepared):
+                    if current(prepared) is not None:
+                        threading.Thread(target=chosen_shops.save, args=(prepared,), name="smako-chosen-shops",
+                                         daemon=True).start()
+                        break
+                    await asyncio.sleep(1)
 
     task = asyncio.get_running_loop().create_task(work())
     tasks.add(task)

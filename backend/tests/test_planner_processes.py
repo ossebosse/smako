@@ -379,6 +379,35 @@ def test_a_lock_held_in_another_thread_at_fork_is_free_in_the_plan_process(monke
         thread.join()
 
 
+def test_a_plan_process_can_copy_goods_while_the_app_does(monkeypatch):
+    """2026-12-28: one of six lists asked for at once stood still for 63 s, waiting for this lock."""
+    import threading
+
+    from app.models import compact
+
+    _plan_env(monkeypatch)
+    held, release = threading.Event(), threading.Event()
+
+    def hold():
+        with compact._OWNERSHIP_LOCK:
+            held.set()
+            release.wait(10)
+
+    def work():
+        with compact._OWNERSHIP_LOCK:
+            return 7
+
+    thread = threading.Thread(target=hold)
+    thread.start()
+    held.wait(5)
+    try:
+        started = time.monotonic()
+        assert pp.run_plan_in_process(work) == 7 and time.monotonic() - started < 5
+    finally:
+        release.set()
+        thread.join()
+
+
 def test_shared_resolution_entries_from_a_plan_process_are_kept(monkeypatch):
     from app.services.planner_shared_cache import SharedResolution
 

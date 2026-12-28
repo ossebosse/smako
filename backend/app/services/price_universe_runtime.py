@@ -50,6 +50,7 @@ from app.services.performance_trace import (
     record_performance_seconds,
 )
 from app.services.planner_memory import release_idle_memory
+from app.services.planner_processes import register_fork_safe
 from app.services.price_universe import (
     BasketResultCache,
     CacheStats,
@@ -323,12 +324,17 @@ class MenuSearchResultCache:
         if max_entries < 1:
             raise ValueError("max_entries must be at least one")
         self.max_entries = max_entries
-        self._lock = RLock()
-        self._compute_lock = RLock()
+        self._after_fork()
+        register_fork_safe(self)
         self._values: OrderedDict[str, Any] = OrderedDict()
         self._hits = 0
         self._misses = 0
         self._evictions = 0
+
+    def _after_fork(self) -> None:
+        # Held for as long as the app computes a value, up to seconds.
+        self._lock = RLock()
+        self._compute_lock = RLock()
 
     def get_or_compute(self, key: str, factory: Callable[[], Any]) -> Any:
         with self._compute_lock:
@@ -370,11 +376,16 @@ class PricingProjectionCache:
             raise ValueError("max_entries must be at least one")
         self.max_entries = max_entries
         self._values: OrderedDict[str, EconomicIngredientPool] = OrderedDict()
-        self._lock = RLock()
-        self._compute_lock = RLock()
+        self._after_fork()
+        register_fork_safe(self)
         self._hits = 0
         self._misses = 0
         self._evictions = 0
+
+    def _after_fork(self) -> None:
+        # Held for as long as the app computes a value, up to seconds.
+        self._lock = RLock()
+        self._compute_lock = RLock()
 
     def get_or_compute(
         self,
@@ -921,7 +932,8 @@ class PreparedPriceUniverse:
         else:
             status = "fresh"
         return PriceUniverseDataStatus(
-            price_universe_id=self.universe.universe_id,
+            # A plan from the chosen shops belongs to the published list, like any other.
+            price_universe_id=self.part.whole_id if self.part is not None else self.universe.universe_id,
             built_at=self.universe.built_at,
             snapshot_ids=self.universe.key.snapshot_ids,
             product_count=self.universe.stats.post_pruning_products,

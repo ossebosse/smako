@@ -700,8 +700,36 @@ En rad tar cirka 8 kB i minnet med allt som hör till. Samma 48 listor och förs
 en gång till, nu lästa från fil: alla lika. Bara grön chili skilde bland ingredienserna,
 eftersom betans sparade underlag har felet nedan.
 
-Appen använder inte de sparade butikerna än. Nästa steg är att spara dem när en lista
-tas i bruk och låta inköpslistor och förslag använda dem, först i Lund.
+**I appen, men avstängt (2026-12-28).** `chosen_shops` sparar butikerna när en lista är
+förberedd, och en planprocess kan läsa bara de valda. `SMAKO_SAVED_SHOP_AREAS` säger i
+vilka kommuner ("city:lund,city:malmö" eller "all"); utan den används hela listan. Samma
+svar, men i dag inte snabbare för personen (en process, fem valda recept, första listan
+och sedan median av de tre följande):
+
+| | Hela listan | Läsa in butikerna | Sedan, med bara dem |
+|---|---|---|---|
+| Lund, 4 butiker | 2,5 s / 0,9 s | 1,9 s | 1,8 s / 0,7 s |
+| Malmö, 4 butiker | 4,4 s / 1,3 s | 3,6 s | 2,1 s / 0,7 s |
+| Malmö, 15 butiker | 6,2 s / 2,5 s | 11,1 s | 6,2 s / 2,4 s |
+
+Vinsten kommer när hela listor inte längre behöver ligga i appens minne. Det krävs för 40
+kommuner, och då måste även kartan, sökningen och statusen klara sig utan hela listan.
+Inläsningen kan också bli kortare: bara 52 000 av Malmös 153 500 rader (20 000 av Lunds
+62 300) kan komma med i ett recept. Resten behövs bara när någon söker en egen vara.
+
+### Snabbare första lista och inga listor som fastnar (2026-12-28)
+
+- **Granskade kopplingar letas upp en gång.** Varje ny planprocess gick igenom alla varor
+  efter granskade receptkopplingar (2,6 s i Malmö) och ägarens godkända varor (0,4 s).
+  `found_ahead` gör det när listan tas i bruk, och processerna ärver svaret.
+- **Kvittopriserna** läste alla inställningar 500–900 gånger per lista. Nu läses bara
+  sökvägen till databasen.
+- **Listor som fastnade.** En planprocess är en kopia av appen. Höll en annan tråd ett lås
+  just då följde det med låst, och kopian väntade på det tills tiden var slut: "Vi hann
+  inte hitta en fungerande lista" efter 63–93 s. Det hände 3 av cirka 185 listor när 3–6
+  personer räknade samtidigt (`compact._OWNERSHIP_LOCK`). Nu får varje kopia nya lås för
+  allt som ligger i appens moduler (`planner_processes._renew_locks`). Ett objekt med eget
+  lås som inte ligger direkt i en modul anmäler sig med `register_fork_safe`.
 
 **Grön chili.** Jämförelsen hittade ett fel i minnet som alla förfrågningar delar: ett
 recept som väger chilin fryst tar inte färsk jalapeño, och det svaret användes sedan

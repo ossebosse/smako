@@ -104,6 +104,13 @@ def search_positions(prepared, canonical):
     """Positions of approved products for this ingredient (retrieval only)."""
     if canonical not in ingredients_with_approvals():
         return set()
+    if (part := getattr(prepared, "part", None)) is not None:
+        return set(part.found["approved"].get(canonical, ()))
+    return set(all_positions(prepared).get(canonical, ()))
+
+
+def all_positions(prepared):
+    """{ingredient: positions of its approved products}; goes through every product once."""
     products = prepared.universe.products
     cached = _POSITIONS.get(id(products))
     if cached is None or cached[0] is not products:
@@ -118,7 +125,7 @@ def search_positions(prepared, canonical):
         if len(_POSITIONS) > 4:
             _POSITIONS.clear()
         cached = _POSITIONS[id(products)] = (products, index)
-    return set(cached[1].get(canonical, ()))
+    return cached[1]
 
 
 @on_retire

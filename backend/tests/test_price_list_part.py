@@ -1,15 +1,22 @@
 """A list with only the chosen shops answers as the whole list does (owner decision 2026-12-27)."""
 from __future__ import annotations
 
+import gc
+import weakref
+from dataclasses import dataclass
 from datetime import date, timedelta
 from types import SimpleNamespace
 
 import pytest
 from app.config import Settings
+from app.models import ProductCandidate
 from app.models.personal import ExtraNeed
 from app.services import campaign_recipes, price_list_saved, receipt_prices
 from app.services.generic_items import generic_item_index, generic_search_positions
-from app.services.meal_prepared_artifacts import ingredient_search_positions
+from app.services.meal_prepared_artifacts import (
+    ingredient_search_positions,
+    prepare_ingredient_search,
+)
 from app.services.personal_planner import PersonalPlanner
 from app.services.personal_policy import PolicyConflict
 from app.services.personal_source_facts import (
@@ -25,15 +32,30 @@ from backend.tests.test_personal_planning_v2 import NOW, prepared, product, requ
 GTIN = "7310865004703"
 
 
+@dataclass(frozen=True)
+class Fact:
+    """Product facts, told apart only by their name here."""
+
+    name: str
+    source: str | None = None
+
+
+COMPLETED, COOPS = Fact("completed from another shop"), Fact("coop's")
+
+
 @pytest.fixture
 def whole():
-    return prepared(
+    result = prepared(
         product("Äggula", 200, "g", 40, store="coop"),
         product("Äggulan färsk pasta", 250, "g", 30, store="ica"),
         product("Mjölk", 1000, "ml", 12, store="ica"), product("Mjölk eko", 1000, "ml", 18, store="willys"),
         product("Pasta Penne", 500, "g", 15, store="ica", gtin=GTIN),
         product("Pasta Penne", 500, "g", 11, store="willys", gtin=GTIN),
         product("Bröd", 500, "g", 25, store="willys"))
+    pasta = [ProductCandidate.from_product(p, 1) for p in result.universe.products if p.name == "Pasta Penne"]
+    object.__setattr__(result, "economic_pool", result.economic_pool.model_copy(
+        update={"candidates_by_name": {"pasta": pasta}, "matched_candidates_by_name": {"pasta": pasta[:1]}}))
+    return result
 
 
 def identities(p, positions):
@@ -74,19 +96,34 @@ def test_the_goods_are_judged_by_every_shops_category():
 
 
 def test_facts_and_recipe_prices_come_from_the_whole_list(whole):
-    facts = FactsCollection({("ica", "Mjölk"): "completed from another shop", ("coop", "Äggula"): "not here"})
+    facts = FactsCollection({("ica", "Mjölk"): COMPLETED, ("coop", "Äggula"): COOPS})
     place = {(p.store_id, p.product_id): n for n, p in enumerate(whole.universe.products)}
     need = campaign_recipes.Need("pasta", "g", ((0, 0),), ("ica", "willys"), (
         (place["ica", "Pasta Penne"], 500.0, (15.0,), 1), (place["willys", "Pasta Penne"], 500.0, (11.0,), 1)))
     links = campaign_recipes.Links(whole.universe.universe_id, (need,), {("ica", "Pasta Penne"): (0,), ("willys", "Pasta Penne"): (0,)})
     part = part_of(whole, ["willys"], facts=facts, links=links)
     assert cached_retained_facts(part) == load_retained_facts(part) == {}
-    assert cached_retained_facts(part_of(whole, ["ica"], facts=facts)) == {("ica", "Mjölk"): "completed from another shop"}
+    assert cached_retained_facts(part_of(whole, ["ica"], facts=facts)) == {("ica", "Mjölk"): COMPLETED}
     kept = campaign_recipes.current(part)
     assert (kept.universe_id, kept.needs[0].stores, kept.products) == (part.universe.universe_id, ("willys",), {("willys", "Pasta Penne"): (0,)})
     [(position, *terms)] = kept.needs[0].prices
     assert part.universe.products[position].store_id == "willys" and terms == [500.0, (11.0,), 1]
     assert campaign_recipes.current(part_of(whole, ["ica"], facts=facts)) is None  # Not worked out yet.
+
+
+def test_what_is_worked_out_ahead_goes_with_the_shops(whole, monkeypatch):
+    """Without it each new choice of shops searched for every food of the library again."""
+    monkeypatch.setattr("app.services.declaration_semantics.declaration_food_class",
+                        lambda product, fact: "bread" if fact else None)
+    monkeypatch.setattr("app.services.meal_prepared_artifacts.own_facts", lambda facts: lambda product: facts.get(product.name))
+    part = part_of(whole, ["willys", "coop"], facts=FactsCollection({"Bröd": COMPLETED}, version="with bread"))
+    searched = prepare_ingredient_search(whole)
+    assert set(prepare_ingredient_search(part)) == set(searched)
+    for food, found in searched.items():
+        assert identities(part, prepare_ingredient_search(part)[food]) == {
+            i for i in identities(whole, found) if i[0] in {"willys", "coop"}}
+    assert {part.universe.products[n].name: kind for n, kind in part.part.declared.items()} == {"Bröd": "bread"}
+    assert {food: [c.store_id for c in found] for food, found in part.economic_pool.candidates_by_name.items()} == {"pasta": ["willys"]}
 
 
 def test_a_part_buys_what_the_whole_list_buys(whole):
@@ -170,7 +207,7 @@ def saved(whole, folder, *, facts=None, links=None, **limits):
 
 
 def test_shops_read_back_from_their_files_are_the_same_part(whole, tmp_path):
-    facts = {("ica", "Mjölk"): "completed from another shop", ("coop", "Äggula"): "coop's"}
+    facts = {("ica", "Mjölk"): COMPLETED, ("coop", "Äggula"): COOPS}
     n = next(n for n, p in enumerate(whole.universe.products) if (p.store_id, p.name) == ("willys", "Bröd"))
     links = campaign_recipes.Links(whole.universe.universe_id, (
         campaign_recipes.Need("bröd", "g", ((0, 0),), ("willys",), ((n, 500.0, (25.0,), 1),)),), {("willys", "Bröd"): (0,)})
@@ -181,8 +218,8 @@ def test_shops_read_back_from_their_files_are_the_same_part(whole, tmp_path):
         assert read.economic_pool == expected.economic_pool
         for kind in ("candidates_by_name", "semantic_candidates_by_name", "matched_candidates_by_name"):
             assert getattr(read.economic_pool, kind) == getattr(expected.economic_pool, kind)
-        assert (read.part.facts, read.part.categories, read.part.elsewhere) == (
-            expected.part.facts, expected.part.categories, expected.part.elsewhere)
+        for field in ("facts", "categories", "elsewhere", "found", "declared"):
+            assert getattr(read.part, field) == getattr(expected.part, field)
         assert (read.part.links.needs, read.part.links.products) == (expected.part.links.needs, expected.part.links.products)
         for field in ("groups", "postings", "names", "gtins", "vocabulary", "chain_contexts", "row_count"):
             assert getattr(read.product_search_index, field) == getattr(expected.product_search_index, field)
@@ -207,8 +244,15 @@ def test_a_shop_is_read_once_and_the_least_used_leave_first(whole, tmp_path, mon
     assert again.part(["ica"]) is first and read == ["ica"]
     again.part(["ica", "coop"])
     assert read == ["ica", "coop"]
-    again.part(["willys"])  # Three rows more than the four that are kept.
-    assert again.part(["ica"]) is not first and read == ["ica", "coop", "willys", "ica"]
+    first = weakref.ref(first.universe)
+    gc.disable()
+    try:
+        again.part(["willys"])  # Three rows more than the four that are kept.
+        assert first() is None  # Gone without a garbage collection.
+    finally:
+        gc.enable()
+    again.part(["ica"])
+    assert read == ["ica", "coop", "willys", "ica"]
 
 
 def test_a_damaged_or_unfinished_folder_is_not_used(whole, tmp_path, monkeypatch):
@@ -225,6 +269,6 @@ def test_a_damaged_or_unfinished_folder_is_not_used(whole, tmp_path, monkeypatch
     with pytest.raises(ZeroDivisionError):
         price_list_saved.save(tmp_path, whole, facts=FactsCollection({}), links=None, source_sha256="b" * 64)
     with pytest.raises(price_list_saved.SavedListDamaged):
-        price_list_saved.SavedList(price_list_saved.folder_for(tmp_path, "b" * 64, FactsCollection({}).version), "b" * 64)
-    price_list_saved.remove_others(tmp_path, [again.folder])
-    assert [path.name for path in (tmp_path / "shops").iterdir()] == [again.folder.name]
+        price_list_saved.SavedList(price_list_saved.folder_for(tmp_path, "city:lund", "b" * 64, FactsCollection({}).version), "b" * 64)
+    price_list_saved.remove_siblings(again.folder)
+    assert [path.name for path in again.folder.parent.iterdir()] == [again.folder.name]

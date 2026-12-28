@@ -59,7 +59,7 @@ import warnings
 import weakref
 from collections import deque
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 
 from app.services.universe_retirement import on_retire
 
@@ -544,7 +544,29 @@ def register_fork_safe(obj) -> None:
     _fork_safe.add(obj)
 
 
+_LOCKS = {type(threading.Lock()): threading.Lock, type(threading.RLock()): threading.RLock}
+
+
+def _renew_locks(owner) -> None:
+    for name, value in list(vars(owner).items()):
+        if (new := _LOCKS.get(type(value))) is not None:
+            setattr(owner, name, new())
+
+
 def _reinit_after_fork() -> None:
+    """New locks for everything the app keeps in its modules, and for what is registered.
+
+    The thread that held a lock at the fork does not exist in the child, so nobody would
+    ever release it: a list then waited for its whole time limit (93 s for five chosen
+    recipes when three people asked at once, measured 2026-12-28).
+    """
+    for name, module in list(sys.modules.items()):
+        if name.startswith(("app.", "grocery_data.")) and module is not None:
+            _renew_locks(module)
+            for value in list(vars(module).values()):
+                if type(value).__module__.startswith(("app.", "grocery_data.")) and hasattr(value, "__dict__"):
+                    with suppress(Exception):
+                        _renew_locks(value)
     for obj in list(_fork_safe):
         try:
             obj._after_fork()
@@ -614,6 +636,61 @@ def run_in_processes(items: Sequence, work: Callable[[Sequence], object], *, tim
     finally:
         _settle_workers(largest, slices)
     return [answers[i] for i in sorted(answers)], sorted(missing)
+
+
+def in_plan_process() -> bool:
+    """Whether this is a plan's own process or a warm one, not the app itself."""
+    return _parent_channel is not None
+
+
+def memory_for(size: int) -> bool:
+    """Whether background work of this size fits beside what running plans may still copy."""
+    available = _available_bytes()
+    return available is None or available - _promised_bytes() >= size
+
+
+def copied_bytes() -> int | None:
+    """The memory this process has for itself, on top of what it shares with the app."""
+    return _private_dirty(os.getpid())
+
+
+def run_aside(work: Callable[[], object], *, timeout: float):
+    """Background work in a copy of the app, at the lowest priority; None if it did not finish.
+
+    In the app itself it would hold the interpreter lock that every page needs.
+    """
+    if not _fork_supported():
+        return work()
+    read, write = os.pipe()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", DeprecationWarning)
+        pid = os.fork()
+    if pid == 0:  # pragma: no cover - the copy
+        status = 1
+        try:
+            os.close(read)
+            _child_after_fork()
+            os.nice(19)
+            _send(write, work())
+            status = 0
+        except BaseException:  # noqa: BLE001 - the caller sees that nothing came
+            import traceback
+            traceback.print_exc()
+        finally:
+            os._exit(status)
+    os.close(write)
+    buffer, deadline = bytearray(), time.monotonic() + timeout
+    try:
+        while (left := deadline - time.monotonic()) > 0:
+            if not select.select([read], [], [], min(left, 1.0))[0]:
+                continue
+            if not (chunk := os.read(read, 1 << 20)):
+                break
+            buffer.extend(chunk)
+        return next(_frames(buffer), None)
+    finally:
+        os.close(read)
+        _stop(pid)
 
 
 def _settle_workers(largest: dict[int, int], slices) -> None:

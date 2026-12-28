@@ -8,6 +8,7 @@ from types import MappingProxyType
 
 from app.models.product import QuantityConfidence
 from app.services.ingredient_normalizer import _search_text
+from app.services.universe_retirement import on_retire
 
 PATH = Path(__file__).parents[1] / "data/ingredients/intake-all-20261026.json"
 
@@ -654,9 +655,11 @@ def same_label(evidence, product, global_identity=False):
     same_name = _search_text(product.name) == _search_text(evidence["name"])
     # A fresh-produce yield belongs to the produce shelf; there the category
     # is part of the identity (a product moved to dairy is another food).
-    if evidence.get("identity_basis") == "whole_fresh_produce" and getattr(product, "category", None) != evidence.get("category"):
-        if _chain(product.store_id) == _chain(evidence["store_id"]) or not re.search(r"frukt|grönt|grönsak", (getattr(product, "category", None) or "").casefold()):
-            return False
+    if (evidence.get("identity_basis") == "whole_fresh_produce"
+            and getattr(product, "category", None) != evidence.get("category")
+            and (_chain(product.store_id) == _chain(evidence["store_id"])
+                 or not re.search(r"frukt|grönt|grönsak", (getattr(product, "category", None) or "").casefold()))):
+        return False
     return (same_brand and same_name
             and all(getattr(product, field, None) == evidence.get(field)
                     for field in ("package_quantity", "package_unit", "sale_model")))
@@ -968,7 +971,19 @@ def search_positions(prepared, facts=None):
     Retailer article ids come from each product's provenance or from facts
     bound to that exact product and snapshot, so reviewed links keep finding
     the same article after a new collection.
+
+    Goes through every product (3 s in Malmö), so the app does it when a list is
+    taken into use (meal_prepared_artifacts.found_ahead) and keeps it apart from
+    people's own searches, which would push it out of the small search cache.
     """
+    if (part := getattr(prepared, "part", None)) is not None and facts is part.facts:
+        return part.found["reviewed"]
+    products = prepared.universe.products
+    version = getattr(facts, "version", None) if facts else ""  # None: facts nobody can tell from others.
+    held = _FOUND.get(id(products))
+    if held is not None and held[0] is products and version is not None and (reference_version(), version) in held[1]:
+        return held[1][reference_version(), version]
+
     def compute():
         gtins, scoped, articles = {}, {}, {}
         for row in entries().values():
@@ -996,7 +1011,7 @@ def search_positions(prepared, facts=None):
         labelled = [(name, re.compile(entry[0])) for (name, _form), entry in PACKAGE_WEIGHT_IDENTITIES.items()]
         # "Jalapeño Grön" does not say chili.
         labelled.append(("grön chili", re.compile(FRESH_PRODUCE_LABELS.get("grön chili", r"(?!)") + _FRESH_PRODUCE_WORDS)))
-        for n, product in enumerate(prepared.universe.products):
+        for n, product in enumerate(products):
             provenance = product.source_provenance
             key = (product.store_id, product.product_id, provenance.source_snapshot_id if provenance else None)
             names = gtins.get(getattr(product, "gtin", None), set()) | scoped.get(key, set())
@@ -1010,5 +1025,19 @@ def search_positions(prepared, facts=None):
                 positions.setdefault(name, set()).add(n)
         return MappingProxyType({name: frozenset(values) for name, values in positions.items()})
 
-    version = "" if facts is None else ":" + str(getattr(facts, "version", None) or id(facts))
-    return prepared.product_search_cache.get_or_compute("reviewed-intake-exact:" + reference_version() + version, compute)
+    found = compute()
+    if version is not None:
+        kept = held[1] if held is not None and held[0] is products else {}
+        if len(_FOUND) > 6 or len(kept) > 4:
+            _FOUND.clear()
+        _FOUND[id(products)] = (products, {**kept, (reference_version(), version): found})
+    return found
+
+
+_FOUND: dict[int, tuple[tuple, dict]] = {}  # id(products) -> (products, {versions: name -> positions})
+
+
+@on_retire
+def _drop_replaced_found(prepared) -> None:
+    """The entry keeps the whole product list alive (universe_retirement)."""
+    _FOUND.pop(id(prepared.universe.products), None)
