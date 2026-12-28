@@ -10,6 +10,7 @@ variant rule in structured_offers.py applies unchanged.
 """
 from __future__ import annotations
 
+from copy import copy
 from urllib.parse import urlsplit
 
 from grocery_data.app.domain.unreviewed_fields import shape
@@ -27,6 +28,11 @@ _OFFER_KEYS = frozenset({
 # sends it as a list of codes. Any other value is unreviewed and holds back its own offer.
 _NUTRITION_CODES = ("1", ["1"])
 _ARTICLE_KEYS = frozenset({"brand", "materialId", "onlineName", "unitOfMeasurement", "valueOfMeasurement"})
+# Every reviewed offer has had these. One that lacks a field is held back, never guessed: a cheese
+# without mediaCode (2026-12-26) and loose sweets without materialId (2026-12-28) each hid every
+# campaign in three Göteborg shops. What proves the shop, the dates and the price stops the source.
+_USUAL_OFFER = {"mediaCode": [], "dealRole": [], "isPil": False, "offerHeading": ""}
+_USUAL_ARTICLE = ("materialId", "onlineName", "unitOfMeasurement", "valueOfMeasurement")
 _TERM_KEYS = frozenset({"termStyle", "discountType", "unitOfMeasure", "quantityOfMeasure", "offerPrice",
                         "percentageOff", "steps"})
 # "3 för 2, billigaste på köpet": kept as evidence, never priced (2026-12-17).
@@ -99,11 +105,13 @@ def sanitized_response(payload):
         code = row.get("nutritionCode")
         if code not in (None, [], *_NUTRITION_CODES):
             unreviewed.append({"field": "offer.nutritionCode", "value": shape(row.pop("nutritionCode"))})
-        # On 2026-12-26 one cheese without this field hid 87 offers in each of three Göteborg shops.
-        if "mediaCode" not in row:
-            row["mediaCode"] = []
-            unreviewed.append({"field": "offer.mediaCode", "value": "missing"})
-        # The next one in the same shops: a coffee campaign that names no goods.
+        for field, empty in _USUAL_OFFER.items():
+            if field not in row:
+                row[field] = copy(empty)
+                unreviewed.append({"field": f"offer.{field}", "value": "missing"})
+        unreviewed.extend({"field": f"article.{field}", "value": "missing"}
+                          for field in _USUAL_ARTICLE if any(field not in a for a in row["articles"]))
+        # 2026-12-26: a coffee campaign that names no goods.
         if row["articles"] == []:
             unreviewed.append({"field": "offer.articles", "value": "empty"})
         for field in ("dealRole", "mediaCode"):
@@ -195,14 +203,17 @@ def _row(offer, card, ledger):
         # This service states a limit only in offerLimitationText, which is checked word for word.
         "limitations": ["0"]}
 
-    def variant(article):
-        return {**shared, "id": f"{offer['siteId']}-{offer['offerId']}-{article['materialId']}",
-                "externalId": article["materialId"],
-                "content": {**texts, "brand": article.get("brand"), "onlineProductName": article["onlineName"],
-                            "weightVolume": str(article["valueOfMeasurement"]),
-                            "netContentUnit": article["unitOfMeasurement"]}}
+    def variant(place, article):
+        # Without a number the goods are kept as evidence and can never be bound to a product.
+        number = article.get("materialId")
+        amount_of = article.get("valueOfMeasurement")
+        return {**shared, "id": f"{offer['siteId']}-{offer['offerId']}-{number or f'unnumbered{place}'}",
+                "externalId": number or None,
+                "content": {**texts, "brand": article.get("brand"), "onlineProductName": article.get("onlineName"),
+                            "weightVolume": "" if amount_of is None else str(amount_of),
+                            "netContentUnit": article.get("unitOfMeasurement")}}
 
-    variants = [variant(a) for a in offer["articles"]]
+    variants = [variant(n, a) for n, a in enumerate(offer["articles"], 1)]
     if not variants:
         # Counted and kept as evidence. Without an article number it can never be bound to a product.
         return {**shared, "id": f"{offer['siteId']}-{offer['offerId']}", "externalId": None,
