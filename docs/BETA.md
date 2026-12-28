@@ -1,3 +1,9 @@
+# 2026-12-28: Julveckans släpp: hämtningskön, Alternativ D som standard, snabbare inköpslistor
+
+App `app-58341c45e0ca-9da4084f`, schemaläggare **source-ops-58341c45e0ca**.
+Senaste bytet aktiverades 28 december 13:36 UTC.
+[Aktiveringsjournal](releases/main-20261228/ACTIVATED.md) för alla släpp 24–28 december.
+
 # 2026-12-25 kväll: Rättningar i Alternativ D efter ägarens test
 
 Main `5e894a8`, app `app-5e894a82b6ac-13652d18`, aktiverad 21:52 UTC.
@@ -8,6 +14,28 @@ Main `5e894a8`, app `app-5e894a82b6ac-13652d18`, aktiverad 21:52 UTC.
 Main `7909fe8`, app `app-7909fe8f9fa2-ced6e11d`, aktiverad 13:50 UTC.
 Alternativ D väljs i /admin; A är förvalt.
 [Aktiveringsjournal](releases/main-20261225/ACTIVATED.md).
+
+# 2026-12-24: Börja om, veckan fylls med förslag, butiker som fallerat försöks igen
+
+App `app-7053a235256d-f7ee3c8f` (före den `app-6612bec99e98-7f91d2c2`).
+[Aktiveringsjournal](releases/main-20261228/ACTIVATED.md).
+
+# 2026-12-23: Ett okänt fält stoppar bara sitt erbjudande (Coop, Hemköp)
+
+App `app-77240720edb0-9a4d8800`, schemaläggare **source-ops-65c1a4ed2f06**.
+[Aktiveringsjournal](releases/main-20261223/ACTIVATED.md).
+
+# 2026-12-22 kväll: Förslag i Matplan (Alternativ C), ny schemaläggare
+
+Main `6ee147a`. App `app-6ee147a9477c-b6296b8d`, schemaläggare
+**source-ops-6ee147a9477c**. Hela sortiment hämtas fortfarande båda nätterna.
+[Aktiveringsjournal](releases/main-20261222/ACTIVATED.md).
+
+# 2026-12-22: Alla kampanjer syns på kartan
+
+Main `99877f8`, app `app-99877f86fef7-76841765`, aktiverad 13:47 UTC.
+Schemaläggaren orörd.
+[Aktiveringsjournal](releases/main-20261222/ACTIVATED.md).
 
 # 2026-12-20: Laddningssidan kan avbrytas, procenten följer stegen
 
