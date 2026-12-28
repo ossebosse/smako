@@ -261,6 +261,27 @@ def test_the_queue_is_off_until_somebody_turns_it_on(root, monkeypatch):
     assert dict(scheduled_jobs())["MUNICIPAL_QUEUE_CRON"] == "run_municipal_collection.py"
 
 
+def test_a_chain_at_work_does_not_hold_up_the_others(root, monkeypatch):
+    """2026-12-28: Lidl's second try and four new municipalities waited hours for Hemköp's shops."""
+    from grocery_data.app.services.manual_refresh_operations import RefreshRunLock
+
+    enable(root, "1480", lanes=("hemkop", "lidl", "coop"))
+    monkeypatch.setattr(cli, "live_codes", set)
+    monkeypatch.setenv("MUNICIPAL_QUEUE_ENABLED", "true")
+    asked = []
+
+    def run_lane(root, lane, live):
+        asked.append(lane)
+        if lane == "coop":
+            raise OSError("this chain stops, and lets go of its lock")
+
+    monkeypatch.setattr(worker, "run_lane", run_lane)
+    with RefreshRunLock(root / "hemkop/lane.lock"):
+        assert worker.main() == 2 and sorted(asked) == ["coop", "lidl"]
+    asked.clear()
+    assert worker.main() == 2 and sorted(asked) == ["coop", "hemkop", "lidl"]
+
+
 def test_a_step_refuses_to_run_outside_its_folder(monkeypatch):
     monkeypatch.delenv("MUNICIPAL_QUEUE_LANE", raising=False)
     with pytest.raises(RuntimeError, match="own chain"):
