@@ -119,6 +119,13 @@ def schedule_source_facts_prewarm(settings, universes, *, loader=None, start=Tru
                 shared.get("persistence_failures"))
         report["status"] = ("ready" if report["library"]["status"] == "ready"
                             and all(r["status"] == "ready" for r in report["universes"]) else "partial")
+        if prepare_sources and report["library"]["status"] == "ready":
+            # Last, when nobody waits for it: normally the release has saved it already.
+            from app.services.recipe_library_saved import write_if_missing
+            try:
+                write_if_missing()
+            except Exception:  # The next start reads the packs again.
+                logging.getLogger("uvicorn.error").exception("saved_recipe_library_not_written")
 
     def run() -> None:
         # Startup and municipal reloads share this worker boundary. No planner

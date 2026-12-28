@@ -787,8 +787,25 @@ Inläsningen av Malmös lista för sig, en kärna: 102 s före och 96 s efter. L
 städning: 1,07 s före och 0,00 s efter.
 
 Appen svarar nu så snart prislistorna är inlästa. Uträkningen som gör den första
-matplanen snabb (cirka 35 s) och receptbiblioteket görs i bakgrunden, före varufakta
-(`schedule_source_facts_prewarm(first=...)`). Den som hinner före gör samma arbete själv.
+matplanen snabb och receptbiblioteket görs i bakgrunden, före varufakta
+(`schedule_source_facts_prewarm(first=...)`).
+
+Receptbiblioteket sparas färdigt, som prislistorna (`recipe_library_saved.py`). Att läsa
+329 MB recept, kontrollera dem och räkna om dem till 1–4 portioner tog cirka 90 s av
+processortid vid varje start. Att läsa tillbaka den sparade filen tar 3 s och ger lika
+recept. Filen hör till en biblioteksversion och en kodversion. Släppet sparar den innan
+sidan byts, tillsammans med prislistorna.
+
+Två fel syntes när starten slutade vänta. Två trådar läste biblioteket samtidigt, och
+receptsökningen gjorde det i sidans egen tråd så att alla andra väntade. Nu väntar den
+andra tråden på den första (`computed_once.py`), och sökningen körs i en arbetstråd.
+
+| Mätt i en isolerad kopia på servern | Före | Efter |
+|---|---|---|
+| Sidan svarar efter omstart | cirka 52 s | 9–10 s |
+| Första receptsökningen direkt efter det | 98–162 s utan de två rättelserna | 6–6,5 s |
+| Första förslagen direkt efter det | – | 0,7 s |
+| Släppets förberedelse, medan den gamla sidan svarar | cirka 180 s | 256 s |
 
 Den som skriver nytt bakgrundsarbete ska alltså använda `building_what_stays()` när
 resultatet blir kvar, och aldrig göra om en hel stads rader till text i ett anrop.
