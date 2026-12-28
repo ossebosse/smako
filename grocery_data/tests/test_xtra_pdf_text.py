@@ -3,6 +3,7 @@
 import copy
 import importlib
 import json
+import re
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -103,6 +104,69 @@ def test_shared_binding_failures_block_entire_source(change):
     rows, report = xtra_pdf.parse_pdf(doc, store, "retained")
     accepted, evidence = qualify_rows(rows, store=store, observed_at=doc.fetched_at)
     assert not accepted.products and evidence["shared_blockers"] and report["shared_blocker"]
+
+
+def _reprinted(monkeypatch, period, edition, only, created="20261228000000"):
+    """The real document with another printed week, as Coop prints it around New Year."""
+    store, doc = source()
+    meta, pages = xtra_pdf.read_layout(doc.payload)
+    meta = {**meta, "creationDate": f"D:{created}+00'00'"}
+    changes = [
+        (r"v\.39,\s*21/9\s*[–-]\s*27/9", period),
+        (r"cx_2639", f"cx_{edition}"),
+        (r"(Gäller endast\s+\w+)\s+24/9\s*[–-]\s*(\w+)\s+27/9", only),
+    ]
+    seen = [0] * len(changes)
+    for page in pages:
+        for span in page["spans"]:
+            for i, (old, new) in enumerate(changes):
+                span["text"], count = re.subn(old, new, span["text"])
+                seen[i] += count
+    assert all(seen), seen
+    monkeypatch.setattr(xtra_pdf, "read_layout", lambda _: (meta, pages))
+    rows, report = xtra_pdf.parse_pdf(doc, store, "reprinted")
+    return rows, report, {a["title"]: a for p in report.get("pages", []) for a in p["ads"]}
+
+
+@pytest.mark.parametrize("period", ["v.53, 28/12 2026 – 3/1 2027", "v.53, 28/12–3/1"])
+def test_week_over_new_year_keeps_each_days_own_year(monkeypatch, period):
+    rows, _, ads = _reprinted(monkeypatch, period, "2653", r"\1 31/12 – \2 3/1")
+    assert len(rows.products) == 57
+    assert (ads["Couscous"]["valid_from"], ads["Couscous"]["valid_to"]) == (
+        "2026-12-28",
+        "2027-01-03",
+    )
+    assert (ads["Snacktomater"]["valid_from"], ads["Snacktomater"]["valid_to"]) == (
+        "2026-12-31",
+        "2027-01-03",
+    )
+
+
+@pytest.mark.parametrize(
+    ("only", "dates"),
+    [
+        (r"\1 28/12 – \2 31/12", ("2026-12-28", "2026-12-31")),
+        (r"\1 1/1 – \2 3/1", ("2027-01-01", "2027-01-03")),
+    ],
+)
+def test_shorter_offer_on_one_side_of_new_year_never_gets_the_whole_week(monkeypatch, only, dates):
+    _, _, ads = _reprinted(monkeypatch, "v.53, 28/12 2026 – 3/1 2027", "2653", only)
+    assert (ads["Snacktomater"]["valid_from"], ads["Snacktomater"]["valid_to"]) == dates
+
+
+@pytest.mark.parametrize(
+    ("period", "edition"),
+    [
+        ("v.53, 28/12 2026 – 3/1 2028", "2653"),  # a year too long
+        ("v.53, 28/12 2027 – 3/1 2028", "2653"),  # another year than the edition
+        ("v.52, 28/12 2026 – 3/1 2027", "2652"),  # not that week
+        ("v.53, 28/12 2026 – 3/1 2027", "2753"),
+        ("v.39, 21/9–20/9", "2639"),
+    ],
+)
+def test_period_that_disagrees_with_itself_still_blocks_the_flyer(monkeypatch, period, edition):
+    rows, report, _ = _reprinted(monkeypatch, period, edition, r"\1 31/12 – \2 3/1")
+    assert not rows.products and report["shared_blocker"]
 
 
 def test_adjacent_product_price_swap_fails_independent_package_check(monkeypatch):
