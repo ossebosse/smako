@@ -405,6 +405,7 @@ class LidlParser:
         ):
             raise LidlSchemaError("Lidl offer rows require the separate regional context")
         products: dict[str, SourceProduct] = {}
+        rows: dict[str, dict[str, Any]] = {}
         failures: list[ParseFailure] = []
         for document, reference in raw.with_references(references):
             if document.kind != "offer_page":
@@ -418,6 +419,8 @@ class LidlParser:
                 failures.append(self._failure(reference, ParserErrorCode.SCHEMA_CHANGED, exc))
                 continue
             for position, row in enumerate(page.items):
+                if rows.setdefault(str(row["productId"]), row) is not row and rows[str(row["productId"])] == row:
+                    continue  # The same row once more; LidlClient has proved that nothing is missing.
                 item_reference = f"{reference}#items[{position}].gridbox.data"
                 try:
                     product = self._parse_product(
