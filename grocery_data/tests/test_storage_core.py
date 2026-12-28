@@ -879,3 +879,23 @@ def test_sqlite_savepoints_stay_inside_the_callers_transaction(tmp_path) -> None
             assert connection.execute(text("SELECT count(*) FROM t")).scalar_one() == 0
     finally:
         engine.dispose()
+
+
+def test_towns_on_swedish_letters_are_found(storage) -> None:  # type: ignore[no-untyped-def]
+    """2026-12-28: SQLite's own lower() kept the Ö, so Hemköp Örebro was never found by its town."""
+    from grocery_data.app.storage.models import PhysicalStoreModel
+    from grocery_data.app.storage.repositories import PhysicalStoreRepository
+
+    engine, factory = storage
+    now = datetime(2026, 12, 28, tzinfo=UTC)
+    with session_scope(factory) as session:
+        for number, city in enumerate(("Örebro", "ÄLVSJÖ", "Åre", "Lund")):
+            session.add(PhysicalStoreModel(
+                id=f"physical:hemkop:{number}", chain="hemkop", external_store_id=str(number), external_store_aliases=[],
+                name=f"Hemköp {city}", city=city, official_source="https://www.hemkop.se/axfood/rest/store",
+                discovered_at=now, last_seen_at=now, is_active=True, lifecycle_state="active"))
+    with session_scope(factory) as session:
+        for city in ("Örebro", "örebro", " ÖREBRO ", "Älvsjö", "åre", "lund"):
+            assert [row.city.casefold() for row in PhysicalStoreRepository(session).list_for_city(city)] == [city.strip().casefold()]
+    with engine.connect() as connection:
+        assert connection.exec_driver_sql("SELECT lower(NULL), lower(12), lower('ÅÄÖ')").one() == (None, "12", "åäö")

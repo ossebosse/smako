@@ -30,6 +30,11 @@ def enable_live_sqlite_readers(database: Path) -> None:
             raise RuntimeError('live_source_full_durability_required')
 
 
+def _lower(value: Any) -> Any:
+    """SQLite's own lower() leaves Å, Ä and Ö as they are: no shop in Örebro was ever found by its town."""
+    return value.lower() if isinstance(value, str | bytes) else None if value is None else str(value)
+
+
 def create_database_engine(
     database_url: str,
     *,
@@ -70,6 +75,7 @@ def create_database_engine(
             # outer transaction for the caller. SQLAlchemy emits BEGIN itself
             # instead (its documented pysqlite recipe).
             dbapi_connection.isolation_level = None
+            dbapi_connection.create_function("lower", 1, _lower, deterministic=True)
             cursor = dbapi_connection.cursor()
             cursor.execute("PRAGMA foreign_keys=ON")
             cursor.close()

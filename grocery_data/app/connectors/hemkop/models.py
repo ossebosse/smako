@@ -219,6 +219,17 @@ def top_level_category_paths(tree_fetch: bytes) -> tuple[str, ...]:
     return tree.top_level_paths()
 
 
+def no_online_catalog(tree_fetch: bytes, source_fields: dict[str, object]) -> bool:
+    """Hemköp's own statement that a shop sells nothing online, in both places it says so.
+
+    Hemköp Västerås C on 2026-12-28: the shop list has ``clickAndCollect`` false, and the tree is
+    only its root, with ``valid`` false and no children. One of them alone may be a passing fault.
+    """
+    tree = json.loads(tree_fetch)
+    return (source_fields.get("clickAndCollect") is False and isinstance(tree, dict)
+            and tree.get("valid") is False and tree.get("children") == [])
+
+
 def validated_store_context(payload: object, expected: str) -> bool:
     """Exact observed active store shapes; never infer a picking-base mapping.
 

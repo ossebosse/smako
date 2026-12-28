@@ -267,6 +267,33 @@ def test_a_step_refuses_to_run_outside_its_folder(monkeypatch):
         cli.asyncio.run(cli.run_unit("lidl", "1480", None))
 
 
+@pytest.mark.parametrize("error, status", [("HemkopNoOnlineCatalogFetchError", "ok"), ("ConnectorFetchError", "failed"),
+                                           ("HemkopAccessChallengeFetchError", "blocked")])
+def test_a_shop_without_products_online_has_answered(root, monkeypatch, error, status):
+    """Hemköp Västerås C, 2026-12-28: on the list of online shops, with nothing in it."""
+    from grocery_data import __main__ as collection
+
+    enable(root, "1980", lanes=("hemkop",))
+    _in_the_lane(root, monkeypatch, "1980", lane="hemkop")
+
+    async def collect(args):
+        return {"results": [{"context_store_id": "4265", "status": "failed", "error_type": error}]}, 1
+
+    monkeypatch.setattr(collection, "_run_collect_all", collect)
+    answer = cli.asyncio.run(cli.run_unit("hemkop", "1980", "4265"))
+    assert answer["status"] == status and answer["facts"]["reasons"] == [error]
+    assert answer["facts"].get("no_online_catalog", False) is (status == "ok")
+
+    now = datetime(2026, 12, 28, 19, tzinfo=UTC)
+    state = cq.record({}, {"id": "1980:4265", "kind": "shop"}, status=answer["status"], facts=answer["facts"], started=now, finished=now)
+    monkeypatch.setattr(cq, "online_shops", lambda root, lane, code: ["4265"] if lane == "hemkop" else [])
+    (root / "hemkop").mkdir(parents=True, exist_ok=True)
+    (root / "hemkop/state.json").write_text(json.dumps(state), encoding="utf-8")
+    lane = cq.status_report(root, set(), now=now)["lanes"]["hemkop"]
+    assert lane["no_online_catalog"] == (["1980:4265"] if status == "ok" else [])
+    assert lane["failing"] == ([] if status == "ok" else ["1980:4265"])
+
+
 def test_willys_full_catalogue_is_awaited_from_the_owners_computer_and_never_fetched_here(root, monkeypatch, capsys):
     from grocery_data import municipal_cli
 
@@ -305,12 +332,12 @@ def test_willys_full_catalogue_is_awaited_from_the_owners_computer_and_never_fet
     assert scopes("--queued") == [live]
 
 
-def _in_the_lane(root, monkeypatch, code):
+def _in_the_lane(root, monkeypatch, code, lane="willys"):
     from grocery_data.app.storage import create_database_engine, create_schema
 
-    for name, value in cq.lane_environment(root, "willys", code).items():
+    for name, value in cq.lane_environment(root, lane, code).items():
         monkeypatch.setenv(name, value)
-    cq.write_lane_registry(root, "willys", cq.read_queue(root), [code])
+    cq.write_lane_registry(root, lane, cq.read_queue(root), [code])
     engine = create_database_engine(cq.os.environ["GROCERY_DATABASE_URL"])
     create_schema(engine)
     engine.dispose()

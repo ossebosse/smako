@@ -128,6 +128,8 @@ async def run_unit(lane: str, code: str, shop: str | None, artifact: str | None 
         facts = {"products": max((row.get("products") or 0 for row in rows), default=0),
                  "requests": sum(row.get("requests") or 0 for row in rows),
                  "reasons": sorted({str(row.get("error_type") or row.get("reason") or row.get("status") or "")[:80] for row in rows})}
+        if facts["reasons"] == ["HemkopNoOnlineCatalogFetchError"]:  # An answer, not a failure: asked again next round.
+            return {"status": "ok", "facts": {**facts, "no_online_catalog": True}}
         return {"status": "ok" if ok else "blocked" if refused(rows) else "failed", "facts": facts}
     if lane == "hemkop":
         from grocery_data.app.services.hemkop_municipal_job import run_source_job

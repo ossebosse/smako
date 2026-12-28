@@ -14,6 +14,7 @@ import httpx
 from grocery_data.app.connectors.base import ConnectorFetchError
 from grocery_data.app.connectors.hemkop.models import (
     HemkopCatalogPage,
+    no_online_catalog,
     top_level_category_paths,
     validated_catalog_page,
 )
@@ -84,6 +85,14 @@ class HemkopAccessChallengeFetchError(ConnectorFetchError):
 
 class HemkopRateLimitFetchError(ConnectorFetchError):
     """Persistable fail-closed rate-limit result."""
+
+
+class HemkopNoOnlineCatalog(ValueError):
+    """The shop is on Hemköp's list, and Hemköp says it has no products online."""
+
+
+class HemkopNoOnlineCatalogFetchError(ConnectorFetchError):
+    """Persistable answer from a shop without an online catalogue."""
 
 
 _TRUE_VALUES = frozenset({"1", "true"})
@@ -965,6 +974,8 @@ class HemkopClient:
             documents.append(tree)
             all_paths = top_level_category_paths(tree.payload)
             expected_categories = len(all_paths)
+            if expected_categories == 0 and no_online_catalog(tree.payload, store.source_fields):
+                raise HemkopNoOnlineCatalog(f"Hemköp store {store.external_id} has no online catalog")
             if expected_categories == 0:
                 raise ValueError("Hemköp category tree has no top-level source partitions")
             selected_paths = (
@@ -1216,6 +1227,8 @@ class HemkopClient:
             if isinstance(exc, HemkopAccessChallenge)
             else HemkopRateLimitFetchError
             if isinstance(exc, HemkopRateLimitStop)
+            else HemkopNoOnlineCatalogFetchError
+            if isinstance(exc, HemkopNoOnlineCatalog)
             else ConnectorFetchError
         )
         return error_type(
