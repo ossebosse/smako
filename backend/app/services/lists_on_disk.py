@@ -141,6 +141,8 @@ def make(artifact: Path) -> bool:
             waits += 1
             if waits > WAITS:
                 raise NoMemory("no memory to work out a price list")
+            if waits == 1:
+                logger.warning("list_on_disk_waits reason=memory")
             time.sleep(WAIT_SECONDS)
         return _in_a_process(artifact) and open_saved(artifact) is not None
 

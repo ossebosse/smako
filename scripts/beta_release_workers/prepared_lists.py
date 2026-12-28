@@ -14,18 +14,23 @@ import subprocess
 
 _SAVED_LISTS = "/srv/app/var/prepared_snapshots"
 _MIN_AVAILABLE_KB = 6_000_000
-_CODE = """import sys
+# The library needs 1.8 GB. In a process of its own it gives that back; held while the lists
+# were written, it left too little of the container's 5 GB and the writer waited (2026-12-28).
+_LIBRARY = """import sys
+sys.path[:0] = ['/srv/app/backend', '/srv/app']
+try:
+    from app.services.recipe_library_saved import write_if_missing
+except ImportError:  # An older version, for example when a release is taken back.
+    sys.exit()
+write_if_missing()
+"""
+_CODE = f"""import subprocess, sys
+subprocess.run([sys.executable, '-c', {_LIBRARY!r}], check=False)
 sys.path[:0] = ['/srv/app/backend', '/srv/app']
 from app.main import get_settings, load_configured_price_universe
 from app.services import price_universe_snapshot
 # The running app's own lists stay until the new app has started.
 price_universe_snapshot.remove_others = lambda *_args, **_kwargs: None
-try:
-    from app.services.recipe_library_saved import write_if_missing
-except ImportError:  # An older version, for example when a release is taken back.
-    write_if_missing = None
-if write_if_missing:
-    write_if_missing()
 try:
     from app.services.lists_on_disk import write_before_release
 except ImportError:
