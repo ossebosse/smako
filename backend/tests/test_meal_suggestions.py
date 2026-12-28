@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import random
 from collections import Counter
 from dataclasses import replace
+from itertools import combinations
 from types import SimpleNamespace
 
 import pytest
@@ -486,3 +488,79 @@ def test_the_campaigns_are_read_once_for_each_price_list(area, monkeypatch):
     campaign_recipes.once(area, "test", lambda: read.append(1))
     campaign_recipes.once(other, "test", lambda: read.append(1))
     assert len(read) == 3
+
+
+def _every_group(adding, rows, organic=None):
+    """The slow way: every group of shops, as it was done before 2026-12-28."""
+    first, best = (0,) if adding.has_week else (), None
+    groups = [(*first, *more) for size in range(0 if adding.has_week else 1, adding.most + 1)
+              for more in combinations(range(1, adding.columns), size)]
+    chosen = {here: cost for here in groups if (cost := adding.chosen_cost(here)) is not None}
+    if not chosen:
+        return "forgotten"
+
+    def rank(here):
+        return chosen[here] + adding.extra * (len(here) - len(first))
+
+    least = chosen[min(chosen, key=lambda here: (rank(here), chosen[here]))]
+    for here, cost in chosen.items():
+        plain = adding._bought(rows, here)
+        if None in plain:
+            continue
+        found = (sum(p[0] for p in plain), sum(p[1] for p in plain)) if organic is None else (
+            meal_suggestions._with_share(plain, adding._bought(organic, here), adding.share))
+        if found is not None and (best is None or rank(here) + found[0] < best[0]):
+            best = rank(here) + found[0], (found[0] + max(0.0, cost - least), found[1])
+    return best and best[1]
+
+
+@pytest.mark.parametrize("share", [0, 0.4])
+def test_the_best_shops_are_the_same_as_when_every_group_is_tried(monkeypatch, share):
+    dice, seen = random.Random(20261228), Counter()
+    for _ in range(700):
+        columns, has_week = dice.randint(2, 9), dice.random() < 0.5
+        chains = [[(dice.uniform(5, 60), dice.uniform(1, 5)) if dice.random() < 0.85 else None for _ in range(9)] for _ in range(3)]
+
+        def row(number, columns=columns, has_week=has_week, chains=chains):
+            """One price per column; shops of a chain differ in some goods only."""
+            own = [chain[number] if dice.random() < 0.8 else (dice.uniform(3, 60), 1.0) for chain in dice.choices(chains, k=columns)]
+            return meal_suggestions.Row(own if has_week else [None, *own[1:]])
+
+        adding = object.__new__(meal_suggestions.Adding)
+        adding.__dict__.update(columns=columns, has_week=has_week, extra=dice.choice([0, 10]), limit=dice.choice([None, 0, 1, 2, 5]),
+                               only=None, _least=None, home=(), share=share, together=[row(n) for n in range(dice.randint(1, 4))])
+        rows = [(n, row(4 + n)) for n in range(dice.randint(1, 5))]
+        organic = {n: row(4 + n) for n, _ in rows} if share else None
+        expected = _every_group(adding, [r for _, r in rows], list(organic.values()) if share else None)
+        if share:
+            adding.links = SimpleNamespace(to_buy=lambda *_a, rows=rows: [(n, 1) for n, _ in rows])
+            monkeypatch.setattr(adding, "_organic_row", lambda number, *_a, organic=organic: organic[number], raising=False)
+            found = adding.organic_total(0, None, rows)
+        else:
+            found = adding.total(rows)
+        seen[expected if expected in (None, "forgotten") else "price"] += 1
+        if expected == "forgotten":
+            assert adding.together == []
+        else:
+            assert found == (expected and pytest.approx(expected))
+    assert seen["price"] > 300 and seen["forgotten"] and seen[None]
+
+
+def test_a_city_with_many_shops_is_answered_without_trying_every_group():
+    dice, tried = random.Random(7), Counter()
+    chains = [[(dice.uniform(10, 60), 1.0) for _ in range(20)] for _ in range(6)]
+
+    def shop():
+        own = list(dice.choice(chains))
+        for n in dice.sample(range(20), 2):  # This shop's own campaigns.
+            own[n] = (own[n][0] * 0.7, 1.0)
+        return own
+
+    def price(column):
+        tried["groups"] += 1
+        return sum(p[0] for p in column)
+
+    shops = [[None] * 20, *(shop() for _ in range(200))]
+    found = recipe_costs.best_shops(shops, 2, 10, price=price)
+    assert found and found == recipe_costs.best_shops(shops, 2, 10)
+    assert tried["groups"] < 1_000  # Of 20,100.
