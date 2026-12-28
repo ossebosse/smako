@@ -17,6 +17,7 @@ from pydantic import BaseModel, SerializationInfo, SerializerFunctionWrapHandler
 MAX_PATTERNS = 256
 MAX_FIELD_NAMES = 128
 MAX_POOL_BYTES = 1024 * 1024
+_PLAIN_TEXT = frozenset({str})
 _POOL = {}
 _POOL_BYTES = 0
 _POOL_LOCK = Lock()
@@ -83,15 +84,16 @@ def _compact(model):
     if (
         type(fields) is not set
         or len(fields) > MAX_FIELD_NAMES
-        or any(
-            type(name) is not str or len(name) > 128 or name not in cls.model_fields
-            for name in fields
-        )
+        # Whole sets at once: a price list compares 13 million names here.
+        or not fields <= cls.model_fields.keys()
+        or not _PLAIN_TEXT.issuperset(map(type, fields))
     ):
         return
     key = _FrozenSupplied(fields)
     shared = _POOL.get(key)
     if shared is None:
+        if any(len(name) > 128 for name in key):
+            return
         with _POOL_LOCK:
             shared = _POOL.get(key)
             if shared is None:

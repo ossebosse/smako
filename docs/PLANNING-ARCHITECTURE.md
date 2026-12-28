@@ -702,6 +702,22 @@ alltså någon sekund längre än förut (3–4 s efter den första), flera samt
 Ett förslag i Malmö tar 0,3–0,4 s, och sex samtidiga 2,6–3,2 s. Att skriva en ny lista
 tog 3 minuter för Lund och 7 för Malmö, med 2,2 och 2,5 GB minne som mest.
 
+Samma dag provades Stockholms lista från hämtningskön (122 670 rader) på utvecklingsdatorn.
+Filen blev 194 MB, processen behövde ca 1 GB minne, och resultatet är bit för bit detsamma
+före och efter dessa rättningar:
+
+| Steg | Före | Efter |
+|---|---|---|
+| Läsa in listan | 68 s | 46 s |
+| Skriva filen | 84 s | 33 s |
+
+- Pythons sparfunktion (`pickle`) behåller utrymmet efter ett stort värde och tömmer allt
+  före varje nytt värde. Efter ett stort värde tog varje litet 550 µs i stället för 1 µs.
+- Samma vara säljs i många butiker. Orden i dess namn räknas nu fram en gång.
+- `pure_memo` tar bort flera gamla svar åt gången när det är fullt.
+- Recepten förbereds om när koden ändras. Det tog 10 minuter på utvecklingsdatorn, där varje
+  liten fil väntade 250 ms på disken. Servern behöver 2 ms.
+
 Ersätter lösningen från 27 december, där en planprocess läste in bara de valda butikerna.
 Den gjorde inte listan snabbare, och hela listan måste ändå finnas i minnet för kartan och
 sökningen.
