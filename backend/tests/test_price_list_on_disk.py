@@ -181,6 +181,8 @@ def test_only_what_can_be_bought_today_is_in_a_persons_pool(tmp_path):
     object.__setattr__(whole, "economic_pool", whole.economic_pool.model_copy(
         update={"candidates_by_name": {"pasta": rows}, "matched_candidates_by_name": {"pasta": rows}}))
     read = on_disk(whole, tmp_path)
+    for shop in ("ica", "willys", "finns inte"):
+        assert read.campaign_only_products(shop) == whole.campaign_only_products(shop)
     for day in (NOW, NOW + timedelta(days=1), NOW + timedelta(days=9)):
         for shops in ((), ("ica",)):
             views = [p.request_view(now=day, allowed_context_ids=shops) for p in (whole, read)]
@@ -286,3 +288,54 @@ def test_a_changed_plan_can_run_in_a_warm_process_too(whole, monkeypatch):
     name, payload = plan.warm_personal(request(), Settings(price_provider="mock"), whole, state(),
                                        plan_id="p", replace_slot="s")
     assert planner_processes._WARM_RUNNERS[name](payload) == {"list": whole, "plan_id": "p", "replace_slot": "s"}
+
+
+def test_the_recipes_are_prepared_once_and_not_for_every_municipality(whole, tmp_path, monkeypatch):
+    from app.services import meal_prepared_artifacts as artifacts
+
+    monkeypatch.setenv("RECIPE_PREPARATION_CACHE_ROOT", str(tmp_path / "recipes"))
+    monkeypatch.setattr(artifacts, "_ready_content", None)
+    times = []
+
+    def prepare(recipes):
+        times.append(len(recipes))
+        return {"method_signature": "m"}
+
+    monkeypatch.setattr(artifacts, "prepare_content", prepare)
+    read = on_disk(whole, tmp_path)
+    (tmp_path / "recipes").mkdir(exist_ok=True)
+    first = artifacts.prepare_current_sources(read, read.ahead.facts)
+    assert times and times[0] == first["content_variants"] > 2_000
+    before = len(times)  # The library itself may have asked once too.
+    assert artifacts.prepare_current_sources(read, read.ahead.facts)["content_variants"] == times[0]
+    assert len(times) == before
+    monkeypatch.setenv("RECIPE_PREPARATION_CACHE_ROOT", str(tmp_path / "elsewhere"))
+    (tmp_path / "elsewhere").mkdir(exist_ok=True)
+    artifacts.prepare_current_sources(read, read.ahead.facts)
+    assert len(times) == before + 1  # Another folder has none of it.
+
+
+def test_suggestions_do_not_read_every_campaign_to_ask_for_the_pictures(whole, tmp_path, monkeypatch):
+    from app.config import get_settings
+    from app.services import campaign_images, campaign_recipes
+
+    asked = []
+    monkeypatch.setattr(campaign_images, "prepare", lambda universe_id, products: asked.append(products))
+    read = on_disk(whole, tmp_path)
+    read.ahead.let_go()
+    campaign_recipes.prepare(read, get_settings())
+    assert not len(read.universe.products._recent)  # No product was read.
+    assert [p.product_id for p in asked[0]()] == [
+        p.product_id for p in map(whole.universe.products.__getitem__, campaign_recipes.campaign_positions(whole))]
+
+
+def test_a_lists_campaigns_are_let_go_when_nobody_asks(whole, tmp_path):
+    from app.services import campaign_recipes, store_map
+
+    read, date = on_disk(whole, tmp_path), store_map.today()
+    links = campaign_recipes.current(read)
+    rows = store_map._campaigns(read, links, date)
+    assert store_map._campaigns(read, links, date) is rows
+    campaign_recipes.forget(read)
+    assert store_map._campaigns(read, links, date) == rows
+    assert store_map._campaigns(read, links, date) is not rows

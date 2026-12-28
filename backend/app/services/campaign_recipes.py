@@ -181,9 +181,16 @@ def once(prepared, what, work):
     answer = work()
     with _lock:
         _kept[key] = (weakref.ref(prepared), answer)  # Never what keeps a replaced list in memory.
-        while len(_kept) > 24:
+        while len(_kept) > 240:  # Some for each of forty municipalities.
             _kept.popitem(last=False)
     return answer
+
+
+def forget(prepared):
+    """Let go of what ``once`` keeps for a price list that nobody asks about."""
+    with _lock:
+        for key in [k for k in _kept if k[0] == id(prepared)]:
+            del _kept[key]
 
 
 def campaign_positions(prepared, on_date=None):
@@ -352,8 +359,10 @@ def prepare(prepared, settings):
     """Start the work in the background when somebody opens the map before it is ready."""
     from app.services.campaign_images import prepare as prepare_images
 
-    products = [prepared.universe.products[i] for i in campaign_positions(prepared)]
-    prepare_images(prepared.universe.universe_id, products)
+    # Reading every campaign from a list on disk takes a second, and everybody who asks for
+    # suggestions comes here (2026-12-28).
+    prepare_images(prepared.universe.universe_id, lambda: [
+        prepared.universe.products[i] for i in campaign_positions(prepared)])
     if current(prepared) is None:
         threading.Thread(target=load_or_build, args=(prepared, settings), name="smako-campaign-recipes",
                          daemon=True).start()

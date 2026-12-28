@@ -103,6 +103,7 @@ def write(path: Path, prepared: PreparedPriceUniverse, *, facts, links: Links, s
 
         out.numbers("with campaigns", "I", (
             n for n, p in enumerate(products) if any(is_campaign(p, offer) for offer in p.offers)))
+        out.numbers("campaign only", "I", (n for n, p in enumerate(products) if is_campaign_only(p)))
         out.value("remembered", Counter(p.store_id for p in products if is_remembered_price(p)))
         trace = ProductPlanningTrace(prepared)
         out.value("followed", (trace.products, trace.omitted_products))
@@ -431,6 +432,11 @@ class Ahead:
         self.categories = _Categories(tables)
         self.with_campaigns = tables.numbers("with campaigns")
         self.snapshots = head["snapshots"]
+
+    @cached_property
+    def campaign_only(self):
+        """The positions of the products without an ordinary price."""
+        return frozenset(self._tables.numbers("campaign only"))
 
     @property
     def last_read(self) -> float:

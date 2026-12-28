@@ -804,6 +804,14 @@ class PreparedPriceUniverse:
         object.__setattr__(self, "_store_companions", result)
         return result
 
+    def campaign_only_products(self, context_id: str) -> tuple[Product, ...]:
+        """The shop's products with a campaign and no ordinary price."""
+        if self.ahead is None:
+            return tuple(p for p in self.universe.products_for_context(context_id) if is_campaign_only(p))
+        # A list on disk knows which they are, so the shop's whole range is not read.
+        return tuple(self.universe.products[n] for n in self.universe.indexes.positions("context", context_id)
+                     if n in self.ahead.campaign_only)
+
     @property
     def position_of(self) -> Mapping[tuple[str, str], int]:
         """{(shop, product id): position}, the same for every plan."""

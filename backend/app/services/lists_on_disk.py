@@ -24,12 +24,12 @@ import threading
 import time
 from pathlib import Path
 
-from app.services import price_list_on_disk, price_universe_snapshot
+from app.services import campaign_recipes, price_list_on_disk, price_universe_snapshot
 
 logger = logging.getLogger("uvicorn.error")
 FOLDER = "lists"
-# One list at a time: its process holds the whole list with everything worked out for it.
-NEEDED_BYTES = 4 << 30
+# One list at a time: its process holds the whole list with everything worked out for it (Malmö 2.5 GB).
+NEEDED_BYTES = 3 << 30
 WAIT_SECONDS, WAITS = 30, 20
 WRITE_SECONDS = 1_200
 UNUSED_SECONDS = 600
@@ -185,6 +185,7 @@ def let_unused_go(manager, *, after=UNUSED_SECONDS) -> int:
     for held in manager.active_universes():
         if held.ahead is not None and time.monotonic() - held.ahead.last_read >= after and held.ahead.let_go():
             held.forget_answers()
+            campaign_recipes.forget(held)
             count += 1
     return count
 
