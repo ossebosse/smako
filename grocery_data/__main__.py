@@ -2059,11 +2059,12 @@ def _smoke_load_prepared_universe(path: Path, expected_id: str) -> dict[str, obj
 
     _ensure_backend_import_path()
     from app.services.basket_optimizer import BasketOptimizer
-    from app.services.price_universe_by_store import check_list_by_store
+    from app.services.price_universe_by_store import check_list_by_store, forget_checked_list
     from app.services.price_universe_runtime import PRECOMPUTED_CANONICAL_REQUIREMENTS
 
     started = perf_counter()
     loaded = check_list_by_store(path)
+    forget_checked_list()
     if loaded.universe.universe_id != expected_id:
         raise RuntimeError("active PriceUniverse smoke load returned the wrong identity")
     load_ms = (perf_counter() - started) * 1000

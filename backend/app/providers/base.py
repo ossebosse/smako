@@ -53,8 +53,13 @@ class GroceryPriceProvider(ABC):
         self,
         products: Iterable[Product],
         on_date: date | None = None,
+        *,
+        owned: bool = False,
     ) -> list[Product]:
         """Set effective one-package prices without inventing price data.
+
+        ``owned``: the caller made these products and drops them, so what they hold
+        can move to the result instead of being copied.
 
         A multipack is not applied here: eligibility depends on the eventual
         package count and belongs in the basket calculator.
@@ -106,6 +111,6 @@ class GroceryPriceProvider(ABC):
                 continue
             effective_price = min(eligible_prices)
             result.append(
-                product.model_copy(update={"effective_price": effective_price}, deep=True)
+                product.model_copy(update={"effective_price": effective_price}, deep=not owned)
             )
         return result

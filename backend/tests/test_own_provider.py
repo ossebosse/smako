@@ -210,6 +210,34 @@ async def test_maps_stores_and_uses_public_postal_contract() -> None:
 
 
 @pytest.mark.asyncio
+async def test_only_a_price_build_remembers_the_shops_it_has_asked_for() -> None:
+    asked = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        asked.append(dict(request.url.params))
+        row = {**_store_row(), "coverage": "offers_only"} if "city" in request.url.params else _store_row()
+        return httpx.Response(200, json=_envelope([row]), request=request)
+
+    provider, client = _provider(handler, include_offers_only=True)
+    try:
+        await provider.find_stores("223 50")
+        await provider.find_stores("223 50")
+        assert len(asked) == 2  # live data may have changed
+
+        provider.serves_a_build = True
+        first = await provider.find_offer_stores_in_locality("Lund")
+        first.clear()  # the caller's list is its own
+        again = await provider.find_offer_stores_in_locality("Lund")
+        assert len(asked) == 3 and [s.store_id for s in again] == ["willys:2276"]
+        await provider.find_offer_stores_in_locality("Malmö")
+        # The same postal code with another coverage is another question.
+        await provider.find_stores("22350")
+        assert len(asked) == 5
+    finally:
+        await client.aclose()
+
+
+@pytest.mark.asyncio
 async def test_maps_explicit_price_context_without_chain_special_cases() -> None:
     row = {
         **_store_row(),

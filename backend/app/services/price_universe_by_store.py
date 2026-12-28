@@ -287,9 +287,40 @@ def _write_list(path: Path, artifact: PreparedPriceUniverseArtifact, rows_path: 
         raise OSError("the list's size differs from what was written")
 
 
+_last_checked: tuple[str, Callable[[str], None] | None, PreparedPriceUniverse] | None = None
+
+
 def check_list_by_store(
     path: Path, *, check_key: Callable[[str], None] | None = None
 ) -> PreparedPriceUniverse:
+    """Validate a list file; see ``_check_list`` for what that means.
+
+    A refresh checks the same list three times: when it is built, before it is
+    published and once it is active. Malmö took two minutes each time
+    (2026-12-28). A file with exactly the bytes this process has just approved,
+    under the same key rule, gets the same answer without being read through.
+    """
+    global _last_checked
+    with path.open("rb") as source:
+        digest = hashlib.file_digest(source, "sha256").hexdigest()
+    if _last_checked and _last_checked[0] == digest and check_key in (None, _last_checked[1]):
+        return _last_checked[2]
+    _last_checked = None
+    checked = _check_list(path, check_key)
+    with path.open("rb") as source:
+        if hashlib.file_digest(source, "sha256").hexdigest() != digest:
+            raise ValueError("the list changed while it was checked")
+    _last_checked = digest, check_key, checked
+    return checked
+
+
+def forget_checked_list() -> None:
+    """Let go of the list once nothing will ask about it again."""
+    global _last_checked
+    _last_checked = None
+
+
+def _check_list(path: Path, check_key: Callable[[str], None] | None) -> PreparedPriceUniverse:
     """Validate a list file as strictly as loading it, a shop at a time.
 
     Every row passes its own model, every shop's prices are indexed for
