@@ -48,6 +48,7 @@ from pydantic import TypeAdapter
 from sqlalchemy.pool import NullPool
 
 from grocery_data.app.api.catalog import router as catalog_router
+from grocery_data.app.api.common import OLDEST_PRICE_IN_UNCHANGING_DATABASE
 from grocery_data.app.api.registry import router as registry_router
 from grocery_data.app.domain import Chain, CoverageLevel, is_complete_catalog_coverage
 from grocery_data.app.domain.source_strategy import (
@@ -302,7 +303,9 @@ def _read_only_engine(database: Path) -> tuple[Any, Any, bool]:
         creator=creator,
         poolclass=NullPool,
     )
-    return engine, create_session_factory(engine), compatibility_needed
+    sessions = create_session_factory(engine)
+    sessions.configure(info={OLDEST_PRICE_IN_UNCHANGING_DATABASE: {}})  # opened with immutable=1
+    return engine, sessions, compatibility_needed
 
 
 def _read_only_app(session_factory: Any) -> FastAPI:
