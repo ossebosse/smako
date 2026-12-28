@@ -326,6 +326,36 @@ def test_backup_of_live_wal_database_is_self_contained(
         writer.close()
 
 
+def test_a_backup_is_copied_once_while_somebody_writes(monkeypatch, tmp_path: Path) -> None:
+    source, destination = tmp_path / "live.sqlite", tmp_path / "bundle/copy.sqlite"
+    writer = sqlite3.connect(source)
+    assert writer.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
+    writer.execute("CREATE TABLE rows (value BLOB)")
+    writer.executemany("INSERT INTO rows VALUES (?)", [(b"x" * 100_000,)] * 300)
+    writer.commit()
+    left = []
+
+    class Watched(sqlite3.Connection):
+        def backup(self, target, **options):
+            def written(_status, remaining, _total):
+                left.append(remaining)
+                if len(left) < 20:  # A copy that starts over must still end, so that the test does.
+                    writer.execute("INSERT INTO rows VALUES (?)", (b"new",))
+                    writer.commit()
+
+            super().backup(target, progress=written, **options)
+
+    connect = sqlite3.connect
+    monkeypatch.setattr(backup_module.sqlite3, "connect",
+                        lambda *args, **options: connect(*args, factory=Watched, **options))
+    backup_module._backup_database(source, destination)
+    assert len(left) >= 3 and left == sorted(set(left), reverse=True)
+    with connect(destination) as copy:
+        assert copy.execute("SELECT count(*) FROM rows").fetchone()[0] == 300
+    assert writer.execute("SELECT count(*) FROM rows").fetchone()[0] > 300
+    writer.close()
+
+
 def test_backup_restore_round_trip_includes_wal_visible_rows_and_active_artifacts(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
