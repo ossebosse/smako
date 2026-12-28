@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import weakref
 from bisect import bisect_left
 from collections import defaultdict
 from collections.abc import Mapping
@@ -217,7 +218,7 @@ class ProductSearchIndex:
     """Immutable postings and prevalidated contracts prepared before activation."""
 
     def __init__(self, prepared: PreparedPriceUniverse):
-        self.prepared = prepared
+        self.belong_to(prepared)
         self.stores = MappingProxyType({s.store_id: s for s in prepared.stores})
         postings, names, groups, gtins = (defaultdict(set) for _ in range(4))
         row_keys, contracts, supplied_sets = {}, {}, {}
@@ -309,7 +310,7 @@ class ProductSearchIndex:
 
     def divided(self, shops):
         """{shop: its own entries}, in the positions of the whole list (price_list_part)."""
-        products = self.prepared.universe.products
+        products = self.universe.products
         found = {shop: {"groups": {}, "contracts": {}, "postings": {}, "names": {}, "gtins": {}} for shop in shops}
         sold_in = {}
         for key, positions in self.groups.items():
@@ -332,6 +333,23 @@ class ProductSearchIndex:
             "non_human_food": self.non_human_food.intersection(entries["groups"]),
         } for shop, entries in found.items()}
 
+    def belong_to(self, prepared) -> None:
+        """Know the list without keeping it: a replaced list is then freed at once.
+
+        If the two held each other, hundreds of MB would wait for a full garbage
+        collection, which stops the whole site for seconds.
+        """
+        self.universe = prepared.universe
+        self._list = weakref.ref(prepared)
+
+    @property
+    def prepared(self) -> PreparedPriceUniverse:
+        return self._list()
+
+    def __getstate__(self):
+        # A saved list says so again when it is read (PreparedPriceUniverse.__setstate__).
+        return {name: value for name, value in self.__dict__.items() if name not in {"_list", "universe"}}
+
     @classmethod
     def joined(cls, prepared, shops, place, *, vocabulary, chains):
         """The index of the divided ``shops`` together, without reading their rows again.
@@ -341,7 +359,7 @@ class ProductSearchIndex:
         when nobody has it, and must do so for a part exactly when it does for the whole list.
         """
         part = object.__new__(cls)
-        part.prepared = prepared
+        part.belong_to(prepared)
         part.stores = MappingProxyType({s.store_id: s for s in prepared.stores})
         groups = {}
         for shop in shops:
@@ -514,7 +532,7 @@ class ProductSearchIndex:
         )
 
     def _price(self, position, states, target_date, user):
-        product = self.prepared.universe.products[position]
+        product = self.universe.products[position]
         store = self.stores[product.store_id]
         contracts = self.contracts[position]
         if product.purchase_terms and any(o.price_basis_unit == 'kg' for o in product.offers):
@@ -694,7 +712,7 @@ class ProductSearchIndex:
         # Bounded by the immutable beta dataset; no raw-row scan. Only postings hits.
         for key in sorted(keys):
             positions = [
-                i for i in self.groups[key] if self.prepared.universe.products[i].store_id in usable
+                i for i in self.groups[key] if self.universe.products[i].store_id in usable
             ]
             if not positions:
                 continue
@@ -702,11 +720,11 @@ class ProductSearchIndex:
             # not manufacture another store; retain its latest observation.
             positions = list(
                 {
-                    self.prepared.universe.products[i].store_id: i
+                    self.universe.products[i].store_id: i
                     for i in sorted(
                         positions,
                         key=lambda i: (
-                            self.prepared.universe.products[i].source_provenance.source_observed_at,
+                            self.universe.products[i].source_provenance.source_observed_at,
                             i,
                         ),
                     )
@@ -717,7 +735,7 @@ class ProductSearchIndex:
                 try:
                     prices.append(self._price(i, states, target_date, user))
                 except ValueError:
-                    if self.prepared.universe.products[i].price is not None:
+                    if self.universe.products[i].price is not None:
                         raise
                     # An optional offer outside its period supplies no price.
                     continue
@@ -732,7 +750,7 @@ class ProductSearchIndex:
                     p["store_name"],
                 )
             )
-            product = self.prepared.universe.products[positions[0]]
+            product = self.universe.products[positions[0]]
             verified = bool(product.gtin and product.gtin in self.gtins)
             row = {
                 "product_key": key,
@@ -830,8 +848,8 @@ class ProductSearchIndex:
             )
         return {
             "query": request.query,
-            "price_universe_id": self.prepared.universe.universe_id,
-            "price_area": self.prepared.universe.key.city,
+            "price_universe_id": self.universe.universe_id,
+            "price_area": self.universe.key.city,
             "postal_code": request.postal_code,
             "semantics": "exact_identity" if specific else "matching_alternatives",
             "exact_gtin": barcode,

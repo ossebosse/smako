@@ -179,3 +179,24 @@ def test_only_one_heavy_preparation_runs_at_a_time():
     finally:
         release.set()
     assert second_entered.wait(5)
+
+
+def test_what_is_prepared_is_set_aside_so_no_collection_stops_the_site_for_it(monkeypatch):
+    from contextlib import contextmanager
+
+    from app.services import source_facts_prewarm
+
+    steps = []
+
+    @contextmanager
+    def building():
+        steps.append("start")
+        yield
+        steps.append("aside")
+
+    monkeypatch.setattr(source_facts_prewarm, "building_what_stays", building)
+    schedule_source_facts_prewarm(
+        _settings(), [_universe("lund")], start=False, preparer=_prepare,
+        loader=lambda prepared: steps.append(prepared.universe.universe_id) or {},
+        library_warmer=lambda: steps.append("library"))
+    assert steps == ["start", "library", "lund", "aside"]

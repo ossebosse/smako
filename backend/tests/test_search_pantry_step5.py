@@ -10,13 +10,14 @@ def item(name, price=10, **change):
     return product(name, 500, "g", price, identity=name).model_copy(update=change)
 
 
-INDEX = prepared(
+PREPARED = prepared(
     item("Isbergssallat"), item("Sallad Isberg", 12), item("Ärter Frysta"), item("Druvor Gröna Klass 1"),
     item("Blandfärs 20%"), item("Köttfärspaj", 30), item("Ägg 6p Medium", 25), item("Pasta utan ägg", 5),
     item("Lax Back Loin", 60), item("Lax Mousse", 4, category="Husdjur > Katt > Kattmat", product_role="non_human_food"),
     item("Ris Långkornigt", 20), item("Ris Kyckling & Grönsaker", 3, category="Barn > Barnmat"),
     item("Jordgubbssylt", 22), item("Frukostflingor", 1), item("Mjöl Fioreglut", 30), item("Vetemjöl", 15),
-).product_search_index
+)
+INDEX = PREPARED.product_search_index
 
 
 def names(query):
@@ -75,9 +76,9 @@ def test_pantry_asks_for_egg_size_and_the_kind_of_broad_words():
 
 
 def test_the_shops_category_ranks_the_food_above_dishes_that_mention_it():
-    index = prepared(
+    prices = prepared(
         item("Ost & Broccoli Soppa", 5, category="Soppor"), item("Hushållsost 26%", 60, category="Mejeri > Ost"),
         item("Ost Riven Mild", 30, category="Mejeri > Ost > Riven ost"),
-    ).product_search_index
-    result = index.search(ProductSearchRequest(query="ost"), now=NOW, stale_hours=10**6, warning_hours=10**6)
+    )
+    result = prices.product_search_index.search(ProductSearchRequest(query="ost"), now=NOW, stale_hours=10**6, warning_hours=10**6)
     assert [r["name"] for r in result["results"]] == ["Ost Riven Mild", "Hushållsost 26%", "Ost & Broccoli Soppa"]

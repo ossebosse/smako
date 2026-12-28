@@ -15,6 +15,7 @@ import hashlib
 import os
 import shutil
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from time import perf_counter
@@ -396,11 +397,19 @@ class _Digest:
         return self._hash.hexdigest()
 
 
+@dataclass
+class _OneStore:
+    """What the search index reads of a price list."""
+
+    stores: tuple[SimpleNamespace, ...]
+    universe: SimpleNamespace
+
+
 def _index_store(products: Sequence[Product]) -> None:
     """The search index proves that every row's price contracts can be read."""
     from app.services.product_search import ProductSearchIndex
 
     first = products[0]
-    ProductSearchIndex(SimpleNamespace(  # type: ignore[arg-type]
+    ProductSearchIndex(_OneStore(  # type: ignore[arg-type]
         stores=(SimpleNamespace(store_id=first.store_id, chain=first.chain or ""),),
         universe=SimpleNamespace(products=products)))

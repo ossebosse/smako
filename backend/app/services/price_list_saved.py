@@ -99,9 +99,5 @@ class SavedList:
             for kept, rows in ((self._parts, lambda part: len(part.universe.products)),
                                (self._pieces, lambda piece: len(piece.products))):
                 while len(kept) > 1 and sum(map(rows, kept.values())) > self._kept_rows:
-                    _, left = kept.popitem(last=False)
-                    if kept is self._parts:
-                        # They point at each other, and a plan process keeps its shops out of the
-                        # garbage collection (chosen_shops), so nothing else would free them.
-                        left.product_search_index.prepared = None
+                    kept.popitem(last=False)
             return self._parts[key]

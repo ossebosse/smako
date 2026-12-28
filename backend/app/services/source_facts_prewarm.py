@@ -18,6 +18,8 @@ import threading
 from time import perf_counter
 from typing import Any
 
+from app.services.planner_memory import building_what_stays
+
 _PREPARATION_LOCK = threading.RLock()
 
 
@@ -122,7 +124,7 @@ def schedule_source_facts_prewarm(settings, universes, *, loader=None, start=Tru
         # Startup and municipal reloads share this worker boundary. No planner
         # admission slot or user profile is involved, and warm-ups cannot race
         # each other through the full current library.
-        with _PREPARATION_LOCK:
+        with _PREPARATION_LOCK, building_what_stays():
             prepare()
 
     report["status"] = "scheduled"

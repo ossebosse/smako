@@ -82,3 +82,31 @@ def test_after_a_job_the_frozen_state_is_not_collected_again_until_the_interval(
     finally:
         gc.unfreeze()
 
+
+def test_a_full_collection_while_background_work_builds_looks_through_nothing():
+    """After every new price list the site stood still for 1-2 s, four times (2026-12-28)."""
+    looked_at = []
+
+    def note(phase, info):
+        if phase == "stop" and info["generation"] == 2:
+            looked_at.append(sum(len(gc.get_objects(n)) for n in range(3)))
+
+    try:
+        with planner_memory.building_what_stays():
+            gc.callbacks.append(note)
+            with planner_memory.building_what_stays():  # two pieces of work at once
+                stays = [[number] for number in range(50_000)]
+                gc.collect()
+            gc.collect()
+            gc.callbacks.remove(note)
+            assert max(looked_at) < len(stays) / 10
+            waiting = State()
+            waiting.cycle = waiting
+            gone = weakref.ref(waiting)
+            del waiting
+            gc.collect(1)  # Young garbage is still collected.
+            assert gone() is None
+        assert planner_memory._aside_before_full_collection not in gc.callbacks
+        assert gc.get_freeze_count() >= len(stays)
+    finally:
+        gc.unfreeze()
