@@ -14,6 +14,7 @@ import logging
 import os
 import threading
 import time
+import weakref
 from collections import OrderedDict
 from contextlib import suppress
 from dataclasses import dataclass, field
@@ -27,6 +28,7 @@ SKIPPED = frozenset({"salt", "svartpeppar", "vatten"})
 ROLES = {"primary": 0, "vegetable": 1, "side": 1, "sauce": 2, "flavour": 3}
 PORTIONS = 2
 KEPT_HOUSEHOLDS = 8  # Pairs of (staples at home, portions) whose amounts are kept.
+KEPT_AMOUNTS = 16_000  # Pairs of (need, amount) with the cheapest purchase in every shop; one portion size has 3,000.
 _PAUSE = 0.004  # Lets people's requests in between two ingredients.
 
 _lock = threading.Lock()
@@ -35,6 +37,7 @@ _links: dict[int, Links] = {}
 _building: set[int] = set()
 _progress: dict[int, int] = {}  # Per cent done of the work going on now.
 _retry_at: dict[int, float] = {}  # After a failure; every visit to the map would otherwise start over.
+_kept: OrderedDict[tuple, tuple] = OrderedDict()  # See once().
 RETRY_SECONDS = 600
 
 
@@ -92,6 +95,35 @@ class Links:
             known[index] = to_buy(recipe, self.by_recipe.get(index, ()), home)
         return known[index]
 
+    @cached_property
+    def _lowest(self):
+        return {}
+
+    def lowest(self, number, amount, products, *, keep=True):
+        """[(price context, (to pay, used), position)]: the cheapest purchase of ``amount`` in each shop.
+
+        The same for everybody, so it is kept for the next person when ``amount`` is one that
+        dishes ask for. Who avoids the cheapest product has to look at the others too.
+        """
+        from app.services.recipe_costs import buy
+
+        key = (number, amount)
+        if (known := self._lowest.get(key)) is not None:
+            return known
+        best = {}
+        for position, *terms in self.needs[number].prices:
+            if (found := buy(terms, amount)) is None:
+                continue
+            context = products[position].store_id
+            if context not in best or found < best[context][0]:
+                best[context] = (found, position)
+        answer = tuple((context, *row) for context, row in best.items())
+        if keep:
+            if len(self._lowest) >= KEPT_AMOUNTS:
+                self._lowest.clear()
+            self._lowest[key] = answer
+        return answer
+
 
 def library():
     from app.services.recipe_library import _registered_portions
@@ -123,17 +155,38 @@ def is_campaign(product, offer):
     return offer.price < product.price * (offer.required_packages or 1) - 0.005
 
 
+def once(prepared, what, work):
+    """``work()`` for a price list, kept until the list is replaced; nobody may change the answer.
+
+    Reading every product takes a tenth of a second in a large city, and nobody else is
+    answered meanwhile. The map and the suggestions did it at every visit (2026-12-28).
+    """
+    key = (id(prepared), what)
+    with _lock:
+        if (found := _kept.get(key)) is not None and found[0]() is prepared:
+            _kept.move_to_end(key)
+            return found[1]
+    answer = work()
+    with _lock:
+        _kept[key] = (weakref.ref(prepared), answer)  # Never what keeps a replaced list in memory.
+        while len(_kept) > 24:
+            _kept.popitem(last=False)
+    return answer
+
+
 def campaign_positions(prepared, on_date=None):
     """Items with a campaign that is not over; with a date, only those valid that day."""
+    products = prepared.universe.products
     if on_date is not None:
-        return [i for i, p in enumerate(prepared.universe.products)
-                if any(o.is_active(on_date) and is_campaign(p, o) for o in p.offers)]
+        return once(prepared, ("campaigns", on_date), lambda: [
+            i for i, p in enumerate(products) if any(o.is_active(on_date) and is_campaign(p, o) for o in p.offers)])
     from datetime import datetime
     from zoneinfo import ZoneInfo
 
     today = datetime.now(ZoneInfo("Europe/Stockholm")).date()
-    return [i for i, p in enumerate(prepared.universe.products)
-            if any((o.valid_to is None or o.valid_to >= today) and is_campaign(p, o) for o in p.offers)]
+    return once(prepared, ("campaigns from", today), lambda: [
+        i for i, p in enumerate(products)
+        if any((o.valid_to is None or o.valid_to >= today) and is_campaign(p, o) for o in p.offers)])
 
 
 def current(prepared):
@@ -296,8 +349,6 @@ def schedule(application, settings, prepared, manager, *, delay=20.0):
     import asyncio
     import contextlib
 
-    from app.services import chosen_shops
-
     if os.getenv("SMAKO_STORE_MAP_PREWARM", "1") == "0":
         return "disabled"
     tasks = getattr(application.state, "store_map_tasks", None)
@@ -312,11 +363,10 @@ def schedule(application, settings, prepared, manager, *, delay=20.0):
             await after_source_preparation(application, delay)
             if manager.get_active(prepared.universe.key.scope_id) is prepared:
                 await asyncio.to_thread(prepare, prepared, settings)
-                # With the dishes worked out, plans can read the chosen shops only.
-                while (chosen_shops.used_for(prepared) and id(prepared) not in _retry_at
+                while (id(prepared) not in _retry_at
                        and manager.get_active(prepared.universe.key.scope_id) is prepared):
                     if current(prepared) is not None:
-                        threading.Thread(target=chosen_shops.save, args=(prepared,), name="smako-chosen-shops",
+                        threading.Thread(target=_with_links, args=(prepared,), name="smako-first-suggestions",
                                          daemon=True).start()
                         break
                     await asyncio.sleep(1)
@@ -325,6 +375,18 @@ def schedule(application, settings, prepared, manager, *, delay=20.0):
     tasks.add(task)
     task.add_done_callback(tasks.discard)
     return "scheduled"
+
+
+def _with_links(prepared):
+    """What people soon ask for, once the dishes are worked out."""
+    from app.services import chosen_shops, meal_suggestions
+
+    try:
+        meal_suggestions.warm(prepared, pause=_PAUSE)
+    except Exception as exc:  # noqa: BLE001 - the first person who asks waits for it instead.
+        logger.warning("first_suggestions_failed error_type=%s", type(exc).__name__)
+    if chosen_shops.used_for(prepared):  # Then plans can read the chosen shops only.
+        chosen_shops.save(prepared)
 
 
 async def close(application):
@@ -342,3 +404,5 @@ def _drop(prepared):
     with _lock:
         _links.pop(id(prepared), None)
         _retry_at.pop(id(prepared), None)
+        for key in [k for k in _kept if k[0] == id(prepared)]:
+            del _kept[key]

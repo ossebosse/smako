@@ -17,6 +17,7 @@ when the person adds it, so these prices are shown as approximate.
 
 from __future__ import annotations
 
+import time
 from collections import Counter
 from dataclasses import dataclass
 from functools import lru_cache
@@ -51,6 +52,16 @@ class Week:
     store_ids: tuple[str, ...] = ()  # The shops the plan buys in now.
 
 
+class Row(list):
+    """[(to pay, of which used) or None] per column, and the least anybody has to pay."""
+
+    __slots__ = ("least",)
+
+    def __init__(self, prices):
+        super().__init__(prices)
+        self.least = min((p[0] for p in self if p), default=None)
+
+
 class Adding:
     """Prices for adding a dish to one person's week."""
 
@@ -78,7 +89,7 @@ class Adding:
         self.numbers = {}
         for number, need in enumerate(links.needs):
             self.numbers.setdefault((need.ingredient, need.unit), []).append(number)
-        self._suits, self._costs, self._organic_costs = {}, {}, {}
+        self._suits, self._costs, self._organic_costs, self._rows = {}, {}, {}, {}
         self.organic, self.share = organic, share  # product -> bool, and the least part of the cost (0-1).
         self.nutrition = nutrition
         self.stock, self.needed_for = self._stock(prepared, pantry), {}
@@ -139,8 +150,11 @@ class Adding:
         """(for the cache, positions or None for all): with nutrition limits only products that declare them."""
         return (None, None) if self.nutrition is None else self.nutrition.products(number, recipe)
 
-    def _in_shops(self, number, amount, recipe):
-        """[cheapest purchase of ``amount`` per column]; (0, 0) when nothing has to be bought."""
+    def _in_shops(self, number, amount, recipe, *, keep=False):
+        """[cheapest purchase of ``amount`` per column]; (0, 0) when nothing has to be bought.
+
+        ``keep``: other people's dishes ask for the same amount.
+        """
         kind, may = self._may_buy(number, recipe)
         key = (number, round(amount, 3), kind)
         if key not in self._costs:
@@ -148,26 +162,41 @@ class Adding:
             if amount <= 1e-6:
                 row = [(0.0, 0.0)] * self.columns
             else:
-                for position, *terms in self.links.needs[number].prices:
-                    column = self.column.get(self.products[position].store_id)
-                    if column is None or (found := recipe_costs.buy(terms, amount)) is None:
+                others = set()  # Shops whose cheapest product the person may not have.
+                for context, found, position in self.links.lowest(number, amount, self.products, keep=keep):
+                    if (column := self.column.get(context)) is None:
                         continue
+                    if (may is not None and position not in may) or not self._suitable(position):
+                        others.add(context)
+                    elif row[column] is None or found < row[column]:
+                        row[column] = found
+                for position, *terms in self.links.needs[number].prices if others else ():
+                    if ((context := self.products[position].store_id) not in others
+                            or (found := recipe_costs.buy(terms, amount)) is None):
+                        continue
+                    column = self.column[context]
                     if ((row[column] is None or found < row[column]) and (may is None or position in may)
                             and self._suitable(position)):
                         row[column] = found
-            self._costs[key] = row
+            self._costs[key] = Row(row)
         return self._costs[key]
 
     def row(self, number, amount, recipe):
         """[(more to pay, of which used)] per column for ``amount`` more of the ingredient."""
+        key = (number, round(amount, 3), self._may_buy(number, recipe)[0])
+        if key not in self._rows:
+            self._rows[key] = self._row(number, amount, recipe)
+        return self._rows[key]
+
+    def _row(self, number, amount, recipe):
         need = self.links.needs[number]
         key = (need.ingredient, need.unit)
         before, stock = self.needed.get(key, 0), self.stock.get(key, 0)
         if not before and not stock:
-            return self._in_shops(number, amount, recipe)  # Nothing to share with: most foods of most dishes.
+            return self._in_shops(number, amount, recipe, keep=True)  # Nothing to share with: most foods of most dishes.
         bought, wanted = max(0.0, before - stock), max(0.0, before + amount - stock)
         with_it, without = self._in_shops(number, wanted, recipe), self._in_shops(number, bought, recipe)
-        alone = self._in_shops(number, wanted - bought, recipe)
+        alone = self._in_shops(number, wanted - bought, recipe, keep=not stock)
         row = []
         for column in range(self.columns):
             options = [alone[column]]
@@ -175,7 +204,7 @@ class Adding:
                 more = with_it[column][0] - without[column][0]
                 options.append((max(0.0, more), max(0.0, with_it[column][1] - without[column][1])))
             row.append(min((o for o in options if o), default=None))
-        return row
+        return Row(row)
 
     def _organic_row(self, number, amount, recipe):
         """[cheapest organic purchase per column] for what has to be bought for ``amount`` more."""
@@ -349,6 +378,25 @@ def _naming(term, _library):
     from app.services.personal_policy import recipe_names
 
     return frozenset(n for n, recipe in enumerate(campaign_recipes.library()) if recipe_names(term, recipe))
+
+
+def warm(prepared, *, portions=(2, 4), home=("salt", "svartpeppar", "rapsolja"), pause=0.0):
+    """Work out what a usual household's first suggestions need, before anybody asks.
+
+    ``home`` is what the page has ticked from the start (core.js DEFAULTS). It takes a few
+    seconds for each portion size, and other requests are let in between the dishes.
+    """
+    links, library = campaign_recipes.current(prepared), campaign_recipes.library()
+    if links is None:
+        return
+    _kinds(id(library))
+    for servings in portions:
+        for index, recipe in enumerate(library):
+            wanted = recipe_costs.in_portions(recipe, servings)
+            for number, amount in links.to_buy(index, wanted, frozenset(home)) or ():
+                links.lowest(number, amount, prepared.universe.products)
+            if pause and index % 20 == 0:
+                time.sleep(pause)
 
 
 ALLOWED = {"mixed": ("vegetarian", *MIX), "meat": ("meat", "chicken"), "pescetarian": ("vegetarian", "fish")}
@@ -552,10 +600,9 @@ def suggest(prepared, choices, *, week=None, servings=2, shopping=None, pantry=(
             continue
         least = 0.0
         for _, row in rows:
-            cheapest = min((p[0] for p in row if p), default=None)
-            if cheapest is None:
+            if row.least is None:
                 break  # Nobody the person shops at sells it.
-            least += cheapest
+            least += row.least
         else:
             factor = 1 + LESS_POPULAR * (5 - liked)
             waiting.append((least * factor, factor, base, index, wanted, rows))

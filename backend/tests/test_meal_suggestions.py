@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -428,3 +429,60 @@ def test_what_a_dish_needs_is_worked_out_once_per_household(area, monkeypatch):
     for number in range(campaign_recipes.KEPT_HOUSEHOLDS + 3):
         links.to_buy(0, DISHES[0], frozenset({f"staple {number}"}))
     assert len(links._to_buy) == campaign_recipes.KEPT_HOUSEHOLDS
+
+
+def test_the_cheapest_purchases_are_shared_but_never_a_product_somebody_avoids(area, monkeypatch):
+    """What one person's dishes cost is kept for the next (2026-12-28), except what the next one may not have."""
+    asked, original = [], recipe_costs.buy
+    monkeypatch.setattr(recipe_costs, "buy", lambda terms, amount: asked.append(amount) or original(terms, amount))
+    first = added(area)
+    assert asked
+    asked.clear()
+    assert added(area) == first and not asked
+    # The cheapest cream is refused, so the other shop's is used; the first answer is unchanged.
+    monkeypatch.setattr(store_map, "_checker", lambda *_: lambda product: product.name != "Grädde ICA")
+    without = added(area, choices=store_map.MapChoices(allergies=["ägg"]))[0]
+    assert without["Gräddpasta"] == 40 and first[0]["Gräddpasta"] == 30
+    assert added(area) == first
+
+
+def test_another_product_in_the_same_shop_is_used_when_the_cheapest_is_avoided(area, monkeypatch):
+    links = campaign_recipes.current(area)
+    place = {item.name: n for n, item in enumerate(area.universe.products)}
+    cream = links.needs[0]
+    dear = (place["Pasta ICA"], 500.0, (33.0, 66.0), 1)  # Stands in for a dearer cream at ICA.
+    monkeypatch.setitem(campaign_recipes._links, id(area), campaign_recipes.Links(
+        links.universe_id, (replace(cream, prices=(*cream.prices, dear)), *links.needs[1:]), {}))
+    monkeypatch.setattr(store_map, "_checker", lambda *_: lambda product: product.name != "Grädde ICA")
+    adding = meal_suggestions.Adding(area, campaign_recipes.current(area), Week(), store_map.ANYWHERE,
+                                     accepted=store_map._checker(area, None))
+    ica, coop = (adding.column[s] for s in ("ica", "coop"))
+    row = adding.row(0, 250, DISHES[0])
+    assert (row[ica][0], row[coop][0], row.least) == (33, 30, 30)
+
+
+def test_the_first_suggestions_are_prepared_for_a_usual_household(area, monkeypatch):
+    meal_suggestions.warm(area)
+    links = campaign_recipes.current(area)
+    monkeypatch.setattr(recipe_costs, "to_buy", lambda *_: pytest.fail("worked out again"))
+    monkeypatch.setattr(recipe_costs, "buy", lambda *_: pytest.fail("priced again"))
+    assert added(area, at_home=("salt", "svartpeppar", "rapsolja"))[0]["Gräddpasta"] == 30
+    for number in range(campaign_recipes.KEPT_AMOUNTS + 1):
+        links._lowest[0, number] = ()
+    monkeypatch.undo()
+    links.lowest(0, 0.5, area.universe.products)
+    assert len(links._lowest) == 1
+
+
+def test_the_campaigns_are_read_once_for_each_price_list(area, monkeypatch):
+    read, original = [], campaign_recipes.is_campaign
+    monkeypatch.setattr(campaign_recipes, "is_campaign", lambda *a: read.append(1) or original(*a))
+    other = prepared(*(product(n, size, unit, price, store=store) for n, unit, size, price, store in ITEMS))
+    for _ in range(2):
+        assert campaign_recipes.once(area, "test", lambda: read.append(1) or [1]) == [1]
+        assert campaign_recipes.once(other, "test", lambda: read.append(1) or [2]) == [2]
+    assert len(read) == 2
+    campaign_recipes._drop(area)
+    campaign_recipes.once(area, "test", lambda: read.append(1))
+    campaign_recipes.once(other, "test", lambda: read.append(1))
+    assert len(read) == 3

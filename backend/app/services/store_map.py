@@ -380,7 +380,8 @@ def _campaigns_unread(prepared, store, now=None):
 def shops(prepared, contexts, choices, shopping=ANYWHERE):
     """Markers for the shops of an area; ``contexts`` comes from the ordinary shop lookup."""
     by_id, rows = {s.store_id: s for s in prepared.stores}, []
-    ordinary = Counter(p.store_id for p in prepared.universe.products if is_remembered_price(p))
+    ordinary = campaign_recipes.once(prepared, "remembered prices", lambda: Counter(
+        p.store_id for p in prepared.universe.products if is_remembered_price(p)))
     for context in contexts:
         store = by_id.get(context["context_id"])
         if store is None or str(store.price_context_type or "").casefold() == "online_fulfillment":
