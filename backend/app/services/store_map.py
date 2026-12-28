@@ -270,6 +270,23 @@ _cache: OrderedDict = OrderedDict()
 _cache_lock = Lock()
 
 
+def _campaigns(prepared, links, date):
+    """[(what the item can be bought for, its row)]: today's campaigns, the same whatever a person chooses."""
+    keys, picture = prepared.product_keys, campaign_images.enabled()
+
+    def work():
+        rows = []
+        for position in campaign_recipes.campaign_positions(prepared, date):
+            product = prepared.universe.products[position]
+            if (offer := _best_offer(product, date)) is not None:
+                needs = links.products.get((product.store_id, product.product_id), ()) if links else ()
+                row = _offer_row(product, offer, keys.get(position), picture=picture)
+                rows.append((position, needs, {**row, "food": _food(product), "shelf": _shelf(product)}))
+        return rows
+
+    return campaign_recipes.once(prepared, ("campaign rows", date, links is not None, picture), work)
+
+
 def _area(prepared, choices, shopping):
     """Every shop's campaigns with the number of suitable dishes, for one set of choices."""
     links, date = campaign_recipes.current(prepared), today()
@@ -282,7 +299,7 @@ def _area(prepared, choices, shopping):
     # Before the links are ready the shops and campaigns are shown without touching the library.
     recipes = campaign_recipes.library() if links else ()
     suitable = suitable_recipes(choices) if links else frozenset()
-    accepted = _checker(prepared, choices) if links else None
+    accepted = _checker(prepared, choices) if links and choices.avoided else None
 
     @cache
     def dishes(shop, position):
@@ -296,28 +313,21 @@ def _area(prepared, choices, shopping):
                 fits[base] = min(rank, fits.get(base, rank))
         return fits, others
 
-    keys = {i: k for k, positions in prepared.product_search_index.groups.items() for i in positions}
     result = {}
-    for position in campaign_recipes.campaign_positions(prepared, date):
-        product = prepared.universe.products[position]
-        offer = _best_offer(product, date)
-        if offer is None:
-            continue
-        row = _offer_row(product, offer, keys.get(position), picture=campaign_images.enabled())
-        needs = links.products.get((product.store_id, product.product_id), ()) if links else ()
+    for position, needs, row in _campaigns(prepared, links, date):
         fits, others = {}, set()
         for number in needs:
-            suits, against = dishes(product.store_id, number)
+            suits, against = dishes(row["store_id"], number)
             for base, rank in suits.items():
                 fits[base] = min(rank, fits.get(base, rank))
             others |= against
         # A herb or spice belongs to hundreds of dishes; a main ingredient decides the dish.
         main = {b for b, rank in fits.items() if rank < 3} or set(fits)
-        ok = not needs or accepted(product)
-        row.update(recipes=len(main) if ok else 0, hidden=len(others - fits.keys()) if ok else len(others | fits.keys()),
-                   rank=min(fits.values(), default=9) if ok else 9, checked=ok, food=_food(product),
-                   shelf=_shelf(product))
-        result.setdefault(product.store_id, []).append(row)
+        ok = not needs or accepted is None or accepted(prepared.universe.products[position])
+        result.setdefault(row["store_id"], []).append({
+            **row, "recipes": len(main) if ok else 0,
+            "hidden": len(others - fits.keys()) if ok else len(others | fits.keys()),
+            "rank": min(fits.values(), default=9) if ok else 9, "checked": ok})
     with _cache_lock:
         _cache[key] = result
         while len(_cache) > 12:
@@ -380,8 +390,9 @@ def _campaigns_unread(prepared, store, now=None):
 def shops(prepared, contexts, choices, shopping=ANYWHERE):
     """Markers for the shops of an area; ``contexts`` comes from the ordinary shop lookup."""
     by_id, rows = {s.store_id: s for s in prepared.stores}, []
-    ordinary = campaign_recipes.once(prepared, "remembered prices", lambda: Counter(
-        p.store_id for p in prepared.universe.products if is_remembered_price(p)))
+    ordinary = prepared.ahead.remembered if getattr(prepared, "ahead", None) is not None else campaign_recipes.once(
+        prepared, "remembered prices", lambda: Counter(
+            p.store_id for p in prepared.universe.products if is_remembered_price(p)))
     for context in contexts:
         store = by_id.get(context["context_id"])
         if store is None or str(store.price_context_type or "").casefold() == "online_fulfillment":
@@ -402,8 +413,10 @@ def shops(prepared, contexts, choices, shopping=ANYWHERE):
 
 def campaign_product(prepared, store_id, product_id):
     """The item while its campaign lasts, otherwise None."""
-    return next((p for i in campaign_recipes.campaign_positions(prepared, today())
-                 if (p := prepared.universe.products[i]).store_id == store_id and p.product_id == product_id), None)
+    position, date = prepared.position_of.get((store_id, product_id)), today()
+    current = campaign_recipes.once(prepared, ("campaign places", date), lambda: frozenset(
+        campaign_recipes.campaign_positions(prepared, date)))
+    return prepared.universe.products[position] if position in current else None
 
 
 def recipes_for(prepared, store_id, product_id, choices, servings, shopping=ANYWHERE, *, at_home=(), sort="fit"):

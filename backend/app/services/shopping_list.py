@@ -109,9 +109,7 @@ def generic_positions(prepared, query):
 
     canonical = canonicalize_ingredient_name(query)
     positions = set(ingredient_search_positions(prepared, query, complete=False))
-    for entry in prepared.universe.indexes.canonical:
-        if entry.key == canonical:
-            positions.update(entry.product_indexes)
+    positions.update(prepared.universe.indexes.positions("canonical", canonical))
     return positions
 
 

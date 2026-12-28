@@ -7,10 +7,8 @@ def _store(store_id, name, coverage):
     return SimpleNamespace(store_id=store_id, name=name, coverage=coverage)
 
 
-def _planner(stores, selected, elsewhere=None):
-    part = None if elsewhere is None else SimpleNamespace(elsewhere=tuple(elsewhere))
-    return SimpleNamespace(view=SimpleNamespace(stores=stores), store_ids=set(selected),
-                           prepared=SimpleNamespace(part=part))
+def _planner(stores, selected):
+    return SimpleNamespace(view=SimpleNamespace(stores=stores), store_ids=set(selected))
 
 
 STORES = [
@@ -43,9 +41,3 @@ def test_no_suggestion_when_the_area_has_no_complete_store():
 
     assert "bara kampanjpriser" in hint
     assert "fullt sortiment" not in hint
-
-
-def test_a_list_with_only_the_chosen_stores_suggests_the_same_ones():
-    chosen = {"ica-1", "lidl-1"}
-    whole = PersonalPlanner._campaign_only_scope_hint(_planner(STORES, chosen))
-    assert PersonalPlanner._campaign_only_scope_hint(_planner(STORES[:2], chosen, STORES[2:])) == whole

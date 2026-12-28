@@ -87,7 +87,10 @@ def allowed(address):
 
 
 def prepare(universe_id, products):
-    """Build the index for one price universe in the background, once."""
+    """Build the index for one price universe in the background, once.
+
+    ``products`` gives the products; it is only called when the index is missing.
+    """
     root = cache_root()
     if not enabled() or root is None:
         return
@@ -95,7 +98,7 @@ def prepare(universe_id, products):
         if universe_id in _indexes or universe_id in _building:
             return
         _building.add(universe_id)
-    threading.Thread(target=_build, args=(universe_id, tuple(products), root), name="smako-campaign-images",
+    threading.Thread(target=_build, args=(universe_id, products, root), name="smako-campaign-images",
                      daemon=True).start()
 
 
@@ -104,22 +107,23 @@ def _database_path():
     return address.split("///", 1)[1].split("?")[0] if address.startswith("sqlite") and "///" in address else ""
 
 
-def _build(universe_id, products, root):
+def _build(universe_id, wanted, root):
     try:
         path = root / f"index-{hashlib.sha256(universe_id.encode()).hexdigest()[:32]}.json"
         if path.is_file():
             index = json.loads(path.read_text(encoding="utf-8"))
         else:
             database = _database_path()
+            if not database:
+                return
+            products = tuple(wanted())
             request = {
                 "database": database, "raw_root": os.getenv("GROCERY_RAW_SNAPSHOT_ROOT", ""),
-                "grocery_root": str(Path(database).parent) if database else "",
+                "grocery_root": str(Path(database).parent),
                 "snapshots": sorted({p.source_provenance.source_snapshot_id for p in products if p.source_provenance
                                      and p.source_provenance.source_channel == "catalog"}),
                 "items": [{"id": p.product_id, "keys": keys_for(p)} for p in products],
             }
-            if not database:
-                return
             done = subprocess.run([sys.executable, str(Path(__file__).with_name("campaign_image_index.py"))],
                                   input=json.dumps(request).encode(), capture_output=True,
                                   timeout=BUILD_SECONDS, check=True)
@@ -132,7 +136,7 @@ def _build(universe_id, products, root):
             _indexes[universe_id] = index
             while len(_indexes) > 6:
                 _indexes.pop(next(iter(_indexes)))
-        logger.info("campaign_images_ready items=%s pictures=%s", len(products), len(index))
+        logger.info("campaign_images_ready pictures=%s", len(index))
     except Exception as exc:  # noqa: BLE001 -- pictures are optional; the map shows icons.
         logger.warning("campaign_images_failed error_type=%s", type(exc).__name__)
     finally:

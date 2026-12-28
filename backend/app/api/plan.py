@@ -243,7 +243,6 @@ async def _run_admitted_plan(
     settings: Settings,
 ) -> PlanResponse:
     if request.personal is not None:
-        from app.services import chosen_shops
         from app.services.personal_planner import PersonalPlanner
         from app.services.personal_store import PersonalStore
         from app.services.planner_artifacts import OwnedPlannerArtifacts
@@ -260,18 +259,14 @@ async def _run_admitted_plan(
         # it must neither block the event loop nor precede a long queue wait.
         # A plan without owned artifacts can run in a warm plan process
         # (planner_processes.run_plan_warm), which plans from these inputs.
-        # A plan process reads only the chosen shops once they are saved.
-        saved = chosen_shops.saved_for(prepared)
-        warm = warm_personal(request, settings, prepared, state, saved) if artifacts is None else None
+        warm = warm_personal(request, settings, prepared, state) if artifacts is None else None
         return await _run_personal_work(
             request,
             http_request,
             settings,
             state["revision"],
             lambda: _run_personal_thread(
-                lambda: PersonalPlanner(request, settings,
-                    chosen_shops.of_request(prepared, request, saved) if artifacts is None else prepared,
-                    state, artifacts=artifacts).create(),
+                lambda: PersonalPlanner(request, settings, prepared, state, artifacts=artifacts).create(),
                 warm=warm,
             ),
         )
@@ -293,23 +288,22 @@ async def _run_admitted_plan(
         ) from exc
 
 
-def warm_personal(request, settings, prepared, state, saved, *, plan_id=None, replace_slot=None):
+def warm_personal(request, settings, prepared, state, *, plan_id=None, replace_slot=None):
     """A personal plan as a warm plan process gets it: (runner, payload)."""
     return "personal_create", (request, settings, request.postal_code, prepared.universe.universe_id,
-                               state, saved, plan_id, replace_slot)
+                               state, plan_id, replace_slot)
 
 
 def _warm_personal_create(payload):
     """A personal plan in a warm plan process (run_plan_warm)."""
-    from app.services import chosen_shops
     from app.services.personal_planner import PersonalPlanner
     from app.services.planner_processes import WarmStale
 
-    request, settings, postal_code, universe_id, state, saved, plan_id, replace_slot = payload
+    request, settings, postal_code, universe_id, state, plan_id, replace_slot = payload
     prepared = GLOBAL_PREPARED_PRICE_UNIVERSES.get_for_request(postal_code, {})
     if prepared is None or prepared.universe.universe_id != universe_id:
         raise WarmStale(universe_id)
-    return PersonalPlanner(request, settings, chosen_shops.of_request(prepared, request, saved), state,
+    return PersonalPlanner(request, settings, prepared, state,
                            plan_id=plan_id).create(replace_slot=replace_slot)
 
 

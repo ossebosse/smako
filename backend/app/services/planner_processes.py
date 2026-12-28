@@ -654,45 +654,6 @@ def copied_bytes() -> int | None:
     return _private_dirty(os.getpid())
 
 
-def run_aside(work: Callable[[], object], *, timeout: float):
-    """Background work in a copy of the app, at the lowest priority; None if it did not finish.
-
-    In the app itself it would hold the interpreter lock that every page needs.
-    """
-    if not _fork_supported():
-        return work()
-    read, write = os.pipe()
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", DeprecationWarning)
-        pid = os.fork()
-    if pid == 0:  # pragma: no cover - the copy
-        status = 1
-        try:
-            os.close(read)
-            _child_after_fork()
-            os.nice(19)
-            _send(write, work())
-            status = 0
-        except BaseException:  # noqa: BLE001 - the caller sees that nothing came
-            import traceback
-            traceback.print_exc()
-        finally:
-            os._exit(status)
-    os.close(write)
-    buffer, deadline = bytearray(), time.monotonic() + timeout
-    try:
-        while (left := deadline - time.monotonic()) > 0:
-            if not select.select([read], [], [], min(left, 1.0))[0]:
-                continue
-            if not (chunk := os.read(read, 1 << 20)):
-                break
-            buffer.extend(chunk)
-        return next(_frames(buffer), None)
-    finally:
-        os.close(read)
-        _stop(pid)
-
-
 def _settle_workers(largest: dict[int, int], slices) -> None:
     peak, per_item = 0, 0.0
     for index, size in largest.items():

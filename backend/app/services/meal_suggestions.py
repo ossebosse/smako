@@ -73,6 +73,7 @@ class Adding:
 
         self.links, self.home, self.accepted = links, frozenset(home), accepted
         self.products = prepared.universe.products
+        self.shop_at = recipe_costs.shop_at(self.products)
         online = {s.store_id for s in prepared.stores
                   if str(s.price_context_type or "").casefold() == "online_fulfillment"}
         chosen = {shop_contexts(prepared, s) - online for s in week.store_ids} - {frozenset()}
@@ -112,19 +113,14 @@ class Adding:
         """{(ingredient, unit): amount at home that a recipe can use}"""
         from app.services.ingredient_normalizer import canonicalize_ingredient_name
 
-        stock, sold_for = {}, None
+        stock = {}
         for item in pantry:
             if (item.unusable or not item.food or not item.quantity or item.prepared_origin
                     or item.form in _OTHER_FORMS):
                 continue
             if item.product_key:
-                if sold_for is None:
-                    sold_for = {}
-                    for need in self.links.needs:
-                        for position, *_ in need.prices:
-                            sold_for.setdefault(position, set()).add((need.ingredient, need.unit))
                 positions = prepared.product_search_index.groups.get(item.product_key, ())
-                keys = {k for p in positions if self._suitable(p) for k in sold_for.get(p, ())}
+                keys = {k for p in positions if self._suitable(p) for k in self.links.foods_at.get(p, ())}
             elif self.accepted is not None:
                 continue  # A typed name says nothing about allergens.
             else:
@@ -172,7 +168,7 @@ class Adding:
                     elif row[column] is None or found < row[column]:
                         row[column] = found
                 for position, *terms in self.links.needs[number].prices if others else ():
-                    if ((context := self.products[position].store_id) not in others
+                    if ((context := self.shop_at(position)) not in others
                             or (found := recipe_costs.buy(terms, amount)) is None):
                         continue
                     column = self.column[context]
@@ -400,15 +396,20 @@ def warm(prepared, *, portions=(2, 4), home=("salt", "svartpeppar", "rapsolja"),
     ``home`` is what the page has ticked from the start (core.js DEFAULTS). It takes a few
     seconds for each portion size, and other requests are let in between the dishes.
     """
-    links, library = campaign_recipes.current(prepared), campaign_recipes.library()
+    links = campaign_recipes.current(prepared)
     if links is None:
         return
-    _kinds(id(library))
+    _kinds(id(campaign_recipes.library()))
+    if getattr(prepared, "ahead", None) is None:  # A list on disk has them in its file.
+        for number, amount in usual_needs(links, portions=portions, home=home, pause=pause):
+            links.lowest(number, amount, prepared.universe.products)
+
+
+def usual_needs(links, *, portions=(2, 4), home=("salt", "svartpeppar", "rapsolja"), pause=0.0):
+    """(number of the need, amount) for every dish of the library, as ``warm`` describes."""
     for servings in portions:
-        for index, recipe in enumerate(library):
-            wanted = recipe_costs.in_portions(recipe, servings)
-            for number, amount in links.to_buy(index, wanted, frozenset(home)) or ():
-                links.lowest(number, amount, prepared.universe.products)
+        for index, recipe in enumerate(campaign_recipes.library()):
+            yield from links.to_buy(index, recipe_costs.in_portions(recipe, servings), frozenset(home)) or ()
             if pause and index % 20 == 0:
                 time.sleep(pause)
 
@@ -673,8 +674,9 @@ def _in_the_same_shops(adding, groups, places, terms, library, choose):
     for kind, rows in groups.items():
         if places.get(kind, 0) or named:
             kept = rows[:SAMPLE] + [w for w in rows[SAMPLE:] if any(w[3] in n for n in named)][:SAMPLE]
-            sample[kind] = [(w[1], w[2], w[3], [[p[0] if p else NOWHERE for p in column]
-                                                for column in zip(*(row for _, row in w[5]), strict=True)]) for w in kept]
+            sample[kind] = [(w[0], w[1], w[2], tuple(n for n, those in enumerate(named) if w[3] in those),
+                             [[p[0] if p else NOWHERE for p in column] for column in zip(*(row for _, row in w[5]), strict=True)])
+                            for w in kept]
 
     def rank(here):
         cost = adding.chosen_cost(here)
@@ -682,14 +684,22 @@ def _in_the_same_shops(adding, groups, places, terms, library, choose):
             return None
         found, liked = cost + adding.extra * len(here), set()
         for kind, dishes in sample.items():
-            prices = {}
-            for factor, base, index, columns in dishes:
+            prices, wanted = {}, places.get(kind, 0)
+            # The dishes come with the lowest price they have anywhere first. Once that is above
+            # what the last meal costs here, only a like that is still missing is looked for.
+            enough = NOWHERE if wanted else 0.0
+            for least, factor, base, likes, columns in dishes:
+                if least >= enough and liked.issuperset(likes):
+                    continue
                 price = sum(map(min, *(columns[c] for c in here)) if len(here) > 1 else columns[here[0]])
                 if price < NOWHERE:
-                    prices[base] = min(price * factor, prices.get(base, NOWHERE))
-                    liked.update(n for n, those in enumerate(named) if index in those)
-            cheapest = sorted(prices.values())[:places.get(kind, 0)]
-            found += sum(cheapest) + MISSING * (places.get(kind, 0) - len(cheapest))
+                    liked.update(likes)
+                    if price * factor < min(enough, prices.get(base, NOWHERE)):
+                        prices[base] = price * factor
+                        if len(prices) >= wanted:
+                            enough = sorted(prices.values())[wanted - 1]
+            cheapest = sorted(prices.values())[:wanted]
+            found += sum(cheapest) + MISSING * (wanted - len(cheapest))
         return found + MISSING * (len(named) - len(liked))
 
     def ranked(groups):

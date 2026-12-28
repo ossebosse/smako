@@ -11,7 +11,7 @@ from app.services.store_collection_history import offer_collection_history, prob
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from grocery_data.app.domain.campaign_validity import STOCKHOLM, is_campaign_only
+from grocery_data.app.domain.campaign_validity import STOCKHOLM
 from grocery_data.app.services.campaign_refresh_policy import (
     base_collection_weekdays,
     twice_weekly,
@@ -226,18 +226,15 @@ def municipal_store_status(
         campaign_problem = problem_text(offer_history.get(
             (active_store.chain, active_store.physical_store_external_id))) if active_store else None
         on_date = now.astimezone(STOCKHOLM).date()
-        available = (
-            sum(
-                not is_campaign_only(p) or any(o.is_active(on_date) for o in p.offers)
-                for p in products
-            )
-            if context_id in usable_contexts
-            else 0
-        )
-        campaigns = [p for p in products if is_campaign_only(p)]
+        campaigns = prepared.campaign_only_products(context_id) if active_store else ()
         campaign_only = bool(products) and len(campaigns) == len(products)
         available_campaigns = [p for p in campaigns if context_id in usable_contexts
                                and any(o.is_active(on_date) for o in p.offers)]
+        available = (
+            len(products) - len(campaigns) + len(available_campaigns)
+            if context_id in usable_contexts
+            else 0
+        )
         campaign_ends = [o.valid_to for p in available_campaigns for o in p.offers
                          if o.is_active(on_date) and o.valid_to]
         campaign_valid = campaign_only and available > 0

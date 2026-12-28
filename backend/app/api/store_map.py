@@ -192,7 +192,7 @@ async def linked_recipe(payload: LinkedRequest, request: Request, response: Resp
 async def offer_image(store: str = Query(min_length=1, max_length=200), item: str = Query(min_length=1, max_length=200)):
     """The item's picture, fetched once from the retailer and then served from here."""
     for prepared in GLOBAL_PREPARED_PRICE_UNIVERSES.active_universes():
-        product = _campaign_products(prepared).get((store, item))
+        product = await asyncio.to_thread(_campaign_product, prepared, store, item)
         address = campaign_images.address_for(prepared.universe.universe_id, product) if product is not None else None
         if address and (path := await campaign_images.fetch(address)) is not None:
             return FileResponse(path, headers={
@@ -201,14 +201,8 @@ async def offer_image(store: str = Query(min_length=1, max_length=200), item: st
     return Response(status_code=404, headers={"Cache-Control": "public, max-age=600"})
 
 
-_products: dict[int, tuple[str, dict]] = {}
-
-
-def _campaign_products(prepared):
-    found = _products.get(id(prepared))
-    if found is None or found[0] != prepared.universe.universe_id:
-        products = (prepared.universe.products[i] for i in campaign_recipes.campaign_positions(prepared))
-        while len(_products) >= 4:
-            _products.pop(next(iter(_products)))
-        found = _products[id(prepared)] = (prepared.universe.universe_id, {(p.store_id, p.product_id): p for p in products})
-    return found[1]
+def _campaign_product(prepared, store, item):
+    position = prepared.position_of.get((store, item))
+    current = campaign_recipes.once(prepared, "campaign places", lambda: frozenset(
+        campaign_recipes.campaign_positions(prepared)))
+    return prepared.universe.products[position] if position in current else None

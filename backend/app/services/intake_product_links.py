@@ -976,8 +976,11 @@ def search_positions(prepared, facts=None):
     taken into use (meal_prepared_artifacts.found_ahead) and keeps it apart from
     people's own searches, which would push it out of the small search cache.
     """
-    if (part := getattr(prepared, "part", None)) is not None and facts is part.facts:
-        return part.found["reviewed"]
+    if (ahead := getattr(prepared, "ahead", None)) is not None:
+        if facts is ahead.facts:
+            return ahead.found["reviewed"]
+        if not facts:
+            return ahead.found["reviewed without facts"]
     products = prepared.universe.products
     version = getattr(facts, "version", None) if facts else ""  # None: facts nobody can tell from others.
     held = _FOUND.get(id(products))

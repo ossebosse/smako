@@ -110,6 +110,13 @@ def _confirm_loaded_runtime(expected_universe_id: str | None) -> dict[str, Any] 
             "confirmation": "scoped_readiness", "postal_code": postal}
 
 
+# The app answers when a process of its own has worked the new list out and written it
+# (app/services/lists_on_disk.py), which takes some minutes. The operation lock is held
+# meanwhile, so the next build does not need the same memory. An app that is down refuses
+# the connection at once.
+RELOAD_SECONDS = 1_500
+
+
 def _reload_runtime() -> dict[str, Any]:
     try:
         base_url = _required("INTERNAL_APP_BASE_URL").rstrip("/")
@@ -126,7 +133,7 @@ def _reload_runtime() -> dict[str, Any]:
         },
     )
     try:
-        with urllib.request.urlopen(request, timeout=30) as response:
+        with urllib.request.urlopen(request, timeout=RELOAD_SECONDS) as response:
             payload = json.loads(response.read())
     except urllib.error.HTTPError as exc:
         raise RuntimeReloadRejected(type(exc).__name__) from None

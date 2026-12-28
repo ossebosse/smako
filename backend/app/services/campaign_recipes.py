@@ -74,6 +74,15 @@ class Links:
         return result
 
     @cached_property
+    def foods_at(self):
+        """{position: the foods, with unit, that the product can be bought for}"""
+        found = {}
+        for need in self.needs:
+            for position, *_ in need.prices:
+                found.setdefault(position, set()).add((need.ingredient, need.unit))
+        return found
+
+    @cached_property
     def _to_buy(self):
         return OrderedDict()
 
@@ -96,6 +105,8 @@ class Links:
             known[index] = to_buy(recipe, self.by_recipe.get(index, ()), home)
         return known[index]
 
+    kept_amounts = KEPT_AMOUNTS
+
     @cached_property
     def _lowest(self):
         return {}
@@ -106,21 +117,21 @@ class Links:
         The same for everybody, so it is kept for the next person when ``amount`` is one that
         dishes ask for. Who avoids the cheapest product has to look at the others too.
         """
-        from app.services.recipe_costs import buy
+        from app.services.recipe_costs import buy, shop_at
 
         key = (number, amount)
         if (known := self._lowest.get(key)) is not None:
             return known
-        best = {}
+        best, shop_of = {}, shop_at(products)
         for position, *terms in self.needs[number].prices:
             if (found := buy(terms, amount)) is None:
                 continue
-            context = products[position].store_id
+            context = shop_of(position)
             if context not in best or found < best[context][0]:
                 best[context] = (found, position)
         answer = tuple((context, *row) for context, row in best.items())
         if keep:
-            if len(self._lowest) >= KEPT_AMOUNTS:
+            if len(self._lowest) >= self.kept_amounts:
                 self._lowest.clear()
             self._lowest[key] = answer
         return answer
@@ -170,29 +181,38 @@ def once(prepared, what, work):
     answer = work()
     with _lock:
         _kept[key] = (weakref.ref(prepared), answer)  # Never what keeps a replaced list in memory.
-        while len(_kept) > 24:
+        while len(_kept) > 240:  # Some for each of forty municipalities.
             _kept.popitem(last=False)
     return answer
 
 
+def forget(prepared):
+    """Let go of what ``once`` keeps for a price list that nobody asks about."""
+    with _lock:
+        for key in [k for k in _kept if k[0] == id(prepared)]:
+            del _kept[key]
+
+
 def campaign_positions(prepared, on_date=None):
     """Items with a campaign that is not over; with a date, only those valid that day."""
-    products = prepared.universe.products
+    products, ahead = prepared.universe.products, getattr(prepared, "ahead", None)
+    # A list on disk knows which products have a campaign at all, so only those are read.
+    places = range(len(products)) if ahead is None else ahead.with_campaigns
     if on_date is not None:
         return once(prepared, ("campaigns", on_date), lambda: [
-            i for i, p in enumerate(products) if any(o.is_active(on_date) and is_campaign(p, o) for o in p.offers)])
+            i for i in places for p in (products[i],) if any(o.is_active(on_date) and is_campaign(p, o) for o in p.offers)])
     from datetime import datetime
     from zoneinfo import ZoneInfo
 
     today = datetime.now(ZoneInfo("Europe/Stockholm")).date()
     return once(prepared, ("campaigns from", today), lambda: [
-        i for i, p in enumerate(products)
+        i for i in places for p in (products[i],)
         if any((o.valid_to is None or o.valid_to >= today) and is_campaign(p, o) for o in p.offers)])
 
 
 def current(prepared):
-    if (part := getattr(prepared, "part", None)) is not None:
-        return part.links
+    if (ahead := getattr(prepared, "ahead", None)) is not None:
+        return ahead.links
     with _lock:
         found = _links.get(id(prepared))
     return found if found is not None and found.universe_id == prepared.universe.universe_id else None
@@ -339,8 +359,10 @@ def prepare(prepared, settings):
     """Start the work in the background when somebody opens the map before it is ready."""
     from app.services.campaign_images import prepare as prepare_images
 
-    products = [prepared.universe.products[i] for i in campaign_positions(prepared)]
-    prepare_images(prepared.universe.universe_id, products)
+    # Reading every campaign from a list on disk takes a second, and everybody who asks for
+    # suggestions comes here (2026-12-28).
+    prepare_images(prepared.universe.universe_id, lambda: [
+        prepared.universe.products[i] for i in campaign_positions(prepared)])
     if current(prepared) is None:
         threading.Thread(target=load_or_build, args=(prepared, settings), name="smako-campaign-recipes",
                          daemon=True).start()
@@ -381,15 +403,13 @@ def schedule(application, settings, prepared, manager, *, delay=20.0):
 
 def _with_links(prepared):
     """What people soon ask for, once the dishes are worked out."""
-    from app.services import chosen_shops, meal_suggestions
+    from app.services import meal_suggestions
 
     try:
         with building_what_stays():
             meal_suggestions.warm(prepared, pause=_PAUSE)
     except Exception as exc:  # noqa: BLE001 - the first person who asks waits for it instead.
         logger.warning("first_suggestions_failed error_type=%s", type(exc).__name__)
-    if chosen_shops.used_for(prepared):  # Then plans can read the chosen shops only.
-        chosen_shops.save(prepared)
 
 
 async def close(application):
