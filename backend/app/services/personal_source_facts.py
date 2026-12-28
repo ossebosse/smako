@@ -710,7 +710,7 @@ class FactsCollection(dict):
     """Public, immutable-by-convention projection with a content version."""
 
     def __init__(self, values, *, source_manifests=(), version=None):
-        """``version`` only when it already says exactly what ``values`` hold (price_list_part)."""
+        """``version`` only when it already says exactly what ``values`` hold."""
         super().__init__(values)
         self.source_manifests = tuple(source_manifests)
         self.version = version or facts_version(self)
@@ -1257,7 +1257,7 @@ def cached_retained_facts(prepared):
     planner never changes the facts it is given.
     """
     ttl = _retained_ttl()
-    if ttl <= 0 or getattr(prepared, "part", None) is not None:
+    if ttl <= 0 or getattr(prepared, "ahead", None) is not None:
         return load_retained_facts(prepared)
     key = (id(prepared), getattr(prepared.universe, "universe_id", None), _source_fingerprint())
     now = monotonic()
@@ -1325,8 +1325,8 @@ def _facts_from_snapshot_or_sources(prepared):
 
 
 def load_retained_facts(prepared, *, database=None, raw_root=None):
-    if (part := getattr(prepared, "part", None)) is not None:
-        return part.facts  # Completed from every shop's listing; the part has only some of them.
+    if (ahead := getattr(prepared, "ahead", None)) is not None:
+        return ahead.facts  # Read when the list was written; lists_on_disk renews both together.
     from app.services.lidl_product_facts import reviewed_facts
     from app.services.offer_catalog_facts import complete, eligible
     from app.services.official_product_facts import declared_facts

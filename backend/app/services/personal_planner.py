@@ -92,6 +92,25 @@ from grocery_data.app.domain.promotion_pricing import UserPricingContext
 POLICY_VERSION = "personal-policy-v2-10-joint-week-refinement"
 
 
+class _WithOwn:
+    """The positions of the list's products, and the plan's own additions beside them."""
+
+    def __init__(self, shared):
+        self._shared, self._own = shared, {}
+
+    def get(self, key, default=None):
+        found = self._own.get(key)
+        return self._shared.get(key, default) if found is None else found
+
+    def __getitem__(self, key):
+        found = self._own.get(key)
+        return self._shared[key] if found is None else found
+
+    def setdefault(self, key, position):
+        found = self.get(key)
+        return self._own.setdefault(key, position) if found is None else found
+
+
 def timed_stage(name):
     def decorate(function):
         @wraps(function)
@@ -549,7 +568,7 @@ class PersonalPlanner:
         with performance_span("personal_facts_identity"):
             # Facts loaded here are a FactsCollection hashed when it was built
             # and never changed afterwards; given facts may have been changed.
-            self.facts_version = (self.facts.version if loaded and isinstance(self.facts, FactsCollection)
+            self.facts_version = (self.facts.version if loaded and hasattr(self.facts, "version")
                 else facts_version(self.facts)
                 if getattr(settings, "library_search_policy", "legacy") in {"smako-verified-reference-v1", "smako-current-library-v2"}
                 else getattr(self.facts, "version", None) or facts_version(self.facts))
@@ -610,10 +629,8 @@ class PersonalPlanner:
             self.request = request = request.model_copy(update={"max_stores": len(self.store_ids)})
         self.index = prepared.product_search_index
         self._generic_verified = set()  # extras checked against their generic once per request
-        self.product_keys = {i: k for k, positions in self.index.groups.items() for i in positions}
-        self.by_identity = {
-            (p.store_id, p.product_id): i for i, p in enumerate(prepared.universe.products)
-        }
+        self.product_keys = prepared.product_keys
+        self.by_identity = _WithOwn(prepared.position_of)
         self.items = available_items(state, plan_id=plan_id)
         if not self.spec.use_pantry:
             owned = {r.get("item_id") for e in state.get("ledger", [])
@@ -630,14 +647,14 @@ class PersonalPlanner:
         from app.services.meal_prepared_artifacts import declaration_index
         self.declared_classes = {}
         self.declared_positions = defaultdict(set)
-        part = getattr(prepared, "part", None)
-        if part is not None and loaded:
-            self.declared_classes = part.declared
+        ahead = getattr(prepared, "ahead", None)
+        if ahead is not None and loaded:
+            self.declared_classes, self.declared_positions = ahead.declared, ahead.declared_positions
         elif self.facts:  # Without facts nothing is declared.
             self.declared_classes = declaration_index(prepared.universe,self.facts,self.source_facts,
                 verified_version=self.facts_version if self.current_library_search else None)
-        for i, food_class in self.declared_classes.items():
-            self.declared_positions[food_class].add(i)
+            for i, food_class in self.declared_classes.items():
+                self.declared_positions[food_class].add(i)
         self.lookup_cache = {}
         self.lookup_failures = OrderedDict()
         # Only this planner owns these immutable-by-convention facts and this
@@ -660,9 +677,8 @@ class PersonalPlanner:
         self.diagnostics = PlanningDiagnostics()
         from app.services.product_planning_trace import ProductPlanningTrace
         self.product_trace = ProductPlanningTrace(prepared, recipe_cache=self.recipe_computations)
-        for i, food_class in self.declared_classes.items():
-            product = prepared.universe.products[i]
-            if row := self.product_trace.products.get((product.store_id, product.product_id)):
+        for identity, row in self.product_trace.products.items() if self.declared_classes else ():
+            if food_class := self.declared_classes.get(self.by_identity.get(identity)):
                 row["indexes"]["declaration"] = [food_class]
         self.diagnostics.product_trace = self.product_trace
         self._resolution_trace = {}
@@ -1138,25 +1154,15 @@ class PersonalPlanner:
                 positions.update(intake_search_positions(self.prepared, self.facts).get(canonical, ()))
             # Reuse the semantic index first, and the existing product search for
             # goods outside the dinner taxonomy (including liver pâté/napkins).
-            for candidate in self.view.economic_pool.candidates_by_name.get(canonical, ()):
-                position = self.by_identity.get((candidate.store_id, candidate.product_id))
-                if position is not None:
-                    positions.add(position)
+            positions.update(self.view.positions("candidates_by_name", canonical))
             if self.facts or self.request.purchase_planning_mode == "estimated":
                 # Price candidates must not depend on whether nutrition was
                 # requested. Weight offers are deliberately absent from the
                 # cheap exact pool, but remain in the wider semantic index.
                 # Reuse the wider frozen semantic index before any cheap-pool
                 # pruning. Search text alone misses e.g. compound bread names.
-                for candidate in self.view.economic_pool.matched_candidates_by_name.get(
-                    canonical, ()
-                ):
-                    position = self.by_identity.get((candidate.store_id, candidate.product_id))
-                    if position is not None:
-                        positions.add(position)
-                for entry in self.prepared.universe.indexes.canonical:
-                    if entry.key == canonical:
-                        positions.update(entry.product_indexes)
+                positions.update(self.view.positions("matched_candidates_by_name", canonical))
+                positions.update(self.prepared.universe.indexes.positions("canonical", canonical))
             if not positions or properties or self.facts or self.request.purchase_planning_mode == "estimated":
                 key = name
                 if key not in self.queries:
@@ -1311,7 +1317,7 @@ class PersonalPlanner:
                     if semantic_product is not product:
                         candidate = candidate.model_copy(update={"semantic_evidence": [*candidate.semantic_evidence,
                                 "exact variant-bound supplier food classification: " + self.declared_classes[i]]})
-                elif generic_items is not None or properties or canonical not in self.view.economic_pool.candidates_by_name:
+                elif generic_items is not None or properties or not self.view.positions("candidates_by_name", canonical):
                     # For out-of-taxonomy generic goods all query terms must be
                     # present; the user confirms the resulting query properties.
                     from app.services.product_search import search_text
@@ -4241,9 +4247,7 @@ class PersonalPlanner:
         selected = [s for s in self.view.stores if s.store_id in self.store_ids]
         if not selected or any(s.coverage != "offers_only" for s in selected):
             return None
-        part = getattr(self.prepared, "part", None)  # A list without the area's other stores still names them.
-        complete = sorted({s.name for s in (*self.view.stores, *(part.elsewhere if part else ()))
-                           if s.store_id not in self.store_ids
+        complete = sorted({s.name for s in self.view.stores if s.store_id not in self.store_ids
                            and s.coverage in {"full_catalog", "full_online_catalog"}})
         text = ("Vi har bara kampanjpriser från de valda butikerna, så varor "
                 "som inte är på kampanj har inget pris där.")

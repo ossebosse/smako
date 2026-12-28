@@ -1112,6 +1112,7 @@ async def reload_active_price_universe(
 ) -> dict[str, Any]:
     """Validate and precompute a disk candidate before one atomic runtime swap."""
 
+    from app.services import lists_on_disk
     from app.services.plan_prewarm import prewarm_active_price_universe
     from app.services.price_list_limits import artifact_store
     from app.services.price_universe_runtime import PreparedPriceUniverseManager
@@ -1132,6 +1133,10 @@ async def reload_active_price_universe(
     # the first load after a release) and the projection below ran inside the
     # event loop, so every request of the app waited for the whole reload.
     # Both build only the candidate; the swap stays here.
+    # The list is worked out and written by a process of its own, which takes minutes;
+    # until then the site answers from the list it has (lists_on_disk).
+    if lists_on_disk.folder() is not None:
+        await asyncio.to_thread(lists_on_disk.make, artifact)
     candidate = await asyncio.to_thread(staging_manager.load_file_and_activate, artifact)
     current = active_manager.get_active(candidate.universe.key.scope_id)
     if current is not None and current.universe.universe_id == candidate.universe.universe_id:
@@ -1144,16 +1149,24 @@ async def reload_active_price_universe(
             "pricing_projection": "already_active",
             "plan_prewarm": "already_active",
         }
-    projection = await asyncio.to_thread(
-        projection_builder,
-        settings,
-        candidate,
-        manager=staging_manager,
-    )
-    if projection.status not in {"hit", "miss_filled"}:
-        raise RuntimeError("PriceUniverse pricing projection could not be prepared")
+    on_disk = getattr(candidate, "ahead", None) is not None
+    if on_disk:
+        projection_status = "on_disk"
+    else:
+        projection = await asyncio.to_thread(
+            projection_builder,
+            settings,
+            candidate,
+            manager=staging_manager,
+        )
+        projection_status = projection.status
+        if projection_status not in {"hit", "miss_filled"}:
+            raise RuntimeError("PriceUniverse pricing projection could not be prepared")
+        application.state.pricing_projection_prewarm = projection
     old = active_manager.activate(candidate)
-    application.state.pricing_projection_prewarm = projection
+    if on_disk:
+        active_manager.artifacts[candidate.universe.key.scope_id] = artifact
+        await asyncio.to_thread(lists_on_disk.tidy, tuple(active_manager.artifacts.values()))
     try:
         if source_facts_warmer is None:
             from app.services.source_facts_prewarm import schedule_source_facts_prewarm
@@ -1184,7 +1197,7 @@ async def reload_active_price_universe(
         "old_price_universe_id": old_id,
         "new_price_universe_id": new_id,
         "changed": old_id != new_id,
-        "pricing_projection": projection.status,
+        "pricing_projection": projection_status,
         "plan_prewarm": prewarm_status,
     }
 

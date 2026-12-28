@@ -2,7 +2,9 @@
 
 A saved list belongs to one code version, so every release used to rebuild
 them with the site down (2026-12-27: 157 of 197 s). The recipe library is saved
-the same way (90 s to work out, 3 s to read back). Runs inside the operation
+the same way (90 s to work out, 3 s to read back). Since 2026-12-28 a list is a
+file the app reads from when it needs something (app/services/lists_on_disk.py);
+each is written by a process of its own, one at a time. Runs inside the operation
 lock, so the lists cannot change before the swap. Failure only means the slow
 start as before.
 """
@@ -18,13 +20,18 @@ from app.main import get_settings, load_configured_price_universe
 from app.services import price_universe_snapshot
 # The running app's own lists stay until the new app has started.
 price_universe_snapshot.remove_others = lambda *_args, **_kwargs: None
-load_configured_price_universe(get_settings())
 try:
     from app.services.recipe_library_saved import write_if_missing
 except ImportError:  # An older version, for example when a release is taken back.
     write_if_missing = None
 if write_if_missing:
     write_if_missing()
+try:
+    from app.services.lists_on_disk import write_before_release
+except ImportError:
+    write_before_release = None
+if write_before_release is None or not write_before_release(get_settings()):
+    load_configured_price_universe(get_settings())
 """
 
 
@@ -56,7 +63,7 @@ def prepare_lists(app, image, build_id, *, meminfo, execute=subprocess.run):
     ]
     try:
         done = execute(command, env={**os.environ, **env}, stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL, timeout=900, check=False)
+                       stderr=subprocess.DEVNULL, timeout=1_800, check=False)
     except (OSError, subprocess.TimeoutExpired):
         return "lists_not_prepared_failed"
     return "lists_prepared" if done.returncode == 0 else "lists_not_prepared_failed"

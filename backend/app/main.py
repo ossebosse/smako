@@ -87,7 +87,8 @@ def load_configured_price_universe(
     # Snapshots of artifacts or code versions no longer loaded are dropped.
     from app.services import price_universe_snapshot
     root = price_universe_snapshot.snapshot_root()
-    if root is not None and root.is_dir() and manager.loaded_snapshots:
+    if root is not None and root.is_dir() and (manager.loaded_snapshots or any(
+            active.ahead is not None for active in manager.active_universes())):
         price_universe_snapshot.remove_others(root, set(manager.loaded_snapshots))
     return prepared
 
@@ -101,19 +102,20 @@ def _prepare_price_lists(application: FastAPI, settings: Settings) -> None:
     """
     prepared = load_configured_price_universe(settings)
 
-    def pricing_projection() -> None:
+    def before_the_rest() -> None:
         # The selector-dependent but membership-independent semantic projection is
         # process-local. With it the first unseen user request only performs its
         # cheap eligibility projection. The site answered 35 s later when the
         # start waited for it (2026-12-28); a request that arrives first shares
         # or does the same work (PricingProjectionCache).
-        application.state.pricing_projection_prewarm = precompute_pricing_semantics(settings, prepared)
+        if getattr(prepared, "ahead", None) is None:
+            application.state.pricing_projection_prewarm = precompute_pricing_semantics(settings, prepared)
 
     # Then shared product facts for complete recipes. All of it in one background
     # thread that never holds the planner admission slot (see source_facts_prewarm).
     from app.services.source_facts_prewarm import schedule_source_facts_prewarm
     application.state.source_facts_prewarm = schedule_source_facts_prewarm(
-        settings, GLOBAL_PREPARED_PRICE_UNIVERSES.active_universes(), first=pricing_projection)
+        settings, GLOBAL_PREPARED_PRICE_UNIVERSES.active_universes(), first=before_the_rest)
     # This fills only process-local caches against the artifact activated
     # above.  It is disabled by default, makes no provider request and its
     # per-profile failure boundary never swaps or invalidates the universe.
@@ -121,6 +123,10 @@ def _prepare_price_lists(application: FastAPI, settings: Settings) -> None:
     for active in GLOBAL_PREPARED_PRICE_UNIVERSES.active_universes():
         # Which recipes fit the campaigns on the store map.
         campaign_recipes.schedule(application, settings, active, GLOBAL_PREPARED_PRICE_UNIVERSES)
+    # Lists that had no file on disk were read into memory: write their files and let them go.
+    # Then lists that nobody has asked about for a while give back what they have read.
+    from app.services import lists_on_disk
+    lists_on_disk.schedule(GLOBAL_PREPARED_PRICE_UNIVERSES)
     if settings.price_universe_prewarm_enabled:
         from app.services.plan_prewarm import schedule_plan_prewarm
         for active in GLOBAL_PREPARED_PRICE_UNIVERSES.active_universes():

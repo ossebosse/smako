@@ -296,7 +296,7 @@ def _area(prepared, choices, shopping):
                 fits[base] = min(rank, fits.get(base, rank))
         return fits, others
 
-    keys = {i: k for k, positions in prepared.product_search_index.groups.items() for i in positions}
+    keys = prepared.product_keys
     result = {}
     for position in campaign_recipes.campaign_positions(prepared, date):
         product = prepared.universe.products[position]
@@ -380,8 +380,9 @@ def _campaigns_unread(prepared, store, now=None):
 def shops(prepared, contexts, choices, shopping=ANYWHERE):
     """Markers for the shops of an area; ``contexts`` comes from the ordinary shop lookup."""
     by_id, rows = {s.store_id: s for s in prepared.stores}, []
-    ordinary = campaign_recipes.once(prepared, "remembered prices", lambda: Counter(
-        p.store_id for p in prepared.universe.products if is_remembered_price(p)))
+    ordinary = prepared.ahead.remembered if getattr(prepared, "ahead", None) is not None else campaign_recipes.once(
+        prepared, "remembered prices", lambda: Counter(
+            p.store_id for p in prepared.universe.products if is_remembered_price(p)))
     for context in contexts:
         store = by_id.get(context["context_id"])
         if store is None or str(store.price_context_type or "").casefold() == "online_fulfillment":

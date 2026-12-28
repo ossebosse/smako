@@ -178,10 +178,15 @@ def _consumer_price_context_coverage(
         provenance = store.source_provenance
         if provenance is not None:
             snapshot_ids[store.store_id].add(provenance.source_snapshot_id)
-    for product in prepared.universe.products:
-        provenance = product.source_provenance
-        if provenance is not None and product.store_id in snapshot_ids:
-            snapshot_ids[product.store_id].add(provenance.source_snapshot_id)
+    if (ahead := getattr(prepared, "ahead", None)) is not None:
+        for store_id, identities in ahead.snapshots.items():
+            if store_id in snapshot_ids:
+                snapshot_ids[store_id] |= identities
+    else:
+        for product in prepared.universe.products:
+            provenance = product.source_provenance
+            if provenance is not None and product.store_id in snapshot_ids:
+                snapshot_ids[product.store_id].add(provenance.source_snapshot_id)
 
     def scope_label(store: Store) -> str:
         provenance = store.source_provenance

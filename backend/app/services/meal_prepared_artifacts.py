@@ -348,6 +348,7 @@ def found_ahead(prepared_universe, facts):
 
     return {"library": prepare_ingredient_search(prepared_universe),
             "reviewed": intake_product_links.search_positions(prepared_universe, facts),
+            "reviewed without facts": intake_product_links.search_positions(prepared_universe),
             "approved": owner_product_approvals.all_positions(prepared_universe)}
 
 
@@ -372,10 +373,12 @@ def prepare_current_sources(prepared_universe, facts, *, portions=(4,), progress
         counts = {str(n):len(_current_issued_index(n)) for n in sorted(set(portions))}
         if progress:
             progress("declarations")
-        declarations = declaration_index(prepared_universe.universe, facts, own_facts(facts), verified_version=version)
+        ahead = getattr(prepared_universe, "ahead", None)
+        declarations = ahead.declared if ahead is not None else declaration_index(
+            prepared_universe.universe, facts, own_facts(facts), verified_version=version)
         if progress:
             progress("ingredient_search")
-        searches = found_ahead(prepared_universe, facts)["library"]
+        searches = ahead.found["library"] if ahead is not None else found_ahead(prepared_universe, facts)["library"]
     cache = root()
     storage = {directory.name:{"files":sum(1 for p in directory.glob("*.json")),
         "bytes":sum(p.stat().st_size for p in directory.iterdir() if p.is_file())}
@@ -439,8 +442,8 @@ def prepare_ingredient_search(prepared_universe):
     complete inventory, exact aliases and method code bind both hits and
     absences. A replacement universe owns a fresh in-memory cache.
     """
-    if (part := getattr(prepared_universe, "part", None)) is not None:
-        return part.found["library"]
+    if (ahead := getattr(prepared_universe, "ahead", None)) is not None:
+        return ahead.found["library"]
     from app.services.ingredient_normalizer import (
         CANONICAL_ALIASES,
         SEARCH_SPELLINGS,
