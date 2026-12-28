@@ -277,6 +277,7 @@ class PreparedPriceUniverseArtifact(BaseModel):
         """
         from app.services.price_universe import IndexEntry, StoreAvailabilityEntry
 
+        from grocery_data.app.services import packed_json
         from grocery_data.app.services.json_document_reader import JsonDocumentReader
 
         parts = SharedParts()
@@ -287,7 +288,7 @@ class PreparedPriceUniverseArtifact(BaseModel):
         def candidate(raw):
             return parts.adopt(ProductCandidate.model_validate_json(raw))
 
-        with path.open('r',encoding='utf8') as source:
+        with packed_json.open_text(path) as source:
             reader = JsonDocumentReader(source)
 
             def candidates():
@@ -1205,7 +1206,8 @@ class PreparedPriceUniverseManager:
         if len(stem) == 64 and all(c in "0123456789abcdef" for c in stem):
             source = stem  # content-addressed: the name is the verified SHA-256
         else:
-            source = hashlib.sha256(artifact.read_bytes()).hexdigest()
+            with artifact.open("rb") as file:
+                source = hashlib.file_digest(file, "sha256").hexdigest()
         return price_universe_snapshot.snapshot_path(root, source), source
 
     @staticmethod

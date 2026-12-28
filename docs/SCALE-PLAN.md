@@ -170,8 +170,13 @@ ICA-filen kontrolleras en vara i taget och skrivs butik för butik. Gränsen 15 
 kommun gäller bara sökningarna; en större kommun kräver att alla dess butiker är hämtade i
 ICA-katalogen.
 
-Kvar till 40 kommuner: en publicerad lista får vara högst 500 MB, och varje kommun byggs
-om i sin helhet. Uppskattningarna nedan är från före detta.
+**Storlek (2026-12-28).** En publicerad lista får vara högst 500 MB. Hela Stockholm med ICA
+och Willys skulle bli ca 1,5 GB, eftersom varje butik upprepar samma varor. Listor över
+300 MB packas därför på disk. Stockholms 246 MB blev 26 MB på 1,4 sekunder. Mindre listor
+skrivs som förut, så att en äldre version kan läsa dem om ett släpp tas tillbaka.
+
+Kvar till 40 kommuner: varje kommun byggs om i sin helhet. Uppskattningarna nedan är från
+före detta.
 
 ## Ryms Stockholm i dag?
 

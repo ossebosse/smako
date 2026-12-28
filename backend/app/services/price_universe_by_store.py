@@ -15,6 +15,7 @@ import hashlib
 import os
 import shutil
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -57,6 +58,7 @@ from app.services.product_matcher import match_order
 from app.services.semantic_verdicts import SemanticVerdicts
 from pydantic import TypeAdapter
 
+from grocery_data.app.services import packed_json
 from grocery_data.app.services.durable_files import require_free_space
 
 # Campaign-only shops hold a few hundred rows each; reading them together
@@ -273,17 +275,19 @@ def _write_list(path: Path, artifact: PreparedPriceUniverseArtifact, rows_path: 
     head, field, tail = document.partition(_NO_PRODUCTS)
     if not field:
         raise PriceUniverseError("the list's product field is missing")
-    size = rows_path.stat().st_size
-    require_free_space(path.parent, required_bytes=len(document) + size,
-                       reserve_bytes=_RESERVE_BYTES)
-    with path.open("xb") as out:
-        out.write(head + field[:-1])
-        with rows_path.open("rb") as rows:
-            shutil.copyfileobj(rows, out, 1024 * 1024)
-        out.write(field[-1:] + tail)
-        out.flush()
-        os.fsync(out.fileno())
-    if path.stat().st_size != len(document) + size:
+    size = len(document) + rows_path.stat().st_size
+    require_free_space(path.parent, required_bytes=size, reserve_bytes=_RESERVE_BYTES)
+    pack = size > packed_json.PACK_ABOVE_BYTES
+    with path.open("xb") as file:
+        with packed_json.packed_into(file) if pack else nullcontext(file) as out:
+            out.write(head + field[:-1])
+            with rows_path.open("rb") as rows:
+                shutil.copyfileobj(rows, out, 1024 * 1024)
+            out.write(field[-1:] + tail)
+            written = out.tell()
+        file.flush()
+        os.fsync(file.fileno())
+    if written != size or (not pack and path.stat().st_size != size):
         raise OSError("the list's size differs from what was written")
 
 
@@ -355,7 +359,7 @@ def _check_list(path: Path, check_key: Callable[[str], None] | None) -> Prepared
         digest.add(row)
         current.append(row)
 
-    with path.open("r", encoding="utf8") as source:
+    with packed_json.open_text(path) as source:
         reader = JsonDocumentReader(source, check_key=check_key)
 
         def rows(validate):
