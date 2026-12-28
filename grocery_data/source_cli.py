@@ -256,6 +256,32 @@ print('uploaded_to_inbox_only')
     }
 
 
+def take_in_for_queue(path):
+    """What the owner's computer puts in the queue's own inbox goes to the queue's folder.
+
+    None for every other file. Nothing is published, so the live refresh is not waited for.
+    A municipality that has gone live since the file was sent is refused: its next
+    collection comes the ordinary way.
+    """
+    from grocery_data.app.services import collection_queue as cq
+    from grocery_data.collection_queue_cli import live_codes
+
+    path = Path(path)
+    if path.parent.name != "queued":
+        return None
+    area = verify_source_artifact(path).manifest.source_scope.geographic_area
+    if area.mode != "municipality" or area.municipality_code not in cq.awaited_deliveries(cq.queue_root(), "willys", live_codes()):
+        raise SourceArtifactError("the collection queue does not wait for this municipality")
+    from deploy.scripts.run_municipal_collection import receive
+
+    result = receive(cq.queue_root(), "willys", area.municipality_code, path)
+    if result["status"] != "ok":
+        raise SourceArtifactError("the collection queue did not take in the delivery: "
+                                  + str((result.get("facts") or {}).get("error_type", "unknown")))
+    path.unlink()  # Its pages are in the chain's folder now, and the computer keeps the file.
+    return {**result["facts"], "activation": "collected_for_queue"}
+
+
 async def import_and_activate(args):
     from contextlib import ExitStack
 
@@ -263,6 +289,8 @@ async def import_and_activate(args):
     scope_context = ExitStack()
     if os.name != "nt" and os.geteuid() == 0:
         raise SourceArtifactError("production import must run as the application ops UID, not root")
+    if queued := await asyncio.to_thread(take_in_for_queue, args.artifact):
+        return queued
     from deploy.scripts.run_daily_refresh import (
         _confirm_loaded_runtime,
         _operations_lock,

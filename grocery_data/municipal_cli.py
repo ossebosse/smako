@@ -2,6 +2,7 @@
 import argparse
 import json
 import shutil
+from datetime import UTC, datetime
 from pathlib import Path
 
 from grocery_data.app.services.municipal_rollout import add_municipality, refresh_scopes
@@ -20,13 +21,23 @@ def main(argv=None):
     capacity.add_argument("--postal-code", required=True)
     capacity.add_argument("--capacity-evidence", type=Path, required=True)
     commands.add_parser("list")
-    commands.add_parser("relay-scopes")
+    relay = commands.add_parser("relay-scopes")
+    relay.add_argument("--queued", action="store_true", help="also those that are only in the collection queue")
     args = parser.parse_args(argv)
     if args.command in {"list", "relay-scopes"}:
         scopes = refresh_scopes()
         if args.command == "relay-scopes":
             scopes = [{"municipality_code": s["municipality_code"], "city": s["city"]}
                       for s in scopes if "willys" in s["sources"]]
+            if args.queued:
+                from grocery_data.app.domain.municipality import municipality_name
+                from grocery_data.app.services import collection_queue as cq
+                from grocery_data.collection_queue_cli import live_codes
+
+                # A round on the owner's computer takes up to three hours and ends with a delivery.
+                if not cq.quiet_until(datetime.now(UTC), seconds=3 * 3600):
+                    scopes += [{"municipality_code": code, "city": municipality_name(code), "queued": True}
+                               for code in cq.awaited_deliveries(cq.queue_root(), "willys", live_codes())]
         print(json.dumps({"municipalities": scopes}, ensure_ascii=False))
         return 0
     if args.command == 'capacity':

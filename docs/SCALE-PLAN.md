@@ -31,8 +31,22 @@ Listan med de 40 kommunerna kommer från SCB, folkmängd 30 september 2026
 | Hemköp | Butiker, kampanjer och fullt sortiment per nätbutik | Nätbutiker under 8 000 varor godkänns i kön när två fullständiga hämtningar visar samma storlek. Före drift läggs gränsen in i koden efter granskning |
 | Coop, X:-tra | Butiker och kampanjer. Fullt sortiment för de godkända nätbutikerna | Nya nätbutiker måste hittas och godkännas en och en |
 | City Gross, Lidl | Butiker och det kedjan publicerar per butik | – |
-| Willys | Kampanjblad | Fullt sortiment hämtas från ägarens dator |
+| Willys | Kampanjblad. Fullt sortiment tas emot från ägarens dator (`willys`) | Datorn måste vara igång |
 | ICA | Butiker och erbjudanden | Fullt sortiment kräver en större Primat-nivå |
+
+Willys fulla sortiment (2026-12-28) hämtas av samma relä på ägarens dator som Lunds
+och Malmös. Servern frågar aldrig Willys själv.
+
+- Reläet frågar servern vilka kommuner som väntar (`municipal_cli relay-scopes --queued`).
+  Listan är tom tills `willys` är påslagen i kön.
+- Kommuner i drift hämtas alltid först. Säger Willys nej till datorn vilar kön till nästa
+  natt. Kön startar inte när en kommun i drift snart ska försöka igen, eller när hämtningen
+  skulle bli klar under nattens tysta timmar.
+- En leverans är en hel kommun. Den kontrolleras på nytt på servern och sparas i köns
+  egen mapp. Filen går via en egen inkorg (`source-inbox/queued`), eftersom nattens jobb
+  läser den vanliga. Ingen prislista byggs och betan påverkas inte. Går något fel ligger den
+  förra leveransen kvar och datorn skickar samma fil igen.
+- Ett äldre relä ser bara kommunerna i drift. Släpp därför servern först, sedan reläet.
 
 Kommandon, i schemaläggarens container:
 

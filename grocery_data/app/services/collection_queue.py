@@ -33,10 +33,13 @@ from grocery_data.app.services.durable_files import atomic_write_bytes
 
 SCHEMA = "municipal-collection-queue-v1"
 STOCKHOLM = ZoneInfo("Europe/Stockholm")
-# lane -> sources in municipal_rollout. Willys' full catalogue is fetched from the owner's
-# computer and ICA's from Primat; here they contribute their campaigns.
+# lane -> sources in municipal_rollout. ICA's full catalogue comes from Primat; here ICA
+# contributes its campaigns.
 LANES = {"hemkop": ("hemkop",), "coop": ("coop", "xtra"), "citygross": ("citygross",),
-         "lidl": ("lidl",), "willys_flyer": ("willys",), "ica_offers": ("ica",)}
+         "lidl": ("lidl",), "willys_flyer": ("willys",), "ica_offers": ("ica",), "willys": ("willys",)}
+# Willys' full catalogue is fetched on the owner's computer (grocery_data/local_relay.py) and
+# delivered here, a whole municipality at a time. The server never asks Willys for it.
+DELIVERED = frozenset({"willys"})
 SOURCE_ROOTS = {"COOP_MUNICIPAL_OFFERS_ROOT": "coop-municipal", "ICA_STRUCTURED_OFFERS_ROOT": "ica-structured",
                 "HEMKOP_MUNICIPAL_ROOT": "hemkop-municipal", "LIDL_MUNICIPAL_ROOT": "lidl-municipal",
                 "CITYGROSS_MUNICIPAL_ROOT": "citygross-municipal", "WILLYS_FLYER_ROOT": "willys-flyer"}
@@ -168,8 +171,18 @@ def online_shops(root, lane, code) -> list[str]:
     return []
 
 
+def awaited_deliveries(root, lane, live_codes) -> list[str]:
+    """Municipalities whose catalogue the owner's computer should fetch for the queue."""
+    queue = read_queue(root)
+    if os.getenv("MUNICIPAL_QUEUE_ENABLED", "false").casefold() != "true" or lane not in DELIVERED or lane not in queue["lanes"]:
+        return []
+    return queued_municipalities(queue, live_codes)
+
+
 def units(root, lane, codes) -> list[dict]:
     """What a round consists of: the store list and campaigns first, then each full catalogue."""
+    if lane in DELIVERED:
+        return [{"id": code, "municipality_code": code, "kind": "delivery", "shop": None} for code in codes]
     first = "stores" if lane == "hemkop" else "offers"
     rows = [{"id": code, "municipality_code": code, "kind": first, "shop": None} for code in codes]
     return rows + [{"id": f"{code}:{shop}", "municipality_code": code, "kind": "shop", "shop": shop}

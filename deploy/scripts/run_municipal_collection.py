@@ -25,7 +25,8 @@ RUN_FOR = timedelta(hours=6)
 def run_step(root: Path, lane: str, unit: dict) -> dict:
     env = cq.lane_environment(root, lane, unit["municipality_code"], shop=unit["shop"])
     command = [sys.executable, "-m", "grocery_data.collection_queue_cli", "unit", "--lane", lane,
-               "--municipality", unit["municipality_code"], *(["--shop", unit["shop"]] if unit["shop"] else [])]
+               "--municipality", unit["municipality_code"], *(["--shop", unit["shop"]] if unit["shop"] else []),
+               *(["--artifact", unit["artifact"]] if unit.get("artifact") else [])]
     try:
         done = subprocess.run(command, env=env, capture_output=True, text=True, encoding="utf-8", check=False,
                               timeout=cq.UNIT_TIMEOUT_SECONDS,
@@ -35,6 +36,30 @@ def run_step(root: Path, lane: str, unit: dict) -> dict:
         return {"status": "failed", "facts": {"error_type": "timeout"}}
     except (ValueError, IndexError):
         return {"status": "failed", "facts": {"error_type": "step_ended_without_answer"}}
+
+
+def receive(root: Path, lane: str, code: str, artifact: Path) -> dict:
+    """Take in what the owner's computer has fetched, as a step in the chain's own folder.
+
+    Nothing is published and the live municipalities' lock is not needed. A delivery that
+    fails leaves the previous one in place, and the computer sends the same file again.
+    """
+    from grocery_data.app.services.manual_refresh_operations import RefreshRunLock
+
+    (root / lane).mkdir(parents=True, exist_ok=True)
+    with RefreshRunLock(root / lane / "delivery.lock"):
+        if reason := cq.room_to_collect(root, lane, free_bytes=shutil.disk_usage(root).free):
+            return {"status": "failed", "facts": {"error_type": reason}}
+        cq.write_lane_registry(root, lane, cq.read_queue(root), [code])
+        started = datetime.now(UTC)
+        unit = {"id": code, "municipality_code": code, "kind": "delivery", "shop": None}
+        result = run_step(root, lane, {**unit, "artifact": str(artifact)})
+        state_path = root / lane / "state.json"
+        cq.write_json(state_path, cq.record(cq.read_json(state_path, {}), unit, status=result["status"], started=started,
+                                            finished=datetime.now(UTC), facts=result.get("facts")))
+        if result["status"] == "ok":
+            tidy_lane(root, lane, code)
+    return result
 
 
 def tidy_lane(root: Path, lane: str, code: str) -> None:
@@ -58,6 +83,8 @@ def run_lane(root: Path, lane: str, live_codes: set[str], *, step: Callable[[Pat
              tidy: Callable[[Path, str, str], None] = tidy_lane,
              clock: Callable[[], datetime] = lambda: datetime.now(UTC), free: Callable[[], int] | None = None) -> int:
     """Work through what is due until the time is up; returns the number of steps taken."""
+    if lane in cq.DELIVERED:
+        raise ValueError("this chain is delivered to the server, not fetched by it")
     state_path, stop, steps, last = root / lane / "state.json", clock() + RUN_FOR, 0, None
     while clock() < stop:
         queue, state, now = cq.read_queue(root), cq.read_json(state_path, {}), clock()
@@ -114,7 +141,8 @@ def main() -> int:
                 print(json.dumps({"event": "municipal_collection_lane_failed", "lane": lane,
                                   "error_type": type(exc).__name__}), flush=True)
 
-        workers = [threading.Thread(target=work, args=(lane,), name=lane) for lane in cq.read_queue(root)["lanes"]]
+        workers = [threading.Thread(target=work, args=(lane,), name=lane)
+                   for lane in cq.read_queue(root)["lanes"] if lane not in cq.DELIVERED]
         for worker in workers:
             worker.start()
         for worker in workers:
