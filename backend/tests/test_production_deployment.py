@@ -278,6 +278,16 @@ def test_production_refresh_has_bounded_timeout() -> None:
     assert "REFRESH_TIMEOUT_SECONDS=7200" in template
 
 
+def test_the_background_jobs_sort_large_catalogues_outside_the_small_tmp() -> None:
+    """Stockholm's first price list stopped with "database or disk is full" at 128 MB (2026-12-29)."""
+    compose = (ROOT / "deploy/compose.yaml").read_text(encoding="utf-8")
+    scheduler = compose.split("  scheduler:\n", 1)[1].split("  caddy:\n", 1)[0]
+
+    assert "SQLITE_TMPDIR: /srv/app/var/grocery\n" in scheduler
+    assert "volumes: *runtime-volumes" in scheduler
+    assert "${RUNTIME_ROOT:-./runtime}/grocery:/srv/app/var/grocery\n" in compose
+
+
 def test_production_dependencies_are_exactly_pinned() -> None:
     requirements = (ROOT / "deploy/requirements.txt").read_text(encoding="utf-8")
     dependencies = [line for line in requirements.splitlines() if line and not line.startswith("#")]

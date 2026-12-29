@@ -216,6 +216,9 @@ services:
       BACKUP_MAX_COUNT: ${BACKUP_MAX_COUNT:-3}
       BACKUP_MAX_BYTES: ${BACKUP_MAX_BYTES:-34359738368}
       INTERNAL_APP_BASE_URL: ${INTERNAL_APP_BASE_URL:-http://app:8000}
+      # SQLite sorts and keeps undo pages in files. /tmp below is 128 MB, and one
+      # large city needs more (2026-12-29: "database or disk is full").
+      SQLITE_TMPDIR: /srv/app/var/grocery
     depends_on:
       # Do not depend on app: a missing active artifact can make it restart
       # before /ready exists, while this scheduler is the recovery path.
