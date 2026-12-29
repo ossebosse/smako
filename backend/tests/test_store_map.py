@@ -289,6 +289,105 @@ async def test_a_picture_is_fetched_once_and_must_be_a_picture(tmp_path, monkeyp
     assert await campaign_images.fetch(bad, transport=transport) is None
 
 
+def _ready(universe_id):
+    import time
+
+    for _ in range(500):
+        if universe_id in campaign_images._indexes and universe_id not in campaign_images._building:
+            return True
+        time.sleep(0.01)
+    return False
+
+
+@pytest.fixture
+def indexes(tmp_path, monkeypatch):
+    """The index builder without its process: which lists it was asked for, and how many at a time."""
+    import threading
+    import time
+
+    monkeypatch.setenv("SMAKO_PREPARED_SNAPSHOT_ROOT", str(tmp_path))
+    monkeypatch.setenv("SMAKO_CAMPAIGN_IMAGES", "1")
+    monkeypatch.setenv("GROCERY_DATABASE_URL", f"sqlite:///{tmp_path}/x.sqlite")
+    monkeypatch.setattr(campaign_images, "_indexes", type(campaign_images._indexes)())
+    built, now, most, lock = [], [0], [0], threading.Lock()
+
+    def find(products, database):
+        with lock:
+            now[0] += 1
+            most[0] = max(most[0], now[0])
+        time.sleep(0.002)
+        with lock:
+            now[0] -= 1
+            built.append(products[0])
+        return {"m": f"https://assets.icanet.se/{products[0]}.jpg"}
+
+    monkeypatch.setattr(campaign_images, "_find", find)
+    return built, most
+
+
+def test_every_municipality_keeps_its_pictures(indexes):
+    """With room for six, 34 municipalities built their indexes again at every visit (2026-12-29)."""
+    built, most = indexes
+    names = [f"u{n}" for n in range(60)]
+    for _ in range(3):
+        for name in names:
+            campaign_images.prepare(name, lambda name=name: [name])
+        assert all(_ready(name) for name in names)
+    assert sorted(built) == sorted(names) and most[0] <= 2
+    thing = product("Mjölk", 1000, "ml", 15, identity="m")
+    assert campaign_images.address_for("u0", thing) == "https://assets.icanet.se/u0.jpg"
+    # After a restart they are read from their files.
+    campaign_images._indexes.clear()
+    campaign_images.prepare("u7", lambda: pytest.fail("the index has a file"))
+    assert _ready("u7") and len(built) == len(names)
+
+
+def test_the_least_used_pictures_go_first_and_old_files_are_removed(indexes, tmp_path, monkeypatch):
+    monkeypatch.setattr(campaign_images, "MAX_INDEXES", 2)
+    monkeypatch.setattr(campaign_images, "MAX_STORED_INDEXES", 3)
+    for name in ("a", "b"):
+        campaign_images.prepare(name, lambda name=name: [name])
+        assert _ready(name)
+    campaign_images.address_for("a", product("Mjölk", 1000, "ml", 15, identity="m"))
+    for name in ("c", "d"):
+        campaign_images.prepare(name, lambda name=name: [name])
+        assert _ready(name)
+        campaign_images.address_for("a", product("Mjölk", 1000, "ml", 15, identity="m"))
+    assert list(campaign_images._indexes) == ["d", "a"]
+    assert len(list((tmp_path / "campaign-images").glob("index-*.json"))) == 3
+
+
+def test_a_picture_is_looked_for_without_reading_every_municipalitys_campaigns(area, monkeypatch):
+    from app.api import store_map as map_api
+
+    monkeypatch.setattr(campaign_recipes, "campaign_positions", lambda *a: pytest.fail("reads every campaign"))
+    assert map_api._campaign_product(area, "ica", "m").name == "Mjölk 3 %"
+    assert map_api._campaign_product(area, "coop", "m2") is None  # No campaign.
+    assert map_api._campaign_product(area, "willys", "m") is None
+
+
+# ---- The map of every shop ---------------------------------------------------
+
+
+def test_the_map_of_every_shop_says_what_each_areas_own_map_says(area):
+    contexts, choices = [{"context_id": "ica"}, {"context_id": "coop"}, {"context_id": "x"}], store_map.MapChoices()
+    own = store_map.shops(area, contexts, choices)
+    assert [(s["store_id"], s["campaigns"], s["with_recipes"]) for s in own] == [("ica", 2, 1), ("coop", 0, 0)]
+    assert store_map.overview(area, contexts, choices) == own
+    # Asking for the time without a limit is not a choice.
+    free = store_map.MapChoices(dinner=store_map.MealRecipeChoices())
+    assert store_map.overview(area, contexts, free) == own
+
+
+def test_the_map_of_every_shop_leaves_a_persons_own_recipes_to_the_shop(area):
+    contexts = [{"context_id": "ica"}]
+    for choices, shopping in ((store_map.MapChoices(diet="vegetarian"), store_map.ANYWHERE),
+                              (store_map.MapChoices(allergies=["mjölk"]), store_map.ANYWHERE),
+                              (store_map.MapChoices(), store_map.Shopping(store_ids=["ica"]))):
+        (shop,) = store_map.overview(area, contexts, choices, shopping)
+        assert (shop["campaigns"], shop["with_recipes"]) == (2, None)
+
+
 # ---- Mina matval ------------------------------------------------------------
 
 

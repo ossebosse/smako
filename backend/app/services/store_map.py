@@ -168,7 +168,7 @@ def _unbuyable(links, shop, catalogue, stores, limit):
 
 
 def unbuyable_recipes(prepared, links, shop, shopping):
-    online = {s.store_id for s in prepared.stores if str(s.price_context_type or "").casefold() == "online_fulfillment"}
+    online = {s.store_id for s in prepared.stores if _is_online(s)}
     wanted = shopping.store_ids or [s.store_id for s in prepared.stores]
     stores = {c for s in wanted for c in shop_contexts(prepared, s)} - online - {shop}
     return _unbuyable(links, shop, products_catalogue(prepared, shop), tuple(sorted(stores)), shopping.max_stores)
@@ -296,6 +296,16 @@ def _area(prepared, choices, shopping):
         if key in _cache:
             _cache.move_to_end(key)
             return _cache[key]
+    result = _counted(prepared, links, date, choices, shopping)
+    with _cache_lock:
+        _cache[key] = result
+        while len(_cache) > 12:
+            _cache.popitem(last=False)
+    return result
+
+
+def _counted(prepared, links, date, choices, shopping):
+    """{shop: its campaigns, each with the number of suitable dishes}"""
     # Before the links are ready the shops and campaigns are shown without touching the library.
     recipes = campaign_recipes.library() if links else ()
     suitable = suitable_recipes(choices) if links else frozenset()
@@ -328,10 +338,6 @@ def _area(prepared, choices, shopping):
             **row, "recipes": len(main) if ok else 0,
             "hidden": len(others - fits.keys()) if ok else len(others | fits.keys()),
             "rank": min(fits.values(), default=9) if ok else 9, "checked": ok})
-    with _cache_lock:
-        _cache[key] = result
-        while len(_cache) > 12:
-            _cache.popitem(last=False)
     return result
 
 
@@ -343,7 +349,11 @@ def _saving(row):
 
 def offers_in(prepared, store_id, choices, shopping=ANYWHERE):
     """One shop's campaigns: the ones with recipes first, each item once."""
-    area, best = _area(prepared, choices, shopping), {}
+    return _of_shop(prepared, store_id, _area(prepared, choices, shopping))
+
+
+def _of_shop(prepared, store_id, area):
+    best = {}
     for context in shop_contexts(prepared, store_id):
         for row in area.get(context, ()):
             identity = (" ".join(row["name"].casefold().split()), (row["brand"] or "").casefold(), row["amount"])
@@ -387,24 +397,69 @@ def _campaigns_unread(prepared, store, now=None):
     return source.source_observed_at < monday and now > monday + timedelta(hours=12)
 
 
+def _is_online(store):
+    return str(store.price_context_type or "").casefold() == "online_fulfillment"
+
+
+def _mark(with_recipes, others):
+    """(campaigns, how many have recipes, when most of them end): what a shop's marker says."""
+    ends = Counter(r["valid_to"] for r in [*with_recipes, *others] if r["valid_to"]).most_common(1)
+    return len(with_recipes) + len(others), len(with_recipes), ends[0][0] if ends else None
+
+
+def marks(prepared, links, date):
+    """{shop: its marker} for somebody who has not chosen anything yet.
+
+    Worked out when the list is written (price_list_on_disk). The map of every shop looked through
+    all campaigns of every municipality at each visit: 30 seconds and 2.5 GB with 34 (2026-12-29).
+    """
+    area = _counted(prepared, links, date, MapChoices(), ANYWHERE)
+    return {s.store_id: _mark(*_of_shop(prepared, s.store_id, area)) for s in prepared.stores if not _is_online(s)}
+
+
+def overview(prepared, contexts, choices, shopping=ANYWHERE):
+    """An area's shops on the map of every shop.
+
+    How many campaigns have recipes is left out for a person with choices of their own;
+    that is worked out when they open a shop.
+    """
+    links, date = campaign_recipes.current(prepared), today()
+    ahead = getattr(prepared, "ahead", None)
+    # A list that has not been replaced for days has no numbers for today.
+    found = (ahead.marks.get(date.isoformat()) if ahead is not None else None) or campaign_recipes.once(
+        prepared, ("marks", date, links is not None), lambda: marks(prepared, links, date))
+    if choices.dinner == MealRecipeChoices():  # Asked, without a limit.
+        choices = choices.model_copy(update={"dinner": None})
+    usual = choices == MapChoices() and shopping == ANYWHERE
+
+    def mark(store_id):
+        campaigns, with_recipes, ends = found[store_id]
+        return campaigns, with_recipes if usual else None, ends
+
+    return _markers(prepared, contexts, mark)
+
+
 def shops(prepared, contexts, choices, shopping=ANYWHERE):
     """Markers for the shops of an area; ``contexts`` comes from the ordinary shop lookup."""
+    return _markers(prepared, contexts, lambda store_id: _mark(*offers_in(prepared, store_id, choices, shopping)))
+
+
+def _markers(prepared, contexts, mark):
     by_id, rows = {s.store_id: s for s in prepared.stores}, []
     ordinary = prepared.ahead.remembered if getattr(prepared, "ahead", None) is not None else campaign_recipes.once(
         prepared, "remembered prices", lambda: Counter(
             p.store_id for p in prepared.universe.products if is_remembered_price(p)))
     for context in contexts:
         store = by_id.get(context["context_id"])
-        if store is None or str(store.price_context_type or "").casefold() == "online_fulfillment":
+        if store is None or _is_online(store):
             continue
-        with_recipes, others = offers_in(prepared, store.store_id, choices, shopping)
+        campaigns, with_recipes, ends = mark(store.store_id)
         place = position_of(store)
-        ends = Counter(r["valid_to"] for r in [*with_recipes, *others] if r["valid_to"]).most_common(1)
         rows.append({
             "store_id": store.store_id, "name": store.name, "logo": logo_of(store),
             "latitude": place[0] if place else None, "longitude": place[1] if place else None,
-            "address": place[2] if place else store.address, "campaigns": len(with_recipes) + len(others),
-            "with_recipes": len(with_recipes), "valid_to": ends[0][0] if ends else None,
+            "address": place[2] if place else store.address, "campaigns": campaigns,
+            "with_recipes": with_recipes, "valid_to": ends,
             "campaigns_unread": _campaigns_unread(prepared, store),
             "offers_only": store.coverage == "offers_only", "ordinary_prices": ordinary[store.store_id],
         })
