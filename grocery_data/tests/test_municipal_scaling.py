@@ -187,6 +187,22 @@ def test_measured_admission_includes_restore_and_backup():
     assert report['required_bytes'] == 875 + 512 * 1024**2
 
 
+def test_a_municipality_without_a_catalogue_is_counted_as_a_larger_ones_build():
+    waiting = {**evidence(), 'pilot_complete': False, 'waits_for_catalogue': True, 'bounds_from': '1481'}
+
+    def report(item, collected_by='queue'):
+        return capacity_report(item, municipality='1480', postal_code='41110', sources=['willys'],
+                               collected_by=collected_by, free_bytes=10**10)
+
+    assert report(waiting)['status'] == 'PASS' and report(waiting)['waits_for_catalogue']
+    # Only where the queue collects, with a named larger municipality, and with every measurement.
+    assert report(waiting, None)['reasons'] == ['complete_scope_matched_pilot_required']
+    for change in ({'bounds_from': '1480'}, {'bounds_from': None}, {'waits_for_catalogue': False}):
+        assert report({**waiting, **change})['reasons'] == ['complete_scope_matched_pilot_required']
+    assert report({**waiting, 'artifact_bytes': 0})['status'] == 'BLOCKED'
+    assert not report(evidence())['waits_for_catalogue']
+
+
 @pytest.mark.parametrize('loaded', [True, False])
 def test_reload_retry_uses_exact_manifest_without_collection_or_build(tmp_path, monkeypatch, loaded):
     from deploy.scripts import run_daily_refresh as runner

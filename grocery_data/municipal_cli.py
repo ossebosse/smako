@@ -21,6 +21,7 @@ def main(argv=None):
     capacity.add_argument("--municipality", required=True)
     capacity.add_argument("--postal-code", required=True)
     capacity.add_argument("--capacity-evidence", type=Path, required=True)
+    capacity.add_argument("--collected-by", choices=["queue"])
     commands.add_parser("list")
     relay = commands.add_parser("relay-scopes")
     relay.add_argument("--queued", action="store_true", help="also those that are only in the collection queue")
@@ -108,7 +109,7 @@ def _capacity(args):
 
     evidence = json.loads(args.capacity_evidence.read_bytes()) if args.capacity_evidence else {}
     return capacity_report(evidence, municipality=args.municipality, postal_code=args.postal_code,
-                           sources=SOURCES, free_bytes=shutil.disk_usage(registry_path().parent).free)
+                           sources=SOURCES, collected_by=args.collected_by, free_bytes=shutil.disk_usage(registry_path().parent).free)
 
 
 if __name__ == "__main__":

@@ -85,6 +85,8 @@ registreras de med `--collected-by queue`:
 - En kommun utan något helt sortiment (bara erbjudanden) får ingen lista. Spärren kräver en
   komplett matkasse. Den väntar tills Willys eller ICA har levererat, och under tiden får de som
   bor där butikerna inom en mil i grannkommunen.
+  Kapacitetsunderlaget för en sådan kommun säger `waits_for_catalogue` och räknar med bygget
+  i en större, uppmätt kommun (`bounds_from`).
 
 **Byggets databas.** Varje bygge kopierade hela databasen på 7 GB. Nu kopieras bara kommunens
 egna varurader, och alla andra tabeller hela (`build_input.py`). På servern tog Stockholms

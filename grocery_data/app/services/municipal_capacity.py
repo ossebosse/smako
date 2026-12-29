@@ -10,16 +10,23 @@ FIELDS = ('store_count', 'requests', 'collection_seconds', 'build_seconds',
           'existing_cycle_seconds', 'available_cycle_seconds', 'available_memory_bytes')
 
 
-def capacity_report(evidence, *, municipality, postal_code, sources, free_bytes, now=None):
+def capacity_report(evidence, *, municipality, postal_code, sources, free_bytes, collected_by=None, now=None):
     """Unknown measurements fail closed. Evidence describes one complete pilot.
 
     The caller supplies current free disk space, not yesterday's free-space claim.
     Memory/cycle availability must be measured for the shared sequential worker.
+
+    A municipality the queue collects may be registered before any shop there has a whole
+    catalogue (owner decision 2026-12-29). No list can be built in its pilot, so its evidence
+    says ``waits_for_catalogue`` and names the larger municipality whose measured build and
+    list are counted instead, in ``bounds_from``.
     """
     now = now or datetime.now(UTC)
     reasons = []
+    waits = (collected_by == 'queue' and evidence.get('waits_for_catalogue') is True
+             and isinstance(evidence.get('bounds_from'), str) and evidence['bounds_from'] != municipality)
     if (evidence.get('municipality_code') != municipality or evidence.get('postal_code') != postal_code
-            or evidence.get('sources') != sorted(sources) or evidence.get('pilot_complete') is not True):
+            or evidence.get('sources') != sorted(sources) or not (waits or evidence.get('pilot_complete') is True)):
         reasons.append('complete_scope_matched_pilot_required')
     try:
         observed = datetime.fromisoformat(evidence['measured_at'])
@@ -50,5 +57,5 @@ def capacity_report(evidence, *, municipality, postal_code, sources, free_bytes,
             reasons.append('insufficient_freshness_window')
     return {'status': 'PASS' if not reasons else 'BLOCKED', 'municipality_code': municipality,
             'checked_at': now.isoformat(), 'reasons': reasons, 'missing_measurements': missing,
-            'free_bytes': free_bytes, 'required_bytes': required_bytes, 'cycle_seconds': cycle,
+            'free_bytes': free_bytes, 'required_bytes': required_bytes, 'cycle_seconds': cycle, 'waits_for_catalogue': waits,
             'evidence_sha256': sha256(json.dumps(evidence, sort_keys=True).encode()).hexdigest()}
