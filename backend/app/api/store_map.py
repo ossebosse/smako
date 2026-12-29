@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import time
 from typing import Literal
 
 from app.config import get_settings
@@ -25,6 +26,7 @@ from pydantic import Field
 
 router = APIRouter(prefix="/api/store-map", tags=["store map"])
 _POSTCODE = r"^\d{3}\s?\d{2}$"
+_SHARED_SECONDS = 60
 
 
 class MapRequest(PrivateModel):
@@ -88,6 +90,24 @@ async def all_stores(payload: OverviewRequest, request: Request, response: Respo
     The person's position, when they share it, stays in the browser.
     """
     _private(response)
+    if payload != OverviewRequest():
+        return await _every_shop(payload, request)
+    # Most visitors have not chosen anything and get the same answer, and the page asks twice at a
+    # visit; it takes over a second with 35 municipalities (2026-12-29). Choices are never kept.
+    state = request.app.state
+    if not hasattr(state, "every_shop"):
+        state.every_shop, state.every_shop_lock = (None, 0.0, None), asyncio.Lock()
+    async with state.every_shop_lock:
+        lists = (store_map.today(), tuple(p.universe.universe_id for p in GLOBAL_PREPARED_PRICE_UNIVERSES.active_universes()))
+        shared, until, answer = state.every_shop
+        if shared != lists or time.monotonic() >= until:
+            answer = await _every_shop(payload, request)
+            if answer["recipes_ready"]:
+                state.every_shop = (lists, time.monotonic() + _SHARED_SECONDS, answer)
+        return answer
+
+
+async def _every_shop(payload, request):
     from app.api.plan import available_municipalities
 
     areas, stores, ready = [], [], True

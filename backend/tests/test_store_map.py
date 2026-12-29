@@ -694,6 +694,38 @@ def test_the_map_without_a_postcode_has_every_shop_with_its_areas_postcode(api, 
     assert all(s["postal_code"] == "22350" and s["distance_km"] is None for s in data["stores"])
 
 
+def test_visitors_without_choices_share_the_map_of_every_shop_for_a_minute(api, monkeypatch):
+    from app.api import plan
+    from app.api import store_map as map_api
+
+    counted, now, ready, near = [], [1000.0], [False], map_api._shops_near
+
+    async def areas():
+        return {"municipalities": [{"municipality_code": "1281", "name": "Lund", "postal_code": "22350", "available": True, "status": "fresh"}]}
+
+    async def shops_near(*args):
+        counted.append(1)
+        return await near(*args) | {"recipes_ready": ready[0]}
+
+    monkeypatch.setattr(plan, "available_municipalities", areas)
+    monkeypatch.setattr(map_api, "_shops_near", shops_near)
+    monkeypatch.setattr(map_api, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    ask = lambda **body: api.post("/api/store-map/all", json=body).json()
+    first = ask()
+    assert ask() == first and len(counted) == 2  # The dishes are not ready: soon there is more to show.
+    ready[0] = True
+    assert ask()["recipes_ready"] and ask() == ask(choices={"diet": "mixed"}) and len(counted) == 3
+    assert ask(choices={"diet": "vegetarian"})["areas"] == first["areas"] and len(counted) == 4
+    ask(choices={"diet": "vegetarian"})
+    assert len(counted) == 5  # What a person has chosen is not kept.
+    now[0] += 61
+    ask()
+    assert len(counted) == 6
+    monkeypatch.setattr(map_api.GLOBAL_PREPARED_PRICE_UNIVERSES, "active_universes", lambda: (api.universe,))
+    ask()
+    assert len(counted) == 7  # New prices show at once.
+
+
 def test_every_postcode_of_the_area_opens_the_shops_and_the_items(api):
     # 222 25 is in Lund, whose prices are kept under 223 50.
     assert api.post("/api/store-map", json={"postal_code": "22225"}).status_code == 200
