@@ -752,6 +752,24 @@ def _acknowledge_municipal_runtime(plan, status, universe_id):
     return success
 
 
+def _first_collection():
+    """(chains to ask, Hemköp shops to ask) for a municipality without a price list.
+
+    What the collection queue handed over is not fetched again (see queue_handover.py). No
+    chains named means all of them, as for a municipality that was never in the queue.
+    """
+    code = os.getenv('MUNICIPAL_REFRESH_SCOPE')
+    if not code:
+        return [], ''
+    from grocery_data.app.services.queue_handover import shops_without_catalogue
+
+    left = shops_without_catalogue(code)
+    if left is None:
+        return [], ''
+    # City Gross' own municipal job does its work; naming it is the existing local-only rebuild path.
+    return [chain for chain, shops in left.items() if shops] or ['citygross'], ','.join(left['hemkop'])
+
+
 def _run_demand_locked(lock, *, started_at):
     from datetime import timedelta
     plan = demand_refresh_plan(now=started_at)
@@ -797,7 +815,19 @@ def _run_demand_locked(lock, *, started_at):
     if plan.get("bootstrap"):
         if os.getenv("OWN_SOURCES_ONLY", "false").casefold() == "true":
             command.append("--no-external-refresh")
-        code = _run_locked(lock, started_at=started_at, command=command)
+        chains, due_shops = _first_collection()
+        for chain in chains:
+            command.extend(["--chain", chain])
+        previous = os.environ.get("MUNICIPAL_HEMKOP_DUE_STORE_IDS")
+        try:
+            if due_shops:
+                os.environ["MUNICIPAL_HEMKOP_DUE_STORE_IDS"] = due_shops
+            code = _run_locked(lock, started_at=started_at, command=command)
+        finally:
+            if due_shops:
+                os.environ.pop("MUNICIPAL_HEMKOP_DUE_STORE_IDS")
+                if previous is not None:
+                    os.environ["MUNICIPAL_HEMKOP_DUE_STORE_IDS"] = previous
         ended = datetime.now(UTC)
         state["last_check"] = {**plan, "exit_code": code}
         if _artifact_store().read_active(plan["city"]) is None:
