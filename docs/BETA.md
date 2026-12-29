@@ -1,3 +1,8 @@
+# 2026-12-29 på dagen: Smako finns i 35 kommuner, 20 till är registrerade
+
+App `app-85466370924f-452da662`, schemaläggare **source-ops-85466370924f**,
+aktiverad 18:17 UTC. [Aktiveringsjournal](releases/main-20261229b/ACTIVATED.md).
+
 # 2026-12-29: Valda butiker läses först, prislistor byggs snabbare och med mindre minne
 
 App `app-9cc6a73f8ba4-a30dbbf5`, schemaläggare **source-ops-9cc6a73f8ba4**,
