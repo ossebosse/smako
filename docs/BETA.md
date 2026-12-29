@@ -1,3 +1,8 @@
+# 2026-12-29: Valda butiker läses först, prislistor byggs snabbare och med mindre minne
+
+App `app-9cc6a73f8ba4-a30dbbf5`, schemaläggare **source-ops-9cc6a73f8ba4**,
+aktiverad 06:23 UTC. [Aktiveringsjournal](releases/main-20261229/ACTIVATED.md).
+
 # 2026-12-28: Julveckans släpp: hämtningskön, Alternativ D som standard, snabbare inköpslistor
 
 App `app-596f015dc0c9-1c9df06f`, schemaläggare **source-ops-596f015dc0c9**.

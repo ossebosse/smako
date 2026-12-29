@@ -278,6 +278,23 @@ En full ICA-butik ger 9 500–11 300 rader i listan. Av Primats 17 400 rader per
 med kända förpackningsuppgifter med (`catalog_products`). Uppskattningarna 600 000–650 000 rader nedan är därför för höga: hela
 Stockholm blir ungefär 420 000–450 000.
 
+**Räkna ut fem valda recept: 1–5 sekunder i vanliga fall** (2026-12-29). Mätt på samma provlista
+i en avskild kopia av appen på servern, nystartad för varje rad. Planeraren läste förut varje
+vara i hela kommunen och sorterade sedan bort butiker som ingen valt. Nu hoppas de över först.
+Sidan väljer från början butikerna inom 3 km.
+
+| Valda butiker | Första veckan före | Efter | Andra veckan före | Efter |
+|---|---|---|---|---|
+| 45, slumpade | 14,3 s | 5,2 s | 8,4 s | 2,6 s |
+| Alla 195 | 22,6 s | 20,5 s | 11,7 s | 12,3 s |
+
+Senare veckor med 45 butiker tog 1,1–1,6 s och med alla butiker 5–7 s. Summorna var lika före och
+efter. Sex användare samtidigt, med 45 egna butiker var, fick svar på 2–10 s, och sidans andra
+anrop tog 6–111 ms under tiden. Förslag tog 0,3 s, och 2–3 s för sex samtidigt.
+
+Kvar: hela Stockholms kommun som butiksval är långsamt första gången. 84 % av raderna som prövas
+för en ingrediens avvisas, så nästa steg är att spara vilka varor som aldrig passar.
+
 Resten av avsnittet beskriver läget före det, med listorna i minnet.
 
 Nej, inte hela. Uppskattat från Lund, Malmö och provbygget (ca 16 kB per rad):
