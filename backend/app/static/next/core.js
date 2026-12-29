@@ -241,7 +241,7 @@
     const postal = String(postcode || "").replace(/\s/g, "");
     if (!/^\d{5}$/.test(postal)) throw new Error("Ange ett postnummer med fem siffror.");
     const data = await api(`/api/shopping-location?postal_code=${encodeURIComponent(postal)}`);
-    if (data.status !== "eligible" || !data.contexts?.length) throw new Error("Vi har inga butiker med priser nära det postnumret än. Just nu finns Smako i Lund och Malmö.");
+    if (data.status !== "eligible" || !data.contexts?.length) throw new Error(data.message || "Vi har inga butiker med priser nära det postnumret än.");
     S.location = data; saved.postcode = postal; saved.area = data.area_postal_code; chooseStores(); clearError(); emit();
     return data;
   }

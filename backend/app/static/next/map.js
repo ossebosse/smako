@@ -289,13 +289,15 @@
     stores.map(s => [distance(at, spot(s)), s]).sort((a, b) => a[0] - b[0]).filter(([d], i) => i < 6 || d <= 4).forEach(([, s]) => bounds.extend(spot(s)));
     return bounds;
   }
+  const inWords = names => names.length > 1 ? `${names.slice(0, -1).join(", ")} och ${names.at(-1)}` : names.join("");
   async function drawMap(box, { stores, areas, home }, { open, stillHere, located, openArea }) {
     const gl = await loadLibrary(); if (!stillHere()) return null;
     // On a phone the map starts below the text and runs under the tab bar: keep the south in the part that shows.
     const rect = box.getBoundingClientRect(), hidden = matchMedia("(min-width:900px)").matches ? 0 : Math.max(0, Math.min(rect.height / 2, rect.bottom - innerHeight + 72));
     const whole = { padding: { top: 16, left: 16, right: 16, bottom: 16 + hidden } };
     const near = stores.filter(s => s.latitude != null);
-    const map = new gl.Map({ container: box, style: style(), bounds: home ? around(gl, home, near) : START, fitBoundsOptions: home ? { padding: 56, maxZoom: 14 } : whole,
+    const start = near.reduce((view, s) => view.extend(spot(s)), new gl.LngLatBounds(...START)); // Every shop is in view.
+    const map = new gl.Map({ container: box, style: style(), bounds: home ? around(gl, home, near) : start, fitBoundsOptions: home ? { padding: 56, maxZoom: 14 } : whole,
       minZoom: 4, maxZoom: 17, maxBounds: [[4, 53], [26, 64]], attributionControl: false, dragRotate: false, pitchWithRotate: false,
       locale: { "NavigationControl.ZoomIn": "Zooma in", "NavigationControl.ZoomOut": "Zooma ut", "Map.Title": "Karta över butikerna" } });
     map.touchZoomRotate.disableRotation(); map.on("error", () => {}); // A tile that fails leaves a blank square; the shops stay.
@@ -310,7 +312,8 @@
         const at = [position.coords.longitude, position.coords.latitude];
         (me ||= new gl.Marker({ element: el("span", null, "here", { role: "img", "aria-label": "Du är här" }) }).setLngLat(at).addTo(map)).setLngLat(at);
         const nearest = Math.min(Infinity, ...near.map(s => distance(at, spot(s))));
-        if (nearest > 25) { map.fitBounds(START, whole); return void located(at, "Smako har inga butiker nära dig än. Just nu finns Smako i Lund och Malmö."); }
+        if (nearest > 25 && home) return void located(at, "Butikerna på kartan ligger långt från dig. Ange ett postnummer där du är.");
+        if (nearest > 25) { map.fitBounds(start, whole); return void located(at, `Smako har inga butiker nära dig än. Just nu finns Smako i ${inWords((areas || []).map(a => a.area_name))}.`); }
         map.fitBounds(around(gl, at, near), { padding: 56, maxZoom: 14 }); located(at, null);
       }, () => { find.removeAttribute("aria-busy"); located(null, "Smako fick inte veta var du är. Tillåt platsen i webbläsaren, ange postnummer eller zooma in på kartan."); },
       { enableHighAccuracy: false, timeout: 15000, maximumAge: 300000 });
@@ -393,7 +396,7 @@
       return me ? [...data.stores].sort((a, b) => (a.latitude == null) - (b.latitude == null) || (a.latitude != null && distance(me, spot(a)) - distance(me, spot(b)))) : data.stores;
     }
     const located = (at, message) => { if (at) me = at; notice.textContent = message || ""; shopList(); };
-    const towns = areas => areas.map(a => a.area_name).join(" och ");
+    const towns = areas => inWords(areas.map(a => a.area_name));
     async function load(first = true) {
       let found;
       try { found = await api(overview ? "/api/store-map/all" : "/api/store-map", overview ? { choices: N.mapChoices(), shopping: N.mapShopping() } : request({})); }
