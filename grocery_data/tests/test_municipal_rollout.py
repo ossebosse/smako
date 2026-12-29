@@ -158,3 +158,36 @@ def test_relay_keeps_per_municipality_workspaces_and_receipts(tmp_path):
         {"municipality_code": "1280"}, {"municipality_code": "1281"}], run_scope=run_scope) == 1
     assert len(roots) == 2 and roots[0] != roots[1]
     assert (tmp_path / "municipal-relay-status.json").exists()
+
+
+def test_the_register_is_read_again_only_when_it_has_changed(tmp_path, monkeypatch):
+    from grocery_data.app.services import municipal_rollout as rollout
+
+    path = tmp_path / "scopes.json"
+    monkeypatch.setenv("MUNICIPAL_COLLECTION_SCOPE_PATH", str(path))
+    assert rollout.refresh_scopes() == [] and rollout.scope_for_city("Lund") is None
+
+    def save(**scopes):
+        known = {"1281": ("lund", "22350"), "1280": ("malmo", "21120")}
+        data = {"schema": "municipal-collection-scopes-v1", "cities": {known[c[1:]][0]: c[1:] for c in scopes},
+                "refresh_scopes": {c[1:]: {"postal_code": known[c[1:]][1], "enabled": on, "sources": ["ica"]}
+                                   for c, on in scopes.items()}}
+        rollout.atomic_write_bytes(path, json.dumps(data).encode())
+
+    checked, check = [], rollout.validate_registry
+    monkeypatch.setattr(rollout, "validate_registry", lambda data: checked.append(1) or check(data))
+    save(c1281=True)
+    for _ in range(5):
+        assert [s["city"] for s in rollout.refresh_scopes()] == ["Lund"]
+        assert rollout.scope_for_city("LUND")["municipality_code"] == "1281"
+    assert len(checked) == 1
+    # What somebody does with an answer stays with them.
+    rollout.scope_for_city("Lund")["sources"].append("coop")
+    rollout.refresh_scopes()[0]["postal_code"] = "x"
+    assert rollout.scope_for_city("Lund")["sources"] == ["ica"] and rollout.refresh_scopes()[0]["postal_code"] == "22350"
+    save(c1281=True, c1280=True)
+    assert rollout.scope_for_city("Malmö")["postal_code"] == "21120" and len(checked) == 2
+    save(c1281=True, c1280=False)
+    assert rollout.scope_for_city("Malmö") is None and [s["city"] for s in rollout.refresh_scopes()] == ["Lund"]
+    path.unlink()
+    assert rollout.refresh_scopes() == []

@@ -95,7 +95,7 @@ async def all_stores(payload: OverviewRequest, request: Request, response: Respo
         if not area["available"] or not area["postal_code"]:
             continue
         try:
-            found = await _shops_near(await _location(area["postal_code"]), payload, request)
+            found = await _shops_near(await _location(area["postal_code"]), payload, request, store_map.overview)
         except HTTPException:
             continue  # An area without prices just now is left out; the others are shown.
         areas.append({key: found[key] for key in ("area_postal_code", "area_name", "latitude", "longitude")}
@@ -109,11 +109,11 @@ async def all_stores(payload: OverviewRequest, request: Request, response: Respo
     return {"areas": areas, "stores": stores, "recipes_ready": ready}
 
 
-async def _shops_near(place, payload, request):
+async def _shops_near(place, payload, request, markers=store_map.shops):
     prepared = _prepared(place["area_postal_code"])
     if not getattr(request.app.state, "store_map_tasks", None):  # Otherwise it is already on its way.
         await asyncio.to_thread(campaign_recipes.prepare, prepared, get_settings())
-    rows = await asyncio.to_thread(store_map.shops, prepared, place["contexts"], payload.choices, payload.shopping)
+    rows = await asyncio.to_thread(markers, prepared, place["contexts"], payload.choices, payload.shopping)
     distances = {c["context_id"]: c["distance_km"] for c in place["contexts"]}
     from app.services.municipal_runtime import distance_to_store
 
@@ -202,7 +202,7 @@ async def offer_image(store: str = Query(min_length=1, max_length=200), item: st
 
 
 def _campaign_product(prepared, store, item):
+    # Every municipality is asked until one has the shop, so nothing but the item itself is read.
     position = prepared.position_of.get((store, item))
-    current = campaign_recipes.once(prepared, "campaign places", lambda: frozenset(
-        campaign_recipes.campaign_positions(prepared)))
-    return prepared.universe.products[position] if position in current else None
+    product = prepared.universe.products[position] if position is not None else None
+    return product if product is not None and campaign_recipes.has_campaign_ahead(product) else None

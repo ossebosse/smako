@@ -350,6 +350,40 @@ def test_suggestions_do_not_read_every_campaign_to_ask_for_the_pictures(whole, t
         p.product_id for p in map(whole.universe.products.__getitem__, campaign_recipes.campaign_positions(whole))]
 
 
+def test_the_map_of_every_shop_reads_no_products(tmp_path, monkeypatch):
+    """It looked through every campaign of 34 municipalities: 30 seconds (2026-12-29)."""
+    from datetime import timedelta
+
+    from app.services import store_map
+
+    from backend.tests.test_store_map import deal
+
+    whole = prepared(product("Mjölk", 1000, "ml", 15, store="ica", offers=[deal(12, days=1)]),
+                     product("Pasta Penne", 500, "g", 15, store="ica", offers=[deal(9, days=30)]),
+                     product("Pasta Penne", 500, "g", 11, store="willys"))
+    place = whole.position_of
+    key = next(k for k in place if k[0] == "ica" and whole.universe.products[place[k]].name == "Pasta Penne")
+    links = campaign_recipes.Links(whole.universe.universe_id, (campaign_recipes.Need(
+        "pasta", "g", ((0, 0),), ("ica", "willys"), ((place[key], 500.0, (9.0,), 1),)),), {key: (0,)})
+    read, today = on_disk(whole, tmp_path, links=links), store_map.today()
+    contexts = [{"context_id": "ica"}, {"context_id": "willys"}]
+    count = store_map._counted
+    with monkeypatch.context() as patch:
+        patch.setattr(store_map, "_counted", lambda *a: pytest.fail("looks through the campaigns"))
+        shops = store_map.overview(read, contexts, store_map.MapChoices())
+        assert [(s["store_id"], s["campaigns"], s["with_recipes"]) for s in shops] == [("ica", 2, 1), ("willys", 0, 0)]
+        patch.setattr(store_map, "today", lambda: today + timedelta(days=2))
+        assert store_map.overview(read, contexts, store_map.MapChoices())[0]["campaigns"] == 1  # The milk is over.
+        assert not len(read.universe.products._recent)
+    # A list nobody has been able to replace is counted once a day instead.
+    asked = []
+    monkeypatch.setattr(store_map, "_counted", lambda *a: asked.append(a[2]) or count(*a))
+    monkeypatch.setattr(store_map, "today", lambda: today + timedelta(days=5))
+    for _ in range(3):
+        assert store_map.overview(read, contexts, store_map.MapChoices())[0]["campaigns"] == 1
+    assert asked == [today + timedelta(days=5)]
+
+
 def test_a_lists_campaigns_are_let_go_when_nobody_asks(whole, tmp_path):
     from app.services import campaign_recipes, store_map
 

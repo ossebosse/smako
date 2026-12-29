@@ -201,13 +201,22 @@ def campaign_positions(prepared, on_date=None):
     if on_date is not None:
         return once(prepared, ("campaigns", on_date), lambda: [
             i for i in places for p in (products[i],) if any(o.is_active(on_date) and is_campaign(p, o) for o in p.offers)])
+    today = _today()
+    return once(prepared, ("campaigns from", today), lambda: [
+        i for i in places if has_campaign_ahead(products[i], today)])
+
+
+def has_campaign_ahead(product, today=None):
+    """Whether the item has a campaign that is not over."""
+    today = today or _today()
+    return any((o.valid_to is None or o.valid_to >= today) and is_campaign(product, o) for o in product.offers)
+
+
+def _today():
     from datetime import datetime
     from zoneinfo import ZoneInfo
 
-    today = datetime.now(ZoneInfo("Europe/Stockholm")).date()
-    return once(prepared, ("campaigns from", today), lambda: [
-        i for i in places for p in (products[i],)
-        if any((o.valid_to is None or o.valid_to >= today) and is_campaign(p, o) for o in p.offers)])
+    return datetime.now(ZoneInfo("Europe/Stockholm")).date()
 
 
 def current(prepared):

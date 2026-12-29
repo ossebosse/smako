@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 from contextlib import contextmanager
+from functools import lru_cache
 from pathlib import Path
 
 from sqlalchemy.engine import make_url
@@ -72,13 +73,40 @@ def validate_registry(data):
 
 
 def refresh_scopes(environment=None):
-    return sorted([{**scope, "municipality_code": code, "city": municipality_name(code)}
-            for code, scope in read_registry(environment).get("refresh_scopes", {}).items()
-            if scope["enabled"]], key=lambda s: (not s.get("legacy_operation_paths", False), s["city"]))
+    return [_own(scope) for scope in _scopes(environment).values()]
 
 
 def scope_for_city(city, environment=None):
-    return next((s for s in refresh_scopes(environment) if _key(s["city"]) == _key(city)), None)
+    scope = _scopes(environment).get(_key(city))
+    return None if scope is None else _own(scope)
+
+
+def _own(scope):
+    return {name: list(value) if isinstance(value, list) else value for name, value in scope.items()}
+
+
+def _scopes(environment):
+    """{city key: scope}, read again only when the file has changed.
+
+    The app asks several times per municipality at each visit: with 34 of them the file was
+    read and checked 70 times to find the shops near one postcode (2026-12-29).
+    """
+    path = registry_path(environment)
+    try:
+        found = path.stat()
+    except FileNotFoundError:
+        return {}
+    return _read_scopes(path, (found.st_ino, found.st_mtime_ns, found.st_size))
+
+
+@lru_cache(maxsize=4)
+def _read_scopes(path, _version):
+    data = json.loads(path.read_bytes())
+    validate_registry(data)
+    scopes = sorted([{**scope, "municipality_code": code, "city": municipality_name(code)}
+            for code, scope in data.get("refresh_scopes", {}).items()
+            if scope["enabled"]], key=lambda s: (not s.get("legacy_operation_paths", False), s["city"]))
+    return {_key(scope["city"]): scope for scope in scopes}
 
 
 def _current_sources(env):

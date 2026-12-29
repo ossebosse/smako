@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from collections.abc import Iterator, Mapping, Sequence
+from datetime import timedelta
 from functools import cached_property
 from pathlib import Path
 from types import MappingProxyType
@@ -44,6 +45,8 @@ FOUND = ("library", "reviewed", "reviewed without facts", "approved")
 # Values a list keeps in memory once they are read; about 3 kB each.
 KEPT_PRODUCTS, KEPT_CANDIDATES, KEPT_FACTS = 12_000, 6_000, 6_000
 _NO_KEY = bytes(16)
+# Lists are renewed every morning; the days after cover a morning that fails.
+MARKED_DAYS = 3
 
 
 def write(path: Path, prepared: PreparedPriceUniverse, *, facts, links: Links, source_sha256: str) -> int:
@@ -51,6 +54,7 @@ def write(path: Path, prepared: PreparedPriceUniverse, *, facts, links: Links, s
     from app.services.meal_prepared_artifacts import declaration_index, found_ahead, own_facts
     from app.services.meal_suggestions import usual_needs
     from app.services.product_planning_trace import ProductPlanningTrace
+    from app.services.store_map import marks, today
 
     if prepared.ahead is not None:
         raise ValueError("the list is on disk already")
@@ -105,6 +109,8 @@ def write(path: Path, prepared: PreparedPriceUniverse, *, facts, links: Links, s
             n for n, p in enumerate(products) if any(is_campaign(p, offer) for offer in p.offers)))
         out.numbers("campaign only", "I", (n for n, p in enumerate(products) if is_campaign_only(p)))
         out.value("remembered", Counter(p.store_id for p in products if is_remembered_price(p)))
+        out.value("marks", {(day := today() + timedelta(days=n)).isoformat(): marks(prepared, links, day)
+                            for n in range(MARKED_DAYS)})
         trace = ProductPlanningTrace(prepared)
         out.value("followed", (trace.products, trace.omitted_products))
         for name in ("vocabulary", "coffee_related", "non_human_food"):
@@ -476,6 +482,11 @@ class Ahead:
     @property
     def remembered(self):
         return self._tables.value("remembered")
+
+    @property
+    def marks(self):
+        """{day: store_map.marks} for the first days."""
+        return self._tables.value("marks")
 
     def followed(self):
         """(rows, how many more) of ProductPlanningTrace; each plan writes in its own."""

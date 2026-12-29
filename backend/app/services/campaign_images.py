@@ -10,6 +10,7 @@ switched off with SMAKO_CAMPAIGN_IMAGES=0, and the map then shows plain icons.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import logging
@@ -17,6 +18,7 @@ import os
 import subprocess
 import sys
 import threading
+from collections import OrderedDict
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -32,12 +34,17 @@ MAX_BYTES = 2_500_000
 MAX_FILES = 6000
 MAX_PARALLEL = 6
 BUILD_SECONDS = 600
+# With room for six price lists, 34 municipalities pushed each other out: one visit to the map
+# of every shop built 28 indexes at once, and the next visit built them again (2026-12-29).
+MAX_INDEXES = 80  # In memory, half a megabyte each; the least used goes first.
+MAX_STORED_INDEXES = 200
 # A generic browser-like request; nothing about Smako or the visitor is sent.
 HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; image-cache/1.0)", "Accept": "image/avif,image/webp,image/*;q=0.8"}
 
 _lock = threading.Lock()
-_indexes: dict[str, dict[str, str]] = {}
+_indexes: OrderedDict[str, dict[str, str]] = OrderedDict()
 _building: set[str] = set()
+_builds = threading.Semaphore(2)
 _gate: asyncio.Semaphore | None = None
 
 
@@ -72,7 +79,11 @@ def keys_for(product):
 
 
 def address_for(universe_id, product):
-    found = _indexes.get(universe_id, {}).get(product.product_id)
+    with _lock:
+        index = _indexes.get(universe_id, {})
+        if index:
+            _indexes.move_to_end(universe_id)
+    found = index.get(product.product_id)
     if not (found and allowed(found)) and product.gtin:
         # ICA names its pictures by barcode, so this is the same item.
         from app.services.campaign_image_index import ica_picture
@@ -95,7 +106,10 @@ def prepare(universe_id, products):
     if not enabled() or root is None:
         return
     with _lock:
-        if universe_id in _indexes or universe_id in _building:
+        if universe_id in _indexes:
+            _indexes.move_to_end(universe_id)
+            return
+        if universe_id in _building:
             return
         _building.add(universe_id)
     threading.Thread(target=_build, args=(universe_id, products, root), name="smako-campaign-images",
@@ -116,32 +130,46 @@ def _build(universe_id, wanted, root):
             database = _database_path()
             if not database:
                 return
-            products = tuple(wanted())
-            request = {
-                "database": database, "raw_root": os.getenv("GROCERY_RAW_SNAPSHOT_ROOT", ""),
-                "grocery_root": str(Path(database).parent),
-                "snapshots": sorted({p.source_provenance.source_snapshot_id for p in products if p.source_provenance
-                                     and p.source_provenance.source_channel == "catalog"}),
-                "items": [{"id": p.product_id, "keys": keys_for(p)} for p in products],
-            }
-            done = subprocess.run([sys.executable, str(Path(__file__).with_name("campaign_image_index.py"))],
-                                  input=json.dumps(request).encode(), capture_output=True,
-                                  timeout=BUILD_SECONDS, check=True)
-            index = json.loads(done.stdout)
+            with _builds:
+                index = _find(tuple(wanted()), database)
             root.mkdir(parents=True, exist_ok=True)
             _write(path, json.dumps(index).encode())
-            for old in sorted(root.glob("index-*.json"), key=lambda p: p.stat().st_mtime, reverse=True)[8:]:
-                old.unlink(missing_ok=True)
+            _prune(root)
         with _lock:
             _indexes[universe_id] = index
-            while len(_indexes) > 6:
-                _indexes.pop(next(iter(_indexes)))
+            while len(_indexes) > MAX_INDEXES:
+                _indexes.popitem(last=False)
         logger.info("campaign_images_ready pictures=%s", len(index))
     except Exception as exc:  # noqa: BLE001 -- pictures are optional; the map shows icons.
         logger.warning("campaign_images_failed error_type=%s", type(exc).__name__)
     finally:
         with _lock:
             _building.discard(universe_id)
+
+
+def _find(products, database):
+    """{product_id: picture address}, looked up in a process of its own."""
+    request = {
+        "database": database, "raw_root": os.getenv("GROCERY_RAW_SNAPSHOT_ROOT", ""),
+        "grocery_root": str(Path(database).parent),
+        "snapshots": sorted({p.source_provenance.source_snapshot_id for p in products if p.source_provenance
+                             and p.source_provenance.source_channel == "catalog"}),
+        "items": [{"id": p.product_id, "keys": keys_for(p)} for p in products],
+    }
+    done = subprocess.run([sys.executable, str(Path(__file__).with_name("campaign_image_index.py"))],
+                          input=json.dumps(request).encode(), capture_output=True,
+                          timeout=BUILD_SECONDS, check=True)
+    return json.loads(done.stdout)
+
+
+def _prune(root):
+    """Keep the newest indexes. Another index may be written or removed meanwhile."""
+    ages = []
+    for path in root.glob("index-*.json"):
+        with contextlib.suppress(OSError):
+            ages.append((path.stat().st_mtime, path))
+    for _age, old in sorted(ages, reverse=True)[MAX_STORED_INDEXES:]:
+        old.unlink(missing_ok=True)
 
 
 def _write(path, content):
