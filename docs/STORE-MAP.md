@@ -29,8 +29,10 @@ kampanjer, en vara visar recept, och ett valt recept läggs i matplanen.
   butikerna och listan avstånden. Är närmaste butik längre bort än 25 km säger
   sidan att Smako inte finns där än. Knappen finns också med postnummer.
 - Kartbilden för södra Sverige är en egen fil, zoom 0–8
-  (`static/next/map/sodra-sverige-20261214.pmtiles`). Under zoom 9 ritas den,
-  därefter Lund–Malmö-filen.
+  (`static/next/map/sodra-sverige-20261214.pmtiles`). Den ritas på alla zoomnivåer.
+  Från zoom 9 ligger de detaljerade filerna ovanpå: Lund–Malmö och Stockholm
+  (2026-12-29). En ort utan egen fil visar den grova kartan förstorad, inte en tom ruta.
+  Norr om 60° N finns ingen karta än. `scripts/map_cut.py` mäter och klipper nya områden.
 
 ## Alternativ C: kartan och matplanen ihop (ägarens beställning 2026-12-19)
 

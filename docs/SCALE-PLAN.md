@@ -64,6 +64,37 @@ Dessutom krävs `MUNICIPAL_QUEUE_ENABLED=true` i schemaläggarens inställningar
 med en kedja och några kommuner, och läs av disk och tid i `status` innan fler läggs
 till.
 
+## Alla 40 största och Stockholms län i drift (ägarens beslut 2026-12-29)
+
+De 40 största kommunerna och hela Stockholms län sätts i drift nu, utan att vänta på ICA:s
+sortiment. Det ersätter beslutet från 27 december att vänta med att visa dem. Ägaren
+uppgraderar Primat när de är i drift, och sedan fylls ICA på.
+
+**Kön fortsätter hämta, driften bygger bara.** Att hämta 53 kommuner en i taget under
+driftens lås skulle ta runt 6 timmar varje morgon och 12 timmar till på måndagar. Därför
+registreras de med `--collected-by queue`:
+
+- Köns arbetare, en per kedja, hämtar kampanjerna varje morgon och hela sortiment från
+  natten till måndag, i samma takt som Lund och Malmö.
+- När en kommuns kampanjer är hämtade lägger arbetaren en färdig kopia i `ready` i köns mapp.
+- Den vanliga uppdateringen tar in kopian och nya sortiment under sitt lås, bygger listan
+  och publicerar den. Den frågar ingen butik. Lund och Malmö går alltid först, och ett pass
+  börjar inga nya listor efter 30 minuter eller under Lunds och Malmös nätter.
+- Listan väntar högst 3 timmar på morgonens övriga kedjor. Ett sortiment som inte klarar
+  spärrarna lämnas utanför och provas igen efter 6 timmar.
+- En kommun utan något helt sortiment (bara erbjudanden) får ingen lista. Spärren kräver en
+  komplett matkasse. Den väntar tills Willys eller ICA har levererat, och under tiden får de som
+  bor där butikerna inom en mil i grannkommunen.
+
+**Byggets databas.** Varje bygge kopierade hela databasen på 7 GB. Nu kopieras bara kommunens
+egna varurader, och alla andra tabeller hela (`build_input.py`). På servern tog Stockholms
+kopia 34 sekunder i stället för 337, och den är 0,6 GB.
+
+**Appens listor.** Varje lista skrivs till disk av en egen process, 1,5–3 minuter för en
+vanlig kommun. Ett släpp skriver upp till fyra samtidigt innan sidan byts, så räkna med
+ungefär 40 minuters förberedelse med alla kommuner. En kölista utan fil läses aldrig in i minnet
+vid start. Kommunen är borta tills filen är skriven.
+
 ## Sätta en kommun i drift (2026-12-29)
 
 Det kön redan har hämtat flyttas till driften. Inget hämtas en gång till. Kör i
@@ -73,23 +104,22 @@ schemaläggarens container:
 python -m grocery_data.collection_queue_cli pause --lane hemkop --lane coop --lane citygross --lane lidl --lane willys_flyer --lane ica_offers --lane willys
 python -m grocery_data.municipal_cli handover --municipality 0180
 python -m grocery_data.municipal_cli handover --municipality 0180 --apply
-python -m grocery_data.municipal_cli add --municipality 0180 --postal-code <byggnyckel> --capacity-evidence /reviewed/pilot.json
+python -m grocery_data.municipal_cli add --municipality 0180 --postal-code <köns postnummer> --collected-by queue --capacity-evidence /reviewed/pilot.json
 python -m grocery_data.collection_queue_cli enable --lane hemkop --lane coop --lane citygross --lane lidl --lane willys_flyer --lane ica_offers --lane willys
 ```
 
+- Utan `--collected-by queue` hämtar driften själv kommunens priser, som för Lund och Malmö.
+  Då måste Coops nätbutiker i `coop_shops_not_allowed` läggas till i `COOP_ONLINE_CONTEXT_IDS` före
+  `add`, annars förnyas de aldrig. Kommuner som kön hämtar åt behöver inte det.
 - Utan `--apply` visas bara vad som skulle flyttas och vad som saknas. Läs det först.
-- `coop_shops_not_allowed` är Coops nätbutiker som driften inte får fråga än. Lägg till dem i
-  `COOP_ONLINE_CONTEXT_IDS` i serverns inställningar före `add`, annars förnyas de aldrig.
 - Med `--apply` tas driftens lås och varje kedjas lås. Svaret `a_collection_is_running`
   betyder att något hämtas just nu: vänta och kör samma kommando igen.
 - Varje sortiment granskas på nytt med driftens vanliga spärrar och behåller den tid då
   priserna lästes. Ett sortiment som inte klarar dem flyttas inte. Priser i drift byts
   aldrig mot äldre. Kommandot kan köras flera gånger.
 - Köns egna filer ligger kvar, så en kommun kan tas tillbaka till kön.
-- Den första prislistan byggs vid nästa ordinarie kvartspass. Saknas inget sortiment behöver
-  den inte vänta på natten till måndag. Saknas något hämtas bara det, den natten.
-- Är köns baspriser äldre än senaste måndagsrundan hämtas de om vid nästa pass. Flytta därför
-  helst strax efter en måndag.
+- Den första prislistan byggs vid nästa ordinarie kvartspass och byggs om när kampanjerna
+  och sortimenten som saknas har hämtats.
 - ICA:s sortiment via Primat ligger i en fil som kön och driften delar och behöver inte flyttas.
 
 **Provat 29 december** på servern med en kopia av driftens databas och Stockholms riktiga
