@@ -232,3 +232,103 @@ def test_same_official_offer_page_with_product_details_is_one_integration(identi
     assert store_offer_url(links + [f'https://www.ica.se/erbjudanden/conflicting-{identity}/'], identity) is None
     assert store_offer_url([page.replace('www.ica.se', 'unverified.example')], identity) is None
     assert store_offer_url([page.replace('https:', 'http:')], identity) is None
+
+
+def _square(code="0180"):
+    """A municipality of one square, 18.0-18.2 east and 59.2-59.4 north."""
+    import hashlib
+
+    from grocery_data.app.services.municipality_geometry import SCB_URL
+    payload = json.dumps({"numberMatched": 1, "numberReturned": 1, "crs": {"properties": {"name": "EPSG::4326"}},
+        "features": [{"properties": {"kommunkod": code}, "geometry": {"type": "Polygon", "coordinates": [[
+            [18.0, 59.2], [18.2, 59.2], [18.2, 59.4], [18.0, 59.4], [18.0, 59.2]]]}}]})
+    return {"source_url": SCB_URL + "?fixture", "version": "RegSO_2025", "municipality_code": code, "payload": payload,
+            "observed_at": "2026-12-29T09:00:00+00:00", "source_sha256": hashlib.sha256(payload.encode()).hexdigest()}
+
+
+def _card(number, municipality=None, longitude="18.1", **fields):
+    address = f"Fixturegatan {number}"
+    return SourceStore(chain="ica", external_id=str(number), name=f"ICA {number}", address=address, postal_code="11111",
+        city="Stockholm", latitude="59.3", longitude=longitude, online_shopping=False, coverage="offers_only",
+        raw_reference="locator-0.json", source_fields={
+            "official_store_url": f"https://www.ica.se/butiker/stockholm/{number}/", "municipality": municipality,
+            "address_municipality_evidence": {"basis": "official_address_administrative_field", "chain": "ica",
+                "store_id": str(number), "address": address, "municipality_name": municipality,
+                "source_url": "https://www.ica.se/butiker/stockholm/", "source_sha256": "a" * 64,
+                "observed_at": "2026-12-29T09:00:00+00:00", "field_path": "fixture"}, **fields})
+
+
+STOCKHOLM = GeographicArea(city="Stockholm", mode="municipality", municipality_code="0180")
+
+
+async def test_a_shop_without_a_municipality_is_placed_by_icas_own_position(tmp_path):
+    from grocery_data.app.services.area_membership import assess_area
+    from grocery_data.app.services.ica_area_offers import place_by_position
+    from grocery_data.app.services.ica_offer_job import municipal_stores
+    asked = []
+
+    async def load(codes, folder):
+        asked.append((codes, folder))
+        return {"0180": _square()}, []
+
+    stores = [_card(1, "Stockholm"), _card(2), _card(3, longitude="18.3"), _card(4, "Solna"), _card(5, longitude="18.00001")]
+    placed, report = await place_by_position(stores, STOCKHOLM, tmp_path, load=load)
+    assert [assess_area(s, STOCKHOLM)["status"] for s in placed] == ["inside", "inside", "outside", "outside", "unknown"]
+    assert placed[0] is stores[0] and placed[3] is stores[3]  # ICA's own municipality goes first.
+    assert report["shops"] == 3 and report["placed"] == {"inside": 1, "outside": 1, "unknown": 1} and len(asked) == 1
+    # What is saved is judged again from the file, by the same evidence.
+    saved = {"area": STOCKHOLM.model_dump(mode="json"), "stores": [
+        {"store": json.loads(s.model_dump_json()), "ica_account_id": s.external_id} for s in placed]}
+    assert sorted(municipal_stores(saved)) == ["1", "2"]
+
+
+async def test_without_the_boundary_no_shop_is_guessed_and_none_is_asked_for_when_all_are_named(tmp_path):
+    from grocery_data.app.services.ica_area_offers import place_by_position
+
+    async def down(codes, folder):
+        return {}, codes
+
+    async def never(codes, folder):
+        raise AssertionError("not needed")
+
+    stores = [_card(1, "Stockholm"), _card(2)]
+    assert await place_by_position(stores, STOCKHOLM, tmp_path, load=down) == (stores, {"shops": 1, "error": "boundary_not_read"})
+    assert (await place_by_position(stores[:1], STOCKHOLM, tmp_path, load=never))[1] == {"shops": 0}
+
+
+async def test_a_shop_placed_since_the_last_time_is_read_even_when_only_others_are_due(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from grocery_data.app.services import ica_full_stores
+    from grocery_data.app.services.ica_area_offers import collect_area_offers
+    pages = []
+
+    async def load(codes, folder):
+        assert folder == tmp_path / "boundaries"  # Beside the attempts, so that it is kept.
+        return {"0180": _square()}, []
+
+    async def page(url, *, store_id):
+        pages.append(store_id)
+        return SimpleNamespace(payload=b"{}")
+
+    class Connector:
+        parser = SimpleNamespace(parse_physical_stores=lambda *args, **kwargs: [
+            _card(2), _card(6, official_store_url="https://icafixture.se/")])
+        client = SimpleNamespace(fetch_public_page=page)
+
+        async def fetch_physical_stores(self, area):
+            return RawBatch(chain="ica", documents=(RawFetch(chain="ica", kind="physical_stores", method="GET",
+                url="https://www.ica.se/butiker/stockholm/", http_status=200, content_type="application/json",
+                connector_version="fixture", payload=b"{}", fetched_at=datetime(2026, 12, 29, 9, tzinfo=UTC)),))
+
+        async def aclose(self):
+            pass
+
+    monkeypatch.setattr(ica_full_stores, "load_boundaries", load)
+    old = {"area_membership": "unknown", "offers_url": None, "last_success_at": None, "collection_status": "not_requested_outside_area"}
+    previous = {"area": STOCKHOLM.model_dump(mode="json"), "stores": [{**old, "ica_account_id": "2"}, {**old, "ica_account_id": "6"}]}
+    report = await collect_area_offers(STOCKHOLM, tmp_path / "attempt", connector=Connector(), previous=previous,
+                                       only_store_ids=set(), collect_flyers=False, discover_flyers=False)
+    assert [(r["ica_account_id"], r["area_membership"], r["collection_status"]) for r in report["stores"]] == [
+        ("2", "inside", "missing_integration"), ("6", "inside", "missing_integration")]
+    assert pages == ["2"]  # The other shop's own website is not ICA's page.

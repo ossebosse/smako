@@ -31,3 +31,11 @@ remain in the report. No independent total of all businesses is asserted.
 Existing locality/prefix-based consumer discovery is unchanged. Explicit
 municipal ingestion uses the inventory-generated IDs; it must not silently
 expand a saved user's store scope. See reports/coop-municipality-20260921.
+
+ICA (2026-12-29): its page names the municipality only for the first shops of a
+large city. The others have an address and coordinates but no municipality, so 33
+shops in Stockholm and 5 in Göteborg were left out, among them Maxi Lindhagen and
+Kvantum Liljeholmen. `place_by_position` in `ica_area_offers.py` places these by
+ICA's coordinates and the same boundary. A municipality that ICA does give goes
+first; for the shops with both, the two agreed without exception. The boundary is
+read once per municipality and kept in `ica-structured/<code>/boundaries/`.
