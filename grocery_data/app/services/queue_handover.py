@@ -119,7 +119,17 @@ def survey(root, code, *, environment=None) -> dict:
             found.append({"lane": row["lane"], "snapshot_id": identity, "scope_key": scope, "products": products, "shops": shops,
                           "read_from": first, "read_to": last, "raw_bytes": raw,
                           "live": None if here is None else "same" if here[0] == identity else "newer" if here[5] >= last else "older"})
-    return {"municipality_code": code, "city": municipality_name(code), "folders": folders, "catalogues": found, "missing": sorted(missing)}
+    return {"municipality_code": code, "city": municipality_name(code), "folders": folders, "catalogues": found, "missing": sorted(missing),
+            "coop_shops_not_allowed": coop_shops_not_allowed(code, environment=environment)}
+
+
+def coop_shops_not_allowed(code, *, environment=None) -> list[str]:
+    """Coop web shops the live site may not ask yet: without them in the setting, their prices are never renewed."""
+    from grocery_data.app.domain.coop_syd_base import assignments
+
+    env = os.environ if environment is None else environment
+    allowed = {shop.strip() for shop in env.get("COOP_ONLINE_CONTEXT_IDS", "").split(",")}
+    return sorted({shop for _ledger, shop in assignments(code).values()} - allowed)
 
 
 def _rebind(value, old, new):

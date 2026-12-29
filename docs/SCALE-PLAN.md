@@ -64,6 +64,51 @@ Dessutom krävs `MUNICIPAL_QUEUE_ENABLED=true` i schemaläggarens inställningar
 med en kedja och några kommuner, och läs av disk och tid i `status` innan fler läggs
 till.
 
+## Sätta en kommun i drift (2026-12-29)
+
+Det kön redan har hämtat flyttas till driften. Inget hämtas en gång till. Kör i
+schemaläggarens container:
+
+```
+python -m grocery_data.collection_queue_cli pause --lane hemkop --lane coop --lane citygross --lane lidl --lane willys_flyer --lane ica_offers --lane willys
+python -m grocery_data.municipal_cli handover --municipality 0180
+python -m grocery_data.municipal_cli handover --municipality 0180 --apply
+python -m grocery_data.municipal_cli add --municipality 0180 --postal-code <byggnyckel> --capacity-evidence /reviewed/pilot.json
+python -m grocery_data.collection_queue_cli enable --lane hemkop --lane coop --lane citygross --lane lidl --lane willys_flyer --lane ica_offers --lane willys
+```
+
+- Utan `--apply` visas bara vad som skulle flyttas och vad som saknas. Läs det först.
+- `coop_shops_not_allowed` är Coops nätbutiker som driften inte får fråga än. Lägg till dem i
+  `COOP_ONLINE_CONTEXT_IDS` i serverns inställningar före `add`, annars förnyas de aldrig.
+- Med `--apply` tas driftens lås och varje kedjas lås. Svaret `a_collection_is_running`
+  betyder att något hämtas just nu: vänta och kör samma kommando igen.
+- Varje sortiment granskas på nytt med driftens vanliga spärrar och behåller den tid då
+  priserna lästes. Ett sortiment som inte klarar dem flyttas inte. Priser i drift byts
+  aldrig mot äldre. Kommandot kan köras flera gånger.
+- Köns egna filer ligger kvar, så en kommun kan tas tillbaka till kön.
+- Den första prislistan byggs vid nästa ordinarie kvartspass. Saknas inget sortiment behöver
+  den inte vänta på natten till måndag. Saknas något hämtas bara det, den natten.
+- Är köns baspriser äldre än senaste måndagsrundan hämtas de om vid nästa pass. Flytta därför
+  helst strax efter en måndag.
+- ICA:s sortiment via Primat ligger i en fil som kön och driften delar och behöver inte flyttas.
+
+**Provat 29 december** på servern med en kopia av driftens databas och Stockholms riktiga
+uppgifter ur kön, utan nät:
+
+| Mätt | Resultat |
+|---|---|
+| Flyttat | 12 sortiment: 5 Hemköp, 6 Coop, 5 Willysbutiker i ett. 173 089 priser, 3,5 minuter |
+| Lund och Malmö | Samma aktiva sortiment och hälsouppgifter före och efter |
+| Körd en gång till | 6 sekunder, inget ändrat |
+| Disk | 0,8 GB kampanjmappar och 0,5 GB rådata. Databasen fick plats i sitt lediga utrymme |
+| Första prislistan | 10 minuter, 0,9 GB minne som mest. 179 392 priser i 151 priskällor, fil på 38 MB |
+| Laddad i appens kod | Färsk, och alla 16 sortiment som krävs finns med |
+
+Listan byggdes utan ICA:s sortiment. Lidl hade inga giltiga kampanjer, eftersom köns blad gick ut
+den 27 december, och City Gross har ingen butik i Stockholms kommun. I skarpt läge hämtar första
+passet veckans kampanjer i kedjornas vanliga takt, så räkna med någon timme innan listan är klar.
+Under den tiden väntar Lunds och Malmös hämtningar.
+
 Resten av dokumentet är ombyggnaden som krävs innan kommunerna kan visas i appen.
 Siffror för 20 kommuner är kvar från den första versionen.
 

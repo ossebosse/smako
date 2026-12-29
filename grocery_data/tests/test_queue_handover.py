@@ -283,3 +283,10 @@ def test_a_first_list_that_needs_no_collection_does_not_wait_for_the_collection_
     assert due() is True
     (tmp_path / "state.json").write_text(json.dumps({"retry_at": "2026-12-29T10:00:00+00:00"}))
     assert due() is False  # A failed build still waits before it is tried again.
+
+
+def test_the_overview_names_coop_shops_the_live_site_may_not_ask():
+    stockholm = ["016041", "016170", "030500", "035000", "252700", "256600"]
+    assert qh.coop_shops_not_allowed("0180", environment={"COOP_ONLINE_CONTEXT_IDS": "730400"}) == stockholm
+    assert qh.coop_shops_not_allowed("0180", environment={"COOP_ONLINE_CONTEXT_IDS": "730400, " + ",".join(stockholm)}) == []
+    assert qh.coop_shops_not_allowed("1281", environment={"COOP_ONLINE_CONTEXT_IDS": "730400"}) == []
