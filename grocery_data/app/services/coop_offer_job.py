@@ -294,7 +294,8 @@ async def run_offer_job(*, environment=None, now=None):
     if references:
         state["last_source_approval_at"] = now.isoformat()
     write(path, state)
-    return {"status": "completed", "attempt": str(attempt), "outcomes": outcomes}
+    return {"status": "completed", "attempt": str(attempt), "outcomes": outcomes,
+            "selected_shops": sorted(r["store_id"] for r in selection["stores"] if r["selected"])}
 
 
 def source_inputs(*, city, environment=None):

@@ -120,6 +120,25 @@ def test_a_shop_that_was_not_asked_is_still_missing(root):
     assert row["missing"] == [] and "next_attempt_at" not in row
 
 
+def test_a_shop_the_municipality_no_longer_has_is_not_missing():
+    """2026-12-30: Coop's café in Karlstad (3709) was asked for campaigns again and again."""
+    unit, state = {"id": "1780", "kind": "offers"}, {}
+
+    def step(minute, outcomes, **said):
+        at = NOON + timedelta(minutes=minute)
+        result = cli.judge({"status": "completed", "outcomes": {k: {"status": v} for k, v in outcomes.items()}, **said})
+        cq.record(state, unit, status=result["status"], started=at, finished=at, facts=result["facts"])
+        return state["units"]["1780"]
+
+    good = {"1": "partial_candidate", "2": "partial_candidate"}
+    assert step(0, {**good, "3": "failed", "3709": "failed"}, selected_shops=["1", "2", "3", "3709"])["missing"] == ["3", "3709"]
+    # Shop 3 is still one of the municipality's: not asked is not the same as answered.
+    row = step(15, good, selected_shops=["1", "2", "3"])
+    assert row["missing"] == ["3"] and row["next_attempt_at"] and "selected_shops" not in row["facts"]
+    row = step(45, {"3": "partial_candidate"}, selected_shops=["1", "2", "3"])
+    assert row["missing"] == [] and "next_attempt_at" not in row
+
+
 def test_campaigns_come_before_full_catalogues():
     """2026-12-26: five webshops of 26 minutes each came before two municipalities' campaigns."""
     rows = [{"id": "0180", "kind": "offers"}, {"id": "0180:1", "kind": "shop"}, {"id": "0180:2", "kind": "shop"}]

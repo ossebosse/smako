@@ -7,6 +7,11 @@ from grocery_data.app.services.area_membership import approved_municipal_stores
 from grocery_data.app.services.campaign_refresh_policy import campaign_schedule
 from grocery_data.app.services.freshness import price_max_age
 
+# In Coop's own shop register, but not grocery shops. Reviewed by number, never by name.
+# 3709: "Coop Kök och Café" in Karlstad. Its page at coop.se is gone (404 on 2026-12-30), so
+# it was asked again and again for campaigns that a café does not have.
+NOT_GROCERY_SHOPS = frozenset({"3709"})
+
 
 def update_selection(inventory, outcomes=None, *, previous=None, now=None):
     now=now or datetime.now(UTC);outcomes=outcomes or {};previous=previous or {}
@@ -23,8 +28,10 @@ def update_selection(inventory, outcomes=None, *, previous=None, now=None):
         signature=hashlib.sha256(json.dumps({k:fields.get(k) for k in ["concept","official_store_url","offers_url","ledger_account_number"]},sort_keys=True).encode()).hexdigest()
         row={"store_id":identity,"name":store["name"],"concept":fields["concept"],
              "municipality_status":item["geographic_evidence"]["status"],
-             "source_signature":signature,"selected":identity in approved,"due":False}
-        if identity not in approved:
+             "source_signature":signature,"selected":identity in approved and identity not in NOT_GROCERY_SHOPS,"due":False}
+        if identity in NOT_GROCERY_SHOPS:
+            row.update(status="not_selected",reason="not_a_grocery_shop")
+        elif identity not in approved:
             row.update(status="not_selected",reason="municipality_or_identity_not_verified")
         elif identity in outcomes:
             result=outcomes[identity];failed=result["status"] not in {"partial_candidate","partial_text_candidate","confirmed_no_qualified_rows","temporarily_closed","leaflet_only"}

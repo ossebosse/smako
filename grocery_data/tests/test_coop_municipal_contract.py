@@ -122,6 +122,21 @@ def test_scope_drives_all_concepts_and_never_drops_unknown(municipal):
         update_selection(changed, previous=selection, now=NOW)
 
 
+def test_a_cafe_in_coops_register_is_listed_but_never_asked(municipal, monkeypatch):
+    """Coop Kök och Café in Karlstad is in the register without a grocery shop's page (2026-12-30)."""
+    from grocery_data.app.services import coop_municipal_refresh as refresh
+
+    assert refresh.NOT_GROCERY_SHOPS == {"3709"}
+    cafe = next(iter(approved_municipal_stores(municipal)))
+    before = update_selection(municipal, now=NOW)
+    monkeypatch.setattr(refresh, "NOT_GROCERY_SHOPS", frozenset({cafe}))
+    after = update_selection(municipal, {cafe: {"status": "failed"}}, previous=before, now=NOW)
+    row = next(r for r in after["stores"] if r["store_id"] == cafe)
+    assert (row["selected"], row["due"], row["reason"]) == (False, False, "not_a_grocery_shop")
+    assert len(after["stores"]) == len(before["stores"])
+    assert set(before["due_store_ids"]) - set(after["due_store_ids"]) == {cafe}
+
+
 def test_restart_failure_retry_and_source_change(municipal):
     chosen = approved_municipal_stores(municipal)
     outcomes = {i: {"status": "partial_candidate", "observed_at": NOW.isoformat(),
