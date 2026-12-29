@@ -4,9 +4,9 @@ A saved list belongs to one code version, so every release used to rebuild
 them with the site down (2026-12-27: 157 of 197 s). The recipe library is saved
 the same way (90 s to work out, 3 s to read back). Since 2026-12-28 a list is a
 file the app reads from when it needs something (app/services/lists_on_disk.py);
-each is written by a process of its own, one at a time. Runs inside the operation
-lock, so the lists cannot change before the swap. Failure only means the slow
-start as before.
+each is written by a process of its own, several at a time when there is memory. Runs
+inside the operation lock, so the lists cannot change before the swap. Failure only
+means the slow start as before.
 """
 
 import os
@@ -14,6 +14,9 @@ import subprocess
 
 _SAVED_LISTS = "/srv/app/var/prepared_snapshots"
 _MIN_AVAILABLE_KB = 6_000_000
+# What the site and its planning may need while the lists are written, and the most the lists get.
+_KEPT_FOR_THE_SITE_KB, _MOST_KB = 3_500_000, 8_000_000
+_SECONDS = 3 * 3_600  # Fifty municipalities, four lists at a time: about 40 minutes (2026-12-29).
 # The library needs 1.8 GB. In a process of its own it gives that back; held while the lists
 # were written, it left too little of the container's 5 GB and the writer waited (2026-12-28).
 _LIBRARY = """import sys
@@ -62,13 +65,13 @@ def prepare_lists(app, image, build_id, *, meminfo, execute=subprocess.run):
     names = [part for name in sorted(env) for part in ("-e", name)]
     command = [
         "docker", "run", "--rm", "--network", "none", "--read-only", "--tmpfs", "/tmp",
-        "--memory", "5g", "--cpus", "2", "--volumes-from", app["Name"].lstrip("/") + ":ro",
+        "--memory", f"{max(5_000_000, min(_MOST_KB, available_kb(meminfo) - _KEPT_FOR_THE_SITE_KB))}k", "--cpus", "4", "--cpu-shares", "128", "--volumes-from", app["Name"].lstrip("/") + ":ro",
         "-v", source + ":" + _SAVED_LISTS + ":rw", *names,
         "--entrypoint", "python", image, "-c", _CODE,
     ]
     try:
         done = execute(command, env={**os.environ, **env}, stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL, timeout=3_600, check=False)
+                       stderr=subprocess.DEVNULL, timeout=_SECONDS, check=False)
     except (OSError, subprocess.TimeoutExpired):
         return "lists_not_prepared_failed"
     return "lists_prepared" if done.returncode == 0 else "lists_not_prepared_failed"

@@ -920,6 +920,12 @@ def _run_demand_locked(lock, *, started_at):
     return code
 
 
+def _has_catalogue() -> bool:
+    from grocery_data.app.services.build_input import has_catalogue
+
+    return has_catalogue(Path(make_url(os.environ['GROCERY_DATABASE_URL']).database), os.environ['MUNICIPAL_REFRESH_SCOPE'])
+
+
 def _run_queue_served(lock, *, started_at) -> int:
     """Build and publish a municipality from what the collection queue has fetched. No shop is asked."""
     from datetime import timedelta
@@ -943,6 +949,15 @@ def _run_queue_served(lock, *, started_at) -> int:
         plan['taken_in'] = queue_served.take_in(skip=plan['not_taken'])
         state['not_taken'] = {**{k: v for k, v in state.get('not_taken', {}).items() if k in plan['not_taken']},
                               **plan['taken_in']['not_taken']}
+        if _artifact_store().read_active(plan['city']) is None and not _has_catalogue():
+            # The gate would refuse a list of campaigns only, as for Solna 2026-12-29. What comes next is tried.
+            state.update(waits_for_catalogue=True, failures=0)
+            for key in ('taken_in_at', 'retry_at'):
+                state.pop(key, None)
+            state['last_check'] = {**plan, 'exit_code': 0, 'reasons': ['waiting_for_a_catalogue']}
+            save()
+            return 0
+        state.pop('waits_for_catalogue', None)
         # City Gross' own municipal job does its work; naming it is the existing local-only rebuild path.
         command += ['--no-external-refresh', '--chain', 'citygross']
 

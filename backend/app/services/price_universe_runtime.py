@@ -1072,6 +1072,7 @@ class PreparedPriceUniverseManager:
         self._build_locks: dict[str, asyncio.Lock] = {}
         self.loaded_snapshots: set[Path] = set()
         self.artifacts: dict[str, Path] = {}  # {scope: the published file its list was read from}
+        self.waiting: dict[str, Path] = {}  # {scope: a published file that is not read before its list lies on disk}
 
     def get_active(self, scope_id: str) -> PreparedPriceUniverse | None:
         with self._lock:

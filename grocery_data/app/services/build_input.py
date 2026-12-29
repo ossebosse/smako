@@ -32,6 +32,16 @@ def catalogues_in_use(database, code, *, environment=None) -> list[str]:
                   or any(scope.endswith(suffix) if suffix.startswith(":") else scope == suffix for suffix in own[chain]))
 
 
+def has_catalogue(database, code, *, environment=None) -> bool:
+    """Whether any shop here has a whole catalogue. Campaigns alone never make a price list."""
+    used = catalogues_in_use(database, code, environment=environment)
+    with closing(sqlite3.connect(Path(database).resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        chains = {db.execute("SELECT chain FROM catalog_snapshots WHERE id=?", (row,)).fetchone()[0] for row in used}
+    if chains & {"hemkop", "coop", "willys"}:
+        return True
+    return bool(cq.read_json(qh.live_folder("citygross", code, environment) / "source-state.json", {}).get("approved"))
+
+
 def copy_for_build(source, destination, snapshots) -> None:
     """Rows keep their order, so the builder meets them as in the whole database."""
     with closing(sqlite3.connect(Path(destination).resolve().as_uri(), uri=True, isolation_level=None)) as db:

@@ -1242,7 +1242,9 @@ async def shopping_location(postal_code: Annotated[str, Query(min_length=5, max_
     nearest, nearest_area = min(distances, key=lambda item: item[0])
     if nearest > 10:
         return {**location, "status": "outside_coverage", "nearest_distance_km": nearest, "message": message}
-    own_area = next((area for area in areas if area["municipality_code"] == location["municipality_code"]), None)
+    # Solna is in operation before it has a list of its own; till then Stockholm's shops around the corner serve it.
+    own_area = next((area for area in areas if area["municipality_code"] == location["municipality_code"]
+                     and area.get("status") != "pending"), None)
     area = own_area or nearest_area
     if not area["available"]:
         return {**location, "status": "unavailable", "nearest_distance_km": nearest, "message": message}

@@ -171,7 +171,7 @@ async def test_one_list_waits_for_the_mornings_other_chains_but_not_all_day(root
     assert plan(scope, now + timedelta(minutes=2))["build"]
 
 
-def ready_to_build(monkeypatch, codes, *, built=()):
+def ready_to_build(monkeypatch, codes, *, built=(), catalogue=True):
     done, active = [], dict.fromkeys(built, "old")
 
     def run(lock, *, started_at, command, status_writer):
@@ -182,6 +182,8 @@ def ready_to_build(monkeypatch, codes, *, built=()):
 
     monkeypatch.setattr(runner, "_run_locked", run)
     monkeypatch.setattr(runner, "_write_status", lambda value: None)
+    if catalogue:  # The test's shop has too few products to be taken in.
+        monkeypatch.setattr(runner, "_has_catalogue", lambda: True)
     monkeypatch.setattr(PreparedUniverseArtifactStore, "read_active",
                         lambda self, city: SimpleNamespace(universe_id=active[city]) if city in active else None)
     return done
@@ -248,3 +250,23 @@ def test_the_ordinary_refresh_takes_its_own_municipalities_before_the_queues(roo
     monkeypatch.setattr(runner, "_refresh_queue_served", lambda lock, scopes: order.append([s["city"] for s in scopes]) or [])
     monkeypatch.setattr(runner, "_write_status", lambda value: None)
     assert runner.main() == 0 and order == ["Malmö", ["Lund"]]
+
+
+async def test_a_municipality_with_campaigns_only_waits_for_a_catalogue_without_trying_again(root, scope, monkeypatch):
+    await collect_hemkop(root)
+    asked(root, NOW)
+    worker.leave_ready(root, "hemkop", CODE)
+    done = ready_to_build(monkeypatch, [CODE], catalogue=False)
+    path = scoped_environment(scope)["DEMAND_REFRESH_STATE_PATH"]
+    monkeypatch.setattr(cq, "quiet_until", lambda *a, **k: None)
+    brought = qh.bring_catalogues
+    monkeypatch.setattr(qh, "bring_catalogues", lambda *a, **k: (_ for _ in ()).throw(ValueError("too few products")))
+    assert [r["exit_code"] for r in runner._refresh_queue_served(None, [scope])] == [0]
+    state = cq.read_json(path, {})
+    assert not done and state["waits_for_catalogue"] and "taken_in_at" not in state
+    assert runner._refresh_queue_served(None, [scope]) == []
+
+    monkeypatch.setattr(qh, "bring_catalogues", lambda root, found, *, environment, minimum_products: brought(root, found, environment=environment, minimum_products=1))
+    cq.write_json(path, {**state, "not_taken": {}})
+    assert [r["exit_code"] for r in runner._refresh_queue_served(None, [scope])] == [2]
+    assert len(done) == 1 and "waits_for_catalogue" not in cq.read_json(path, {})

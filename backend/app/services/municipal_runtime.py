@@ -16,8 +16,12 @@ def configured_areas(settings):
 
 
 def no_shops_near(settings):
-    """What a person outside the towns is told. The towns are the ones in operation, not a fixed list."""
+    """What a person outside the towns is told. The towns are the ones with prices now, not a fixed list."""
+    from app.services.price_universe_runtime import GLOBAL_PREPARED_PRICE_UNIVERSES as LISTS
+
     towns = [scope["city"] for scope in configured_areas(settings)]
+    # A municipality can be in operation before any shop there has a whole catalogue.
+    towns = [town for town in towns if LISTS.get_active("city:" + town.casefold()) is not None] or towns
     if len(towns) > 6:
         where = f"{len(towns)} kommuner"
     else:

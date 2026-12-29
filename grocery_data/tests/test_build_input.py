@@ -50,6 +50,9 @@ async def test_only_the_municipalitys_own_catalogues_are_copied(root, tmp_path):
     chosen = build_input.catalogues_in_use(live, "1281")
     assert set(chosen) == {own, "c", "d", "e"}  # Lund's Stora Coop is priced from Coop Online Syd.
 
+    assert build_input.has_catalogue(live, "1281") and build_input.has_catalogue(live, "1280")
+    assert not build_input.has_catalogue(live, "0184")  # Lidl's leaflet for the whole country is not a catalogue.
+
     copy = tmp_path / "copy.sqlite3"
     build_input.copy_for_build(live, copy, chosen)
     marks = ", ".join("?" * len(chosen))

@@ -111,7 +111,8 @@ def plan(*, now, environment=None) -> dict:
     waits = bool(left) and now - min(arrived) < WAIT_FOR_THE_REST
     retry = state.get("retry_at")
     held = bool(retry) and datetime.fromisoformat(retry) > now
-    first = manifest is None and any(qh.live_folder(lane, code, env).exists() for lane in qh.LIVE_FOLDERS)
+    first = (manifest is None and not state.get("waits_for_catalogue")
+             and any(qh.live_folder(lane, code, env).exists() for lane in qh.LIVE_FOLDERS))
     build = (first or bool(arrived)) and not waits and not held
     return {"city": city, "municipality_code": code, "collected_by": "queue", "first_list": first,
             "arrived_at": min(arrived).isoformat() if arrived else None, "campaigns_ready": sorted(folders),

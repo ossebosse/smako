@@ -8,7 +8,9 @@ which takes some milliseconds and a few MB, so the app never holds a whole list.
 A file belongs to one published list, one set of sources for product facts and one code
 version. A release writes the files of the new version before the old app stops
 (scripts/beta_release_workers/prepared_lists.py). Without a file the whole list is read
-into memory as before, and ``schedule`` replaces it with a file later.
+into memory as before, and ``schedule`` replaces it with a file later. The municipalities that
+the collection queue serves are too many for that: a list of theirs waits for its file
+(``PreparedPriceUniverseManager.waiting``), and until then nobody is offered the municipality.
 
 The files lie in ``lists`` under ``SMAKO_PREPARED_SNAPSHOT_ROOT``; without that folder, or
 with ``SMAKO_LISTS_ON_DISK=0``, nothing is written and lists stay in memory.
@@ -22,6 +24,7 @@ import subprocess
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from app.services import campaign_recipes, price_list_on_disk, price_universe_snapshot
@@ -32,6 +35,9 @@ FOLDER = "lists"
 # server 2026-12-29 with a list as large as all of Stockholm's (448 000 rows): 3.8 GB and 14 minutes.
 NEEDED_BYTES = 9 << 29
 WAIT_SECONDS, WAITS = 30, 20
+# A release writes several beside each other: with fifty lists of 2-3 minutes each it would otherwise take hours.
+AT_ONCE = 4
+AGAIN_SECONDS = 600
 WRITE_SECONDS = 2_400
 UNUSED_SECONDS = 600
 # Another version's files may be the ones a release has just written, or takes back.
@@ -148,6 +154,38 @@ def make(artifact: Path) -> bool:
         return _in_a_process(artifact) and open_saved(artifact) is not None
 
 
+def needed(artifact: Path) -> int:
+    """The memory one list takes. Measured 2026-12-29: 1.0 GB for 21 000 products (40 MB), 1.3 GB for 48 000 (107 MB)."""
+    with artifact.open("rb") as file:
+        packed = file.read(2) == b"\x1f\x8b"
+    return min(NEEDED_BYTES, (15 << 26) + artifact.stat().st_size * (9 if packed else 1) * 5)
+
+
+def make_all(artifacts) -> bool:
+    """The files of many lists, as many at a time as there is memory for and the largest first. For a release."""
+    from app.services import planner_processes
+
+    turn, in_work = threading.Condition(), [0]
+    room = planner_processes._available_bytes() or NEEDED_BYTES
+
+    def one(row) -> bool:
+        size, artifact = row
+        if open_saved(artifact) is not None:
+            return True
+        with turn:
+            turn.wait_for(lambda: not in_work[0] or in_work[0] + size <= room)
+            in_work[0] += size
+        try:
+            return _in_a_process(artifact) and open_saved(artifact) is not None
+        finally:
+            with turn:
+                in_work[0] -= size
+                turn.notify_all()
+
+    with ThreadPoolExecutor(AT_ONCE) as pool:
+        return all(list(pool.map(one, sorted(((needed(path), path) for path in artifacts), reverse=True))))
+
+
 def tidy(in_use) -> None:
     """Remove files of lists that have been replaced. ``in_use``: the published files the site answers from."""
     where = folder()
@@ -178,6 +216,24 @@ def replace_in_memory(manager) -> int:
         except NoMemory:
             logger.warning("list_on_disk_waits scope=%s reason=memory", scope)
         del held
+    for scope, artifact in dict(manager.waiting).items():
+        try:
+            if manager.get_active(scope) is None:
+                with artifact.open("rb") as file:  # The start did not take the time to check it.
+                    if hashlib.file_digest(file, "sha256").hexdigest() != artifact.stem:
+                        raise ValueError("a published list is not itself")
+                if not make(artifact) or (read := open_saved(artifact)) is None:
+                    continue
+                if manager.get_active(scope) is None:  # A newer one may have come meanwhile.
+                    manager.activate(read)
+                    manager.artifacts[scope] = artifact
+                    replaced += 1
+            manager.waiting.pop(scope, None)
+        except NoMemory:
+            logger.warning("list_on_disk_waits scope=%s reason=memory", scope)
+        except (OSError, ValueError) as exc:  # Replaced or damaged; the next refresh brings another.
+            logger.warning("list_on_disk_failed scope=%s error_type=%s", scope, type(exc).__name__)
+            manager.waiting.pop(scope, None)
     tidy(manager.artifacts.values())
     return replaced
 
@@ -196,13 +252,20 @@ def let_unused_go(manager, *, after=UNUSED_SECONDS) -> int:
 def schedule(manager) -> None:
     from app.services.planner_memory import give_back
 
-    def work():
+    def replace():
         try:
             replace_in_memory(manager)
         except Exception:  # The lists stay in memory and answer as before.
             logger.exception("lists_on_disk_not_replaced")
+
+    def work():
+        replace()
+        tried = time.monotonic()
         while True:
             time.sleep(60)
+            if manager.waiting and time.monotonic() - tried >= AGAIN_SECONDS:
+                replace()
+                tried = time.monotonic()
             if let_unused_go(manager):
                 give_back()
 
@@ -222,4 +285,4 @@ def published(settings) -> list[Path]:
 
 def write_before_release(settings) -> bool:
     """The new version's files, before the old app stops. False: lists stay in memory."""
-    return folder() is not None and all(list(map(make, published(settings))))
+    return folder() is not None and make_all(published(settings))

@@ -74,13 +74,19 @@ def load_configured_price_universe(
     prepared = manager.load_file_and_activate(artifact)
     import logging
 
+    from app.services import lists_on_disk
     from app.services.municipal_runtime import configured_areas
     for area in configured_areas(settings):
         if area["city"].casefold() == settings.price_universe_city.casefold():
             continue
         try:
-            extra = store.resolve_active_artifact(area["city"])
-            if extra is not None:
+            # There can be fifty of these, some hundred MB each. The site does not wait for their checksums
+            # (the file on disk is named after them) and never reads a whole one into memory at the start.
+            many = area.get("collected_by") == "queue" and lists_on_disk.folder() is not None
+            extra = store.resolve_active_artifact(area["city"], verify_hash=not many)
+            if many and extra is not None and lists_on_disk.open_saved(extra) is None:
+                manager.waiting["city:" + area["city"].casefold()] = extra
+            elif extra is not None:
                 manager.load_file_and_activate(extra)
         except (OSError, ValueError, RuntimeError) as exc:
             logging.getLogger(__name__).warning("municipal_load_failed city=%s error_type=%s", area["city"], type(exc).__name__)
