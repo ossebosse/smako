@@ -23,11 +23,10 @@ from grocery_data.app.services.municipal_rollout import (
     validate_registry,
 )
 from grocery_data.app.services.prepared_universe_activation import PreparedUniverseArtifactStore
-from grocery_data.tests.test_queue_handover import (  # noqa: F401 - root is a fixture
-    collect_hemkop,
-    root,
-    rows,
-)
+from grocery_data.tests import test_queue_handover as handover
+from grocery_data.tests.test_queue_handover import collect_hemkop, rows
+
+root = handover.root  # The same two places, the queue's and the live site's.
 
 # Tuesday 10.00 in Sweden: the morning's round began at 05.17 and Monday's at 03.17 the day before.
 NOW = datetime(2026, 12, 29, 9, 0, tzinfo=UTC)
