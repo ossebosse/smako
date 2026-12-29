@@ -753,6 +753,7 @@ async def build_city_price_universe(
         strategies=CHAIN_SOURCE_STRATEGIES,
         allow_fallback=False,
         own_sources_only=external_cache is None,
+        may_be_empty=external_cache is None,
         max_price_age_hours=max_price_age_hours,
         use_member_prices=False,
         memberships={chain: False for chain in Chain},
