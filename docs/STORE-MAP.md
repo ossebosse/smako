@@ -18,9 +18,10 @@ kampanjer, en vara visar recept, och ett valt recept läggs i matplanen.
 
 ## Utan postnummer: södra Sverige (ägarens beställning 2026-12-19)
 
-- Den som öppnar kartan utan postnummer ser södra Sverige. Lund och Malmö har
-  en gemensam markör tills kartan är nära nog att skilja dem, och butikerna
-  syns från zoom 10. Listan visar orterna och sedan butikerna i bild.
+- Den som öppnar kartan utan postnummer ser södra Sverige upp till Falun och Gävle;
+  resten av landet når man genom att dra i kartan. Orter vars namn skulle ligga på
+  varandra har en gemensam markör tills kartan är nära nog, och butikerna
+  syns från zoom 10. Bara butiker i och nära bilden ligger på kartan. Listan visar orterna och sedan butikerna i bild.
 - Butikerna kommer från `POST /api/store-map/all`: alla områden med priser,
   varje butik en gång med sitt områdes postnummer, som butikens egna frågor
   använder. Inget avstånd skickas, eftersom personen inte har angett någon plats.
@@ -28,11 +29,11 @@ kampanjer, en vara visar recept, och ett valt recept läggs i matplanen.
   webbläsaren och skickas aldrig till Smako. Kartan visar de närmaste
   butikerna och listan avstånden. Är närmaste butik längre bort än 25 km säger
   sidan att Smako inte finns där än. Knappen finns också med postnummer.
-- Kartbilden för södra Sverige är en egen fil, zoom 0–8
-  (`static/next/map/sodra-sverige-20261214.pmtiles`). Den ritas på alla zoomnivåer.
+- Kartbilden för Sverige är en egen fil på 42 MB, zoom 0–8
+  (`static/next/map/sverige-20261228.pmtiles`). Webbläsaren hämtar bara de rutor den visar. Den ritas på alla zoomnivåer.
   Från zoom 9 ligger de detaljerade filerna ovanpå: Lund–Malmö och Stockholm
   (2026-12-29). En ort utan egen fil visar den grova kartan förstorad, inte en tom ruta.
-  Norr om 60° N finns ingen karta än. `scripts/map_cut.py` mäter och klipper nya områden.
+  `scripts/map_cut.py` mäter och klipper nya områden.
 
 ## Alternativ C: kartan och matplanen ihop (ägarens beställning 2026-12-19)
 

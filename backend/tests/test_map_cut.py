@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import importlib.util
+import re
 from pathlib import Path
 
 import pytest
@@ -34,6 +35,19 @@ def test_a_cut_holds_the_same_tiles_as_the_file_it_was_cut_from(tmp_path):
     assert all(tile(whole, before, number) == tile(small, after, number) for number in wanted)
     assert (small.head["low"], small.head["high"], small.head["west"]) == (10, 12, 180_000_000)
     assert not small.find(map_cut.tiles(box, 13, 13))
+
+
+def test_the_map_of_sweden_reaches_every_part_of_the_country():
+    """Luleå had shops before there was any map north of 60 degrees (2026-12-29)."""
+    page = (STOCKHOLM.parents[1] / "map.js").read_text(encoding="utf-8")
+    files = set(re.findall(r'"([a-z-]+-\d{8}\.pmtiles)"', page))
+    assert files == {path.name for path in STOCKHOLM.parent.glob("*.pmtiles")}
+    readme = (STOCKHOLM.parent / "README.md").read_text(encoding="utf-8")
+    assert all(f"`{name}`" in readme for name in files)
+    sweden = map_cut.Build(str(STOCKHOLM.parent / next(name for name in files if name.startswith("sverige"))))
+    for lon, lat in ((13.0, 55.6), (22.15, 65.58), (20.23, 67.86), (18.3, 57.63), (14.64, 63.18), (11.17, 58.94)):
+        wanted = map_cut.tiles((lon, lat, lon, lat), 0, 8)
+        assert len(wanted) == 9 and set(sweden.find(wanted)) == wanted
 
 
 def test_a_file_of_another_kind_or_cut_short_is_refused(tmp_path):
