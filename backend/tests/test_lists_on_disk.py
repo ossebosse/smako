@@ -135,6 +135,32 @@ async def test_a_new_list_is_made_before_the_swap(published, work, monkeypatch):
     assert manager.artifacts == {active.universe.key.scope_id: published}
 
 
+async def test_a_queue_served_list_is_not_read_whole_when_its_file_cannot_be_written(published, monkeypatch):
+    from grocery_data.app.services import municipal_rollout
+
+    scopes = {"Solna": {"collected_by": "queue"}, "Malmö": {}}
+    monkeypatch.setattr(municipal_rollout, "scope_for_city", scopes.get)
+    monkeypatch.setattr(lists_on_disk, "make", lambda _artifact: False)
+    monkeypatch.setattr(campaign_recipes, "schedule", lambda *_a, **_k: None)
+
+    async def prewarmed(_settings, manager):
+        return SimpleNamespace(status="not_run")
+
+    async def reload(city):
+        manager = PreparedPriceUniverseManager()
+        await reload_active_price_universe(
+            SimpleNamespace(state=SimpleNamespace()),
+            SimpleNamespace(price_universe_cache_root="unused", price_universe_city=city, price_universe_prewarm_enabled=False),
+            artifact_store_factory=lambda _root: SimpleNamespace(resolve_active_artifact=lambda _city: published),
+            projection_builder=lambda *_a, **_k: SimpleNamespace(status="hit"),
+            prewarm_runner=prewarmed, source_facts_warmer=lambda *_a: None, active_manager=manager)
+        return manager
+
+    assert (await reload("Malmö")).active_universes()[0].ahead is None  # Its own collection: as before.
+    with pytest.raises(RuntimeError, match="could not be written"):
+        await reload("Solna")
+
+
 def test_a_list_nobody_asks_about_lets_go_of_what_it_has_read(published, work):
     lists_on_disk.make(published)
     manager = PreparedPriceUniverseManager()
