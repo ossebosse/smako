@@ -223,6 +223,27 @@ def test_receipts_teach_a_list_on_disk_too(whole, tmp_path, monkeypatch):
     assert bought[0] == bought[1] and bought[1].total == 9
 
 
+def test_other_shops_products_are_not_read(whole, tmp_path, monkeypatch):
+    read = on_disk(whole, tmp_path)
+    products = read.universe.products
+    seen, load = [], type(products).__getitem__
+    monkeypatch.setattr(type(products), "__getitem__", lambda self, n: seen.append(n) or load(self, n))
+    chosen = request(extras=[ExtraNeed(query="pasta penne", quantity=400, unit="g", confirmed=True)]).model_copy(
+        update={"allowed_store_ids": ["willys"]})
+    assert run(read, chosen).optimized_basket.total == 11
+    assert seen and {products.shops[n] for n in seen} == {"willys"}
+
+
+def test_the_decision_trace_still_says_which_shops_were_left_out(whole):
+    planner = PersonalPlanner(request().model_copy(update={"allowed_store_ids": ["willys"]}),
+                              Settings(price_provider="mock"), whole, state(), now=NOW)
+    ica, willys = (next(n for n, p in enumerate(whole.universe.products) if p.name == "Pasta Penne" and p.store_id == shop)
+                   for shop in ("ica", "willys"))
+    assert planner._in_chosen_shops({ica, willys}) == [willys]
+    planner._followed_positions = {ica}
+    assert sorted(planner._in_chosen_shops({ica, willys})) == sorted([ica, willys])
+
+
 def test_a_file_that_is_not_this_list_is_not_opened(whole, tmp_path, monkeypatch):
     assert price_list_on_disk.open_list(tmp_path / "list.tables", source_sha256=SOURCE) is None
     assert on_disk(whole, tmp_path) is not None

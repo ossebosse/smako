@@ -677,6 +677,7 @@ class PersonalPlanner:
         self.diagnostics = PlanningDiagnostics()
         from app.services.product_planning_trace import ProductPlanningTrace
         self.product_trace = ProductPlanningTrace(prepared, recipe_cache=self.recipe_computations)
+        self._followed_positions = None  # The trace's rows, looked up at the first ingredient.
         for identity, row in self.product_trace.products.items() if self.declared_classes else ():
             if food_class := self.declared_classes.get(self.by_identity.get(identity)):
                 row["indexes"]["declaration"] = [food_class]
@@ -1022,6 +1023,25 @@ class PersonalPlanner:
             )
         return sorted(candidates.items())
 
+    def _in_chosen_shops(self, positions):
+        """The rows a chosen shop can sell. A county has hundreds of thousands of rows and most
+        people choose a few shops, so the others are left out before their products are read.
+
+        A row from another shop stays when members' receipts say that a chosen shop sells it too,
+        or when the decision trace follows it: ``resolve`` then notes why it was left out.
+        """
+        from app.services.receipt_prices import sold_in
+        from app.services.recipe_costs import shop_at
+
+        if self._followed_positions is None:
+            self._followed_positions = {self.by_identity.get(key) for key in self.product_trace.products}
+        # A receipt's barcode has lost its leading zeros; a product's has 8 to 14 digits.
+        on_receipts = {i for key in sold_in(self.store_ids) for digits in range(max(8, len(key)), 15)
+                       for i in self.prepared.universe.indexes.positions("gtin", key.zfill(digits))}
+        shop_of = shop_at(self.prepared.universe.products)
+        return [i for i in positions
+                if shop_of(i) in self.store_ids or i in on_receipts or i in self._followed_positions]
+
     def resolve(
         self,
         name,
@@ -1183,7 +1203,7 @@ class PersonalPlanner:
         candidates = []
         conflicts = []
         weight_consent_missing = False
-        for i in sorted(positions):
+        for i in sorted(positions if purchase_units else self._in_chosen_shops(positions)):
             product = self.prepared.universe.products[i]
             if purchase_units:
                 if recipe is not None or not product_key or unit != 'st':
