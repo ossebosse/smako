@@ -48,6 +48,18 @@ def municipal_stores(coverage):
     return result
 
 
+def stores_in_municipality(*, city: str, root: Path) -> dict:
+    """Every shop ICA itself places in the municipality, by ICA's account number. Empty when nothing is known."""
+    try:
+        area, base = source_location(city, root)
+        coverage = json.loads((base / 'structured-source.json').read_bytes())['coverage']
+        if area.mode != 'municipality' or coverage['area'] != area.model_dump(mode='json'):
+            return {}
+        return municipal_stores(coverage)
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+
+
 async def run_structured_offer_job(*, city: str, root: Path, now=None, force=False,
                                    collect=collect_area_offers) -> dict:
     """Production opt-in, structured sources only; caller owns refresh lock.

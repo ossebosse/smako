@@ -270,3 +270,109 @@ async def test_a_municipality_with_campaigns_only_waits_for_a_catalogue_without_
     cq.write_json(path, {**state, "not_taken": {}})
     assert [r["exit_code"] for r in runner._refresh_queue_served(None, [scope])] == [2]
     assert len(done) == 1 and "waits_for_catalogue" not in cq.read_json(path, {})
+
+
+def read_ica(root, tmp_path, monkeypatch, shops):
+    """Primat's daily job has finished these ICA shops, number -> when, and the morning's other chains are in."""
+    import sqlite3
+
+    asked(root, NOW)
+    path = tmp_path / "catalog.sqlite"
+    with sqlite3.connect(path) as db:
+        db.execute("CREATE TABLE IF NOT EXISTS stores(store_id TEXT PRIMARY KEY, store_json TEXT)")
+        db.execute("CREATE TABLE IF NOT EXISTS store_rounds(store_id TEXT PRIMARY KEY, municipality_code TEXT, completed_at TEXT)")
+        for shop, at in shops.items():
+            db.execute("INSERT OR REPLACE INTO stores VALUES (?, '{}')", (shop,))
+            db.execute("INSERT OR REPLACE INTO store_rounds VALUES (?,?,?)", (shop, CODE, at and at.isoformat()))
+    db.close()
+    monkeypatch.setenv("PRIMAT_ICA_CATALOG_DB", str(path))
+    monkeypatch.setenv("ICA_PRIMAT_BASE_ENABLED", "true")
+
+
+def closed_ica(monkeypatch, tmp_path, *, shops=("ica:1",), error=None):
+    import sys
+    from types import ModuleType
+
+    calls = []
+
+    def close_for_build(**kwargs):
+        calls.append(kwargs)
+        if error:
+            raise error
+        path = tmp_path / "ica.json"
+        path.write_text("{}")
+        return SimpleNamespace(path=path if shops else None, shops=dict.fromkeys(shops, 9000), left_out={})
+
+    module = ModuleType("app.services.ica_catalogue_base")
+    module.close_for_build = close_for_build
+    monkeypatch.setitem(sys.modules, "app.services.ica_catalogue_base", module)
+    monkeypatch.setattr(cq, "quiet_until", lambda *a, **k: None)
+    return calls
+
+
+async def test_a_finished_ica_shop_gives_a_new_list_and_the_next_list_keeps_its_prices(root, scope, monkeypatch, tmp_path):
+    calls, seen = closed_ica(monkeypatch, tmp_path), []
+    ready_to_build(monkeypatch, [CODE], built=["Lund"])
+
+    def run(lock, *, started_at, command, status_writer):
+        seen.append((os.environ["OWN_SOURCES_ONLY"], command))
+        status_writer({"runtime_reload": {"new_price_universe_id": "old"}})
+        return 0
+
+    monkeypatch.setattr(runner, "_run_locked", run)
+    monkeypatch.setenv("OWN_SOURCES_ONLY", "true")
+    read_ica(root, tmp_path, monkeypatch, {"ica:1": NOW - timedelta(hours=1), "ica:2": None})
+    assert runner._refresh_queue_served(None, [scope])[0]["exit_code"] == 0
+    assert calls[0]["shops"] == ["ica:1"] and seen[0][0] == "false"
+    assert seen[0][1][-2:] == ["--external-cache", f"Lund={tmp_path / 'ica.json'}"] and not (tmp_path / "ica.json").exists()
+    assert os.environ["OWN_SOURCES_ONLY"] == "true"
+    assert runner._refresh_queue_served(None, [scope]) == []  # Nothing new.
+
+    await collect_hemkop(root)
+    asked(root, NOW)
+    worker.leave_ready(root, "hemkop", CODE)
+    runner._refresh_queue_served(None, [scope])
+    assert len(calls) == 1 and seen[1][0] == "false" and "--external-cache" not in seen[1][1]
+
+
+async def test_ica_that_cannot_be_used_never_stops_the_other_chains(root, scope, monkeypatch, tmp_path):
+    calls = closed_ica(monkeypatch, tmp_path, error=ValueError("no link"))
+    done = ready_to_build(monkeypatch, [CODE], built=["Lund"])
+    read_ica(root, tmp_path, monkeypatch, {"ica:1": NOW - timedelta(hours=1)})
+    assert runner._refresh_queue_served(None, [scope])[0]["exit_code"] == 2
+    assert done == [("Lund", ["--no-external-refresh", "--chain", "citygross"])] and len(calls) == 1
+    state = cq.read_json(scoped_environment(scope)["DEMAND_REFRESH_STATE_PATH"], {})
+    assert state["ica_failed"]["reason"] == "no link" and "ica_base" not in state
+    assert not qs.plan(now=datetime.now(UTC), environment=scoped_environment(scope))["ica_ready"]
+    assert qs.plan(now=datetime.now(UTC) + timedelta(hours=7), environment=scoped_environment(scope))["ica_ready"] == ["ica:1"]
+
+
+def test_two_failed_lists_with_ica_are_followed_by_one_without(root, scope, monkeypatch, tmp_path):
+    closed_ica(monkeypatch, tmp_path)
+    ready_to_build(monkeypatch, [CODE], built=["Lund"])
+    used = []
+
+    def run(lock, *, started_at, command, status_writer):
+        used.append(os.environ.get("OWN_SOURCES_ONLY"))
+        return 1 if used[-1] == "false" else 2
+
+    monkeypatch.setattr(runner, "_run_locked", run)
+    monkeypatch.setenv("OWN_SOURCES_ONLY", "true")
+    read_ica(root, tmp_path, monkeypatch, {"ica:1": NOW - timedelta(hours=1)})
+    path = scoped_environment(scope)["DEMAND_REFRESH_STATE_PATH"]
+    for _ in range(3):
+        runner._refresh_queue_served(None, [scope])
+        state = cq.read_json(path, {})
+        state.pop("retry_at", None)
+        cq.write_json(path, state)
+    assert used == ["false", "false", "true"] and state["failures"] == 0
+    assert state["ica_failed"]["reason"] == "two_failed_lists"
+
+
+def test_a_municipality_with_ica_only_gets_its_first_list(root, scope, monkeypatch, tmp_path):
+    closed_ica(monkeypatch, tmp_path)
+    ready_to_build(monkeypatch, [CODE], catalogue=False)
+    monkeypatch.setattr(runner, "_has_catalogue", lambda: False)
+    read_ica(root, tmp_path, monkeypatch, {"ica:1": NOW - timedelta(hours=1)})
+    assert runner._refresh_queue_served(None, [scope])[0]["exit_code"] == 2
+    assert "waits_for_catalogue" not in cq.read_json(scoped_environment(scope)["DEMAND_REFRESH_STATE_PATH"], {})

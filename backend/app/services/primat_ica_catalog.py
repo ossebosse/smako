@@ -156,6 +156,8 @@ class CatalogStore:
                 started_at TEXT, completed_at TEXT, rows INTEGER);
             """
         )
+        if "store_json" not in {row[1] for row in self.db.execute("PRAGMA table_info(stores)")}:
+            self.db.execute("ALTER TABLE stores ADD COLUMN store_json TEXT")
         self._take_over_the_shared_round()
         self.db.commit()
 
@@ -208,15 +210,16 @@ class CatalogStore:
     def save_stores(self, stores: Sequence[dict[str, Any]], seen_at: datetime) -> None:
         for store in stores:
             self.db.execute(
-                "INSERT INTO stores(store_id, name, city, tier, seen_at) VALUES(?,?,?,?,?) "
+                "INSERT INTO stores(store_id, name, city, tier, seen_at, store_json) VALUES(?,?,?,?,?,?) "
                 "ON CONFLICT(store_id) DO UPDATE SET name=excluded.name, city=excluded.city, "
-                "tier=excluded.tier, seen_at=excluded.seen_at",
+                "tier=excluded.tier, seen_at=excluded.seen_at, store_json=excluded.store_json",
                 (
                     store_key(store),
                     store.get("name"),
                     store.get("city"),
                     store.get("tier"),
                     seen_at.isoformat(),
+                    json.dumps(store, ensure_ascii=False, sort_keys=True),
                 ),
             )
 
