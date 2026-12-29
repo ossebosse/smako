@@ -68,7 +68,7 @@ def prepare_lists(app, image, build_id, *, meminfo, execute=subprocess.run):
     ]
     try:
         done = execute(command, env={**os.environ, **env}, stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL, timeout=1_800, check=False)
+                       stderr=subprocess.DEVNULL, timeout=3_600, check=False)
     except (OSError, subprocess.TimeoutExpired):
         return "lists_not_prepared_failed"
     return "lists_prepared" if done.returncode == 0 else "lists_not_prepared_failed"

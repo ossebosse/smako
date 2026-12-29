@@ -1172,7 +1172,11 @@ def _project_facts(key, cacheable, hashes, source_rows, prepared, result):
                 nonlocal_cacheable[0] = False
                 continue  # Missing or conflicting evidence remains unknown.
         return complete_identity_facts(prepared, result)
-    if cacheable:
+    from app.services.price_universe_snapshot import snapshot_root
+    # With snapshots on, _facts_from_snapshot_or_sources saves the finished facts. This copy was
+    # still made for a whole city, 2 GB of JSON for Stockholm, and then thrown away for being
+    # larger than the cache takes (nothing had been saved on the beta since 11 October 2026).
+    if cacheable and snapshot_root() is None:
         from app.services.meal_prepared_artifacts import prepared as read_prepared
         computed = None
 

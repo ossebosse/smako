@@ -372,6 +372,30 @@ def test_failed_projection_is_never_persisted_and_the_retry_recovers(tmp_path, m
     source_facts._CACHE.clear()
 
 
+def test_facts_that_are_saved_as_a_snapshot_are_not_also_written_as_json(tmp_path, monkeypatch):
+    """2026-12-29: the JSON copy took 2 GB for a list as large as Stockholm's and was never kept."""
+    from app.services import meal_prepared_artifacts
+    from app.services import personal_source_facts as source
+
+    universe, database, raw = _single_label_store(tmp_path)
+    monkeypatch.setenv("RECIPE_PREPARATION_CACHE_ROOT", str(tmp_path / "cache"))
+    source._CACHE.clear()
+    try:
+        with_json = source._load_retained_catalog_facts(universe, database=database, raw_root=raw)
+        source._CACHE.clear()
+        monkeypatch.setenv("SMAKO_PREPARED_SNAPSHOT_ROOT", str(tmp_path / "snapshots"))
+
+        def no_json(*_args, **_kwargs):
+            raise AssertionError("the JSON copy is not needed")
+
+        monkeypatch.setattr(meal_prepared_artifacts, "prepared", no_json)
+        without = source._load_retained_catalog_facts(universe, database=database, raw_root=raw)
+        assert without and without == with_json and without.version == with_json.version
+        assert source._load_retained_catalog_facts(universe, database=database, raw_root=raw) is without
+    finally:
+        source._CACHE.clear()
+
+
 def test_new_projection_and_disk_restore_preserve_full_facts_and_version(tmp_path, monkeypatch):
     from app.services import personal_source_facts as source
 
