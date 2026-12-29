@@ -312,6 +312,42 @@ async def enrich_municipality_addresses(stores, area, connector, output, *, max_
     return list(by_id.values()), evidence
 
 
+async def place_by_position(stores, area, folder, *, load=None):
+    """The shops ICA gives no municipality for, by ICA's own coordinates and SCB's boundary.
+
+    ICA's page names the municipality only for the first shops of a large city; Stockholm's
+    other 33 and Göteborg's other 5 were left out on 2026-12-29. For the shops with both, the
+    boundary and ICA's municipality agree. An address municipality always goes first.
+    """
+    from grocery_data.app.services.ica_full_stores import load_boundaries
+    from grocery_data.app.services.municipality_geometry import bind_position
+
+    def waits(store):
+        address = store.source_fields.get("address_municipality_evidence")
+        return (isinstance(address, dict) and not address.get("municipality_name")
+                and store.latitude is not None and store.longitude is not None
+                and not store.source_fields.get("municipality_evidence_conflict"))
+
+    waiting = sum(map(waits, stores))
+    if not waiting:
+        return stores, {"shops": 0}
+    # Read once from SCB and then kept, so that SCB being down never takes a shop away.
+    boundary = (await (load or load_boundaries)([area.municipality_code], folder))[0].get(area.municipality_code)
+    if boundary is None:
+        return stores, {"shops": waiting, "error": "boundary_not_read"}
+    result = []
+    for store in stores:
+        if waits(store):
+            address = store.source_fields["address_municipality_evidence"]
+            store = bind_position(store.model_copy(update={"source_fields": {
+                **store.source_fields, "address_municipality_evidence": None,
+                "coordinate_source": {"url": address["source_url"], "sha256": address["source_sha256"],
+                                      "observed_at": address["observed_at"]}}}), boundary)
+        result.append(store)
+    return result, {"shops": waiting, "boundary_sha256": boundary["source_sha256"],
+                    "placed": dict(Counter(assess_area(s, area)["status"] for s, old in zip(result, stores, strict=True) if s is not old))}
+
+
 async def collect_area_offers(area: GeographicArea, output: Path, *, collector=None,
                               connector=None, collect_flyers=True, previous=None,
                               inventory_only=False, row_approved_offers=False, approved_flyer_batches=None,
@@ -355,8 +391,9 @@ async def collect_area_offers(area: GeographicArea, output: Path, *, collector=N
         if area.mode == "municipality":
             report["inventory"].update(municipality_complete=False,
                 completeness_reason="locator_result_count_is_not_independent_municipality_coverage_proof")
+            stores = [reuse_municipality_evidence(s, list(municipality_reference_stores), area) for s in stores]
+            stores, report["municipality_by_position"] = await place_by_position(stores, area, output.parent / "boundaries")
         for store in stores:
-            store = reuse_municipality_evidence(store, list(municipality_reference_stores), area)
             membership, reason = area_membership(store, area)
             row = {"physical_store_id": stable_physical_store_id(Chain.ICA, store.external_id),
                    "store": store.model_dump(mode="json"),
@@ -400,7 +437,8 @@ async def collect_area_offers(area: GeographicArea, output: Path, *, collector=N
                     **store.source_fields, 'offers_url': row['offers_url']}})
                 row['store'] = store.model_dump(mode='json')
             if (only_store_ids is not None and store.external_id not in only_store_ids
-                    and previous_row and previous_row.get('offers_url') == row['offers_url']):
+                    and previous_row and previous_row.get('area_membership') == 'inside'  # A shop placed since then is new.
+                    and previous_row.get('offers_url') == row['offers_url']):
                 row.update({k: v for k, v in previous_row.items() if k not in {
                     'discovered_at', 'discovery_sources', 'area_membership', 'area_reason',
                     'name', 'address', 'postal_code', 'locality', 'official_store_url', 'offers_url',
@@ -408,7 +446,7 @@ async def collect_area_offers(area: GeographicArea, output: Path, *, collector=N
                 row['collection_status'] = 'not_due_retained'
                 continue
             try:
-                if not row["offers_url"] and row["official_store_url"]:
+                if not row["offers_url"] and urlsplit(row["official_store_url"] or "").hostname == "www.ica.se":
                     document = await connector.client.fetch_public_page(row["official_store_url"], store_id=store.external_id)
                     links = json.loads(document.payload)
                     from grocery_data.app.connectors.ica.public_material import store_offer_url
