@@ -10,6 +10,7 @@ på ICA:s sortiment. Det ersätter beslutet från 27 december om att vänta. Tid
 | 11:42 | `app-d473b425b817-09b86758` | `source-ops-d473b425b817` (11:45) |
 | 15:49 | `app-5f0402865123-551d642a` | `source-ops-5f0402865123` (15:53) |
 | 18:17 | `app-85466370924f-452da662` | `source-ops-85466370924f` (18:21) |
+| 20:42 | `app-dad4ed2d5f81-6d02aebf` | `source-ops-dad4ed2d5f81` (20:46) |
 
 | Ändring | Verkan |
 |---|---|
@@ -23,11 +24,14 @@ på ICA:s sortiment. Det ersätter beslutet från 27 december om att vänta. Tid
 | #206 | Stora sortiment ryms: SQLite arbetar inte längre i schemaläggarens lilla `/tmp` |
 | #207 | "Nära mig" når alltid fram till en butik som har alla varor |
 | #208 | Kartan över alla butiker svarar på en sekund i stället för en halv minut |
+| #209 | Varje sparad sida läses en gång för kampanjbilderna, inte en gång per kommun |
+| #211 | Kartans svar delas i en minut mellan besökare som inte har gjort egna val |
+| #212 | Kartan täcker hela Sverige, och orter som ligger tätt delar en markör |
 
 - Säkerhetskopian före varje byte tar åtta till fjorton minuter. Sidan svarar under tiden.
-- Bevarat vid det senaste bytet: 1 018 sparade planer, 523 personliga lägen och 4 konton.
+- Bevarat vid det senaste bytet: 1 023 sparade planer, 528 personliga lägen och 4 konton.
   Omkring 50 av planerna är egna prov från gästläget.
-- Tillbaka vid behov: app `app-5f0402865123-551d642a`, schemaläggare `source-ops-5f0402865123`.
+- Tillbaka vid behov: app `app-85466370924f-452da662`, schemaläggare `source-ops-85466370924f`.
   Äldre än det här dygnets släpp: `app-9cc6a73f8ba4-a30dbbf5` och `source-ops-9cc6a73f8ba4`. Den schemaläggaren känner inte till att kön hämtar åt de nya kommunerna och skulle
   själv börja hämta allt. Sätt därför först `"enabled": false` på dem i
   `municipal-collection-scopes.json`. Lund och Malmö rörs inte.
@@ -46,11 +50,12 @@ på ICA:s sortiment. Det ersätter beslutet från 27 december om att vänta. Tid
    Eskilstuna, Falun, Gävle, Halmstad, Haninge, Helsingborg, Huddinge, Järfälla, Jönköping,
    Kalmar, Karlskrona, Karlstad, Kristianstad, Kungsbacka, Linköping, Nacka, Norrköping,
    Norrtälje, Sollentuna, Sundsvall, Södertälje, Varberg, Värmdö, Västerås, Växjö och Örebro.
-5. Luleå kom i drift på kvällen, som nummer 35, när Willys varor hade kommit.
-6. 20 registrerade kommuner väntar på varor och blir synliga av sig själva när de kommer:
-   - 15 på Willys, som hämtas från ägarens dator: Umeå, Skellefteå, Östersund, Gotland,
-     Mölndal, Lidingö, Nynäshamn, Sigtuna, Sundbyberg, Tyresö, Täby, Upplands Väsby,
-     Upplands-Bro, Vallentuna och Österåker.
+5. Luleå, Skellefteå, Mölndal och Östersund kom i drift på kvällen, när Willys varor hade
+   kommit. 20:56 UTC var 38 kommuner i drift med 1 095 butiker.
+6. 17 registrerade kommuner väntar på varor och blir synliga av sig själva när de kommer:
+   - 12 på Willys, som hämtas från ägarens dator: Umeå, Gotland, Lidingö, Nynäshamn,
+     Sigtuna, Sundbyberg, Tyresö, Täby, Upplands Väsby, Upplands-Bro, Vallentuna och
+     Österåker.
    - 5 har ingen egen butik med helt sortiment än: Ekerö, Nykvarn, Salem, Solna och Vaxholm.
    Den som bor där får grannkommunens butiker om de ligger inom en mil.
 
@@ -77,8 +82,11 @@ flyttas helt eller inte alls.
   kommuners kampanjer. Sedan #208 räknas siffrorna ut när listan skrivs.
 - Kampanjbilderna hade plats för sex kommuner. Varje besök på kartan startade upp till 28
   bildregister samtidigt. Sedan #208 får alla plats, och högst två byggs åt gången.
-  Varje register läser fortfarande om alla kommuners sidor, över en minut styck. #209
-  rättar det och följer med i nästa släpp.
+  Varje register läste ändå om alla kommuners sidor, över en minut styck. Sedan #209 läses
+  varje sida en gång. På en kopia tog det första registret 82 sekunder och de följande 3–8.
+- Kartan slutade norr om Örnsköldsvik, så Luleå gick inte att visa, och ortsnamnen låg på
+  varandra. Sedan #212 finns hela landet. Kartfilen är 42 MB, men ett besök hämtar
+  0,2–0,3 MB av den.
 
 ### Prov
 
@@ -86,6 +94,12 @@ flyttas helt eller inte alls.
   på 0,3–1,9 sekunder. Alla gav en lista.
 - Kartan över alla butiker, 1 038 i 35 kommuner: 1,4 sekunder i drift, 2–3 sekunder medan
   servern också bygger bildregister. Andra besökares svar tog under tiden 0,1 sekund,
-  som mest 0,7.
+  som mest 0,7. Efter bytet 20:42 UTC: 0,04–0,13 sekunder när svaret redan är delat, annars
+  2–3 sekunder för den första besökaren.
+- Efter samma byte: inköpslista i Mölndal, Östersund, Luleå, Skellefteå, Lund och Stockholm
+  på högst 0,9 sekunder. Kartan öppnad i mobil- och datorstorlek ända upp till Luleå.
+  Kampanjbilder visas för Willys, ICA, Hemköp, Lidl och City Gross. Coop har ingen bildkälla.
+- Inte prövat i drift än: det snabbare bildregistret (#209). Prislistorna var oförändrade, så
+  deras gamla register gällde. Det används första gången en ny lista visas på kartan.
 - Med bara en eller två butiker nära kan enstaka recept sakna en vara, till exempel
   äppelcidervinäger. Det blir bättre när ICA:s hela sortiment är hämtat.
