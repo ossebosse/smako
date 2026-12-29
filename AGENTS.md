@@ -212,6 +212,13 @@
   vegetables 14). The shop still counts as a campaign shop
   (`ica_ordinary_prices.py`, `is_remembered_price`). Lidl's old prices are not
   verified and are not used. See docs/PLANNING-ARCHITECTURE.md.
+- Owner decision 2026-12-29: a Hemköp shop without a collected range keeps the
+  ordinary price its campaigns showed as its actual price, also after the
+  campaign, with the day it was seen. It has no last day and is replaced only
+  by an actual source: a newer price from the same shop, or that shop's own
+  range. Never another shop's price. The article's name and package come from
+  Hemköp's range by exact article number, never from the campaign's name
+  (`hemkop_shown_prices.py`). See docs/PLANNING-ARCHITECTURE.md.
 - Owner decision 2026-12-19: a row of a person's own recipe that says
   vispgrädde keeps that name, is grädde for every other purpose and buys only
   whipping cream (named vispgrädde, or grädde of 30 % fat or more), even when

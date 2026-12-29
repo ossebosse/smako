@@ -1207,6 +1207,33 @@ ordinarie pris för samma butik och finns kvar när kampanjen är slut.
 Kod: `backend/app/providers/ica_ordinary_prices.py`, `is_remembered_price`.
 Appen och schemaläggaren måste bytas tillsammans, appen först.
 
+### Samma sak för Hemköp (ägarbeslut 2026-12-29)
+
+De flesta Hemköpsbutiker saknar nätbutik (91 av 132 i de 55 kommunerna) och
+finns bara genom sina kampanjer. Kampanjsidan visar butikens eget ordinarie
+pris (`priceNoUnit`). Det sparas och visas som butikens pris när kampanjen är
+slut, med ”Ordinarie pris, sett 29/12”.
+
+- Priset har ingen sista dag. Det ersätts bara av en faktisk källa: ett nyare
+  pris från samma butik, eller butikens eget sortiment om det börjar hämtas.
+  Aldrig av en annan butiks pris eller ett ungefärligt pris.
+- Kampanjens namn räcker inte: ”Läsk” är en grupp och ”Avokado” kan vara fryst
+  och tärnad. Vad varan är tas ur Hemköps hämtade sortiment, på exakt
+  artikelnummer. En artikel som inte finns där används inte förrän den gör det.
+- En gruppkampanj ger bara priset på den artikel som visas, inte på de andra.
+- Bara fast förpackning med exakt mängd, pris per styck, från en godkänd
+  hämtning, och bara när kampanjpriset inte är högre än det ordinarie.
+- Butiken räknas fortfarande som kampanjbutik.
+- Kontroll 2026-12-29 mot de 40 butiker vars sortiment hämtas: samma artikel
+  hade exakt samma hyllpris i 98 % av 1 815 fall. Avvikelserna fanns nästan
+  bara i två butiker (4550 och 4511), där nätbutiken har andra priser än butiken.
+
+Priserna ligger i tabellen `shown_ordinary_prices` i kommunens egen
+erbjudandedatabas. Den kopieras från hämtning till hämtning, så städningen av
+gamla kampanjer (14 dagar) tar dem inte. Varje hämtning fyller också på från de
+kampanjer som finns kvar. Kod: `grocery_data/app/services/hemkop_shown_prices.py`,
+`backend/app/providers/hemkop_ordinary_prices.py`.
+
 ## Egna recept och recept från länk (ägarbeslut 2026-12-05)
 
 En person som själv lägger in ett recept, skrivet eller från en länk

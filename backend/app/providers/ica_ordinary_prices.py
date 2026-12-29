@@ -32,6 +32,7 @@ def remembered_rows(database: Path, accounts, *, now: datetime) -> dict[str, lis
 
 
 class IcaOrdinaryPriceProvider(GroceryPriceProvider):
+    chain = "ica"
     source_name = "ica-campaign-ordinary-prices"
     attribution_text = "ICA-butikernas egna ordinarie priser från deras kampanjer"
 
@@ -47,9 +48,9 @@ class IcaOrdinaryPriceProvider(GroceryPriceProvider):
             self._loaded = True
             # Only shops whose identity the campaign source has already proven.
             places = {account: store for account, store in self.base.places.items()
-                      if store.coverage == "offers_only"}
+                      if store.coverage == "offers_only" and account not in self.with_a_range(stores)}
             try:
-                rows = remembered_rows(self.database, places, now=self.now or datetime.now(UTC))
+                rows = self.rows(places)
             except (OSError, sqlite3.Error, ValueError, TypeError) as exc:
                 # An optional source never stops the ordinary build.
                 self.diagnostics["evidence"] = {"status": "error", "error": type(exc).__name__}
@@ -63,18 +64,29 @@ class IcaOrdinaryPriceProvider(GroceryPriceProvider):
                     self.stores[store.store_id] = store
         return [*stores, *self.stores.values()]
 
+    def with_a_range(self, stores) -> frozenset[str]:
+        """Shops whose own range is collected as another price context at the same address."""
+        return frozenset()
+
+    def rows(self, places) -> dict[str, list[dict]]:
+        return remembered_rows(self.database, places, now=self.now or datetime.now(UTC))
+
+    def retailer_identity(self, row) -> dict:
+        return {}
+
     def _product(self, store, account, row):
         observed = row["observed_at"]
         product = self.base.own._product_from_row({
             **row, "id": f"{row['id']}:ordinarie", "sale_price": row["regular_price"],
-            "store_id": store.store_id, "store_name": store.name, "chain": "ica",
+            "store_id": store.store_id, "store_name": store.name, "chain": self.chain,
             "coverage": "partial_catalog", "price_context_type": "physical_store",
             "source_channel": "offers", "external_store_id": account,
             "source_snapshot_id": row["catalog_snapshot_id"], "source_observed_at": observed.isoformat()})
         if product is None or product.price != row["regular_price"] or product.offers:
-            raise ValueError("stored ICA ordinary price was not projected exactly")
+            raise ValueError(f"stored {self.chain} ordinary price was not projected exactly")
         return product.model_copy(update={"source_provenance": product.source_provenance.model_copy(
-            update={"source_role": REMEMBERED_PRICE_ROLE, "price_context": "physical_store"})})
+            update={"source_role": REMEMBERED_PRICE_ROLE, "price_context": "physical_store",
+                    **self.retailer_identity(row)})})
 
     async def search_products(self, query, store_ids):
         base_ids = [s for s in store_ids if s not in self.stores]
@@ -89,7 +101,7 @@ class IcaOrdinaryPriceProvider(GroceryPriceProvider):
         return [] if store_id in self.stores else await self.base.get_offers(store_id)
 
     def report(self):
-        return {**self.base.report(), "ica_ordinary_prices": self.diagnostics}
+        return {**self.base.report(), f"{self.chain}_ordinary_prices": self.diagnostics}
 
     async def aclose(self):
         await self.base.aclose()
