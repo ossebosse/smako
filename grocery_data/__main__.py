@@ -2872,7 +2872,9 @@ async def _daily_refresh_managed(args: argparse.Namespace) -> int:
         external_seconds = perf_counter() - external_started
         report["external_provider"] = external_reports
 
-        if os.getenv("ICA_STRUCTURED_OFFERS_ENABLED", "false").casefold() == "true":
+        # The collection queue has asked the shops already (queue_served.py); only the list is built here.
+        fetched_elsewhere = os.getenv("MUNICIPAL_COLLECTED_BY") == "queue"
+        if not fetched_elsewhere and os.getenv("ICA_STRUCTURED_OFFERS_ENABLED", "false").casefold() == "true":
             from grocery_data.app.services.ica_offer_job import run_structured_offer_job
             report["ica_structured_offers"] = []
             for city in cities:
@@ -2885,7 +2887,7 @@ async def _daily_refresh_managed(args: argparse.Namespace) -> int:
                     report["ica_structured_offers"].append({"city": city,
                         "status": "failed_optional_source_lkg_retained", "error": type(exc).__name__})
 
-        if not bool(getattr(args, "no_promote", False)):
+        if not fetched_elsewhere and not bool(getattr(args, "no_promote", False)):
             from grocery_data.app.services import hemkop_municipal_job
             report['hemkop_municipal'] = []
             for city in cities:

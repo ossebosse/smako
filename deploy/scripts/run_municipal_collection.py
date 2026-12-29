@@ -25,7 +25,7 @@ RUN_FOR = timedelta(hours=6)
 
 
 def run_step(root: Path, lane: str, unit: dict) -> dict:
-    env = cq.lane_environment(root, lane, unit["municipality_code"], shop=unit["shop"])
+    env = cq.lane_environment(root, lane, unit["municipality_code"], shop=unit["shop"], live=unit.get("live", False))
     command = [sys.executable, "-m", "grocery_data.collection_queue_cli", "unit", "--lane", lane,
                "--municipality", unit["municipality_code"], *(["--shop", unit["shop"]] if unit["shop"] else []),
                *(["--artifact", unit["artifact"]] if unit.get("artifact") else [])]
@@ -72,6 +72,17 @@ def tidy_lane(root: Path, lane: str, code: str) -> None:
                       "removed_bytes": done.stdout.strip()[-200:]}), flush=True)
 
 
+def leave_ready(root: Path, lane: str, code: str) -> None:
+    """The live site takes it over at its next pass (queue_served.py). Failing leaves yesterday's in use."""
+    from grocery_data.app.services import queue_served
+
+    try:
+        queue_served.leave_ready(root, lane, code)
+    except (OSError, ValueError, RuntimeError) as exc:
+        print(json.dumps({"event": "municipal_collection_not_left", "lane": lane, "municipality": code,
+                          "error_type": type(exc).__name__}), flush=True)
+
+
 def _yield_to_the_app() -> None:
     """Low priority, and first to go if the server runs out of memory."""
     os.nice(15)
@@ -83,16 +94,21 @@ def _yield_to_the_app() -> None:
 
 def run_lane(root: Path, lane: str, live_codes: set[str], *, step: Callable[[Path, str, dict], dict] = run_step,
              tidy: Callable[[Path, str, str], None] = tidy_lane,
-             clock: Callable[[], datetime] = lambda: datetime.now(UTC), free: Callable[[], int] | None = None) -> int:
-    """Work through what is due until the time is up; returns the number of steps taken."""
+             clock: Callable[[], datetime] = lambda: datetime.now(UTC), free: Callable[[], int] | None = None,
+             served: Callable[[], set[str]] = set) -> int:
+    """Work through what is due until the time is up; returns the number of steps taken.
+
+    ``served``: live municipalities whose prices are collected here. Asked before every step,
+    so one that goes live is not a week behind.
+    """
     if lane in cq.DELIVERED:
         raise ValueError("this chain is delivered to the server, not fetched by it")
     state_path, stop, steps, last = root / lane / "state.json", clock() + RUN_FOR, 0, None
     while clock() < stop:
         queue, state, now = cq.read_queue(root), cq.read_json(state_path, {}), clock()
         waiting = None
-        codes = cq.queued_municipalities(queue, live_codes)
-        due = cq.due_units(cq.units(root, lane, codes), state, now=now) if lane in queue["lanes"] else []
+        codes, live = cq.queued_municipalities(queue, live_codes), served()
+        due = cq.due_units(cq.units(root, lane, codes), state, now=now, live=live) if lane in queue["lanes"] else []
         if state.get("paused_until") and datetime.fromisoformat(state["paused_until"]) > now:
             waiting = "refused_by_the_shop"
         elif due and cq.quiet_until(now, seconds=cq.expected_seconds(due[0], state)):
@@ -105,9 +121,12 @@ def run_lane(root: Path, lane: str, live_codes: set[str], *, step: Callable[[Pat
         if waiting or not due:
             break
         cq.write_lane_registry(root, lane, queue, codes)
+        due[0]["live"] = due[0]["municipality_code"] in live
         result = step(root, lane, due[0])
         cq.write_json(state_path, cq.record(state, due[0], status=result["status"], started=now, finished=clock(),
                                             facts=result.get("facts")))
+        if due[0]["live"] and due[0]["kind"] != "shop" and result["status"] == "ok":
+            leave_ready(root, lane, due[0]["municipality_code"])
         steps, last = steps + 1, due[0]["municipality_code"]
         print(json.dumps({"event": "municipal_collection_step", "lane": lane, "unit": due[0]["id"], **result},
                          ensure_ascii=False), flush=True)
@@ -123,7 +142,7 @@ def main() -> int:
         RefreshAlreadyRunningError,
         RefreshRunLock,
     )
-    from grocery_data.collection_queue_cli import live_codes
+    from grocery_data.collection_queue_cli import live_codes, served_codes
 
     root = cq.queue_root()
     root.mkdir(parents=True, exist_ok=True)
@@ -132,7 +151,7 @@ def main() -> int:
     def work(lane):
         try:
             with RefreshRunLock(root / lane / "lane.lock"):
-                run_lane(root, lane, live)
+                run_lane(root, lane, live, served=served_codes)
         except RefreshAlreadyRunningError:
             return  # An earlier copy is still working on this chain.
         except Exception as exc:  # noqa: BLE001 - one chain never stops the others

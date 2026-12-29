@@ -270,7 +270,7 @@ def test_a_chain_at_work_does_not_hold_up_the_others(root, monkeypatch):
     monkeypatch.setenv("MUNICIPAL_QUEUE_ENABLED", "true")
     asked = []
 
-    def run_lane(root, lane, live):
+    def run_lane(root, lane, live, served):
         asked.append(lane)
         if lane == "coop":
             raise OSError("this chain stops, and lets go of its lock")
@@ -322,7 +322,7 @@ def test_willys_full_catalogue_is_awaited_from_the_owners_computer_and_never_fet
     monkeypatch.setattr(cli, "live_codes", lambda: {"1280"})
     monkeypatch.setattr(municipal_cli, "refresh_scopes", lambda: [{"municipality_code": "1280", "city": "Malmö", "sources": ["willys"]}])
     asked = []
-    monkeypatch.setattr(worker, "run_lane", lambda root, lane, live: asked.append(lane))
+    monkeypatch.setattr(worker, "run_lane", lambda root, lane, live, served: asked.append(lane))
     monkeypatch.setenv("MUNICIPAL_QUEUE_ENABLED", "true")
     assert worker.main() == 0 and asked == ["lidl"]
     monkeypatch.undo()

@@ -6,9 +6,9 @@ import asyncio
 import json
 import os
 from datetime import UTC, datetime
-from grocery_data.app.services.freshness import price_max_age
 from types import SimpleNamespace
 
+from grocery_data.app.services.freshness import price_max_age
 from grocery_data.app.services.operations_diagnostics import (
     evidence,
     paths,
@@ -153,6 +153,7 @@ def main(argv=None):
     database, _universe, root = paths()
     if args.command == 'municipalities':
         from deploy.scripts.run_daily_refresh import demand_refresh_plan
+        from grocery_data.app.services import queue_served
         from grocery_data.app.services.municipal_rollout import refresh_scopes, scoped_environment
         from grocery_data.app.services.municipal_scheduling import plan_deadline
 
@@ -161,6 +162,12 @@ def main(argv=None):
             env = scoped_environment(scope)
             try:
                 report = status(env)
+                if scope.get('collected_by') == 'queue':
+                    plan = queue_served.plan(now=datetime.now(UTC), environment=env)
+                    pending = plan.pop('state').get('pending_runtime')
+                    rows.append({'municipality_code': scope['municipality_code'], 'city': scope['city'], 'status': 'observed',
+                                 'operations': report, 'scheduling': plan, 'pending_runtime': pending})
+                    continue
                 plan = demand_refresh_plan(now=datetime.now(UTC), environment=env)
                 rows.append({'municipality_code': scope['municipality_code'], 'city': scope['city'],
                     'status': 'observed', 'operations': report,

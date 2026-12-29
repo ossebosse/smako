@@ -1,0 +1,251 @@
+"""Live municipalities that the collection queue goes on fetching (owner decision 2026-12-29)."""
+import json
+import os
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+
+import pytest
+
+from deploy.scripts import run_daily_refresh as runner
+from deploy.scripts import run_municipal_collection as worker
+from grocery_data import collection_queue_cli, municipal_cli
+from grocery_data.app.services import collection_queue as cq
+from grocery_data.app.services import queue_handover as qh
+from grocery_data.app.services import queue_served as qs
+from grocery_data.app.services.campaign_refresh_policy import (
+    daily_offer_times,
+    scheduled_fetch_due,
+)
+from grocery_data.app.services.municipal_rollout import (
+    add_municipality,
+    refresh_scopes,
+    scoped_environment,
+    validate_registry,
+)
+from grocery_data.app.services.prepared_universe_activation import PreparedUniverseArtifactStore
+from grocery_data.tests.test_queue_handover import (  # noqa: F401 - root is a fixture
+    collect_hemkop,
+    root,
+    rows,
+)
+
+# Tuesday 10.00 in Sweden: the morning's round began at 05.17 and Monday's at 03.17 the day before.
+NOW = datetime(2026, 12, 29, 9, 0, tzinfo=UTC)
+CODE = "1281"
+
+
+@pytest.fixture
+def scope(root, monkeypatch):
+    """Lund stands in for a municipality that is live and collected by the queue."""
+    monkeypatch.setenv("REFRESH_CITY", "Malmö")
+    monkeypatch.setenv("REFRESH_MUNICIPALITY_CODE", "1280")
+    monkeypatch.setenv("REFRESH_POSTAL_CODE", "21120")
+    add_municipality(CODE, "22350", collected_by="queue", persist=True)
+    return next(s for s in refresh_scopes() if s["municipality_code"] == CODE)
+
+
+def asked(root, at, *, lanes=("hemkop",), status="ok"):
+    """The queue has asked for this municipality in these chains at this time."""
+    queue = cq.read_queue(root)
+    queue["lanes"] = list(lanes)
+    cq.write_json(root / "queue.json", queue)
+    for lane in lanes:
+        state = cq.read_json(root / lane / "state.json", {})
+        for unit in cq.units(root, lane, [CODE]):
+            cq.record(state, unit, status=status, started=at, finished=at)
+        cq.write_json(root / lane / "state.json", state)
+
+
+def plan(scope, now=NOW):
+    return qs.plan(now=now, environment=scoped_environment(scope))
+
+
+def test_the_queue_keeps_a_municipality_that_goes_live_and_the_refresh_does_not_ask_for_it(root, scope, monkeypatch, capsys):
+    assert scope["collected_by"] == "queue" and scoped_environment(scope)["MUNICIPAL_COLLECTED_BY"] == "queue"
+    malmo = next(s for s in refresh_scopes() if s["municipality_code"] == "1280")
+    assert "collected_by" not in malmo and scoped_environment(malmo)["MUNICIPAL_COLLECTED_BY"] == ""
+    assert collection_queue_cli.live_codes() == {"1280"} and collection_queue_cli.served_codes() == {CODE}
+    assert cq.queued_municipalities(cq.read_queue(root), collection_queue_cli.live_codes()) == [CODE]
+    # The owner's computer sends Willys' catalogue to the queue as before, not to the live site.
+    monkeypatch.setattr(cq, "quiet_until", lambda *a, **k: None)
+    monkeypatch.setenv("MUNICIPAL_QUEUE_ENABLED", "true")
+    municipal_cli.main(["relay-scopes", "--queued"])
+    assert [(r["municipality_code"], r.get("queued", False)) for r in json.loads(capsys.readouterr().out)["municipalities"]] == [("1280", False), (CODE, True)]
+    with pytest.raises(ValueError, match="collected"):
+        validate_registry({"schema": "municipal-collection-scopes-v1", "cities": {"lund": CODE},
+                           "refresh_scopes": {CODE: {**{k: scope[k] for k in ("postal_code", "enabled", "sources")}, "collected_by": "nobody"}}})
+
+
+def test_a_live_municipality_has_its_campaigns_every_morning_and_its_catalogues_from_monday():
+    offers, shop = {"id": CODE, "municipality_code": CODE, "kind": "offers"}, {"id": f"{CODE}:1", "municipality_code": CODE, "kind": "shop"}
+
+    def due(unit, success, *, now=NOW, live=(CODE,), **known):
+        return bool(cq.due_units([unit], {"units": {unit["id"]: {"last_success_at": success.isoformat(), **known}}}, now=now, live=live))
+
+    yesterday, this_morning = NOW - timedelta(hours=20), NOW - timedelta(hours=2)
+    assert due(offers, yesterday) and not due(offers, this_morning)
+    assert not due(offers, yesterday, live=())  # Not live: once a week, as before.
+    sunday, monday = NOW - timedelta(days=2), NOW - timedelta(hours=22)
+    assert due(shop, sunday) and not due(shop, monday)
+    # Shops that did not answer yesterday are asked again tomorrow, but the morning's round comes first.
+    tried = {"last_attempt_at": yesterday.isoformat(), "next_attempt_at": (NOW + timedelta(hours=4)).isoformat()}
+    assert due(offers, yesterday, **tried)
+    # A round that failed altogether waits its turn, and so does a second try this morning.
+    assert not due(offers, yesterday, **tried, failures=1)
+    assert not due(offers, yesterday, **{**tried, "last_attempt_at": this_morning.isoformat()})
+
+
+def test_the_jobs_get_the_whole_day_to_come_round_to_each_municipality(root, monkeypatch):
+    environment = cq.lane_environment(root, "lidl", CODE, live=True)
+    assert (environment["PRICE_COLLECTION_CADENCE"], environment["COLLECTION_WINDOW_HOURS"]) == ("mon_thu", "24")
+    assert cq.lane_environment(root, "lidl", CODE)["PRICE_COLLECTION_CADENCE"] == "legacy"
+    monkeypatch.setenv("PRICE_COLLECTION_CADENCE", "mon_thu")
+    late, yesterday = NOW + timedelta(hours=5), NOW - timedelta(hours=20)
+
+    def offers_due():
+        row = {"last_success_at": yesterday.isoformat()}
+        daily_offer_times([row], now=late)
+        return datetime.fromisoformat(row["next_fetch_at"]) <= late
+
+    tuesday_night = datetime(2026, 12, 28, 20, tzinfo=UTC)  # Monday evening; the store list was read last week.
+    assert not offers_due() and scheduled_fetch_due(NOW - timedelta(days=5), now=tuesday_night) > tuesday_night
+    monkeypatch.setenv("COLLECTION_WINDOW_HOURS", "24")
+    assert offers_due() and scheduled_fetch_due(NOW - timedelta(days=5), now=tuesday_night) == tuesday_night
+    monkeypatch.setenv("COLLECTION_WINDOW_HOURS", "200")
+    with pytest.raises(ValueError, match="WINDOW"):
+        offers_due()
+
+
+async def test_the_worker_leaves_a_whole_copy_and_the_refresh_takes_it_over(root, scope):
+    snapshot, live = await collect_hemkop(root), root.parent / "grocery_data.sqlite"
+    asked(root, NOW - timedelta(hours=1))
+    worker.leave_ready(root, "hemkop", CODE)
+    ready, source = qs.ready_folder(root, "hemkop", CODE), qh.queue_folder(root, "hemkop", CODE)
+    attempt = next((source / "attempts").iterdir()).name
+    # Large files are the same file under two names, but never a database.
+    assert os.path.samefile(source / f"attempts/{attempt}/locator.json", ready / f"attempts/{attempt}/locator.json")
+    assert not os.path.samefile(source / f"attempts/{attempt}/offers.sqlite", ready / f"attempts/{attempt}/offers.sqlite")
+    found = plan(scope)
+    assert found["build"] and found["campaigns_ready"] == ["hemkop"] and found["catalogues_ready"] == ["lund:hemkop:4224"]
+    assert not qh.live_folder("hemkop", CODE).exists()
+
+    environment = scoped_environment(scope)
+    assert qs.take_in(environment=environment, minimum_products=1) == {"campaigns": ["hemkop"], "catalogues": ["lund:hemkop:4224"], "not_taken": {}}
+    state = json.loads((qh.live_folder("hemkop", CODE) / "source-state.json").read_bytes())
+    assert qh.Path(state["database"]).read_bytes() == b"campaigns" and "municipal-queue" not in json.dumps(state)
+    assert rows(live, "SELECT id, state, is_active FROM catalog_snapshots") == [(snapshot, "promoted", 1)]
+    assert not ready.exists() and source.is_dir()
+    left = plan(scope)
+    assert not left["campaigns_ready"] and not left["catalogues_ready"]
+    # The next morning's copy replaces it, also when the last one was never taken over.
+    for _ in range(2):
+        worker.leave_ready(root, "hemkop", CODE)
+    qs.take_in(environment=environment, minimum_products=1)
+    assert [p.name for p in qh.live_folder("hemkop", CODE).parent.iterdir()] == [CODE]
+    assert not list(ready.parent.iterdir())
+
+
+async def test_a_catalogue_that_does_not_pass_is_left_out_and_not_tried_at_every_pass(root, scope):
+    snapshot = await collect_hemkop(root)
+    asked(root, NOW)
+    worker.leave_ready(root, "hemkop", CODE)
+    taken = qs.take_in(environment=scoped_environment(scope))  # Needs 100 products; the shop has 8.
+    assert taken["campaigns"] == ["hemkop"] and not taken["catalogues"] and list(taken["not_taken"]) == [snapshot]
+    cq.write_json(scoped_environment(scope)["DEMAND_REFRESH_STATE_PATH"], {"not_taken": taken["not_taken"]})
+    soon, later = datetime.now(UTC) + timedelta(hours=1), datetime.now(UTC) + timedelta(hours=7)
+    assert plan(scope, soon)["not_taken"] == [snapshot] and not plan(scope, soon)["catalogues_ready"]
+    assert plan(scope, later)["catalogues_ready"] == ["lund:hemkop:4224"]
+
+
+async def test_one_list_waits_for_the_mornings_other_chains_but_not_all_day(root, scope, monkeypatch):
+    await collect_hemkop(root)
+    asked(root, datetime.now(UTC) - timedelta(days=2), lanes=("hemkop", "lidl"))
+    worker.leave_ready(root, "hemkop", CODE)
+    monkeypatch.setattr(qh, "newer_catalogues", lambda *a, **k: [])
+    now = datetime.now(UTC)
+    assert plan(scope, now)["build"]  # The first list waits for nobody.
+    monkeypatch.setattr(PreparedUniverseArtifactStore, "read_active", lambda self, city: SimpleNamespace(universe_id="u1"))
+    waits = plan(scope, now)
+    assert not waits["work_due"] and waits["reasons"] == ["waiting_for_the_rest"] and f"lidl: {CODE}" in waits["still_collecting"]
+    assert plan(scope, now + timedelta(hours=3, minutes=1))["build"]
+    asked(root, now + timedelta(minutes=1), lanes=("hemkop", "lidl"))
+    assert plan(scope, now + timedelta(minutes=2))["build"]
+
+
+def ready_to_build(monkeypatch, codes, *, built=()):
+    done, active = [], dict.fromkeys(built, "old")
+
+    def run(lock, *, started_at, command, status_writer):
+        done.append((os.environ["REFRESH_CITY"], command[-3:]))
+        active[os.environ["REFRESH_CITY"]] = "new"
+        status_writer({"runtime_reload": {"status": "deferred"}})
+        return 2
+
+    monkeypatch.setattr(runner, "_run_locked", run)
+    monkeypatch.setattr(runner, "_write_status", lambda value: None)
+    monkeypatch.setattr(PreparedUniverseArtifactStore, "read_active",
+                        lambda self, city: SimpleNamespace(universe_id=active[city]) if city in active else None)
+    return done
+
+
+async def test_the_list_is_built_without_asking_a_shop_and_a_lost_answer_from_the_app_is_not_a_new_build(root, scope, monkeypatch):
+    await collect_hemkop(root)
+    asked(root, NOW)
+    worker.leave_ready(root, "hemkop", CODE)
+    done = ready_to_build(monkeypatch, [CODE])
+    path = scoped_environment(scope)["DEMAND_REFRESH_STATE_PATH"]
+    monkeypatch.setattr(cq, "quiet_until", lambda *a, **k: None)
+    assert [r["exit_code"] for r in runner._refresh_queue_served(None, [scope])] == [2]
+    assert done == [("Lund", ["--no-external-refresh", "--chain", "citygross"])]
+    state = cq.read_json(path, {})
+    assert state["pending_runtime"] == {"universe_id": "new"} and "taken_in_at" not in state and state["failures"] == 0
+
+    loaded = []
+    monkeypatch.setattr(runner, "_confirm_loaded_runtime", lambda universe: None)
+    monkeypatch.setattr(runner, "_reload_runtime", lambda: loaded.append(1) or {"new_price_universe_id": "new"})
+    assert [r["exit_code"] for r in runner._refresh_queue_served(None, [scope])] == [0]
+    assert loaded == [1] and len(done) == 1 and "pending_runtime" not in cq.read_json(path, {})
+    assert runner._refresh_queue_served(None, [scope]) == []
+
+
+async def test_a_failed_build_is_tried_again_though_nothing_is_waiting_in_the_queue(root, scope, monkeypatch):
+    await collect_hemkop(root)
+    asked(root, NOW)
+    worker.leave_ready(root, "hemkop", CODE)
+    monkeypatch.setattr(cq, "quiet_until", lambda *a, **k: None)
+    ready_to_build(monkeypatch, [CODE], built=["Lund"])
+    monkeypatch.setattr(runner, "_run_locked", lambda *a, **k: 1)
+    assert [r["exit_code"] for r in runner._refresh_queue_served(None, [scope])] == [1]
+    now, state = datetime.now(UTC), cq.read_json(scoped_environment(scope)["DEMAND_REFRESH_STATE_PATH"], {})
+    assert state["taken_in_at"] and state["failures"] == 1
+    assert not plan(scope, now)["work_due"] and plan(scope, now + timedelta(minutes=20))["build"]
+
+
+def test_lund_and_malmo_go_first_and_the_queue_never_builds_into_their_nights(monkeypatch):
+    municipalities = [{"municipality_code": code, "city": code, "postal_code": f"1000{code[-1]}", "sources": ["lidl"], "collected_by": "queue"}
+                      for code in ("0180", "0183", "0184")]
+    arrived = {"0180": "2026-12-29T06:00:00", "0183": "2026-12-29T05:00:00", "0184": "2026-12-29T07:00:00"}
+    monkeypatch.setenv("GROCERY_DATABASE_URL", "sqlite:///unused.sqlite")
+    monkeypatch.setattr(qs, "plan", lambda *, now, environment: {"work_due": True, "arrived_at": arrived[environment["MUNICIPAL_REFRESH_SCOPE"]],
+                                                                 "state": {"build_seconds": 600}})
+    built, clock = [], iter([0, 0, 1_000, 1_900])
+    monkeypatch.setattr(runner, "_run_queue_served", lambda lock, *, started_at: built.append(os.environ["MUNICIPAL_REFRESH_SCOPE"]) or 0)
+    monkeypatch.setattr(cq, "quiet_until", lambda now, *, seconds: None)
+    outcomes = runner._refresh_queue_served(None, municipalities, clock=lambda: next(clock))
+    assert built == ["0183", "0180"] and outcomes[-1] == {"municipality_code": "0184", "city": "0184", "exit_code": 0, "status": "next_pass"}
+
+    asked_for = []
+    monkeypatch.setattr(cq, "quiet_until", lambda now, *, seconds: asked_for.append(seconds) or now)
+    assert {r["status"] for r in runner._refresh_queue_served(None, municipalities, clock=lambda: 0)} == {"after_the_live_night"}
+    assert len(built) == 2 and asked_for == [750] * 3
+
+
+def test_the_ordinary_refresh_takes_its_own_municipalities_before_the_queues(root, scope, monkeypatch):
+    order = []
+    monkeypatch.setenv("DEMAND_REFRESH_ENABLED", "true")
+    monkeypatch.setattr("deploy.scripts.backup_schedule.run_due_locked", lambda *, now: None)
+    monkeypatch.setattr(runner, "demand_refresh_plan", lambda *, now: {"work_due": True, "sources": {}})
+    monkeypatch.setattr(runner, "_run_demand_locked", lambda lock, *, started_at: order.append(os.environ["REFRESH_CITY"]) or 0)
+    monkeypatch.setattr(runner, "_refresh_queue_served", lambda lock, scopes: order.append([s["city"] for s in scopes]) or [])
+    monkeypatch.setattr(runner, "_write_status", lambda value: None)
+    assert runner.main() == 0 and order == ["Malmö", ["Lund"]]

@@ -64,6 +64,8 @@ def validate_registry(data):
         sources = scope.get("sources")
         if not isinstance(sources, list) or not sources or any(not isinstance(s, str) for s in sources) or len(set(sources)) != len(sources) or set(sources) - set(SOURCES):
             raise ValueError("invalid municipal source selection")
+        if scope.get("collected_by", "queue") != "queue":
+            raise ValueError("a municipality is collected by the ordinary refresh or by the queue")
         required = scope.get("required_context_ids", [])
         if not isinstance(required, list) or any(not isinstance(v, str) or not v.strip() for v in required):
             raise ValueError("invalid municipal required contexts")
@@ -97,8 +99,11 @@ def _current_sources(env):
     return [source for source in SOURCES if source in enabled]
 
 
-def add_municipality(code, postal_code, *, environment=None, persist=False):
-    """Idempotent addition. Caller must hold the normal operation lease to persist."""
+def add_municipality(code, postal_code, *, collected_by=None, environment=None, persist=False):
+    """Idempotent addition. Caller must hold the normal operation lease to persist.
+
+    ``collected_by="queue"``: the collection queue goes on fetching its prices (queue_served.py).
+    """
     env = os.environ if environment is None else environment
     name = municipality_name(code)
     data = read_registry(env)
@@ -121,6 +126,8 @@ def add_municipality(code, postal_code, *, environment=None, persist=False):
     else:
         scopes[code] = {"postal_code": postal_code, "enabled": True,
                         "sources": list(SOURCES), "required_context_ids": []}
+        if collected_by:
+            scopes[code]["collected_by"] = collected_by
     data["cities"][_key(name)] = code
     # Validate through the same reader without touching production before review.
     validate_registry(data)
@@ -135,6 +142,7 @@ def scoped_environment(scope, environment=None):
     """Fully bind every adapter; never inherit another municipality's ID/seed."""
     env = dict(os.environ if environment is None else environment)
     env.pop('MUNICIPAL_HEMKOP_DUE_STORE_IDS', None)
+    env["MUNICIPAL_COLLECTED_BY"] = scope.get("collected_by", "")
     code, city = scope["municipality_code"], scope["city"]
     env.update(REFRESH_CITY=city, REFRESH_POSTAL_CODE=scope["postal_code"],
                REFRESH_MUNICIPALITY_CODE=code, MUNICIPAL_REFRESH_SCOPE=code,
