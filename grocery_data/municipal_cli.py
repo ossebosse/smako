@@ -23,7 +23,12 @@ def main(argv=None):
     commands.add_parser("list")
     relay = commands.add_parser("relay-scopes")
     relay.add_argument("--queued", action="store_true", help="also those that are only in the collection queue")
+    handover = commands.add_parser("handover", help="move what the collection queue has fetched to the live site, before 'add'")
+    handover.add_argument("--municipality", required=True)
+    handover.add_argument("--apply", action="store_true", help="without it nothing is changed, only shown")
     args = parser.parse_args(argv)
+    if args.command == "handover":
+        return _handover(args)
     if args.command in {"list", "relay-scopes"}:
         scopes = refresh_scopes()
         if args.command == "relay-scopes":
@@ -58,6 +63,41 @@ def main(argv=None):
             result = add_municipality(args.municipality, args.postal_code, persist=True)
     print(json.dumps({"persisted": not args.dry_run, "registry": result,
                       "price_collection": "next_ordinary_refresh", "publication": "not_yet_verified"}, ensure_ascii=False))
+    return 0
+
+
+def _handover(args):
+    from contextlib import ExitStack
+
+    from grocery_data.app.services import collection_queue as cq
+    from grocery_data.app.services import queue_handover
+    from grocery_data.collection_queue_cli import live_codes
+
+    root, code = cq.queue_root(), args.municipality
+    if not args.apply:
+        print(json.dumps({"applied": False, **queue_handover.survey(root, code)}, ensure_ascii=False))
+        return 0
+    from deploy.scripts.run_daily_refresh import _operations_lock
+    from grocery_data.app.services.manual_refresh_operations import (
+        RefreshAlreadyRunningError,
+        RefreshRunLock,
+    )
+
+    with ExitStack() as locks:
+        try:
+            locks.enter_context(_operations_lock())
+            for lane in cq.LANES:
+                (root / lane).mkdir(parents=True, exist_ok=True)
+                locks.enter_context(RefreshRunLock(root / lane / ("delivery.lock" if lane in cq.DELIVERED else "lane.lock")))
+        except RefreshAlreadyRunningError:
+            print(json.dumps({"applied": False, "reason": "a_collection_is_running", "what_to_do": "pause the queue's lanes and try again"}))
+            return 2
+        try:
+            result = queue_handover.hand_over(root, code, live_codes=live_codes())
+        except queue_handover.HandoverError as exc:
+            print(json.dumps({"applied": False, "reason": str(exc)}, ensure_ascii=False))
+            return 2
+    print(json.dumps({"applied": True, **result, "next": "municipal_cli add"}, ensure_ascii=False))
     return 0
 
 
