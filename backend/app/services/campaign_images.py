@@ -44,7 +44,7 @@ HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; image-cache/1.0)", "Accept": 
 _lock = threading.Lock()
 _indexes: OrderedDict[str, dict[str, str]] = OrderedDict()
 _building: set[str] = set()
-_builds = threading.Semaphore(2)
+_builds = threading.Semaphore(1)  # They leave what they have read to each other.
 _gate: asyncio.Semaphore | None = None
 
 
@@ -80,10 +80,12 @@ def keys_for(product):
 
 def address_for(universe_id, product):
     with _lock:
-        index = _indexes.get(universe_id, {})
-        if index:
+        index = _indexes.get(universe_id)
+        if index is not None:
             _indexes.move_to_end(universe_id)
-    found = index.get(product.product_id)
+            found = index.get(product.product_id)
+        else:  # The list is new: the same item in the lists before it.
+            found = next((i[product.product_id] for i in reversed(_indexes.values()) if product.product_id in i), None)
     if not (found and allowed(found)) and product.gtin:
         # ICA names its pictures by barcode, so this is the same item.
         from app.services.campaign_image_index import ica_picture
@@ -131,8 +133,8 @@ def _build(universe_id, wanted, root):
             if not database:
                 return
             with _builds:
-                index = _find(tuple(wanted()), database)
-            root.mkdir(parents=True, exist_ok=True)
+                root.mkdir(parents=True, exist_ok=True)
+                index = _find(tuple(wanted()), database, root / "known.json")
             _write(path, json.dumps(index).encode())
             _prune(root)
         with _lock:
@@ -147,11 +149,11 @@ def _build(universe_id, wanted, root):
             _building.discard(universe_id)
 
 
-def _find(products, database):
+def _find(products, database, known):
     """{product_id: picture address}, looked up in a process of its own."""
     request = {
         "database": database, "raw_root": os.getenv("GROCERY_RAW_SNAPSHOT_ROOT", ""),
-        "grocery_root": str(Path(database).parent),
+        "grocery_root": str(Path(database).parent), "known": str(known),
         "snapshots": sorted({p.source_provenance.source_snapshot_id for p in products if p.source_provenance
                              and p.source_provenance.source_channel == "catalog"}),
         "items": [{"id": p.product_id, "keys": keys_for(p)} for p in products],
