@@ -735,3 +735,25 @@ def test_the_app_stops_a_plan_process_past_its_time_limit(monkeypatch):
     with pytest.raises(plan_jobs.PlanningDeadlineExceeded), plan_jobs.planning_deadline(0.5):
         pp.run_plan_in_process(work)
     assert time.monotonic() - started < 10
+
+
+def test_files_the_kernel_drops_first_are_not_used_memory(monkeypatch):
+    """A list just written lay in the file cache, and the next one waited for memory that was free."""
+    import builtins
+    import io
+
+    gb, real = 2**30, builtins.open
+    monkeypatch.setattr(pp, "_read_int", lambda path: {"/sys/fs/cgroup/memory.max": 5 * gb, "/sys/fs/cgroup/memory.current": gb}.get(path))
+    files = {"/sys/fs/cgroup/memory.stat": f"anon {gb // 4}\nfile {3 * gb // 4}\ninactive_file {gb // 2}\nactive_file {gb // 4}\n",
+             "/proc/meminfo": f"MemAvailable: {12 * gb // 1024} kB\n"}
+
+    def opened(path, *args, **kwargs):
+        return io.StringIO(files[path]) if path in files else real(path, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", opened)
+    assert pp._available_bytes() == 5 * gb - gb // 2
+    files["/proc/meminfo"] = f"MemAvailable: {2 * gb // 1024} kB\n"
+    assert pp._available_bytes() == 2 * gb  # The machine's own limit still applies.
+    files["/proc/meminfo"] = f"MemAvailable: {12 * gb // 1024} kB\n"
+    files["/sys/fs/cgroup/memory.stat"] = "anon 1\n"
+    assert pp._available_bytes() == 4 * gb
