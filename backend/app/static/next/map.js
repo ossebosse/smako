@@ -247,10 +247,11 @@
       return gl;
     })().catch(error => { library = null; throw error; });
   }
-  // Southern Sweden roughly (towns, big roads, water) at every zoom, and on top of it each area we have in detail.
+  // Sweden roughly (towns, big roads, water) at every zoom, and on top of it each area we have in detail.
   // A place without its own file shows the rough map closer up, never an empty square (2026-12-29).
-  const SOUTH = "sodra-sverige-20261214.pmtiles", DETAILS = ["lund-malmo-20261214.pmtiles", "stockholm-20261228.pmtiles"], DETAILS_FROM = 9;
-  const START = [[11.0, 55.1], [17.0, 57.9]]; // A new visitor sees southern Sweden (owner request 2026-12-19).
+  const SWEDEN = "sverige-20261228.pmtiles", DETAILS = ["lund-malmo-20261214.pmtiles", "stockholm-20261228.pmtiles"], DETAILS_FROM = 9;
+  // A new visitor sees southern Sweden (owner request 2026-12-19), now up to Falun and Gävle; the north is a drag away.
+  const START = [[11.0, 55.1], [19.0, 60.9]];
   const SHOPS_FROM = 10; // Below this zoom the overview shows one marker per town instead of every shop.
   function style() {
     const line = (id, kinds, color, widths, extra = {}) => ({ id, type: "line", "source-layer": "roads", filter: ["in", ["get", "kind"], ["literal", kinds]], layout: { "line-cap": "round", "line-join": "round" },
@@ -270,8 +271,8 @@
     const from = (source, low, high) => layers.map(l => ({ ...l, id: `${source}-${l.id}`, source, minzoom: Math.max(l.minzoom || 0, low), maxzoom: high }));
     const url = file => `pmtiles://${new URL(`${BASE}${file}`, location.origin).href}`;
     return { version: 8, glyphs: new URL(`${BASE}fonts/`, location.origin).href + "{fontstack}/{range}.pbf",
-      sources: Object.fromEntries([["south", SOUTH], ...DETAILS.map((file, i) => [`area${i}`, file])].map(([id, file]) => [id, { type: "vector", url: url(file), attribution: "© OpenStreetMap" }])),
-      layers: [{ id: "back", type: "background", paint: { "background-color": "#eef1ec" } }, ...from("south", 0, 24), ...DETAILS.flatMap((_, i) => from(`area${i}`, DETAILS_FROM, 24))] };
+      sources: Object.fromEntries([["sweden", SWEDEN], ...DETAILS.map((file, i) => [`area${i}`, file])].map(([id, file]) => [id, { type: "vector", url: url(file), attribution: "© OpenStreetMap" }])),
+      layers: [{ id: "back", type: "background", paint: { "background-color": "#eef1ec" } }, ...from("sweden", 0, 24), ...DETAILS.flatMap((_, i) => from(`area${i}`, DETAILS_FROM, 24))] };
   }
   function pin(shop, open) {
     // Every campaign, not only the ones with recipes: ICA's 99 campaigns looked like one (owner report 2026-12-22).
@@ -290,6 +291,7 @@
     stores.map(s => [distance(at, spot(s)), s]).sort((a, b) => a[0] - b[0]).filter(([d], i) => i < 6 || d <= 4).forEach(([, s]) => bounds.extend(spot(s)));
     return bounds;
   }
+  const townsOf = areas => areas.length > 6 ? `${areas.length} kommuner` : inWords(areas.map(a => a.area_name));
   const inWords = names => names.length > 1 ? `${names.slice(0, -1).join(", ")} och ${names.at(-1)}` : names.join("");
   async function drawMap(box, { stores, areas, home }, { open, stillHere, located, openArea }) {
     const gl = await loadLibrary(); if (!stillHere()) return null;
@@ -297,9 +299,9 @@
     const rect = box.getBoundingClientRect(), hidden = matchMedia("(min-width:900px)").matches ? 0 : Math.max(0, Math.min(rect.height / 2, rect.bottom - innerHeight + 72));
     const whole = { padding: { top: 16, left: 16, right: 16, bottom: 16 + hidden } };
     const near = stores.filter(s => s.latitude != null);
-    const start = near.reduce((view, s) => view.extend(spot(s)), new gl.LngLatBounds(...START)); // Every shop is in view.
+    const start = new gl.LngLatBounds(...START);
     const map = new gl.Map({ container: box, style: style(), bounds: home ? around(gl, home, near) : start, fitBoundsOptions: home ? { padding: 56, maxZoom: 14 } : whole,
-      minZoom: 4, maxZoom: 17, maxBounds: [[4, 53], [26, 64]], attributionControl: false, dragRotate: false, pitchWithRotate: false,
+      minZoom: 4, maxZoom: 17, maxBounds: [[4, 53], [31, 71]], attributionControl: false, dragRotate: false, pitchWithRotate: false,
       locale: { "NavigationControl.ZoomIn": "Zooma in", "NavigationControl.ZoomOut": "Zooma ut", "Map.Title": "Karta över butikerna" } });
     map.touchZoomRotate.disableRotation(); map.on("error", () => {}); // A tile that fails leaves a blank square; the shops stay.
     map.addControl(new gl.NavigationControl({ showCompass: false }), "top-right"); map.addControl(new gl.AttributionControl({ compact: false }), "bottom-left");
@@ -314,7 +316,7 @@
         (me ||= new gl.Marker({ element: el("span", null, "here", { role: "img", "aria-label": "Du är här" }) }).setLngLat(at).addTo(map)).setLngLat(at);
         const nearest = Math.min(Infinity, ...near.map(s => distance(at, spot(s))));
         if (nearest > 25 && home) return void located(at, "Butikerna på kartan ligger långt från dig. Ange ett postnummer där du är.");
-        if (nearest > 25) { map.fitBounds(start, whole); return void located(at, `Smako har inga butiker nära dig än. Just nu finns Smako i ${inWords((areas || []).map(a => a.area_name))}.`); }
+        if (nearest > 25) { map.fitBounds(start, whole); return void located(at, `Smako har inga butiker nära dig än. Just nu finns Smako i ${townsOf(areas || [])}.`); }
         map.fitBounds(around(gl, at, near), { padding: 56, maxZoom: 14 }); located(at, null);
       }, () => { find.removeAttribute("aria-busy"); located(null, "Smako fick inte veta var du är. Tillåt platsen i webbläsaren, ange postnummer eller zooma in på kartan."); },
       { enableHighAccuracy: false, timeout: 15000, maximumAge: 300000 });
@@ -323,22 +325,40 @@
     map.addControl({ onAdd() { const box = el("div", null, "maplibregl-ctrl maplibregl-ctrl-group"); box.append(find); return box; }, onRemove() {} }, "top-right");
     if (home) new gl.Marker({ element: el("span", null, "here postcode", { role: "img", "aria-label": "Ditt postnummer" }) }).setLngLat(home).addTo(map);
     // Shops nearest last, so the nearest lies on top where pins meet.
-    const pins = new Map();
-    for (const s of [...near].reverse()) { const e = pin(s, open); pins.set(s.store_id, e); new gl.Marker({ element: e, anchor: "bottom" }).setLngLat(spot(s)).addTo(map); }
-    // Without a postcode the whole south is in view: one marker per town until the person zooms in.
-    // Towns close together (Lund and Malmö) share one marker until the map is close enough to tell them apart.
-    const groups = [];
-    for (const a of areas || []) { const g = groups.find(g => g.some(b => distance([a.longitude, a.latitude], [b.longitude, b.latitude]) < 60)); if (g) g.push(a); else groups.push([a]); }
-    const towns = [], marker = (list, from, to) => {
-      const name = list.map(a => a.area_name).join(" och "), count = plural(list.reduce((n, a) => n + a.stores, 0), "butik", "butiker");
-      const e = button(`${name} · ${count}`, () => openArea(list), "pin town", { "aria-label": `${name}, ${count}. Zooma in` });
-      new gl.Marker({ element: e }).setLngLat([list.reduce((n, a) => n + a.longitude, 0) / list.length, list.reduce((n, a) => n + a.latitude, 0) / list.length]).addTo(map);
-      towns.push({ e, from, to });
+    const pins = new Map(), shops = [];
+    for (const s of [...near].reverse()) { const e = pin(s, open); pins.set(s.store_id, e); shops.push({ at: spot(s), shown: false, marker: new gl.Marker({ element: e, anchor: "bottom" }).setLngLat(spot(s)) }); }
+    // Without a postcode there is one marker per town until the person zooms in.
+    // Towns whose names would lie on each other share one, named after the one with most shops.
+    const shopsShown = () => !areas?.length || map.getZoom() >= SHOPS_FROM;
+    const count = list => plural(list.reduce((n, a) => n + a.stores, 0), "butik", "butiker");
+    const label = list => `${list[0].area_name}${list.length > 2 ? " m.fl." : list.length > 1 ? ` och ${list[1].area_name}` : ""} · ${count(list)}`;
+    const meet = (a, b) => Math.abs(a.x - b.x) < 4 * (label(a.list).length + label(b.list).length) + 26 && Math.abs(a.y - b.y) < 38;
+    function together() {
+      const groups = [...areas].sort((a, b) => b.stores - a.stores).map(a => ({ ...map.project([a.longitude, a.latitude]), list: [a] }));
+      for (let i = 0; i < groups.length; i++) {
+        const j = groups.findIndex((g, k) => k > i && meet(groups[i], g));
+        if (j > 0) { groups[i].list.push(...groups.splice(j, 1)[0].list); i = -1; } // A longer name can meet others.
+      }
+      return groups.map(g => g.list.sort((a, b) => b.stores - a.stores));
+    }
+    let towns = [], drawnAs = "";
+    const townMarkers = () => {
+      const lists = shopsShown() ? [] : together(), as = JSON.stringify(lists.map(l => l.map(a => a.area_name)));
+      if (as === drawnAs) return; drawnAs = as;
+      towns.forEach(m => m.remove());
+      towns = lists.map(list => new gl.Marker({ element: button(label(list), () => openArea(list), "pin town", { "aria-label": `${inWords(list.map(a => a.area_name))}, ${count(list)}. Zooma in` }) })
+        .setLngLat([list[0].longitude, list[0].latitude]).addTo(map));
     };
-    for (const g of groups) { if (g.length === 1) marker(g, 0, SHOPS_FROM); else { marker(g, 0, 8); g.forEach(a => marker([a], 8, SHOPS_FROM)); } }
-    const zoomed = () => { const z = map.getZoom(), shops = !towns.length || z >= SHOPS_FROM; pins.forEach(e => { e.hidden = !shops; }); towns.forEach(t => { t.e.hidden = z < t.from || z >= t.to; }); };
-    map.on("zoom", zoomed); zoomed();
-    return { map, pins, gl, shopsShown: () => !towns.length || map.getZoom() >= SHOPS_FROM };
+    // Only the shops in and near the view are on the map: a thousand markers are heavy to move on a phone.
+    const shopMarkers = () => {
+      const view = map.getBounds(), w = (view.getEast() - view.getWest()) / 4, h = (view.getNorth() - view.getSouth()) / 4, all = !areas?.length;
+      const wanted = ([x, y]) => all || (shopsShown() && x > view.getWest() - w && x < view.getEast() + w && y > view.getSouth() - h && y < view.getNorth() + h);
+      for (const s of shops) { const on = wanted(s.at); if (on !== s.shown) { s.shown = on; if (on) s.marker.addTo(map); else s.marker.remove(); } }
+    };
+    let step = null;
+    const zoomed = () => { const now = Math.round(map.getZoom() * 4); if (now === step && step !== null) return; step = now; if (areas?.length) townMarkers(); shopMarkers(); };
+    map.on("zoom", zoomed); map.on("moveend", () => { step = null; zoomed(); }); zoomed();
+    return { map, pins, gl, shopsShown };
   }
   // offer: options for the campaign items (see openOffer). week (Alternativ C): the plan's shops,
   // numbered, a panel above the map, and a shop to open first.
@@ -361,7 +381,9 @@
       const codes = new Set(areas.map(a => a.area_postal_code)), shops = data.stores.filter(s => codes.has(s.postal_code) && s.latitude != null);
       if (!drawn || !shops.length) return;
       const bounds = new drawn.gl.LngLatBounds(spot(shops[0]), spot(shops[0])); shops.forEach(s => bounds.extend(spot(s)));
-      drawn.map.fitBounds(bounds, { padding: 48, maxZoom: 13 });
+      // One town shows its shops, and several come apart, also when they are too wide for the screen.
+      const { center, zoom } = drawn.map.cameraForBounds(bounds, { padding: 48, maxZoom: 13 }), least = areas.length > 1 ? drawn.map.getZoom() + 1 : SHOPS_FROM + .1;
+      drawn.map.easeTo(zoom >= least ? { center, zoom } : { center: [areas[0].longitude, areas[0].latitude], zoom: least });
     }
     function shopRow(s) {
       const r = button(null, () => open(s), "row"), t = el("span"), far = me && s.latitude != null ? distance(me, spot(s)) : s.distance_km;
@@ -397,7 +419,6 @@
       return me ? [...data.stores].sort((a, b) => (a.latitude == null) - (b.latitude == null) || (a.latitude != null && distance(me, spot(a)) - distance(me, spot(b)))) : data.stores;
     }
     const located = (at, message) => { if (at) me = at; notice.textContent = message || ""; shopList(); };
-    const towns = areas => areas.length > 6 ? `${areas.length} kommuner` : inWords(areas.map(a => a.area_name));
     async function load(first = true) {
       let found;
       try { found = await api(overview ? "/api/store-map/all" : "/api/store-map", overview ? { choices: N.mapChoices(), shopping: N.mapShopping() } : request({})); }
@@ -406,7 +427,7 @@
       data = found;
       const waiting = data.recipes_ready ? "" : " Smako letar recept till kampanjerna, det tar ungefär en minut.";
       lead.textContent = overview
-        ? (data.areas.length ? `Smako har kampanjer från ${plural(data.stores.length, "butik", "butiker")} i ${towns(data.areas)}. Zooma in där du vill handla, ange ditt postnummer eller tryck på knappen som visar var du är.${waiting}` : "Kampanjerna går inte att visa just nu. Försök igen om en stund.")
+        ? (data.areas.length ? `Smako har kampanjer från ${plural(data.stores.length, "butik", "butiker")} i ${townsOf(data.areas)}. Zooma in där du vill handla, ange ditt postnummer eller tryck på knappen som visar var du är.${waiting}` : "Kampanjerna går inte att visa just nu. Försök igen om en stund.")
         : `${plural(data.stores.length, "butik", "butiker")} i ${data.area_name}.${waiting}`;
       legend.hidden = !data.recipes_ready;
       if (!data.recipes_ready) timer = setTimeout(() => void load(false), 8000);
@@ -440,7 +461,7 @@
     const placed = shops.filter(s => s.latitude != null); if (!placed.length) return null;
     const gl = await loadLibrary(); if (!box.isConnected) return null;
     const bounds = new gl.LngLatBounds(spot(placed[0]), spot(placed[0])); placed.forEach(s => bounds.extend(spot(s)));
-    const map = new gl.Map({ container: box, style: style(), bounds, fitBoundsOptions: { padding: 44, maxZoom: 14 }, minZoom: 4, maxZoom: 17, maxBounds: [[4, 53], [26, 64]],
+    const map = new gl.Map({ container: box, style: style(), bounds, fitBoundsOptions: { padding: 44, maxZoom: 14 }, minZoom: 4, maxZoom: 17, maxBounds: [[4, 53], [31, 71]],
       interactive, attributionControl: false, dragRotate: false, pitchWithRotate: false, locale: { "NavigationControl.ZoomIn": "Zooma in", "NavigationControl.ZoomOut": "Zooma ut", "Map.Title": "Karta över butikerna" } });
     map.on("error", () => {}); map.addControl(new gl.AttributionControl({ compact: true }), "bottom-left");
     if (interactive) { map.touchZoomRotate.disableRotation(); map.addControl(new gl.NavigationControl({ showCompass: false }), "top-right"); }

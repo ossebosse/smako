@@ -1156,6 +1156,38 @@ def test_a_new_visitor_sees_the_south_and_finds_shops_by_zooming_or_by_position(
     assert store["postal_code"] == "22350"
 
 
+def test_towns_that_would_cover_each_other_share_a_marker_and_the_north_can_be_reached(ui):
+    name, page, _fake, shot = ui
+    if name == "b":
+        pytest.skip(LIST_ONLY)
+    towns = [("22350", "Lund", 55.70, 13.19, 1), ("21120", "Malmö", 55.60, 13.00, 3), ("25220", "Helsingborg", 56.05, 12.70, 2), ("41106", "Göteborg", 57.70, 11.97, 1),
+             ("35230", "Växjö", 56.88, 14.81, 1), ("60224", "Norrköping", 58.59, 16.18, 1), ("97231", "Luleå", 65.58, 22.15, 2)]
+    stores = [{"store_id": f"{code}-{n}", "name": f"Butiken {town} {n}", "logo": "willys", "latitude": lat + n / 200, "longitude": lon, "address": "Storgatan 1", "campaigns": 2,
+               "with_recipes": 0, "valid_to": None, "offers_only": False, "distance_km": None, "postal_code": code} for code, town, lat, lon, count in towns for n in range(count)]
+    areas = [{"area_postal_code": code, "area_name": town, "latitude": lat, "longitude": lon, "stores": count} for code, town, lat, lon, count in towns]
+    page.route("**/api/store-map/all", lambda route: route.fulfill(json={"recipes_ready": True, "areas": areas, "stores": stores}))
+    page.locator("nav.tabs").get_by_role("link", name="Karta").click()
+    expect(page.get_by_text("Smako har kampanjer från 11 butiker i 7 kommuner.")).to_be_visible(timeout=15000)  # Not seven names.
+    expect(page.locator(".map-screen[data-map]")).to_be_attached()
+    if not page.locator(".map-screen[data-map=drawn]").count():
+        pytest.skip("no map in this browser")
+    south = page.get_by_role("button", name="Malmö, Helsingborg och Lund, 6 butiker. Zooma in")
+    expect(south).to_have_text("Malmö m.fl. · 6 butiker")
+    boxes = [marker.bounding_box() for marker in page.locator(".pin.town").all()]
+    assert not any(a["x"] < b["x"] + b["width"] and b["x"] < a["x"] + a["width"] and a["y"] < b["y"] + b["height"] and b["y"] < a["y"] + a["height"]
+                   for i, a in enumerate(boxes) for b in boxes[i + 1:])
+    shop = page.locator(".pin:not(.town)")
+    expect(shop).to_have_count(0)
+    shot("map-towns")
+    south.dispatch_event("click")  # The towns come apart.
+    expect(page.locator(".pin.town", has_text="Helsingborg · 2 butiker")).to_be_attached()
+    page.locator(".map-list").get_by_role("button", name=re.compile("Luleå")).click()
+    expect(page.locator(".map-list").get_by_role("button", name=re.compile("Butiken Luleå"))).to_have_count(2)
+    expect(shop).to_have_count(2)  # Only the shops in view are on the map.
+    expect(page.locator(".pin.town")).to_have_count(0)
+    shot("map-north")
+
+
 def test_campaign_picks_can_start_a_new_plan_when_one_exists(ui):
     name, page, fake, _shot = ui
     if name == "b":
