@@ -9,6 +9,10 @@ product requirements) it asks the ordinary planner resolver, in the
 estimated purchase mode with every store of the universe allowed, whether
 anything is buyable. Groups with no candidate block every recipe variant
 that uses them. Nothing is written; no network, no plans, no user data.
+
+One municipality takes about three minutes and 3 GB. Lund and Malmö are checked first, then
+the others in an order that moves on every day, until TIME_LIMIT has passed; the rest are
+named in ``not_checked``. Cities as arguments are the only ones checked, without a limit.
 """
 import json
 import sys
@@ -21,6 +25,8 @@ for path in ("/srv/app/backend", "/srv/app"):
         sys.path.insert(0, path)
 
 ACTIVE = Path("/srv/app/var/price_universes/active")
+FIRST = ("lund", "malmö")
+TIME_LIMIT = 900  # Seconds; no new municipality is started after this.
 
 
 def request(stores):
@@ -84,13 +90,30 @@ def check(manifest_path, recipes):
             "blocked": blocked, "seconds": round(time.monotonic() - started, 1)}
 
 
+def city_of(path):
+    return json.loads(path.read_text(encoding="utf-8")).get("city") or path.stem
+
+
+def in_order(paths, day, chosen=()):
+    """Lund and Malmö first, then the others from a new place in the alphabet every day."""
+    named = sorted((city_of(path).casefold(), path) for path in paths)
+    if chosen:
+        return [path for city, path in named if city in chosen]
+    others = [path for city, path in named if city not in FIRST]
+    start = day * 3 % len(others) if others else 0  # About three are checked a day.
+    return [path for city, path in named if city in FIRST] + others[start:] + others[:start]
+
+
 def main():
     from app.services.recipe_library import current_recipes
     recipes = current_recipes()
     report = {"schema": "smako-recipe-supply-health-v1", "checked_at": datetime.now(UTC).isoformat(),
               "build_id": __import__("os").environ.get("BUILD_ID"), "universes": []}
-    for path in sorted(ACTIVE.glob("city-*.json")):
-        report["universes"].append(check(path, recipes))
+    chosen = [value.casefold() for value in sys.argv[1:] if not value.startswith("-")]
+    started, waiting = time.monotonic(), in_order(ACTIVE.glob("city-*.json"), datetime.now(UTC).toordinal(), chosen)
+    while waiting and (chosen or not report["universes"] or time.monotonic() - started < TIME_LIMIT):
+        report["universes"].append(check(waiting.pop(0), recipes))
+    report["not_checked"] = [city_of(path) for path in waiting]
     print(json.dumps(report, ensure_ascii=False))
 
 
