@@ -129,8 +129,8 @@ async def _run() -> dict[str, Any]:
             cities=() if codes else _cities(),
             place=place,
             first=_list(os.getenv("PRIMAT_ICA_CATALOG_FIRST", "")),
-            max_rows=int(os.getenv("PRIMAT_ICA_CATALOG_MAX_ROWS", "19000")),
-            reserve_rows=int(os.getenv("PRIMAT_ICA_CATALOG_RESERVE_ROWS", "500")),
+            max_rows=int(os.getenv("PRIMAT_ICA_CATALOG_MAX_ROWS") or 0) or None,
+            reserve_rows=int(os.getenv("PRIMAT_ICA_CATALOG_RESERVE_ROWS", "1000")),
             offers=os.getenv("PRIMAT_ICA_CATALOG_OFFERS", "true").casefold() == "true",
             offer_days=parse_offer_days(os.getenv("PRIMAT_ICA_CATALOG_OFFER_DAYS", "Mon,Thu")),
         )
