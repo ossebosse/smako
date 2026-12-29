@@ -97,7 +97,8 @@ svaret var mindre än hälften av det den hade. Med
 driftsatta; annars en kommalista med kommunkoder, och utan inställningen orterna i
 `PRIMAT_ICA_CATALOG_CITIES`. Butikens läge mot SCB:s kommungräns avgör kommunen, inte
 postorten (Bromma ligger i Stockholm). `PRIMAT_ICA_CATALOG_FIRST` anger butiker
-(`ica:<id>`) eller kommuner som ska bli klara först. Därefter: färdiga butiker äldre
+(`ica:<id>`) eller kommuner som ska bli klara först; sedan 2026-12-30 en butik var i
+Solna, Ekerö och Salem, som inte har något annat helt sortiment, och sedan Stockholm. Därefter: färdiga butiker äldre
 än 30 dagar, butiker som aldrig lästs klart, och sist den äldsta. Raderna sparas med hämtningstid i
 `<PRICE_UNIVERSE_CACHE_ROOT>/primat-ica-catalog/catalog.sqlite`; status i
 `reports/operations/primat-ica-catalog.json`. Jobbet rör inte grocery-databasen,
