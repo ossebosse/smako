@@ -1,7 +1,9 @@
 """What the collection queue has fetched is moved to the live site, not fetched again."""
 import gzip
 import json
+import os
 import sqlite3
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -262,3 +264,22 @@ async def test_a_first_collection_asks_only_for_what_was_not_handed_over(root, m
     assert runner._first_collection() == (["citygross"], "")
     monkeypatch.delenv("MUNICIPAL_REFRESH_SCOPE")
     assert runner._first_collection() == ([], "")
+
+
+def test_a_first_list_that_needs_no_collection_does_not_wait_for_the_collection_night(root, monkeypatch, tmp_path):
+    """Tried with Stockholm's own data on 2026-12-29: everything was there, and the list would have waited six days."""
+    from deploy.scripts import run_daily_refresh as runner
+
+    tuesday = datetime(2026, 12, 29, 9, tzinfo=UTC)
+    environment = {**os.environ, "MUNICIPAL_REFRESH_SCOPE": "1281", "REFRESH_CITY": "Lund", "PRICE_COLLECTION_CADENCE": "mon_thu", "PRICE_BASE_COLLECTION_DAYS": "Mon",
+                   "PRICE_UNIVERSE_CACHE_ROOT": str(tmp_path / "lists"), "DEMAND_REFRESH_STATE_PATH": str(tmp_path / "state.json"),
+                   "GROCERY_DATABASE_URL": f"sqlite:///{tmp_path / 'live.sqlite'}"}
+    due = lambda: runner.demand_refresh_plan(now=tuesday, environment=environment)["work_due"]
+    monkeypatch.setattr(qh, "shops_without_catalogue", lambda _code, **_kwargs: None)
+    assert due() is False  # Never in the queue: everything is collected, on the collection night.
+    monkeypatch.setattr(qh, "shops_without_catalogue", lambda _code, **_kwargs: {"hemkop": ["4123"], "coop": []})
+    assert due() is False
+    monkeypatch.setattr(qh, "shops_without_catalogue", lambda _code, **_kwargs: {"hemkop": [], "coop": []})
+    assert due() is True
+    (tmp_path / "state.json").write_text(json.dumps({"retry_at": "2026-12-29T10:00:00+00:00"}))
+    assert due() is False  # A failed build still waits before it is tried again.

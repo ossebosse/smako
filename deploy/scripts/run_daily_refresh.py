@@ -486,7 +486,7 @@ def demand_refresh_plan(*, now: datetime, environment=None) -> dict:
         retry = state.get("retry_at")
         state_path.parent.mkdir(parents=True, exist_ok=True)
         return {"bootstrap": True, "city": city, "work_due": (not retry or datetime.fromisoformat(retry) <= now)
-                and base_fetch_due(None, now=now, environment=env) <= now,
+                and (base_fetch_due(None, now=now, environment=env) <= now or _everything_handed_over(env)),
                 "reason": "municipality_needs_first_manifest", "state": state,
                 "state_path": str(state_path), "due_sources": [], "external_price_requests": 0}
     required = set(filter(None, env.get("PRICE_UNIVERSE_REQUIRED_CONTEXT_IDS", "").split(",")))
@@ -750,6 +750,15 @@ def _acknowledge_municipal_runtime(plan, status, universe_id):
             status[key + '_publication_state_error'] = type(exc).__name__
             success = False
     return success
+
+
+def _everything_handed_over(environment) -> bool:
+    """Whether a municipality's first list needs no collection, and so need not wait for the collection night."""
+    from grocery_data.app.services.queue_handover import shops_without_catalogue
+
+    code = environment.get('MUNICIPAL_REFRESH_SCOPE')
+    left = shops_without_catalogue(code, environment=environment) if code else None
+    return left is not None and not any(left.values())
 
 
 def _first_collection():
