@@ -209,16 +209,29 @@ före detta.
 disk, öppnas på 10 ms och appens process stannar på 119 MB efter några sökningar. Med
 prislistan i minnet krävdes 1 054 MB.
 
-**Att bygga och skriva den: inte prövat i full storlek.** Lund (65 000 rader) och Malmö
-(157 000) tog 2,2 respektive 2,5 GB och 3 respektive 7 minuter att skriva på servern.
-Stockholms 122 670 rader från kön tog ca 1 GB och 3 minuter på utvecklingsdatorn med
-snabbare kod. Rakt av räknat ger hela Stockholm med ICA och Willys (600 000–650 000 rader)
-ca 5 GB, 15–30 minuter och en fil på ca 1 GB. Det görs vid sidan om medan appen svarar från den förra listan.
+**Att bygga och skriva den: ja, provat i full storlek på servern** (2026-12-29). Provlistan är
+gjord av Malmös riktiga butiker, kopierade med egna butiksnummer och priser till Stockholms
+antal: 24 fulla ICA, 6 Coop, 6 Hemköp, 5 Willys och 1 City Gross, och 153 butiker med bara
+erbjudanden. Det blev 448 000 rader i 195 butiker. Provet kördes i en egen behållare med
+skrivskyddade data, 1,5 kärna och lägsta prioritet, medan hämtningskön arbetade.
 
-Med Willys (174 398 rader, mätt 2026-12-28 på utvecklingsdatorn) tog skrivningen 207 s och
-1,7 GB, och filen blev 282 MB. Samma räkning ger då ca 6 GB och 12–13 minuter för hela
-Stockholm. Före det ska `NEEDED_BYTES` i `lists_on_disk.py` höjas: skrivningen börjar i dag
-när 3 GB är ledigt. Gränsen för tiden är 20 minuter. Prova i full storlek först.
+| | Tid | Minnestopp | Fil |
+|---|---|---|---|
+| Bygga listan | 4 min | 1,5 GB | 87 MB (packad) |
+| Skriva den till disk, före | 14 min | 6,5 GB | 998 MB |
+| Skriva den till disk, efter | 13 min | 3,8 GB | 998 MB |
+
+Toppen före kom av en JSON-kopia av alla varufakta till en äldre mellanlagring som tar högst
+128 MB. Kopian blev alltid för stor och slängdes; på betan hade inget sparats där sedan 11
+oktober. Med färdiga prislistor på disk görs den inte längre. Alla 2,46 miljoner värden i de
+två filerna är lika. Skrivningen börjar nu när 4,5 GB är ledigt och får ta 40 minuter.
+
+Provet räknar inte tiden för att läsa ICA:s och de andra kedjornas databaser. Varufakta för
+butikerna är desamma som i Malmö, så en verklig lista kan ha fler olika varor.
+
+En full ICA-butik ger 9 500–11 300 rader i listan. Av Primats 17 400 rader per butik tas bara mat
+med kända förpackningsuppgifter med (`catalog_products`). Uppskattningarna 600 000–650 000 rader nedan är därför för höga: hela
+Stockholm blir ungefär 420 000–450 000.
 
 Resten av avsnittet beskriver läget före det, med listorna i minnet.
 

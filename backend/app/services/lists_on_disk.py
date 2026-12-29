@@ -28,10 +28,11 @@ from app.services import campaign_recipes, price_list_on_disk, price_universe_sn
 
 logger = logging.getLogger("uvicorn.error")
 FOLDER = "lists"
-# One list at a time: its process holds the whole list with everything worked out for it (Malmö 2.5 GB).
-NEEDED_BYTES = 3 << 30
+# One list at a time: its process holds the whole list with everything worked out for it. Measured on the
+# server 2026-12-29 with a list as large as all of Stockholm's (448 000 rows): 3.8 GB and 14 minutes.
+NEEDED_BYTES = 9 << 29
 WAIT_SECONDS, WAITS = 30, 20
-WRITE_SECONDS = 1_200
+WRITE_SECONDS = 2_400
 UNUSED_SECONDS = 600
 # Another version's files may be the ones a release has just written, or takes back.
 OTHER_VERSIONS_SECONDS = 3 * 24 * 3600
