@@ -13,7 +13,7 @@ import json
 import math
 import re
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from datetime import UTC, datetime
 from decimal import Decimal
 from difflib import SequenceMatcher
@@ -121,9 +121,9 @@ class PrimatStoreDiscoveryRequest(BaseModel):
         if host != "primat.nu" and not host.endswith(".primat.nu"):
             raise ValueError("store discovery must come from an official primat.nu host")
         if not self.path.startswith("/") or not self.path.rstrip("/").endswith(
-            "/stores/resolve"
+            ("/stores/resolve", "/stores")  # Near a place, or the whole country's register.
         ):
-            raise ValueError("store discovery path must end in /stores/resolve")
+            raise ValueError("store discovery path must end in /stores/resolve or /stores")
         if "json" not in self.content_type.casefold():
             raise ValueError("store discovery must be JSON")
         return self
@@ -678,7 +678,9 @@ class ProviderStoreIdentityMappingService:
         city: str,
         persist: bool = False,
         chains: frozenset[Chain] = frozenset({Chain.ICA, Chain.COOP, Chain.LIDL}),
+        external_store_ids: Collection[str] | None = None,
     ) -> ProviderStoreMappingReport:
+        """``external_store_ids``: a municipality's shops by the chain's own number, whatever their postal town."""
         city_key = city.casefold().strip()
         if not city_key or _text(bundle.city) != _text(city):
             raise ValueError("Primat store discovery city does not match mapping city")
@@ -687,7 +689,9 @@ class ProviderStoreIdentityMappingService:
                 select(PhysicalStoreModel)
                 .where(
                     PhysicalStoreModel.is_active.is_(True),
-                    func.lower(func.trim(PhysicalStoreModel.city)) == city_key,
+                    func.lower(func.trim(PhysicalStoreModel.city)) == city_key
+                    if external_store_ids is None
+                    else PhysicalStoreModel.external_store_id.in_(sorted(external_store_ids)),
                     PhysicalStoreModel.chain.in_(chain.value for chain in chains),
                 )
                 .order_by(PhysicalStoreModel.chain, PhysicalStoreModel.name)

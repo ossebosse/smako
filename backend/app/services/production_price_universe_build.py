@@ -20,7 +20,7 @@ import socket
 import sqlite3
 import zlib
 from collections import Counter
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -456,8 +456,19 @@ def _load_external_cache(
     postal_code: str,
     max_age_hours: float,
     now: datetime,
+    external_store_ids: Collection[str] | None = None,
 ) -> tuple[_FrozenExternalCacheProvider, frozenset[Chain]]:
     bundle, rows = _read_external_cache(path)
+    if external_store_ids is not None:
+        # The cache was closed for exactly this municipality (ica_catalogue_base.py), so its
+        # shops are the scope. One that ICA no longer places here is left out.
+        kept = tuple(s for s in bundle.stores if s.source_store_id in external_store_ids)
+        if len(kept) != len(bundle.stores):
+            LOGGER.warning("price_universe city=%s left out shops outside the municipality: %s", city,
+                           ", ".join(sorted({s.store_id for s in bundle.stores} - {s.store_id for s in kept})))
+            bundle = bundle.model_copy(update={"stores": kept})
+            rows = {store.store_id: rows[store.store_id] for store in kept if store.store_id in rows}
+        external_store_ids = frozenset(str(store.source_store_id) for store in kept)
     if bundle.postal_code != postal_code:
         raise ValueError("external cache postal_code does not match the requested scope")
     _fresh(
@@ -508,6 +519,7 @@ def _load_external_cache(
         max_age_hours=max_age_hours,
         now=now,
         chains=configured_primat_chains,
+        external_store_ids=external_store_ids,
     )
     eligible = tuple(
         row
@@ -530,6 +542,7 @@ def _load_external_cache(
             now=now,
             chains=configured_primat_chains,
             allow_stale_identity_seed=True,
+            external_store_ids=external_store_ids,
         )
         if row.provider_context_id not in {item.provider_context_id for item in eligible}
         and source_strategy_for(row.chain, context_id=row.provider_context_id)
@@ -661,12 +674,15 @@ async def build_city_price_universe(
     citygross_municipal_enabled: bool = False,
     citygross_sources: tuple | list = (),
     citygross_source_errors: tuple | list = (),
+    external_store_ids: Collection[str] | None = None,
 ) -> dict[str, object]:
     """Build and atomically write one validated, inactive candidate artifact.
 
     ``external_cache=None`` produces an OWN-only universe.  Supplying a cache
     uses the central chain strategy to merge only exact, fresh, persisted
     Primat contexts.  Neither mode grants fallback permission.
+    ``external_store_ids``: the chain's own numbers of the shops in a municipality the
+    collection queue serves; its external cache may then hold only some of them.
     """
 
     started = perf_counter()
@@ -700,7 +716,10 @@ async def build_city_price_universe(
             postal_code=normalized_postal,
             max_age_hours=max_price_age_hours,
             now=now,
+            external_store_ids=external_store_ids,
         )
+    # A municipality the queue collects may have campaigns or ICA only.
+    may_be_empty = external_cache is None or external_store_ids is not None
     engine, session_factory, compatibility_view = _read_only_engine(database)
     transport = _CountingASGITransport(_read_only_app(session_factory))
     client = httpx.AsyncClient(
@@ -753,7 +772,7 @@ async def build_city_price_universe(
         strategies=CHAIN_SOURCE_STRATEGIES,
         allow_fallback=False,
         own_sources_only=external_cache is None,
-        may_be_empty=external_cache is None,
+        may_be_empty=may_be_empty,
         max_price_age_hours=max_price_age_hours,
         use_member_prices=False,
         memberships={chain: False for chain in Chain},
@@ -854,7 +873,7 @@ async def build_city_price_universe(
             except (OSError, ValueError, sqlite3.Error) as exc:
                 citygross_errors.append({"status": "source_setup_failed", "error_type": type(exc).__name__})
         provider = CityGrossMunicipalityProvider(provider, citygross_loaded,
-                                               allow_empty_base=external_cache is None)
+                                               allow_empty_base=may_be_empty)
     lidl_resources, lidl_loaded = [], []
     lidl_errors = list(lidl_source_errors)
     if lidl_municipal_enabled:
@@ -874,7 +893,7 @@ async def build_city_price_universe(
             except (OSError, ValueError, sqlite3.Error) as exc:
                 lidl_errors.append({"status": "source_setup_failed", "error_type": type(exc).__name__})
         provider = LidlMunicipalityProvider(provider, lidl_loaded,
-                                               allow_empty_base=external_cache is None)
+                                               allow_empty_base=may_be_empty)
     willys_flyer_resources, willys_flyer_loaded = [], []
     willys_flyer_errors = list(willys_flyer_source_errors)
     if willys_flyer_enabled:
@@ -894,7 +913,7 @@ async def build_city_price_universe(
             except (OSError, ValueError, sqlite3.Error) as exc:
                 willys_flyer_errors.append({"status": "source_setup_failed", "error_type": type(exc).__name__})
         provider = WillysFlyerProvider(provider, willys_flyer_loaded,
-                                               allow_empty_base=external_cache is None)
+                                               allow_empty_base=may_be_empty)
     if coop_syd_base_inventory is not None:
         from app.providers.coop_syd_base import CoopSydBaseProvider
 

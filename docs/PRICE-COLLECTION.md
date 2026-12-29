@@ -78,7 +78,9 @@ kör schedulern `deploy/scripts/run_primat_ica_catalog.py` dagligen kl. 07:37
 ICA-butiker med `tier=full` i Smakos kommuner. Därefter: erbjudandena
 (`/prices?offers=1`) på erbjudandedagarna, förpackningsstorlek en gång per matvara (`/batch`) och
 nästa del av hela katalogen (`/prices` med sparad markör), inom
-`min(PRIMAT_ICA_CATALOG_MAX_ROWS, kvar idag − PRIMAT_ICA_CATALOG_RESERVE_ROWS)`.
+kvar idag − `PRIMAT_ICA_CATALOG_RESERVE_ROWS` (1 000). Abonnemangets egna rader per
+dygn är gränsen, så en uppgradering hos Primat gäller från nästa körning;
+`PRIMAT_ICA_CATALOG_MAX_ROWS` sätter ett eget lägre tak.
 Erbjudandedagar (ägarbeslut 2026-12-01): `PRIMAT_ICA_CATALOG_OFFER_DAYS`, standard
 `Mon,Thu` (`daily` = varje dag som tidigare). ICA:s erbjudandevecka är mån–sön;
 ett dagligt pass tog 6 000–7 800 rader (35–40 % av kvoten) som nu går till
@@ -96,10 +98,28 @@ driftsatta; annars en kommalista med kommunkoder, och utan inställningen ortern
 `PRIMAT_ICA_CATALOG_CITIES`. Butikens läge mot SCB:s kommungräns avgör kommunen, inte
 postorten (Bromma ligger i Stockholm). `PRIMAT_ICA_CATALOG_FIRST` anger butiker
 (`ica:<id>`) eller kommuner som ska bli klara först. Därefter: färdiga butiker äldre
-än 14 dagar, butiker som aldrig lästs klart, och sist den äldsta. Raderna sparas med hämtningstid i
+än 30 dagar, butiker som aldrig lästs klart, och sist den äldsta. Raderna sparas med hämtningstid i
 `<PRICE_UNIVERSE_CACHE_ROOT>/primat-ica-catalog/catalog.sqlite`; status i
 `reports/operations/primat-ica-catalog.json`. Jobbet rör inte grocery-databasen,
 prisunderlagen eller planeraren.
+
+I kommuner som insamlingskön sköter (`"collected_by": "queue"`) blir varje färdigläst
+ICA-butik baspriser i kommunens nästa lista, utan någon fråga till Primat
+(`backend/app/services/ica_catalogue_base.py`, sedan 2026-12-29):
+
+- Kommunens butiker kommer ur ICA:s eget register, med ICA:s kontonummer. Primat använder
+  samma nummer. Ingen butik kopplas på namn eller läge, och en butik som ICA inte har i
+  kommunen lämnas utanför.
+- Katalogjobbet sparar Primats uppgifter om butiken (`stores.store_json`). Ändras namn,
+  adress eller läge efter godkännandet lämnas butiken utanför (`mapping_drift`) tills någon
+  har tittat på den, som i Lund och Malmö.
+- Priserna är så gamla som butikens äldsta rad, aldrig så nya som butikslistan.
+- En ny färdig butik ger en ny lista samma dag. Kommunens körjournal visar vilka butiker som
+  är med (`ica_shops`), vilka som lämnats utanför och varför (`ica_left_out`) och senaste fel
+  (`ica_failed`). Ett fel i ICA-steget stoppar aldrig de andra kedjornas lista: den byggs med
+  de ICA-priser den hade, och efter två misslyckade listor i rad utan ICA:s baspriser.
+- Saknar kommunen helt sortiment från andra kedjor räcker en färdig ICA-butik för den
+  första listan.
 
 Med `PRIMAT_ICA_CATALOG_SOURCE=true` hämtar nattens Primat-steg ICA-varorna ur
 den sparade katalogen i stället för de 148 sökningarna, när en hel runda är

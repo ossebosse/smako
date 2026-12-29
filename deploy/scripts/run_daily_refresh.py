@@ -926,6 +926,40 @@ def _has_catalogue() -> bool:
     return has_catalogue(Path(make_url(os.environ['GROCERY_DATABASE_URL']).database), os.environ['MUNICIPAL_REFRESH_SCOPE'])
 
 
+def _close_finished_ica(plan, state, now) -> str | None:
+    """ICA shops whose whole range is read since the last list become the municipality's ICA base prices.
+
+    Returns the new cache's file. A failure is written down and never stops the other chains' list.
+    """
+    if not plan['ica_ready']:
+        return None
+    from grocery_data.app.services import queue_served
+    from grocery_data.app.services.ica_offer_job import stores_in_municipality
+
+    sys.path[:0] = [p for p in [str(Path(__file__).resolve().parents[2] / 'backend')] if p not in sys.path]
+    database_url = os.environ['GROCERY_DATABASE_URL']
+    database = Path(make_url(database_url).database)
+    try:
+        from app.services.ica_catalogue_base import close_for_build
+
+        closed = close_for_build(
+            catalogue=queue_served.ica_catalogue(os.environ), database_url=database_url, city=plan['city'],
+            postal_code=os.environ['REFRESH_POSTAL_CODE'], shops=list(plan['ica_finished']),
+            official=stores_in_municipality(city=plan['city'], root=Path(os.getenv(
+                'ICA_STRUCTURED_OFFERS_ROOT') or database.parent / 'ica-structured-offers')),
+            output=Path(os.environ['PRICE_UNIVERSE_CACHE_ROOT']) / 'refresh-candidates' / f"ica-{plan['municipality_code']}.json",
+            max_age_hours=price_max_age_hours(),
+            minimum_products=int(os.getenv('PRIMAT_ICA_CATALOG_MIN_PRODUCTS', '1000')))
+    except Exception as exc:  # noqa: BLE001 - the list is built with the ICA prices it had
+        state['ica_failed'] = {'at': now.isoformat(), 'error_type': type(exc).__name__, 'reason': str(exc)[:200]}
+        return None
+    state.pop('ica_failed', None)
+    # Also the shops left out: they are looked at again when they are read again.
+    state['ica_base'] = plan['ica_finished']
+    state['ica_shops'], state['ica_left_out'] = closed.shops, closed.left_out
+    return str(closed.path) if closed.path else None
+
+
 def _run_queue_served(lock, *, started_at) -> int:
     """Build and publish a municipality from what the collection queue has fetched. No shop is asked."""
     from datetime import timedelta
@@ -949,7 +983,14 @@ def _run_queue_served(lock, *, started_at) -> int:
         plan['taken_in'] = queue_served.take_in(skip=plan['not_taken'])
         state['not_taken'] = {**{k: v for k, v in state.get('not_taken', {}).items() if k in plan['not_taken']},
                               **plan['taken_in']['not_taken']}
-        if _artifact_store().read_active(plan['city']) is None and not _has_catalogue():
+        # Two lists in a row that failed with ICA's prices: the next one is built without them.
+        without_ica = bool(state.get('ica_shops')) and state.get('failures', 0) >= 2
+        if without_ica:
+            state['ica_failed'] = {'at': started_at.isoformat(), 'error_type': 'BuildFailed', 'reason': 'two_failed_lists'}
+        else:
+            ica_cache = _close_finished_ica(plan, state, started_at)
+        with_ica = not without_ica and bool(state.get('ica_shops'))
+        if _artifact_store().read_active(plan['city']) is None and not with_ica and not _has_catalogue():
             # The gate would refuse a list of campaigns only, as for Solna 2026-12-29. What comes next is tried.
             state.update(waits_for_catalogue=True, failures=0)
             for key in ('taken_in_at', 'retry_at'):
@@ -960,12 +1001,23 @@ def _run_queue_served(lock, *, started_at) -> int:
         state.pop('waits_for_catalogue', None)
         # City Gross' own municipal job does its work; naming it is the existing local-only rebuild path.
         command += ['--no-external-refresh', '--chain', 'citygross']
+        if with_ica and ica_cache:
+            command += ['--external-cache', f"{plan['city']}={ica_cache}"]
 
         def capture_status(value):
             run_status.update(value)
             _write_status(value)
 
-        code = _run_locked(lock, started_at=started_at, command=command, status_writer=capture_status)
+        own_only = os.environ.get('OWN_SOURCES_ONLY')
+        try:
+            if with_ica:  # As for Malmö: the closed cache's own checks decide about every shop.
+                os.environ['OWN_SOURCES_ONLY'] = 'false'
+            code = _run_locked(lock, started_at=started_at, command=command, status_writer=capture_status)
+        finally:
+            if with_ica:
+                os.environ.pop('OWN_SOURCES_ONLY') if own_only is None else os.environ.update(OWN_SOURCES_ONLY=own_only)
+        if with_ica and ica_cache:
+            Path(ica_cache).unlink(missing_ok=True)  # The refresh has its own copy.
     else:  # The list is on disk, and only the app's answer was lost.
         manifest = _artifact_store().read_active(plan['city'])
         loaded = _confirm_loaded_runtime(manifest.universe_id if manifest else None)

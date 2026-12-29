@@ -1947,8 +1947,11 @@ async def _build_production_price_universe(
     offer_options = {}
     if os.getenv("ICA_STRUCTURED_OFFERS_ENABLED", "false").casefold() == "true":
         from grocery_data.app.services.ica_offer_job import structured_source_inputs
-        offer_options = structured_source_inputs(city=city, root=Path(os.getenv(
-            "ICA_STRUCTURED_OFFERS_ROOT", str(database.parent / "ica-structured-offers"))))
+        ica_root = Path(os.getenv("ICA_STRUCTURED_OFFERS_ROOT", str(database.parent / "ica-structured-offers")))
+        offer_options = structured_source_inputs(city=city, root=ica_root)
+        if external_cache is not None and os.getenv("MUNICIPAL_COLLECTED_BY") == "queue":
+            from grocery_data.app.services.ica_offer_job import stores_in_municipality
+            offer_options["external_store_ids"] = frozenset(stores_in_municipality(city=city, root=ica_root))
     from grocery_data.app.services.coop_offer_job import record_build, source_inputs
     offer_options.update(source_inputs(city=city))
     from grocery_data.app.services import citygross_municipal_job

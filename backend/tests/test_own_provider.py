@@ -428,6 +428,19 @@ async def test_search_maps_fixed_package_campaign_without_package_inference() ->
 
 
 @pytest.mark.asyncio
+async def test_a_sold_out_match_is_no_price_error_but_an_unreadable_price_is() -> None:
+    row = _fixed_product(availability="out_of_stock")
+    provider, client = _provider(lambda request: httpx.Response(200, json=_envelope([row]), request=request))
+    try:
+        assert await provider.search_products("pasta", ["willys:2276"]) == []
+        row.update(availability="available", sale_price=None, regular_price=None)
+        with pytest.raises(PriceProviderError, match="säker prisdata"):
+            await provider.search_products("ris", ["willys:2276"])
+    finally:
+        await client.aclose()
+
+
+@pytest.mark.asyncio
 async def test_shared_own_row_retains_member_unit_and_member_multibuy_contracts() -> None:
     row = _fixed_product(
         member_price=15.9,

@@ -12,7 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -239,6 +239,7 @@ def load_eligible_primat_contexts(
     now: datetime | None = None,
     chains: frozenset[Chain] = frozenset({Chain.ICA}),
     allow_stale_identity_seed: bool = False,
+    external_store_ids: Collection[str] | None = None,
 ) -> tuple[EligiblePrimatContext, ...]:
     """Read active, strong, full links through read-only SQLite.
 
@@ -247,6 +248,9 @@ def load_eligible_primat_contexts(
     one price-age limit, 14 days in production). Before a live collection,
     callers pass ``allow_stale_identity_seed=True`` so such a context is still
     revalidated and returns as soon as the provider lists it in full again.
+
+    ``external_store_ids`` names a municipality's shops by the chain's own
+    number instead of the postal town: a shop in Bromma is in Stockholm.
     """
 
     if not chains:
@@ -273,6 +277,11 @@ def load_eligible_primat_contexts(
         _required_schema(connection)
         chain_values = tuple(sorted(chain.value for chain in chains))
         placeholders = ",".join("?" for _ in chain_values)
+        if external_store_ids is None:
+            place, place_values = "lower(trim(p.city)) = lower(trim(?))", (city.strip(),)
+        else:
+            place_values = tuple(sorted(external_store_ids))
+            place = f"p.external_store_id IN ({','.join('?' for _ in place_values)})"
         rows = connection.execute(
             f"""
             SELECT p.id AS physical_store_id,
@@ -293,7 +302,7 @@ def load_eligible_primat_contexts(
               ON l.physical_store_id = m.physical_store_id
              AND l.grocery_context_id = m.provider_context_id
              AND l.source_provider = m.provider
-            WHERE lower(trim(p.city)) = lower(trim(?))
+            WHERE {place}
               AND p.chain IN ({placeholders})
               AND p.is_active = 1
               AND m.provider = 'primat'
@@ -311,7 +320,7 @@ def load_eligible_primat_contexts(
               AND l.is_active = 1
             ORDER BY p.chain, p.external_store_id, m.provider_context_id
             """,
-            (city.strip(), *chain_values),
+            (*place_values, *chain_values),
         )
         contexts: list[EligiblePrimatContext] = []
         for row in rows:

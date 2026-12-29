@@ -138,6 +138,12 @@ def test_budget_respects_rows_already_used_today_and_the_reserve(tmp_path):
     assert report.budget_rows == 0 and report.rows_used == 0
 
 
+def test_a_larger_subscription_counts_from_the_next_run(tmp_path):
+    store = CatalogStore(tmp_path / "c.sqlite")
+    for per_day, budget in ((20_000, 19_000), (100_000, 99_000)):
+        assert _step(store, FakePrimat([_row("1088004", 1)], per_day=per_day), reserve_rows=1000).budget_rows == budget
+
+
 def test_package_details_are_looked_up_only_for_food(tmp_path):
     catalog = [_row("1088004", 1), _row("1088004", 2, category="Skönhet > Hår"),
                _row("1088004", 3, category="Barn > Barnmat"), _row("1088004", 4, category="Barn > Blöjor")]
@@ -212,7 +218,7 @@ def test_which_store_is_read_next():
 
     assert ask() == "b"  # Already begun.
     assert ask(first=["c", "0180"]) == "c" and ask(first=["c", "0180"], skip=["c"]) == "b"
-    later = now + timedelta(days=8)
+    later = now + timedelta(days=24)
     assert ask(first=["0180"], at=later) == "b"  # Owner: Malmö and Lund wait for Stockholm.
     assert ask(at=later) == "d"  # Then prices in use come before new municipalities.
     assert ask(skip=["a", "b", "c"]) == "d" and ask(skip=list(selected)) is None

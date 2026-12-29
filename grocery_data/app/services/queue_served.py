@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import os
 import shutil
+import sqlite3
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -103,7 +105,11 @@ def plan(*, now, environment=None) -> dict:
     refused = {row for row, at in state.get("not_taken", {}).items() if now - datetime.fromisoformat(at["at"]) < TRY_AGAIN}
     folders = ready_lanes(root, code)
     catalogues = [row for row in qh.newer_catalogues(root, code, environment=env) if row["snapshot_id"] not in refused]
-    arrived = [*folders.values(), *(datetime.fromisoformat(row["approved_at"]) for row in catalogues)]
+    ica, failed = finished_ica(code, environment=env), state.get("ica_failed", {}).get("at")
+    new_ica = {} if failed and now - datetime.fromisoformat(failed) < TRY_AGAIN else {
+        shop: at for shop, at in ica.items() if state.get("ica_base", {}).get(shop) != at}
+    arrived = [*folders.values(), *(datetime.fromisoformat(row["approved_at"]) for row in catalogues),
+               *map(datetime.fromisoformat, new_ica.values())]
     if state.get("taken_in_at"):  # Taken in, but the list was not built.
         arrived.append(datetime.fromisoformat(state["taken_in_at"]))
     arrived = [at if at.tzinfo else at.replace(tzinfo=UTC) for at in arrived]
@@ -116,11 +122,33 @@ def plan(*, now, environment=None) -> dict:
     build = (first or bool(arrived)) and not waits and not held
     return {"city": city, "municipality_code": code, "collected_by": "queue", "first_list": first,
             "arrived_at": min(arrived).isoformat() if arrived else None, "campaigns_ready": sorted(folders),
-            "catalogues_ready": [row["scope_key"] for row in catalogues], "not_taken": sorted(refused), "still_collecting": left,
+            "catalogues_ready": [row["scope_key"] for row in catalogues], "ica_ready": sorted(new_ica), "ica_finished": ica, "not_taken": sorted(refused), "still_collecting": left,
             "build": build, "load": not build and not held and bool(state.get("pending_runtime")),
             "work_due": not held and (build or bool(state.get("pending_runtime"))),
             "reasons": ["queue_has_news"] if build else ["waiting_for_the_rest"] if waits else [],
             "state": state, "external_price_requests": 0, "checked_at": now.isoformat()}
+
+
+def finished_ica(code, *, environment=None) -> dict[str, str]:
+    """ICA shops here whose whole range Primat's daily job has read, and when. Quick: for every pass."""
+    env = os.environ if environment is None else environment
+    if env.get("ICA_PRIMAT_BASE_ENABLED", "false").casefold() != "true" or env.get("ICA_STRUCTURED_OFFERS_ENABLED", "false").casefold() != "true":
+        return {}
+    path = ica_catalogue(env)
+    if not path.is_file():
+        return {}
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=30)) as db:
+        if "store_json" not in {row[1] for row in db.execute("PRAGMA table_info(stores)")}:
+            return {}  # The job has not run since the shops' own facts began to be saved.
+        return dict(db.execute(
+            "SELECT r.store_id, r.completed_at FROM store_rounds r JOIN stores s ON s.store_id=r.store_id "
+            "WHERE r.municipality_code=? AND r.completed_at IS NOT NULL AND s.store_json IS NOT NULL ORDER BY 1", (code,)))
+
+
+def ica_catalogue(environment) -> Path:
+    """The same place as primat_ica_catalog.default_catalog_path."""
+    return Path(environment.get("PRIMAT_ICA_CATALOG_DB")
+                or Path(environment["PRICE_UNIVERSE_CACHE_ROOT"]) / "primat-ica-catalog" / "catalog.sqlite")
 
 
 def take_in(*, skip=(), environment=None, minimum_products=100) -> dict:

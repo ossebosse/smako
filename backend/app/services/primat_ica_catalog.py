@@ -156,6 +156,8 @@ class CatalogStore:
                 started_at TEXT, completed_at TEXT, rows INTEGER);
             """
         )
+        if "store_json" not in {row[1] for row in self.db.execute("PRAGMA table_info(stores)")}:
+            self.db.execute("ALTER TABLE stores ADD COLUMN store_json TEXT")
         self._take_over_the_shared_round()
         self.db.commit()
 
@@ -208,15 +210,16 @@ class CatalogStore:
     def save_stores(self, stores: Sequence[dict[str, Any]], seen_at: datetime) -> None:
         for store in stores:
             self.db.execute(
-                "INSERT INTO stores(store_id, name, city, tier, seen_at) VALUES(?,?,?,?,?) "
+                "INSERT INTO stores(store_id, name, city, tier, seen_at, store_json) VALUES(?,?,?,?,?,?) "
                 "ON CONFLICT(store_id) DO UPDATE SET name=excluded.name, city=excluded.city, "
-                "tier=excluded.tier, seen_at=excluded.seen_at",
+                "tier=excluded.tier, seen_at=excluded.seen_at, store_json=excluded.store_json",
                 (
                     store_key(store),
                     store.get("name"),
                     store.get("city"),
                     store.get("tier"),
                     seen_at.isoformat(),
+                    json.dumps(store, ensure_ascii=False, sort_keys=True),
                 ),
             )
 
@@ -308,8 +311,10 @@ def store_key(store: dict[str, Any]) -> str:
 
 Fetch = Callable[..., Awaitable[dict[str, Any]]]
 
-# A finished store waits this long before a store that has never been read goes first.
-REFRESH_AFTER = timedelta(days=14)
+# A finished store older than this goes before stores that have never been read. The 148
+# stores of 2026-12-29 take about 25 days with 100,000 rows a day: with 14 days the first
+# half would be read again and again, and the rest never.
+REFRESH_AFTER = timedelta(days=30)
 # A round that returns less than this share of what the store had removes nothing.
 MIN_SHARE_TO_REMOVE = 0.5
 
@@ -375,7 +380,7 @@ async def run_catalog_step(
     cities: Sequence[str] = (),
     place: Callable[[list[dict[str, Any]]], dict[str, str]] | None = None,
     first: Sequence[str] = (),
-    max_rows: int,
+    max_rows: int | None = None,
     reserve_rows: int = 500,
     offers: bool = True,
     offer_days: frozenset[int] | None = None,
@@ -386,6 +391,7 @@ async def run_catalog_step(
 
     ``place`` gives each wanted store's municipality, in the order to read them.
     Without it the stores are chosen by the city name Primat gives.
+    Without ``max_rows`` the plan's own rows a day are the limit.
     """
 
     started = now()
@@ -405,7 +411,7 @@ async def run_catalog_step(
     per_day = int(plan.get("rows_per_day") or 0)
     used = int(plan.get("rows_returned_today") or 0)
     report.quota_rows_per_day, report.quota_used_before = per_day, used
-    budget = max(0, min(max_rows, per_day - used - reserve_rows))
+    budget = max(0, min(per_day if max_rows is None else max_rows, per_day - used - reserve_rows))
     report.budget_rows = budget
     page_rows = min(PAGE_ROWS, int(plan.get("max_rows_per_call") or PAGE_ROWS))
 
