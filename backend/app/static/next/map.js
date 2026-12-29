@@ -397,7 +397,7 @@
       return me ? [...data.stores].sort((a, b) => (a.latitude == null) - (b.latitude == null) || (a.latitude != null && distance(me, spot(a)) - distance(me, spot(b)))) : data.stores;
     }
     const located = (at, message) => { if (at) me = at; notice.textContent = message || ""; shopList(); };
-    const towns = areas => inWords(areas.map(a => a.area_name));
+    const towns = areas => areas.length > 6 ? `${areas.length} kommuner` : inWords(areas.map(a => a.area_name));
     async function load(first = true) {
       let found;
       try { found = await api(overview ? "/api/store-map/all" : "/api/store-map", overview ? { choices: N.mapChoices(), shopping: N.mapShopping() } : request({})); }
