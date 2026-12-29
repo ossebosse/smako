@@ -25,7 +25,7 @@ from app.services.beta_observability import (
     reload_active_price_universe,
 )
 from app.services.plan_store import PlanStore
-from app.services.store_operations import MUNICIPALITIES, municipal_store_status
+from app.services.store_operations import municipal_store_status, municipalities
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
@@ -802,8 +802,9 @@ def admin_status(
 def admin_stores(
     request: Request, response: Response, session: SessionDep, city: str = "Lund",
 ) -> dict[str, Any]:
-    if city.casefold() not in {name.casefold() for name in MUNICIPALITIES}:
-        raise HTTPException(status_code=422, detail="Välj Lund eller Malmö")
+    names = municipalities(_settings(request))
+    if city.casefold() not in {name.casefold() for name in names}:
+        raise HTTPException(status_code=422, detail="Välj en av kommunerna " + ", ".join(names))
     response.headers["Cache-Control"] = "no-store"
     return municipal_store_status(session, _settings(request), city)
 

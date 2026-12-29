@@ -15,6 +15,16 @@ def configured_areas(settings):
     return scopes
 
 
+def no_shops_near(settings):
+    """What a person outside the towns is told. The towns are the ones in operation, not a fixed list."""
+    towns = [scope["city"] for scope in configured_areas(settings)]
+    if len(towns) > 6:
+        where = f"{len(towns)} kommuner"
+    else:
+        where = " och ".join(part for part in (", ".join(towns[:-1]), towns[-1]) if part)
+    return f"Vi har inga butiker med priser nära det postnumret än. Just nu finns Smako i {where}."
+
+
 def settings_for_city(settings, city):
     scope = scope_for_city(city)
     if scope is None:

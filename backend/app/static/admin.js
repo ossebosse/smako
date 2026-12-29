@@ -67,6 +67,11 @@
   }
   function render(payload) {
     data = payload;$("city-title").textContent = `i ${data.city}`;
+    // The towns in operation come from the server. The buttons stay as they are when nothing changed, so focus is kept.
+    if ([...$("cities").querySelectorAll("button")].map(b => b.dataset.city).join() !== data.municipalities.join() || !$("cities").querySelector("span")) {
+      const choices = data.municipalities.map(name => {const b=node("button",name);b.type="button";b.dataset.city=name;b.setAttribute("aria-pressed",String(name===data.city));return b;});
+      $("cities").replaceChildren(...choices, node("span", `${data.municipalities.length} ${data.municipalities.length === 1 ? "kommun driftsatt" : "kommuner driftsatta"}`));
+    }
     const previous = $("chain").value, chains = [...new Set(data.stores.map(s => s.chain))].sort();
     $("chain").replaceChildren(new Option("Alla kedjor", ""), ...chains.map(c => new Option(c.toUpperCase(),c)));
     if (chains.includes(previous)) $("chain").value = previous;

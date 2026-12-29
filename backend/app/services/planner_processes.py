@@ -173,12 +173,26 @@ def _read_int(path: str) -> int | None:
     return int(text) if text.isdigit() else None
 
 
+def _idle_file_bytes() -> int:
+    """Read files that have not been asked for again: the kernel drops them first."""
+    try:
+        with open("/sys/fs/cgroup/memory.stat") as stat:
+            return next((int(line.split()[1]) for line in stat if line.startswith("inactive_file ")), 0)
+    except (OSError, ValueError):
+        return 0
+
+
 def _available_bytes() -> int | None:
-    """Memory that may still be used now: the container's limit and the machine's."""
+    """Memory that may still be used now: the container's limit and the machine's.
+
+    The container's figure includes files the kernel keeps only while nobody needs the room.
+    On 2026-12-29 half a gigabyte of a list just written was taken for used memory, and a
+    release waited ten minutes for room it already had.
+    """
     values = []
     limit, current = _read_int("/sys/fs/cgroup/memory.max"), _read_int("/sys/fs/cgroup/memory.current")
     if limit is not None and current is not None:
-        values.append(limit - current)
+        values.append(limit - max(0, current - _idle_file_bytes()))
     try:
         with open("/proc/meminfo") as info:
             for line in info:

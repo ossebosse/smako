@@ -64,3 +64,34 @@ async def test_postal_endpoint_does_not_fallback_for_unknown_or_invalid():
     with pytest.raises(HTTPException) as error:
         await plan.shopping_location("22!350")
     assert error.value.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_a_person_outside_the_towns_is_told_which_towns_there_are(monkeypatch):
+    """The texts named Lund and Malmö by hand, and would have been wrong the day Stockholm opened."""
+    from app.api import store_map
+    from app.services import municipal_runtime, store_operations
+
+    def towns(*names):
+        monkeypatch.setattr(municipal_runtime, "refresh_scopes", lambda: [{"city": name, "municipality_code": "0000"} for name in names])
+
+    said = "Vi har inga butiker med priser nära det postnumret än. Just nu finns Smako i {}."
+    for names, words in ((["Lund"], "Lund"), (["Lund", "Malmö"], "Lund och Malmö"), (["Lund", "Malmö", "Stockholm"], "Lund, Malmö och Stockholm"),
+                         ([str(n) for n in range(7)], "7 kommuner")):
+        towns(*names)
+        assert municipal_runtime.no_shops_near(plan.get_settings()) == said.format(words)
+        assert store_operations.municipalities(plan.get_settings()) == tuple(names)
+    towns("Lund", "Malmö", "Stockholm")
+    assert (await plan.shopping_location("99999"))["message"] == said.format("Lund, Malmö och Stockholm")
+    with pytest.raises(HTTPException) as error:
+        await store_map._location("99999")
+    assert error.value.detail == said.format("Lund, Malmö och Stockholm")
+
+
+def test_no_page_names_the_towns_by_hand():
+    from pathlib import Path
+
+    static = Path(plan.__file__).resolve().parents[1] / "static"
+    for name in ("next/core.js", "next/map.js", "admin.js"):
+        text = (static / name).read_text(encoding="utf-8")
+        assert "Lund och Malmö" not in text and "Lund eller Malmö" not in text, name
