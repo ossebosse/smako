@@ -118,6 +118,23 @@ async def test_an_approved_catalogue_is_moved_exactly_and_gets_no_newer(root):
     assert rows(live, "SELECT count(*) FROM products") == [(8,)]
 
 
+async def test_the_move_needs_no_room_in_the_containers_small_tmp(root, monkeypatch):
+    """Stockholm's Willys filled its 128 MB: the copy's undo pages and the comparison were written there."""
+    await collect_hemkop(root)
+    said, connect = [], sqlite3.connect
+
+    def listening(*args, **kwargs):
+        db = connect(*args, **kwargs)
+        db.set_trace_callback(said.append)
+        return db
+
+    monkeypatch.setattr(qh.sqlite3, "connect", listening)
+    move(root)
+    first = said.index("PRAGMA temp_store=MEMORY")
+    assert first < next(n for n, line in enumerate(said) if line.startswith("INSERT INTO main."))
+    assert not any(" EXCEPT " in line for line in said)
+
+
 async def test_the_campaign_folder_works_from_its_new_place(root, monkeypatch):
     await collect_hemkop(root)
     move(root)

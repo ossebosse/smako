@@ -241,6 +241,8 @@ def bring_rows(live_db, source_db, snapshot_id, *, lane) -> str:
     """Copy one approved catalogue as a candidate that nobody reads yet, all of it or nothing."""
     with closing(sqlite3.connect(Path(live_db).resolve().as_uri() + "?mode=rw", uri=True, timeout=120, isolation_level=None)) as db:
         db.execute("PRAGMA foreign_keys=ON")
+        # The container's /tmp is 128 MB; Stockholm's Willys (52,000 products) needed more on 2026-12-29.
+        db.execute("PRAGMA temp_store=MEMORY")
         db.execute("ATTACH DATABASE ? AS queue", (Path(source_db).resolve().as_uri() + "?mode=ro",))
         here = db.execute("SELECT state FROM main.catalog_snapshots WHERE id=?", (snapshot_id,)).fetchone()
         if here:
@@ -279,11 +281,11 @@ def bring_rows(live_db, source_db, snapshot_id, *, lane) -> str:
             shop = {"store_id": "(SELECT live_id FROM shop_ids WHERE queue_id=store_id)"}
             for table in ROW_TABLES:
                 insert(table, "catalog_snapshot_id=:id", {"id": snapshot_id}, shop if "store_id" in columns[table] else ())
-                same = ", ".join(name for name in columns[table] if name != "store_id")
+                differs = " OR ".join(f"m.{name} IS NOT q.{name}" for name in columns[table] if name != "store_id")
                 counts = [db.execute(f"SELECT count(*) FROM {schema}.{table} WHERE catalog_snapshot_id=?", (snapshot_id,)).fetchone()[0]
                           for schema in ("queue", "main")]
-                changed = db.execute(f"SELECT count(*) FROM (SELECT {same} FROM queue.{table} WHERE catalog_snapshot_id=:id "
-                                     f"EXCEPT SELECT {same} FROM main.{table} WHERE catalog_snapshot_id=:id)", {"id": snapshot_id}).fetchone()[0]
+                changed = db.execute(f"SELECT count(*) FROM queue.{table} q LEFT JOIN main.{table} m ON m.id=q.id "
+                                     f"WHERE q.catalog_snapshot_id=:id AND ({differs})", {"id": snapshot_id}).fetchone()[0]
                 if counts[0] != counts[1] or changed:
                     raise HandoverError(f"{table} was not copied exactly")
             db.execute("COMMIT")
