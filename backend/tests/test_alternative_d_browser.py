@@ -387,6 +387,27 @@ def test_without_a_postcode_the_suggestions_lead_to_where_it_is_given(d):
     expect(sheet.locator(".suggest")).to_have_count(3)
 
 
+@pytest.mark.parametrize("shops, chosen, said", [
+    # Kista: three shops close by, with just the week's offers. A recipe needs the fourth.
+    ([(0.9, True), (1.8, True), (2.6, True), (4.63, False), (7.0, False)], 4, "4 butiker inom 4,7 km. Närmare än så finns ingen butik med alla varor i Smako."),
+    # Ekerö: nothing inside the distance. Every shop in the city was chosen, and the page said 3 km.
+    ([(5.7, True), (6.0, False), (9.0, False)], 2, "2 butiker inom 6 km. Närmare än så finns ingen butik med alla varor i Smako."),
+    ([(0.4, True), (2.0, False), (4.0, False)], 2, "2 butiker inom 3 km."),
+])
+def test_the_shops_nearby_always_include_one_that_can_sell_a_whole_recipe(d, shops, chosen, said):
+    page, fake, _shot = d
+    fake.contexts = [{"context_id": f"s{n}", "display_name": f"Butik {n}", "address": f"Gatan {n}", "distance_km": km, "offers_only": few}
+                     for n, (km, few) in enumerate(shops)]
+    go(page, "mat")
+    page.locator(".slot-empty").get_by_role("button", name="Välj recept").click()
+    page.get_by_role("dialog", name="Välj recept").get_by_role("button", name="Ange ditt postnummer").click()
+    place = page.get_by_role("dialog", name="Var handlar du?")
+    place.get_by_label("Ditt postnummer").fill("22350")
+    place.get_by_role("button", name="Hitta butiker").click()
+    expect(place.locator(".place-box .hint")).to_have_text(re.compile(re.escape(said) + "$"))
+    expect(place.locator(".store-list input:checked")).to_have_count(chosen)
+
+
 def test_loading_suggestions_is_easy_to_see(d):
     page, fake, shot = d
     start(page)
