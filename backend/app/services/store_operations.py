@@ -36,7 +36,12 @@ from grocery_data.app.storage.models import (
     StoreModel,
 )
 
-MUNICIPALITIES = ("Lund", "Malmö")
+
+def municipalities(settings: Settings) -> tuple[str, ...]:
+    """The ones in operation, the first one first."""
+    from app.services.municipal_runtime import configured_areas
+
+    return tuple(area["city"] for area in configured_areas(settings))
 
 
 def _describe_context(context):
@@ -137,7 +142,8 @@ def municipal_store_status(
     *,
     now: datetime | None = None,
 ) -> dict[str, Any]:
-    city = next((name for name in MUNICIPALITIES if name.casefold() == city.casefold()), "")
+    names = municipalities(settings)
+    city = next((name for name in names if name.casefold() == city.casefold()), "")
     if not city:
         raise ValueError("unsupported municipality")
     now = now or datetime.now(UTC)
@@ -396,7 +402,7 @@ def municipal_store_status(
     unique.update({row["context_id"]: row for row in other_contexts})
     return {
         "city": city,
-        "municipalities": MUNICIPALITIES,
+        "municipalities": names,
         "checked_at": now,
         "runtime_active": prepared is not None,
         "warning_age_hours": policy.warning_age_hours,

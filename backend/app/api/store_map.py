@@ -56,7 +56,7 @@ async def _location(postal_code):
 
     found = await shopping_location(re.sub(r"\s", "", postal_code))
     if found["status"] != "eligible" or not found.get("contexts"):
-        raise HTTPException(404, "Vi har inga butiker med priser nära det postnumret än. Just nu finns Smako i Lund och Malmö.")
+        raise HTTPException(404, found.get("message") or "Vi har inga butiker med priser nära det postnumret än.")
     return found
 
 

@@ -1218,14 +1218,15 @@ async def shopping_location(postal_code: Annotated[str, Query(min_length=5, max_
     No provider calls, no new collection scope, and no guessed store positions.
     Online fulfillment warehouses never count as nearby shops.
     """
-    from app.services.municipal_runtime import distance_to_store
+    from app.services.municipal_runtime import distance_to_store, no_shops_near
     from app.services.postal_locations import lookup_postcode
     try:
         location = lookup_postcode(postal_code)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
+    message = no_shops_near(get_settings())
     if location["status"] != "located":
-        return location
+        return {**location, "message": message}
     areas = (await available_municipalities())["municipalities"]
     distances = []
     for area in areas:
@@ -1237,14 +1238,14 @@ async def shopping_location(postal_code: Annotated[str, Query(min_length=5, max_
             if distance is not None:
                 distances.append((distance, area))
     if not distances:
-        return {**location, "status": "unavailable", "nearest_distance_km": None}
+        return {**location, "status": "unavailable", "nearest_distance_km": None, "message": message}
     nearest, nearest_area = min(distances, key=lambda item: item[0])
     if nearest > 10:
-        return {**location, "status": "outside_coverage", "nearest_distance_km": nearest}
+        return {**location, "status": "outside_coverage", "nearest_distance_km": nearest, "message": message}
     own_area = next((area for area in areas if area["municipality_code"] == location["municipality_code"]), None)
     area = own_area or nearest_area
     if not area["available"]:
-        return {**location, "status": "unavailable", "nearest_distance_km": nearest}
+        return {**location, "status": "unavailable", "nearest_distance_km": nearest, "message": message}
     data = await available_price_contexts(area["postal_code"], location["latitude"], location["longitude"])
     # Keep full precision for radius eligibility; presentation may round later.
     prepared = GLOBAL_PREPARED_PRICE_UNIVERSES.get_for_request(area["postal_code"], {})
