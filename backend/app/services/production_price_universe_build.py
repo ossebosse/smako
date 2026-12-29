@@ -831,6 +831,10 @@ async def build_city_price_universe(
         if hemkop_setup_error:
             provider.evidence = {}
             provider.diagnostics['setup'] = {'status': 'error', 'error': hemkop_setup_error}
+        else:
+            from app.providers.hemkop_ordinary_prices import HemkopOrdinaryPriceProvider
+
+            provider = HemkopOrdinaryPriceProvider(provider, database=hemkop_offer_database)
     coop_sources = list(coop_offer_sources)
     if coop_municipality_inventory is not None:
         coop_sources.append({"database": coop_offer_database, "inventory": coop_municipality_inventory})

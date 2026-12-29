@@ -153,6 +153,7 @@ async def run_source_job(*, city=None, environment=None, now=None):
     from grocery_data.app.domain import RawBatch
     from grocery_data.app.services.campaign_refresh_policy import campaign_schedule
     from grocery_data.app.services.collector import GroceryCollector
+    from grocery_data.app.services.hemkop_shown_prices import remember
     from grocery_data.app.services.municipality_geometry import fetch_boundary, validate_boundary
     from grocery_data.app.services.offer_problems import note
     from grocery_data.app.services.raw_storage import FilesystemRawSnapshotStore
@@ -273,12 +274,17 @@ async def run_source_job(*, city=None, environment=None, now=None):
                 note(schedules[identity], None, None, usual=schedules[identity].get('usual_offers'))
                 outcomes[identity] = {'status': 'source_failed_lkg_retained', 'error_type': type(exc).__name__,
                     'reason': str(exc)[:250], 'own_rows': None}
+        try:
+            shown_prices = remember(database, main_database)
+        except (OSError, sqlite3.Error, ValueError, KeyError, TypeError) as exc:
+            # The campaigns are whole without them, and the copied prices are still there.
+            shown_prices = {'status': 'error', 'error_type': type(exc).__name__, 'reason': str(exc)[:250]}
         current = {'status': 'municipal_optional_source', 'inventory': inventory,
             'inventory_checked_at': now.isoformat() if plan['inventory_due'] else prior.get('inventory_checked_at'),
             'database': str(database), 'locator': str(attempt / 'locator.json') if plan['inventory_due'] else prior['locator'],
             'approved_store_ids': sorted(approved), 'store_schedule': schedules, 'outcomes': outcomes,
             'next_inventory_at': (now + timedelta(hours=72)).isoformat() if plan['inventory_due'] else prior['next_inventory_at'],
-            'mandatory_contexts_changed': False}
+            'shown_ordinary_prices': shown_prices, 'mandatory_contexts_changed': False}
         write(root / 'source-state.json', current)
         return current
     finally:
