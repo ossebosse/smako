@@ -61,6 +61,14 @@ def require_import_scope(manifest):
         raise ValueError("municipal source not enabled in persistent build configuration")
 
 
+def _delivered_later(code):
+    """The owner's computer delivers Willys' catalogue to the queue, a municipality at a time over days. Until then
+    a municipality collected by the queue has a list without it (owner decision 2026-12-29); leaflets are there."""
+    from grocery_data.app.services.municipal_rollout import refresh_scopes
+
+    return any(s["municipality_code"] == code and s.get("collected_by") == "queue" for s in refresh_scopes())
+
+
 def approved_snapshot_stores(database, postal):
     """Only active independently validated municipal source artifacts may widen a build."""
     code = load_build_scopes().get(postal)
@@ -74,6 +82,8 @@ def approved_snapshot_stores(database, postal):
     area = GeographicArea(city=municipality_name(code), mode="municipality", municipality_code=code)
     with sqlite3.connect(Path(database).resolve().as_uri() + "?mode=ro", uri=True) as db:
         rows = db.execute("SELECT metrics FROM catalog_snapshots WHERE chain='willys' AND is_active=1 AND scope_key=?", (area.city.casefold(),)).fetchall()
+    if not rows and _delivered_later(code):
+        return {}
     if len(rows) != 1:
         raise ValueError("one approved municipal Willys source snapshot required")
     metrics = json.loads(rows[0][0])

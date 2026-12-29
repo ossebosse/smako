@@ -1962,7 +1962,12 @@ async def _build_production_price_universe(
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix=".price-universe-source-", dir=output.parent) as temporary:
         closed_database = Path(temporary) / "source.sqlite3"
-        _backup_database(database, closed_database)
+        if code := os.getenv("MUNICIPAL_REFRESH_SCOPE"):
+            from grocery_data.app.services.build_input import catalogues_in_use, copy_for_build
+
+            copy_for_build(database, closed_database, catalogues_in_use(database, code))
+        else:
+            _backup_database(database, closed_database)
         result = await build_city_price_universe(
             closed_database,
             city,
