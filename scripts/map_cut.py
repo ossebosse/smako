@@ -120,7 +120,7 @@ class Build:
                 data = file.read(size)
         else:
             request = Request(self.source, headers={"Range": f"bytes={start}-{start + size - 1}", "User-Agent": "map-cut/1"})
-            with urlopen(request, timeout=60) as answer:  # noqa: S310 - https only, checked above
+            with urlopen(request, timeout=60) as answer:
                 if answer.status != 206:
                     raise ValueError("the server does not give parts of the file")
                 data = answer.read()
