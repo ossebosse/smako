@@ -891,20 +891,26 @@ class OwnGroceryPriceProvider(GroceryPriceProvider):
                 continue
             if product is not None:
                 products.append(product)
-        if rows and not products:
+        # A shop whose only match is sold out has no price error (Hemköp Ullstämma's eggs
+        # stopped Linköping's whole list in the trial of 2026-12-29).
+        if not products and any(not self._sold_out(row) for row in rows):
             raise PriceProviderError(
                 "Egen prisdatatjänst returnerade produkter men ingen hade säker prisdata"
             )
         from app.services.source_promotion_groups import attach_source_groups
         return attach_source_groups(products, rows)
 
-    def _product_from_row(self, row: Mapping[str, Any]) -> Product | None:
+    @staticmethod
+    def _sold_out(row: Mapping[str, Any]) -> bool:
         availability = row.get("availability")
-        if availability is False or str(availability).casefold() in {
+        return availability is False or str(availability).casefold() in {
             "false",
             "out_of_stock",
             "unavailable",
-        }:
+        }
+
+    def _product_from_row(self, row: Mapping[str, Any]) -> Product | None:
+        if self._sold_out(row):
             return None
 
         name = _text(row.get("name") or row.get("product_name"))
