@@ -233,7 +233,13 @@
       const covered = new Set(contexts.map(c => c.base_price_context_id).filter(Boolean));
       S.storeIds = contexts.filter(c => !covered.has(c.context_id)).map(c => c.context_id);
     }
-    else S.storeIds = contexts.filter(c => c.distance_km != null && c.distance_km <= saved.settings.radius).map(c => c.context_id);
+    else {
+      // The nearest shops may all have just the week's offers in Smako, or none may lie inside the distance
+      // (Kista and Ekerö, 2026-12-29). A recipe needs a shop with the whole range: look as far as the nearest one.
+      const near = contexts.filter(c => c.distance_km != null), whole = near.filter(c => !c.offers_only).map(c => c.distance_km);
+      S.reach = Math.max(saved.settings.radius, whole.length ? Math.min(...whole) : 0);
+      S.storeIds = near.filter(c => c.distance_km <= S.reach).map(c => c.context_id);
+    }
     if (!S.storeIds.length) S.storeIds = contexts.map(c => c.context_id);
     saved.storeIds = S.storeIds; persist();
   }
@@ -747,7 +753,7 @@
     const input = el("input", null, null, { inputmode: "numeric", autocomplete: "postal-code", maxlength: "6", placeholder: "223 50", value: saved.postcode || "" });
     const go = el("button", compact ? "Ändra" : "Hitta butiker", "btn primary", { type: "submit" }), status = el("p", null, "hint", { role: "status" });
     field.append(input); box.append(field, go, status);
-    const show = () => { status.textContent = S.location ? `${S.location.municipality_name || S.location.area_name}: ${S.storeIds.length} butiker ${saved.storeMode === "municipality" ? "i kommunen" : saved.storeMode === "specific" ? "som du har valt" : `inom ${saved.settings.radius} km`}.` : "Vi jämför priserna i butikerna nära dig."; };
+    const show = () => { status.textContent = S.location ? `${S.location.municipality_name || S.location.area_name}: ${S.storeIds.length} butiker ${saved.storeMode === "municipality" ? "i kommunen" : saved.storeMode === "specific" ? "som du har valt" : `inom ${number(Math.ceil((S.reach || saved.settings.radius) * 10) / 10)} km`}.${(saved.storeMode || "radius") === "radius" && S.reach > saved.settings.radius ? " Närmare än så finns ingen butik med alla varor i Smako." : ""}` : "Vi jämför priserna i butikerna nära dig."; };
     show();
     box.addEventListener("submit", async event => { event.preventDefault(); go.disabled = true; status.textContent = "Letar butiker.";
       try { await lookup(input.value); show(); onDone?.(); } catch (error) { status.textContent = error.message; } finally { go.disabled = false; } });
