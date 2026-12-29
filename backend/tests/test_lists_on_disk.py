@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import threading
 import time
 from types import SimpleNamespace
 
@@ -134,6 +135,32 @@ async def test_a_new_list_is_made_before_the_swap(published, work, monkeypatch):
     assert manager.artifacts == {active.universe.key.scope_id: published}
 
 
+async def test_a_queue_served_list_is_not_read_whole_when_its_file_cannot_be_written(published, monkeypatch):
+    from grocery_data.app.services import municipal_rollout
+
+    scopes = {"Solna": {"collected_by": "queue"}, "Malmö": {}}
+    monkeypatch.setattr(municipal_rollout, "scope_for_city", scopes.get)
+    monkeypatch.setattr(lists_on_disk, "make", lambda _artifact: False)
+    monkeypatch.setattr(campaign_recipes, "schedule", lambda *_a, **_k: None)
+
+    async def prewarmed(_settings, manager):
+        return SimpleNamespace(status="not_run")
+
+    async def reload(city):
+        manager = PreparedPriceUniverseManager()
+        await reload_active_price_universe(
+            SimpleNamespace(state=SimpleNamespace()),
+            SimpleNamespace(price_universe_cache_root="unused", price_universe_city=city, price_universe_prewarm_enabled=False),
+            artifact_store_factory=lambda _root: SimpleNamespace(resolve_active_artifact=lambda _city: published),
+            projection_builder=lambda *_a, **_k: SimpleNamespace(status="hit"),
+            prewarm_runner=prewarmed, source_facts_warmer=lambda *_a: None, active_manager=manager)
+        return manager
+
+    assert (await reload("Malmö")).active_universes()[0].ahead is None  # Its own collection: as before.
+    with pytest.raises(RuntimeError, match="could not be written"):
+        await reload("Solna")
+
+
 def test_a_list_nobody_asks_about_lets_go_of_what_it_has_read(published, work):
     lists_on_disk.make(published)
     manager = PreparedPriceUniverseManager()
@@ -151,10 +178,78 @@ def test_a_list_nobody_asks_about_lets_go_of_what_it_has_read(published, work):
 def test_the_release_writes_the_file_of_every_area(published, work, monkeypatch):
     monkeypatch.setattr(lists_on_disk, "published", lambda _settings: [published])
     assert lists_on_disk.write_before_release(None) and work == [published]
-    monkeypatch.setattr(lists_on_disk, "make", lambda _artifact: False)
+    assert lists_on_disk.write_before_release(None) and work == [published]
+    lists_on_disk.tidy([])
+    monkeypatch.setattr(lists_on_disk, "_in_a_process", lambda _artifact: False)
     assert not lists_on_disk.write_before_release(None)
     monkeypatch.setenv("SMAKO_LISTS_ON_DISK", "0")
     assert not lists_on_disk.write_before_release(None)
+
+
+def test_a_release_writes_as_many_lists_at_a_time_as_there_is_memory_for(tmp_path, monkeypatch):
+    """Fifty municipalities of 2-3 minutes each, one at a time, would take hours (2026-12-29)."""
+    paths = [tmp_path / f"{n}.json" for n in range(6)]
+    for n, path in enumerate(paths):
+        path.write_bytes((b"\x1f\x8b" if n == 5 else b"{") + bytes(1_000 * (n + 1)))
+    sizes = {path: lists_on_disk.needed(path) for path in paths}
+    assert sizes[paths[0]] < sizes[paths[4]] < sizes[paths[5]] <= lists_on_disk.NEEDED_BYTES
+    running, most, order, lock = [], [], [], threading.Lock()
+
+    def write(path):
+        with lock:
+            running.append(path), order.append(path), most.append(len(running))
+        time.sleep(0.05)
+        with lock:
+            running.remove(path)
+        return path != paths[2]
+
+    monkeypatch.setattr(lists_on_disk, "_in_a_process", write)
+    monkeypatch.setattr(lists_on_disk, "open_saved", lambda path: object() if path in order else None)
+    monkeypatch.setattr(planner_processes, "_available_bytes", lambda: 2 * sizes[paths[5]] + 1)
+    assert not lists_on_disk.make_all(paths)  # One could not be written; the others were.
+    assert sorted(order) == paths and order[0] == paths[5] and max(most) == 2
+    order.clear(), most.clear()
+    monkeypatch.setattr(planner_processes, "_available_bytes", lambda: 1)
+    lists_on_disk.make_all(paths)
+    assert max(most) == 1
+
+
+def test_a_queue_served_list_without_its_file_waits_for_it_and_is_never_read_whole_at_the_start(published, monkeypatch):
+    from app import main
+    from app.services import municipal_runtime, price_list_limits
+
+    monkeypatch.setattr(municipal_runtime, "configured_areas", lambda _settings: [
+        {"city": "Lund"}, {"city": "Solna", "collected_by": "queue"}, {"city": "Kiruna", "collected_by": "queue"}])
+    checked = []
+    monkeypatch.setattr(price_list_limits, "artifact_store", lambda _root: SimpleNamespace(
+        resolve_active_artifact=lambda city, *, verify_hash=True: checked.append((city, verify_hash)) or (None if city == "Kiruna" else published)))
+    settings = SimpleNamespace(price_universe_required=True, price_universe_cache_root="unused", price_universe_city="Lund")
+    manager = PreparedPriceUniverseManager()
+    main.load_configured_price_universe(settings, manager=manager)
+    assert manager.waiting == {"city:solna": published} and checked == [("Lund", True), ("Solna", False), ("Kiruna", False)]
+    [whole] = manager.active_universes()
+    assert whole.ahead is None  # Lund's own list is read into memory, as before.
+
+    # From here on one list stands for both; only the waiting one is looked at.
+    scope, written, new = whole.universe.key.scope_id, [], PreparedPriceUniverseManager
+    monkeypatch.setattr(lists_on_disk, "_in_a_process", lambda path: written.append(path) or True)
+    monkeypatch.setattr(lists_on_disk, "open_saved", lambda path: whole if path in written else None)
+    monkeypatch.setattr(lists_on_disk, "WAIT_SECONDS", 0)
+    manager = new()
+    manager.waiting = {scope: published}
+    monkeypatch.setattr(planner_processes, "memory_for", lambda _size: False)
+    assert lists_on_disk.replace_in_memory(manager) == 0 and manager.waiting and not written  # Tried again later.
+    monkeypatch.setattr(planner_processes, "memory_for", lambda _size: True)
+    assert lists_on_disk.replace_in_memory(manager) == 1 and not manager.waiting and written == [published]
+    assert manager.get_active(scope) is whole and manager.artifacts == {scope: published}
+
+    manager, damaged = new(), published.with_name("f" * 64 + ".json")
+    damaged.write_bytes(published.read_bytes())
+    manager.waiting = {scope: damaged}
+    assert lists_on_disk.replace_in_memory(manager) == 0 and not manager.waiting and damaged not in written
+    # The next start opens the file at once.
+    main.load_configured_price_universe(settings, manager=(manager := new()))
+    assert not manager.waiting and manager.active_universes() == (whole,)
 
 
 @pytest.mark.slow

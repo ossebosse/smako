@@ -10,8 +10,9 @@ lists of a few municipalities only. This queue does the first step alone:
   built, so neither the app's memory nor the nightly refresh is affected.
 * Chains run side by side. Within a chain one shop is fetched at a time by the same
   connectors, with their request rates, robots rules and quality limits.
-* A shop is collected once every seven days, spread over the week. A municipality that
-  goes live moves to the ordinary refresh with its own nights.
+* A shop is collected once every seven days, spread over the week.
+* A municipality can be live and still be collected here (queue_served.py): then its
+  campaigns are fetched every morning and its full catalogues from the night to Monday.
 
 The queue is off until ``MUNICIPAL_QUEUE_ENABLED=true`` and somebody has enabled both a
 chain and a municipality in ``queue.json`` (see grocery_data/collection_queue_cli.py).
@@ -54,9 +55,17 @@ UNIT_TIMEOUT_SECONDS = 3 * 3600
 
 
 @lru_cache(maxsize=1)
+def _ranked() -> dict:
+    return json.loads((Path(__file__).parent / "fixtures/largest_municipalities_2026.json").read_text(encoding="utf-8"))
+
+
 def largest_municipalities() -> tuple[dict, ...]:
-    path = Path(__file__).parent / "fixtures/largest_municipalities_2026.json"
-    return tuple(json.loads(path.read_text(encoding="utf-8"))["municipalities"])
+    return tuple(_ranked()["municipalities"])
+
+
+def chosen_municipalities() -> tuple[dict, ...]:
+    """The 40 largest, then the rest of Stockholms län (owner decision 2026-12-29)."""
+    return (*_ranked()["municipalities"], *_ranked()["rest_of_stockholms_lan"])
 
 
 def queue_root(environment=None) -> Path:
@@ -121,7 +130,7 @@ def without_live_paths(env) -> dict[str, str]:
             if not any(text in value.replace("\\", "/").casefold() for text in texts)}
 
 
-def lane_environment(root, lane, code, *, environment=None, shop=None) -> dict[str, str]:
+def lane_environment(root, lane, code, *, environment=None, shop=None, live=False) -> dict[str, str]:
     """Every path a job can write to is inside the chain's own folder."""
     from grocery_data.app.services.coop_refresh_configuration import (
         COOP_VERIFIED_ONLINE_CONTEXT_IDS,
@@ -139,8 +148,10 @@ def lane_environment(root, lane, code, *, environment=None, shop=None) -> dict[s
         PRICE_UNIVERSE_CACHE_ROOT=str(base / "price_universes"),
         REFRESH_REPORT_DIR=str(base / "reports/refresh"),
         MUNICIPAL_COLLECTION_SCOPE_PATH=str(base / "municipal-collection-scopes.json"),
-        # The queue decides when; the jobs' own Monday/Thursday nights belong to the live scopes.
-        PRICE_COLLECTION_CADENCE="legacy",
+        # The queue decides when. For a municipality that is live the jobs count mornings, as the
+        # ordinary refresh does, but the queue has the whole day to come round to each.
+        PRICE_COLLECTION_CADENCE="mon_thu" if live else "legacy",
+        COLLECTION_WINDOW_HOURS="24" if live else "3",
         # Only webshops the owner has approved one by one are ever in this set.
         COOP_ONLINE_CONTEXT_IDS=",".join(sorted(COOP_VERIFIED_ONLINE_CONTEXT_IDS)),
         MUNICIPAL_QUEUE_LANE=lane,
@@ -204,21 +215,34 @@ def units(root, lane, codes) -> list[dict]:
                    for code in codes for shop in online_shops(root, lane, code)]
 
 
-def due_units(rows, state, *, now) -> list[dict]:
+def rounds(kind, now) -> tuple[datetime, datetime]:
+    """When the last and the next round of a live municipality begin, at the ordinary refresh's own times."""
+    from grocery_data.app.services.campaign_refresh_policy import (
+        collection_slots,
+        daily_offer_slots,
+    )
+
+    return collection_slots(now, frozenset({0})) if kind == "shop" else daily_offer_slots(now)
+
+
+def due_units(rows, state, *, now, live=frozenset()) -> list[dict]:
     """Store lists and campaigns before full catalogues: they are short and change daily.
 
     Within each: never collected first, in the municipalities' order; then the oldest.
-    Failures wait their turn.
+    Failures wait their turn. ``live``: municipalities with a round every morning.
     """
     done = state.get("units", {})
 
     def due_at(row):
         unit = done.get(row["id"], {})
-        if unit.get("next_attempt_at"):
-            return datetime.fromisoformat(unit["next_attempt_at"])
-        if unit.get("last_success_at"):
-            return datetime.fromisoformat(unit["last_success_at"]) + ROUND
-        return datetime.min.replace(tzinfo=UTC)
+        again = datetime.fromisoformat(unit["next_attempt_at"]) if unit.get("next_attempt_at") else None
+        if not unit.get("last_success_at") or (again and unit.get("failures")):
+            return again or datetime.min.replace(tzinfo=UTC)
+        success = datetime.fromisoformat(unit["last_success_at"])
+        following = rounds(row["kind"], success)[1] if row.get("municipality_code") in live else success + ROUND
+        if again and unit.get("last_attempt_at") and datetime.fromisoformat(unit["last_attempt_at"]) < following:
+            return min(again, following)  # Shops that did not answer yesterday do not delay the next morning.
+        return again or following
 
     waiting = [(row["kind"] == "shop", due_at(row), order, row) for order, row in enumerate(rows) if due_at(row) <= now]
     return [row for *_, row in sorted(waiting, key=lambda item: item[:3])]

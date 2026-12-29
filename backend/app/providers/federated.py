@@ -327,6 +327,7 @@ class FederatedGroceryPriceProvider(GroceryPriceProvider):
         strategies: Mapping[Chain, ChainSourceStrategy] | None = None,
         allow_fallback: bool = False,
         own_sources_only: bool = False,
+        may_be_empty: bool = False,
         max_price_age_hours: float = 48.0,
         use_member_prices: bool = False,
         memberships: Mapping[Chain | str, bool] | None = None,
@@ -340,6 +341,9 @@ class FederatedGroceryPriceProvider(GroceryPriceProvider):
             own_sources_only=own_sources_only,
             max_price_age_hours=max_price_age_hours,
         )
+        # A municipality without any ordinary catalogue still has its campaigns. Raising here
+        # also threw away those of ICA, Coop and Hemköp, whose providers ask this one first.
+        self.may_be_empty = may_be_empty
         self._contexts: dict[str, _ResolvedContext] = {}
         self._offer_contexts: dict[str, _ResolvedContext] = {}
         self._diagnostics: dict[Chain, SourceResolutionDiagnostics] = {}
@@ -628,7 +632,7 @@ class FederatedGroceryPriceProvider(GroceryPriceProvider):
                 chain_diagnostics,
             )
 
-        if not public_stores:
+        if not public_stores and not self.may_be_empty:
             reasons = "; ".join(f"{item.chain.value}: {item.reason}" for item in self.diagnostics)
             raise PriceProviderError(f"Inga verifierade federerade butikskontexter: {reasons}")
         return sorted(

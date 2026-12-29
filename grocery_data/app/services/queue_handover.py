@@ -78,18 +78,28 @@ def expected_catalogues(root, code) -> list[dict]:
     return rows
 
 
-def _active(db, chain, suffix):
-    """(snapshot id, scope, products, shops, first and last time a price was read)"""
+def _approved(db, chain, suffix):
+    """(snapshot id, scope, when it was approved) of the catalogue in use, or None"""
     rows = [row for row in db.execute(
-        "SELECT id, scope_key FROM catalog_snapshots WHERE chain=? AND is_active=1 AND state='promoted'", (chain,))
+        "SELECT id, scope_key, promoted_at FROM catalog_snapshots WHERE chain=? AND is_active=1 AND state='promoted'", (chain,))
         if (row[1].endswith(suffix) if suffix.startswith(":") else row[1] == suffix)]
     if len(rows) > 1:
         raise HandoverError(f"more than one approved catalogue for {suffix.strip(':')}")
-    if not rows:
+    return rows[0] if rows else None
+
+
+def _last_read(db, identity) -> str:
+    return db.execute("SELECT max(fetched_at) FROM source_products WHERE catalog_snapshot_id=?", (identity,)).fetchone()[0] or ""
+
+
+def _active(db, chain, suffix):
+    """(snapshot id, scope, products, shops, first and last time a price was read)"""
+    found = _approved(db, chain, suffix)
+    if found is None:
         return None
     facts = db.execute("SELECT count(*), count(DISTINCT store_external_id), min(fetched_at), max(fetched_at) "
-                       "FROM source_products WHERE catalog_snapshot_id=?", (rows[0][0],)).fetchone()
-    return (*rows[0], *facts)
+                       "FROM source_products WHERE catalog_snapshot_id=?", (found[0],)).fetchone()
+    return (*found[:2], *facts)
 
 
 def survey(root, code, *, environment=None) -> dict:
@@ -154,33 +164,49 @@ def _files(folder) -> dict[str, int]:
     return rows
 
 
-def move_folder(source, target, *, queue) -> dict:
-    """Copy a chain's campaign folder next to its live place, check it, then put it there in one step."""
-    source, target = Path(source), Path(target)
-    staged, previous = (target.with_name(target.name + suffix) for suffix in (".incoming", ".previous"))
-    if previous.exists() and not target.exists():
-        os.replace(previous, target)  # An earlier move was interrupted between the two renames.
-    for leftover in (staged, previous):
-        if leftover.exists():
-            shutil.rmtree(leftover)
-    target.parent.mkdir(parents=True, exist_ok=True)
+def stage_folder(source, staged, *, final, queue, copy=shutil.copy2) -> dict[str, int]:
+    """A complete copy of a chain's campaign folder, whose state already names the files in their final place."""
     before = _files(source)
-    shutil.copytree(source, staged, ignore=shutil.ignore_patterns("*.lock"))
+    staged.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(source, staged, ignore=shutil.ignore_patterns("*.lock"), copy_function=copy)
     if _files(staged) != before:
         raise HandoverError(f"the copy of {source.name} is not complete")
     prefixes = sorted({str(source), str(source.resolve()), source.as_posix(), source.resolve().as_posix()}, key=len, reverse=True)
     for name in STATE_FILES:
         if (staged / name).is_file():
-            state = _rebind(json.loads((staged / name).read_bytes()), prefixes, str(target.resolve()))
+            state = _rebind(json.loads((staged / name).read_bytes()), prefixes, str(final.resolve()))
             text = json.dumps(state, ensure_ascii=False)
             if any(json.dumps(str(p), ensure_ascii=False)[1:-1] in text for p in {Path(queue), Path(queue).resolve()}):
                 raise HandoverError(f"{name} still points into the queue's folder")
             cq.write_json(staged / name, state)
+    return before
+
+
+def put_in_place(staged, target) -> None:
+    """Two renames: whoever reads the folder sees the old one or the new one, never a mix."""
+    previous = target.with_name(target.name + ".previous")
+    if previous.exists():
+        if not target.exists():
+            os.replace(previous, target)  # An earlier move was interrupted between the two renames.
+        else:
+            shutil.rmtree(previous)
     if target.exists():
         os.replace(target, previous)
     os.replace(staged, target)
     if previous.exists():
         shutil.rmtree(previous)
+
+
+def move_folder(source, target, *, queue) -> dict:
+    """Copy a chain's campaign folder next to its live place, check it, then put it there in one step."""
+    source, target = Path(source), Path(target)
+    staged, previous = (target.with_name(target.name + suffix) for suffix in (".incoming", ".previous"))
+    if previous.exists() and not target.exists():
+        os.replace(previous, target)
+    if staged.exists():
+        shutil.rmtree(staged)
+    before = stage_folder(source, staged, final=target, queue=queue)
+    put_in_place(staged, target)
     return {"files": len(before), "bytes": sum(before.values())}
 
 
@@ -323,15 +349,27 @@ def hand_over(root, code, *, environment=None, live_codes=(), free_bytes=None, m
         raise HandoverError("too little free disk for a second copy")
     for row in plan["folders"].values():
         row.update(move_folder(row["from"], row["to"], queue=root))
-    if "hemkop" in plan["folders"]:  # The approval below links each catalogue to its official shop.
-        from grocery_data.app.services.hemkop_municipal_job import persist_official_inventory
-
-        persist_official_inventory(cq.read_json(Path(plan["folders"]["hemkop"]["to"]) / "source-state.json", {})["inventory"], live)
-    raw = Path(env["GROCERY_RAW_SNAPSHOT_ROOT"])
+    if "hemkop" in plan["folders"]:
+        link_official_hemkop_shops(code, environment=env)
+    wanted = [row for row in plan["catalogues"] if row["live"] not in {"same", "newer"}]
+    bring_catalogues(root, wanted, environment=env, minimum_products=minimum_products)
     for row in plan["catalogues"]:
-        if row["live"] in {"same", "newer"}:
-            row["result"] = "kept_live"
-            continue
+        row.setdefault("result", "kept_live")
+    return plan
+
+
+def link_official_hemkop_shops(code, *, environment=None) -> None:
+    """The approval links each Hemköp catalogue to its official shop, from the municipality's store list."""
+    from grocery_data.app.services.hemkop_municipal_job import persist_official_inventory
+
+    state = cq.read_json(live_folder("hemkop", code, environment) / "source-state.json", {})
+    persist_official_inventory(state["inventory"], live_database(environment))
+
+
+def bring_catalogues(root, rows, *, environment=None, minimum_products=100) -> None:
+    env = os.environ if environment is None else environment
+    root, live, raw = Path(root), live_database(env), Path(env["GROCERY_RAW_SNAPSHOT_ROOT"])
+    for row in rows:
         source, identity = root / row["lane"] / "grocery_data.sqlite", row["snapshot_id"]
         with closing(_read_only(source)) as db:
             approved = db.execute("SELECT promoted_at FROM catalog_snapshots WHERE id=?", (identity,)).fetchone()[0]
@@ -339,7 +377,25 @@ def hand_over(root, code, *, environment=None, live_codes=(), free_bytes=None, m
         if bring_rows(live, source, identity, lane=row["lane"]) == "health_checked":
             approve(live, identity, promoted_at=datetime.fromisoformat(approved), minimum_products=minimum_products)
         row["result"] = "moved"
-    return plan
+
+
+def newer_catalogues(root, code, *, environment=None) -> list[dict]:
+    """Approved catalogues the live site does not have, or has with older prices. Quick: for every pass."""
+    root, live, rows = Path(root), live_database(environment), []
+    with closing(_read_only(live)) as site:
+        for wanted in expected_catalogues(root, code):
+            path = root / wanted["lane"] / "grocery_data.sqlite"
+            if not path.is_file():
+                continue
+            with closing(_read_only(path)) as db:
+                found = _approved(db, wanted["lane"], wanted["suffix"])
+                if found is None or site.execute("SELECT 1 FROM catalog_snapshots WHERE id=? AND state='promoted'", (found[0],)).fetchone():
+                    continue
+                here = _approved(site, wanted["lane"], found[1])
+                if here is not None and _last_read(site, here[0]) >= _last_read(db, found[0]):
+                    continue
+            rows.append({"lane": wanted["lane"], "snapshot_id": found[0], "scope_key": found[1], "approved_at": found[2]})
+    return rows
 
 
 def shops_without_catalogue(code, *, environment=None) -> dict[str, list[str]] | None:

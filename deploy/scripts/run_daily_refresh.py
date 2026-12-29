@@ -920,6 +920,122 @@ def _run_demand_locked(lock, *, started_at):
     return code
 
 
+def _has_catalogue() -> bool:
+    from grocery_data.app.services.build_input import has_catalogue
+
+    return has_catalogue(Path(make_url(os.environ['GROCERY_DATABASE_URL']).database), os.environ['MUNICIPAL_REFRESH_SCOPE'])
+
+
+def _run_queue_served(lock, *, started_at) -> int:
+    """Build and publish a municipality from what the collection queue has fetched. No shop is asked."""
+    from datetime import timedelta
+
+    from grocery_data.app.services import queue_served
+
+    path = Path(os.environ['DEMAND_REFRESH_STATE_PATH'])
+    plan = queue_served.plan(now=started_at)
+    state = plan.pop('state')
+    if not plan['work_due']:
+        return 0
+
+    def save():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_bytes(path, json.dumps(state, ensure_ascii=False).encode())
+
+    began, run_status, command = monotonic(), {}, build_refresh_command()
+    if plan['build']:
+        state['taken_in_at'] = state.get('taken_in_at') or plan['arrived_at'] or started_at.isoformat()
+        save()  # What is taken in is no longer waiting in the queue; only this remembers that a list is due.
+        plan['taken_in'] = queue_served.take_in(skip=plan['not_taken'])
+        state['not_taken'] = {**{k: v for k, v in state.get('not_taken', {}).items() if k in plan['not_taken']},
+                              **plan['taken_in']['not_taken']}
+        if _artifact_store().read_active(plan['city']) is None and not _has_catalogue():
+            # The gate would refuse a list of campaigns only, as for Solna 2026-12-29. What comes next is tried.
+            state.update(waits_for_catalogue=True, failures=0)
+            for key in ('taken_in_at', 'retry_at'):
+                state.pop(key, None)
+            state['last_check'] = {**plan, 'exit_code': 0, 'reasons': ['waiting_for_a_catalogue']}
+            save()
+            return 0
+        state.pop('waits_for_catalogue', None)
+        # City Gross' own municipal job does its work; naming it is the existing local-only rebuild path.
+        command += ['--no-external-refresh', '--chain', 'citygross']
+
+        def capture_status(value):
+            run_status.update(value)
+            _write_status(value)
+
+        code = _run_locked(lock, started_at=started_at, command=command, status_writer=capture_status)
+    else:  # The list is on disk, and only the app's answer was lost.
+        manifest = _artifact_store().read_active(plan['city'])
+        loaded = _confirm_loaded_runtime(manifest.universe_id if manifest else None)
+        if not loaded:
+            try:
+                loaded = _reload_runtime()
+            except (RuntimeReloadUnavailable, RuntimeReloadRejected):
+                loaded = _confirm_loaded_runtime(manifest.universe_id if manifest else None)
+        run_status, code = {'runtime_reload': loaded or {'status': 'deferred'}}, 0 if loaded else 2
+        _write_status({'status': 'complete' if loaded else 'degraded', 'city': plan['city'], 'build_reused': True,
+                       'exit_code': code, **run_status})
+    ended = datetime.now(UTC)
+    active = _artifact_store().read_active(plan['city'])
+    if code in {0, 2} and active:
+        state.pop('retry_at', None)
+        if plan['build']:
+            state.pop('taken_in_at', None)
+            state.update(failures=0, last_success_at=ended.isoformat(), build_seconds=round(monotonic() - began),
+                         published_basis=_publication_basis(started_at))
+        if (run_status.get('runtime_reload') or {}).get('new_price_universe_id') == active.universe_id:
+            state.pop('pending_runtime', None)
+        else:
+            state['pending_runtime'] = {'universe_id': active.universe_id}
+    else:
+        failures = state.get('failures', 0) + 1
+        state.update(failures=failures,
+                     retry_at=(ended + timedelta(minutes=min(360, 15 * 2 ** min(failures - 1, 5)))).isoformat())
+    state['last_check'] = {**plan, 'exit_code': code}
+    save()
+    return code
+
+
+# The operation lock is given back between passes (every quarter of an hour), so a new try for
+# Lund or Malmö, a delivery or the backup never waits for every municipality in the queue.
+QUEUE_SERVED_PASS_SECONDS = 1_800
+
+
+def _refresh_queue_served(lock, scopes, *, clock=monotonic) -> list[dict]:
+    """After the municipalities that collect their own prices, and never into their nights."""
+    from grocery_data.app.services import collection_queue, queue_served
+    from grocery_data.app.services.municipal_rollout import (
+        municipal_environment,
+        scoped_environment,
+    )
+
+    began, waiting, outcomes = clock(), [], []
+    for scope in scopes:
+        row = {'municipality_code': scope['municipality_code'], 'city': scope['city']}
+        try:
+            plan = queue_served.plan(now=datetime.now(UTC), environment=scoped_environment(scope))
+        except Exception as exc:  # noqa: BLE001 - one municipality never stops the others
+            outcomes.append({**row, 'exit_code': 1, 'error_type': type(exc).__name__})
+            continue
+        if plan['work_due']:
+            waiting.append((plan['arrived_at'] or '', plan['state'].get('build_seconds') or 900, row, scope))
+    for _arrived, seconds, row, scope in sorted(waiting, key=lambda item: item[0]):
+        if clock() - began > QUEUE_SERVED_PASS_SECONDS:
+            outcomes.append({**row, 'exit_code': 0, 'status': 'next_pass'})
+            continue
+        if collection_queue.quiet_until(datetime.now(UTC), seconds=seconds * 1.25):
+            outcomes.append({**row, 'exit_code': 0, 'status': 'after_the_live_night'})
+            continue
+        try:
+            with municipal_environment(scope):
+                outcomes.append({**row, 'exit_code': _run_queue_served(lock, started_at=datetime.now(UTC))})
+        except Exception as exc:  # noqa: BLE001 - the municipality keeps its last list
+            outcomes.append({**row, 'exit_code': 1, 'error_type': type(exc).__name__})
+    return outcomes
+
+
 def _source_retry_at(ended, failures, refused):
     from datetime import timedelta
 
@@ -1001,7 +1117,9 @@ def main() -> int:
             refresh_scopes,
         )
         scopes = refresh_scopes()
-        if scopes:
+        served = [scope for scope in scopes if scope.get('collected_by') == 'queue']
+        scopes = [scope for scope in scopes if scope not in served]
+        if scopes or served:
             from grocery_data.app.services.municipal_scheduling import (
                 estimate_seconds,
                 order_work,
@@ -1054,6 +1172,7 @@ def main() -> int:
                     record_attempt(schedule, scope['municipality_code'], started=attempt,
                         seconds=monotonic() - began, result=outcomes[-1]['exit_code'])
                 save_state(schedule_path, schedule)
+            outcomes += _refresh_queue_served(operations_lock, served)
             failed = any(row["exit_code"] not in {0, 2} for row in outcomes)
             code = 1 if failed else 2 if any(row["exit_code"] == 2 for row in outcomes) else 0
             _write_status({"schema_version": "production-refresh-runner-v1",

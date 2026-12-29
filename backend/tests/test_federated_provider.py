@@ -1038,3 +1038,21 @@ async def test_catalog_that_ignores_the_query_is_prepared_once_with_unchanged_an
         assert not provider._whole_catalogs  # freed before the stores are read
     assert answers[True] == answers[False]
     assert len(answers[True][0]) == 4
+
+
+@pytest.mark.asyncio
+async def test_a_municipality_without_any_catalogue_keeps_its_campaigns(tmp_path) -> None:
+    """Norrköping and Borås lost ICA's, Coop's and Hemköp's campaigns in the trial 2026-12-29."""
+    from app.providers.ica_area_offers import IcaAreaOfferProvider
+
+    nothing = [_binding(OWN_CATALOG, StubProvider([], [], error=True), Chain.WILLYS)]
+    with pytest.raises(PriceProviderError, match="Inga verifierade"):
+        await FederatedGroceryPriceProvider(nothing, own_sources_only=True).find_stores("60000")
+
+    base = FederatedGroceryPriceProvider(nothing, own_sources_only=True, may_be_empty=True)
+    assert await base.find_stores("60000") == []
+    assert base.diagnostics  # Why there is no catalogue is still said.
+    campaigns = IcaAreaOfferProvider(base, StubProvider([], []), database=tmp_path / "none.sqlite", city="Norrköping", account_ids=frozenset())
+    campaigns._loaded, shop = True, _store(Chain.ICA, "campaigns", provider="own")
+    campaigns.stores = {shop.store_id: shop}
+    assert [store.store_id for store in await campaigns.find_stores("60000")] == [shop.store_id]

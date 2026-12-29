@@ -74,12 +74,21 @@ def scheduled_fetch_due(observed_at: datetime | None, *, now: datetime,
     sources never authorize an extra daytime collection or a renewed timestamp.
     """
     previous, following = collection_slots(now, weekdays)
-    if (observed_at is None or observed_at < previous) and now < previous + timedelta(hours=3):
+    if (observed_at is None or observed_at < previous) and now < previous + _window():
         return now
     return following
 
 
 DAILY_OFFER_TIME = time(5, 17)
+
+
+def _window() -> timedelta:
+    """How long after its time a collection may still begin. The collection queue works through
+    many municipalities with one worker per chain, and sets a whole day (collection_queue.py)."""
+    hours = int(os.getenv('COLLECTION_WINDOW_HOURS', '3'))
+    if not 3 <= hours <= 24:
+        raise ValueError('COLLECTION_WINDOW_HOURS must be between 3 and 24')
+    return timedelta(hours=hours)
 
 
 def daily_offer_slots(now: datetime) -> tuple[datetime, datetime]:
@@ -106,12 +115,12 @@ def daily_offer_times(rows, *, now):
         if not stamp and not row.get('failed_attempts'):
             stamp = row.get('last_attempt_at') or row.get('last_attempt')
         observed = datetime.fromisoformat(stamp) if stamp else None
-        due = now if (observed is None or observed < previous) and now < previous + timedelta(hours=3) else following
+        due = now if (observed is None or observed < previous) and now < previous + _window() else following
         if row.get('failed_attempts') and row.get('next_fetch_at'):
             retry = datetime.fromisoformat(row['next_fetch_at'])
             if row['failed_attempts'] <= QUICK_RETRIES and retry < following:
                 due = max(now, retry)
-            elif previous <= retry < previous + timedelta(hours=3):
+            elif previous <= retry < previous + _window():
                 due = max(due, retry)
         row['next_fetch_at'] = due.isoformat()
         row['reason'] = 'daily_offer_collection'

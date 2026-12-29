@@ -1118,6 +1118,8 @@ async def reload_active_price_universe(
     from app.services.price_universe_runtime import PreparedPriceUniverseManager
     from app.services.pricing_projection_prewarm import precompute_pricing_semantics
 
+    from grocery_data.app.services.municipal_rollout import scope_for_city
+
     artifact_store_factory = artifact_store_factory or artifact_store
     staging_manager_factory = staging_manager_factory or PreparedPriceUniverseManager
     projection_builder = projection_builder or precompute_pricing_semantics
@@ -1136,7 +1138,11 @@ async def reload_active_price_universe(
     # The list is worked out and written by a process of its own, which takes minutes;
     # until then the site answers from the list it has (lists_on_disk).
     if lists_on_disk.folder() is not None:
-        await asyncio.to_thread(lists_on_disk.make, artifact)
+        made = await asyncio.to_thread(lists_on_disk.make, artifact)
+        scope = scope_for_city(settings.price_universe_city)
+        if not made and scope and scope.get("collected_by") == "queue":
+            # Fifty of these read whole into memory would take the site down. The refresh tries again.
+            raise RuntimeError("the price list's file could not be written")
     candidate = await asyncio.to_thread(staging_manager.load_file_and_activate, artifact)
     current = active_manager.get_active(candidate.universe.key.scope_id)
     if current is not None and current.universe.universe_id == candidate.universe.universe_id:

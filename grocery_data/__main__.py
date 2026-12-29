@@ -1962,7 +1962,12 @@ async def _build_production_price_universe(
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix=".price-universe-source-", dir=output.parent) as temporary:
         closed_database = Path(temporary) / "source.sqlite3"
-        _backup_database(database, closed_database)
+        if code := os.getenv("MUNICIPAL_REFRESH_SCOPE"):
+            from grocery_data.app.services.build_input import catalogues_in_use, copy_for_build
+
+            copy_for_build(database, closed_database, catalogues_in_use(database, code))
+        else:
+            _backup_database(database, closed_database)
         result = await build_city_price_universe(
             closed_database,
             city,
@@ -2872,7 +2877,9 @@ async def _daily_refresh_managed(args: argparse.Namespace) -> int:
         external_seconds = perf_counter() - external_started
         report["external_provider"] = external_reports
 
-        if os.getenv("ICA_STRUCTURED_OFFERS_ENABLED", "false").casefold() == "true":
+        # The collection queue has asked the shops already (queue_served.py); only the list is built here.
+        fetched_elsewhere = os.getenv("MUNICIPAL_COLLECTED_BY") == "queue"
+        if not fetched_elsewhere and os.getenv("ICA_STRUCTURED_OFFERS_ENABLED", "false").casefold() == "true":
             from grocery_data.app.services.ica_offer_job import run_structured_offer_job
             report["ica_structured_offers"] = []
             for city in cities:
@@ -2885,7 +2892,7 @@ async def _daily_refresh_managed(args: argparse.Namespace) -> int:
                     report["ica_structured_offers"].append({"city": city,
                         "status": "failed_optional_source_lkg_retained", "error": type(exc).__name__})
 
-        if not bool(getattr(args, "no_promote", False)):
+        if not fetched_elsewhere and not bool(getattr(args, "no_promote", False)):
             from grocery_data.app.services import hemkop_municipal_job
             report['hemkop_municipal'] = []
             for city in cities:

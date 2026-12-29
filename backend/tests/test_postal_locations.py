@@ -59,6 +59,28 @@ async def test_ten_km_gate_does_not_round_outside_store_inside(monkeypatch, dist
 
 
 @pytest.mark.asyncio
+async def test_a_municipality_without_a_list_yet_is_served_by_the_shops_nearby(monkeypatch):
+    """Solna is in operation before any shop there has a whole catalogue; Stockholm's shops are around the corner."""
+    from app.services import municipal_runtime, price_universe_runtime
+
+    manager = PreparedPriceUniverseManager()
+    prepared = await build(manager, "Lund", "22350", ["own:hemkop:test"])
+    location = lookup_postcode("22350")
+    manager.activate(replace(prepared, stores=(prepared.stores[0].model_copy(update={
+        "latitude": location["latitude"], "longitude": location["longitude"]}),)))
+    monkeypatch.setattr(plan, "GLOBAL_PREPARED_PRICE_UNIVERSES", manager)
+    monkeypatch.setattr(price_universe_runtime, "GLOBAL_PREPARED_PRICE_UNIVERSES", manager)
+    monkeypatch.setattr(plan, "get_settings", lambda: Settings(max_price_age_hours=NON_FRESHNESS_TEST_MAX_AGE_HOURS))
+    monkeypatch.setattr(municipal_runtime, "refresh_scopes", lambda: [
+        {"city": "Solna", "municipality_code": location["municipality_code"], "postal_code": "16900"},
+        {"city": "Lund", "municipality_code": "0000", "postal_code": "22350"}])
+    result = await plan.shopping_location("22350")
+    assert (result["status"], result["area_name"], result["municipality_available"]) == ("eligible", "Lund", False)
+    # Only towns with prices are named.
+    assert municipal_runtime.no_shops_near(plan.get_settings()).endswith("Just nu finns Smako i Lund.")
+
+
+@pytest.mark.asyncio
 async def test_postal_endpoint_does_not_fallback_for_unknown_or_invalid():
     assert (await plan.shopping_location("99999"))["status"] == "unknown_postcode"
     with pytest.raises(HTTPException) as error:

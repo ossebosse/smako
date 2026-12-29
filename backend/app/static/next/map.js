@@ -247,8 +247,9 @@
       return gl;
     })().catch(error => { library = null; throw error; });
   }
-  // Two map files: southern Sweden roughly (towns, big roads, water) and Lund–Malmö in detail.
-  const SOUTH = { file: "sodra-sverige-20261214.pmtiles", to: 9 }, DETAIL = "lund-malmo-20261214.pmtiles";
+  // Southern Sweden roughly (towns, big roads, water) at every zoom, and on top of it each area we have in detail.
+  // A place without its own file shows the rough map closer up, never an empty square (2026-12-29).
+  const SOUTH = "sodra-sverige-20261214.pmtiles", DETAILS = ["lund-malmo-20261214.pmtiles", "stockholm-20261228.pmtiles"], DETAILS_FROM = 9;
   const START = [[11.0, 55.1], [17.0, 57.9]]; // A new visitor sees southern Sweden (owner request 2026-12-19).
   const SHOPS_FROM = 10; // Below this zoom the overview shows one marker per town instead of every shop.
   function style() {
@@ -265,12 +266,12 @@
       { id: "names", type: "symbol", "source-layer": "roads", minzoom: 14, filter: ["in", ["get", "kind"], ["literal", ["major_road", "minor_road"]]], layout: { "symbol-placement": "line", "text-field": ["get", "name"], "text-font": ["regular"], "text-size": 11 }, paint: { "text-color": "#6b736e", "text-halo-color": "#ffffff", "text-halo-width": 1.2 } },
       places("parts", ["neighbourhood", "macrohood"], 12, 12, "#68736d"), places("towns", ["locality"], ["interpolate", ["linear"], ["zoom"], 5, 11, 8, 12, 13, 17], 0, "#25332d"),
     ];
-    // The same look from each file, each within its own zooms.
+    // The same look from each file.
     const from = (source, low, high) => layers.map(l => ({ ...l, id: `${source}-${l.id}`, source, minzoom: Math.max(l.minzoom || 0, low), maxzoom: high }));
     const url = file => `pmtiles://${new URL(`${BASE}${file}`, location.origin).href}`;
     return { version: 8, glyphs: new URL(`${BASE}fonts/`, location.origin).href + "{fontstack}/{range}.pbf",
-      sources: { south: { type: "vector", url: url(SOUTH.file), attribution: "© OpenStreetMap" }, area: { type: "vector", url: url(DETAIL), attribution: "© OpenStreetMap" } },
-      layers: [{ id: "back", type: "background", paint: { "background-color": "#eef1ec" } }, ...from("south", 0, SOUTH.to), ...from("area", SOUTH.to, 24)] };
+      sources: Object.fromEntries([["south", SOUTH], ...DETAILS.map((file, i) => [`area${i}`, file])].map(([id, file]) => [id, { type: "vector", url: url(file), attribution: "© OpenStreetMap" }])),
+      layers: [{ id: "back", type: "background", paint: { "background-color": "#eef1ec" } }, ...from("south", 0, 24), ...DETAILS.flatMap((_, i) => from(`area${i}`, DETAILS_FROM, 24))] };
   }
   function pin(shop, open) {
     // Every campaign, not only the ones with recipes: ICA's 99 campaigns looked like one (owner report 2026-12-22).

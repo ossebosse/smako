@@ -31,9 +31,17 @@ GOOD = {"success", "approved", "partial_candidate", "confirmed_no_qualified_rows
 
 
 def live_codes() -> set[str]:
+    """Municipalities the ordinary refresh collects itself; the queue leaves them alone."""
     from grocery_data.app.services.municipal_rollout import refresh_scopes
 
-    return {scope["municipality_code"] for scope in refresh_scopes()}
+    return {scope["municipality_code"] for scope in refresh_scopes() if scope.get("collected_by") != "queue"}
+
+
+def served_codes() -> set[str]:
+    """Live municipalities that the queue goes on collecting (queue_served.py)."""
+    from grocery_data.app.services.municipal_rollout import refresh_scopes
+
+    return {scope["municipality_code"] for scope in refresh_scopes() if scope.get("collected_by") == "queue"}
 
 
 def refused(value) -> bool:
@@ -107,12 +115,14 @@ async def run_unit(lane: str, code: str, shop: str | None, artifact: str | None 
     from sqlalchemy.engine import make_url
 
     from grocery_data.app.storage import create_database_engine, create_schema
+    from grocery_data.app.storage.database import enable_live_sqlite_readers
 
     url = os.environ["GROCERY_DATABASE_URL"]
     Path(make_url(url).database).parent.mkdir(parents=True, exist_ok=True)
     engine = create_database_engine(url)
     create_schema(engine)
     engine.dispose()
+    enable_live_sqlite_readers(Path(make_url(url).database))  # The live site may read a catalogue while the next is written.
     city = municipality_name(code)
     if (lane in cq.DELIVERED) != bool(artifact):
         raise RuntimeError("a delivered chain is taken in from its file, and no other is")
@@ -203,12 +213,12 @@ def main(argv=None) -> int:
         return 0 if result["status"] == "ok" else 2
     root = cq.queue_root()
     if args.command in {"enable", "pause"}:
-        ranked = {row["municipality_code"]: row for row in cq.largest_municipalities()}
+        ranked = {row["municipality_code"]: row for row in cq.chosen_municipalities()}
         chosen = [*list(ranked)[:args.largest], *args.municipality]
         if not chosen and not args.lane:
             parser.error("choose --largest, --municipality or --lane")
         if unknown := [code for code in chosen if code not in ranked]:
-            parser.error(f"not among the 40 largest: {', '.join(unknown)}")
+            parser.error(f"not among the 40 largest or in Stockholms län: {', '.join(unknown)}")
         queue, on = cq.read_queue(root), args.command == "enable"
         for code in chosen:
             row = ranked[code]
