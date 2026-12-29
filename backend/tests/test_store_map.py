@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from datetime import date, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 import httpx
@@ -311,7 +312,7 @@ def indexes(tmp_path, monkeypatch):
     monkeypatch.setattr(campaign_images, "_indexes", type(campaign_images._indexes)())
     built, now, most, lock = [], [0], [0], threading.Lock()
 
-    def find(products, database):
+    def find(products, database, known):
         with lock:
             now[0] += 1
             most[0] = max(most[0], now[0])
@@ -333,7 +334,7 @@ def test_every_municipality_keeps_its_pictures(indexes):
         for name in names:
             campaign_images.prepare(name, lambda name=name: [name])
         assert all(_ready(name) for name in names)
-    assert sorted(built) == sorted(names) and most[0] <= 2
+    assert sorted(built) == sorted(names) and most[0] == 1
     thing = product("Mjölk", 1000, "ml", 15, identity="m")
     assert campaign_images.address_for("u0", thing) == "https://assets.icanet.se/u0.jpg"
     # After a restart they are read from their files.
@@ -355,6 +356,88 @@ def test_the_least_used_pictures_go_first_and_old_files_are_removed(indexes, tmp
         campaign_images.address_for("a", product("Mjölk", 1000, "ml", 15, identity="m"))
     assert list(campaign_images._indexes) == ["d", "a"]
     assert len(list((tmp_path / "campaign-images").glob("index-*.json"))) == 3
+
+
+def test_a_new_list_shows_the_pictures_of_the_one_before_it_meanwhile(indexes):
+    thing, other = product("Mjölk", 1000, "ml", 15, identity="m"), product("Ost", 500, "g", 50, identity="o")
+    campaign_images.prepare("old", lambda: ["old"])
+    assert _ready("old")
+    assert campaign_images.address_for("new", thing) == "https://assets.icanet.se/old.jpg"
+    assert campaign_images.address_for("new", other) is None
+    campaign_images._indexes["new"] = {}  # Ready, and without a picture of it.
+    assert campaign_images.address_for("new", thing) is None
+
+
+@pytest.fixture
+def pages(tmp_path, monkeypatch):
+    """Saved pages, a database with two catalogues, and which pages each run reads."""
+    import os
+    import sqlite3
+    import time
+
+    raw, now, read, load = tmp_path / "raw", time.time(), [], campaign_image_index._load
+
+    def save(place, page, *, days=0.0):
+        path = tmp_path / place
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(page), encoding="utf-8")
+        os.utime(path, (now - days * 86400,) * 2)
+        return path
+
+    def run(snapshots=(), **items):
+        read.clear()
+        return campaign_image_index.build({
+            "database": str(tmp_path / "x.sqlite"), "raw_root": str(raw), "grocery_root": str(tmp_path),
+            "known": str(tmp_path / "known.json"), "snapshots": list(snapshots),
+            "items": [{"id": name, "keys": [key]} for name, key in items.items()]})
+
+    monkeypatch.setattr(campaign_image_index, "_load", lambda path: (
+        None if str(path).endswith("known.json") else read.append(Path(path).name)) or load(path))
+    with sqlite3.connect(tmp_path / "x.sqlite") as database:
+        database.execute("CREATE TABLE products (id, chain, external_product_id)")
+        database.execute("CREATE TABLE raw_snapshots (catalog_snapshot_id, chain, payload_location)")
+        database.executemany("INSERT INTO raw_snapshots VALUES (?, ?, ?)", [(1, "willys", "w1.json"), (2, "hemkop", "h2.json")])
+        database.execute("INSERT INTO products VALUES ('bread', 'willys', '77_ST')")
+    database.close()
+    return SimpleNamespace(save=save, run=run, read=read, root=tmp_path)
+
+
+def axfood(**codes):
+    return {"results": [{"code": code, "image": {"url": f"http://assets.axfood.se/{name}.jpg"}} for code, name in codes.items()]}
+
+
+def test_every_saved_page_is_read_once(pages):
+    """Each municipality's index read every municipality's pages again (2026-12-29)."""
+    pages.save("raw/w1.json", axfood(**{"77_ST": "bread"}), days=3)
+    pages.save("raw/h2.json", axfood(a="old"), days=8)
+    pages.save("hemkop-municipal/0180/raw/one.json", axfood(a="first"), days=2)
+    pages.save("lidl-municipal/1281/raw/two.json", {"items": [{"code": "9", "gridbox": {"data": {"image": "https://www.lidl.se/9.jpg"}}}]})
+    pages.save("hemkop-municipal/0180/raw/old.json", axfood(gone="gone"), days=20)
+    pages.save("hemkop-municipal/0180/reports/other.json", axfood(gone="gone"))
+    assert pages.run([1], bread="x", ham="axfood:a", nuts="lidl:9", gone="axfood:gone") == {
+        "bread": "https://assets.axfood.se/bread.jpg", "ham": "https://assets.axfood.se/first.jpg", "nuts": "https://www.lidl.se/9.jpg"}
+    assert sorted(pages.read) == ["one.json", "two.json", "w1.json"]
+    # Another municipality: only its own catalogue is new, and its older page does not win.
+    assert pages.run([1, 2], ham="axfood:a", bread="x") == {
+        "ham": "https://assets.axfood.se/first.jpg", "bread": "https://assets.axfood.se/bread.jpg"}
+    assert pages.read == ["h2.json"]
+    pages.save("hemkop-municipal/1280/raw/three.json", axfood(a="second"))
+    assert pages.run([1, 2], ham="axfood:a") == {"ham": "https://assets.axfood.se/second.jpg"}
+    assert pages.read == ["three.json"]
+    assert pages.run([1, 2], ham="axfood:a") == {"ham": "https://assets.axfood.se/second.jpg"} and not pages.read
+
+
+def test_a_page_that_could_not_be_read_is_tried_again(pages):
+    broken = pages.save("citygross-municipal/1480/raw/page.json", {})
+    broken.write_text('{"items": [', encoding="utf-8")
+    assert pages.run([1], ham="citygross:731", bread="x") == {}  # The catalogue's page is not there yet either.
+    pages.save("citygross-municipal/1480/raw/page.json", {"items": [{"gtin": "0731", "uniformResourceIdentifier": "https://images.arla.com/a.jpg"}]})
+    pages.save("raw/w1.json", axfood(**{"77_ST": "bread"}))
+    assert pages.run([1], ham="citygross:731", bread="x") == {
+        "ham": "https://images.arla.com/a.jpg", "bread": "https://assets.axfood.se/bread.jpg"}
+    # A damaged memory only means that everything is read again.
+    (pages.root / "known.json").write_text("{", encoding="utf-8")
+    assert len(pages.run([1], ham="citygross:731", bread="x")) == 2 and len(pages.read) == 2
 
 
 def test_a_picture_is_looked_for_without_reading_every_municipalitys_campaigns(area, monkeypatch):
