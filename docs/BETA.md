@@ -1,3 +1,8 @@
+# 2026-12-30 på eftermiddagen: prislistorna byggs bara om när det finns något nytt
+
+App `app-575c7fc4b7fe-20313ebd`, schemaläggare **source-ops-575c7fc4b7fe**,
+aktiverad 14:31 UTC. [Aktiveringsjournal](releases/main-20261230e/ACTIVATED.md).
+
 # 2026-12-30 på dagen: Coopbutiker får priser från sin egen nätbutik, 51 kommuner i drift
 
 App `app-4be96267598e-b22a3919`, schemaläggare **source-ops-4be96267598e**,

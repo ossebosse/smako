@@ -1,10 +1,13 @@
 """Expire unused municipal attempt groups, preserving the current reference graph."""
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import sqlite3
 import stat
+import tarfile
+import time
 from datetime import timedelta
 from pathlib import Path
 
@@ -15,23 +18,71 @@ from deploy.scripts.storage_maintenance import (
     remove_owned,
     safe_root,
     setting,
+    sha256,
 )
 from grocery_data.app.services.snapshot_retention import TOMBSTONE, strings
 
-ATTEMPT = re.compile(r"^(\d{8}T\d{6}-[0-9a-f]{8}(?:[0-9a-f]{4})?)(?:\.sqlite(?:-wal|-shm|-journal)?|-raw)?$")
+PACKED = ".tar.xz"
+ATTEMPT = re.compile(r"^(\d{8}T\d{6}-[0-9a-f]{8}(?:[0-9a-f]{4})?)"
+                     r"(?:\.sqlite(?:-wal|-shm|-journal)?|(?:-raw)?(?:\.tar\.xz)?)?$")
 DATABASE = re.compile(r"\.sqlite(?:-wal|-shm|-journal)?$")
 # A source's state grows with its shops: Göteborg's 18 Willys shops passed the
 # ordinary 4 MB on 2026-12-26 and nothing was cleaned. Lund and Malmö were at 3 MB.
 STATE_LIMIT = 64 * 1024 * 1024
 IDENTITY = re.compile(r"\d{8}T\d{6}-[0-9a-f]{8}(?:[0-9a-f]{4})?")
+# Packing holds the caller's lock. What is left when the time is up is packed next time.
+PACK_SECONDS = 600
 
 
-def prune_scope(root, *, protected_tokens, required_raw, now, apply=False):
+def pack(path, tree, newest):
+    """Put a finished round in one compressed file and return its size; the caller removes the folder.
+
+    Every file is read back and compared first. The file keeps the round's own time, so it is
+    removed on the same day as the folder would have been.
+    """
+    target = path.with_name(path.name + PACKED)
+    staged = target.with_name(target.name + ".incoming")
+    with tarfile.open(staged, "w:xz", preset=1) as archive:
+        archive.add(path, arcname=path.name)
+    kept = {}
+    with tarfile.open(staged, "r:xz") as archive:
+        for member in archive:
+            if member.isfile():
+                digest = hashlib.sha256()
+                stream = archive.extractfile(member)
+                for block in iter(lambda: stream.read(1024 * 1024), b""):  # noqa: B023 - used at once
+                    digest.update(block)
+                kept[member.name.removeprefix(path.name + "/")] = digest.hexdigest()
+    if kept != {name: sha256(path / name) for name, info in tree.items() if stat.S_ISREG(info[4])}:
+        staged.unlink()
+        raise ValueError("packed round differs from its folder")
+    with staged.open("rb+") as stream:
+        os.fsync(stream.fileno())
+    os.utime(staged, (newest, newest))
+    os.replace(staged, target)
+    return target.stat().st_size
+
+
+def holds_required_raw(inspected, required_raw):
+    """Copied source databases can still refer to an older attempt's raw bodies.
+
+    Protect their owner group even if the current pointer does not mention its directory name.
+    """
+    for path, (tree, _, _) in inspected:
+        for name, info in tree.items():
+            if stat.S_ISREG(info[4]):
+                parts = (path / name).parts
+                if any(parts[offset:] in required_raw for offset in range(len(parts))):
+                    return True
+    return False
+
+
+def prune_scope(root, *, protected_tokens, required_raw, now, apply=False, until=None):
     """Handle both flat ICA groups and other adapters' attempts directories."""
     root = safe_root(root)
     groups = {}
     if not root.exists():
-        return {"removed": [], "reclaimable_bytes": 0}
+        return {"removed": [], "packed": [], "reclaimable_bytes": 0}
     for parent in (root, root / "attempts"):
         safe_root(parent)
         if not parent.exists():
@@ -43,7 +94,8 @@ def prune_scope(root, *, protected_tokens, required_raw, now, apply=False):
     protected = set(protected_tokens) | set(sorted(groups, reverse=True)[:2])
     cutoff = (now - timedelta(days=setting("STORAGE_SOURCE_RETENTION_DAYS", 14, 7, 365))).timestamp()
     copies = (now - timedelta(days=setting("STORAGE_COPY_RETENTION_DAYS", 3, 2, 365))).timestamp()
-    candidates = []
+    packing = (now - timedelta(days=setting("STORAGE_PACK_AFTER_DAYS", 1, 1, 365))).timestamp()
+    candidates, folders = [], []
     for identity, paths in groups.items():
         if identity in protected:
             continue
@@ -55,20 +107,13 @@ def prune_scope(root, *, protected_tokens, required_raw, now, apply=False):
             # and reports stay the full time.
             candidates.extend((path, info) for path, info in inspected
                               if DATABASE.search(path.name) and path.is_file() and info[2] < copies)
+            # A round nothing refers to is only evidence. City Gross's 19 municipalities
+            # wrote 3 GB every morning, a tenth of that when packed (2026-12-30).
+            rounds = [(path, info) for path, info in inspected if path.is_dir() and info[2] < packing]
+            if rounds and not holds_required_raw(inspected, required_raw):
+                folders.extend(rounds)
             continue
-        # Copied source databases can still refer to an older attempt's raw
-        # bodies. Protect their owner group even if the current pointer does
-        # not mention its directory name.
-        owns_required_raw = False
-        for path, (tree, _, _) in inspected:
-            for name, info in tree.items():
-                if not stat.S_ISREG(info[4]):
-                    continue
-                parts = (path / name).parts
-                if any(parts[offset:] in required_raw for offset in range(len(parts))):
-                    owns_required_raw = True
-                    break
-        if not owns_required_raw:
+        if not holds_required_raw(inspected, required_raw):
             candidates.extend(inspected)
         else:
             # Only the raw bodies are still needed. The attempt's own database
@@ -77,11 +122,19 @@ def prune_scope(root, *, protected_tokens, required_raw, now, apply=False):
             # history, so keeping them filled the disk (120 GB, 2026-12-17).
             candidates.extend((path, info) for path, info in inspected
                               if DATABASE.search(path.name) and path.is_file())
-    result = {"removed": [], "reclaimable_bytes": 0}
+    result = {"removed": [], "packed": [], "reclaimable_bytes": 0}
     for path, (tree, size, _) in candidates:
         remove_owned(path.parent, path, tree, apply=apply)
         result["removed"].append(path.name)
         result["reclaimable_bytes"] += size
+    for path, (tree, size, newest) in folders:
+        if until is not None and time.monotonic() > until:
+            break
+        # A trial run cannot know the packed size, so it names the round and counts nothing.
+        smaller = size - pack(path, tree, newest) if apply else 0
+        remove_owned(path.parent, path, tree, apply=apply)
+        result["packed"].append(path.name)
+        result["reclaimable_bytes"] += smaller
     return result
 
 
@@ -108,8 +161,9 @@ def maintain(*, now, apply=False):
                     if relative.is_absolute() or ".." in relative.parts:
                         raise ValueError("unsafe municipal raw dependency")
                     required_raw.add(relative.parts)
-    result = {"kind": "municipal_attempts", "removed": [], "reclaimable_bytes": 0,
+    result = {"kind": "municipal_attempts", "removed": [], "packed": [], "reclaimable_bytes": 0,
               "applied": apply}
+    until = time.monotonic() + PACK_SECONDS
     for variable, default in SOURCE_ROOTS.items():
         base = safe_root(Path(os.getenv(variable, str(roots["grocery"] / default))))
         if not base.exists():
@@ -128,7 +182,8 @@ def maintain(*, now, apply=False):
                 for value in strings(read_json(state, limit=STATE_LIMIT)):
                     tokens.update(IDENTITY.findall(value))
             row = prune_scope(scope, protected_tokens=tokens, required_raw=required_raw,
-                              now=now, apply=apply)
-            result["removed"].extend(f"{default}/{scope.name}/{name}" for name in row["removed"])
+                              now=now, apply=apply, until=until)
+            for kind in ("removed", "packed"):
+                result[kind].extend(f"{default}/{scope.name}/{name}" for name in row[kind])
             result["reclaimable_bytes"] += row["reclaimable_bytes"]
     return result

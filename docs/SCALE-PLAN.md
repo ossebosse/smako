@@ -16,6 +16,8 @@ i drift. Den är avstängd tills ägaren startar den.
 - Kön står still när Lund och Malmö hämtas: 02.30–06.45 natten till måndag (alla
   baspriser) och 05.00–06.00 övriga nätter (kampanjer). Den stannar också när
   mindre än 60 GB disk är ledigt eller när en kedjas mapp når 15 GB.
+- En hämtning som ingen prislista använder packas efter ett dygn, och de två senaste
+  lämnas som de är. Den sparas i 14 dagar som förut (se `storage-maintenance.md`).
 - Misslyckas en butik försöker kön igen efter 15 minuter, sedan glesare. Säger
   kedjans webbplats nej vilar hela kedjan ett dygn.
 - Står det på Coop-butikens egen sida att den är tillfälligt stängd räknas det som ett

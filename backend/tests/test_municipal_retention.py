@@ -1,12 +1,14 @@
 import json
 import os
+import tarfile
+import time
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from backend.tests.test_storage_maintenance import old
 from deploy.scripts import municipal_retention
-from deploy.scripts.municipal_retention import prune_scope
+from deploy.scripts.municipal_retention import PACKED, prune_scope
 
 NOW = datetime(2026, 10, 20, tzinfo=UTC)
 
@@ -114,5 +116,68 @@ def test_a_recent_attempt_loses_its_database_copy_after_three_days_but_keeps_the
             os.utime(path, (when, when))
     result = prune_scope(tmp_path, protected_tokens={paths[2].name}, required_raw=set(), now=NOW, apply=True)
     assert set(result["removed"]) == {databases[0].name, databases[1].name}
-    assert all((path / "report.json").exists() for path in paths)
+    # The reports are kept: the used rounds as they are, the others packed.
+    assert all((paths[number] / "report.json").exists() for number in (2, 4, 5))
+    assert result["packed"] == [paths[number].name for number in (0, 1, 3)]
     assert all(database.exists() for database in databases[2:])
+
+
+def rounds(root, *days):
+    """Finished rounds of one shop, as City Gross leaves them: raw pages and a database in the folder."""
+    paths = []
+    for number, age in enumerate(days, 1):
+        path = attempt(root, number)
+        shop = path / "collection/7036"
+        shop.mkdir(parents=True)
+        (shop / "own.sqlite").write_bytes(b"rows " * 4000)
+        (shop / f"{number}_page.json").write_text(json.dumps({"round": number, "items": ["mjölk"] * 2000}), encoding="utf-8")
+        aged(path, age)
+        paths.append(path)
+    return paths
+
+
+def aged(path, days):
+    when = (NOW - timedelta(days=days)).timestamp()
+    for item in (*path.rglob("*"), path):
+        os.utime(item, (when, when))
+
+
+def test_a_round_nothing_refers_to_is_packed_after_a_day_and_kept_as_long_as_before(tmp_path):
+    paths = rounds(tmp_path, 9, 8, 7, 6, 0.5, 0.2, 0.1)
+    needed = paths[2] / "collection/7036/3_page.json"
+    before = {name: (paths[0] / name).read_bytes() for name in ("report.json", "collection/7036/own.sqlite", "collection/7036/1_page.json")}
+    size = sum(len(body) for body in before.values())
+    facts = {"protected_tokens": {paths[1].name}, "required_raw": {needed.relative_to(tmp_path).parts[-3:]}}
+
+    trial = prune_scope(tmp_path, **facts, now=NOW)
+    assert trial["packed"] == [paths[0].name, paths[3].name] and all(path.is_dir() for path in paths)
+
+    result = prune_scope(tmp_path, **facts, now=NOW, apply=True)
+    assert result["packed"] == [paths[0].name, paths[3].name] and result["removed"] == []
+    # In use, needed by a current database, not a day old, or one of the two newest: left as they are.
+    assert [path.is_dir() for path in paths] == [False, True, True, False, True, True, True]
+    packed = paths[0].with_name(paths[0].name + PACKED)
+    assert size > result["reclaimable_bytes"] / 2 > size / 2
+    with tarfile.open(packed) as archive:
+        assert {name: archive.extractfile(f"{paths[0].name}/{name}").read() for name in before} == before
+    assert not list((tmp_path / "attempts").glob("*.incoming"))
+
+    # Nothing more to do the next time, and gone the day the folder would have gone.
+    assert prune_scope(tmp_path, **facts, now=NOW, apply=True)["packed"] == []
+    later = prune_scope(tmp_path, **facts, now=NOW + timedelta(days=5, hours=1), apply=True)
+    assert later["removed"] == [packed.name] and not packed.exists()
+
+
+def test_a_folder_stays_when_the_packed_file_is_not_the_same(tmp_path, monkeypatch):
+    paths = rounds(tmp_path, 5, 4, 3)
+    monkeypatch.setattr(municipal_retention, "sha256", lambda path: "0" * 64)
+    with pytest.raises(ValueError, match="differs"):
+        prune_scope(tmp_path, protected_tokens=set(), required_raw=set(), now=NOW, apply=True)
+    assert all(path.is_dir() for path in paths) and len(list((tmp_path / "attempts").iterdir())) == 3
+
+
+def test_packing_stops_when_its_time_is_up_and_goes_on_the_next_time(tmp_path):
+    paths = rounds(tmp_path, 6, 5, 4, 3)
+    late = prune_scope(tmp_path, protected_tokens=set(), required_raw=set(), now=NOW, apply=True, until=time.monotonic() - 1)
+    assert late["packed"] == [] and all(path.is_dir() for path in paths)
+    assert prune_scope(tmp_path, protected_tokens=set(), required_raw=set(), now=NOW, apply=True)["packed"] == [p.name for p in paths[:2]]
