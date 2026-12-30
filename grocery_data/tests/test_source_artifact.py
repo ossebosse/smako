@@ -13,7 +13,12 @@ from grocery_data.app.services import source_artifact as m
 NOW = datetime.now(UTC)
 
 
-def artifact(tmp_path, observed=None, sizes=(30, 30, 30, 30)):
+SEARCHES = json.loads(Path(
+    "grocery_data/app/connectors/willys/fixtures/search_supplement.json").read_text(encoding="utf-8"))
+
+
+def artifact(tmp_path, observed=None, sizes=(30, 30, 30, 30), searches=None, change=None):
+    """``searches`` are the search answers per word; ``change`` edits one request."""
     observed = observed or NOW - timedelta(minutes=2)
     documents = []
 
@@ -87,7 +92,12 @@ def artifact(tmp_path, observed=None, sizes=(30, 30, 30, 30)):
                 {"page": str(n), "size": str(sizes[n])},
                 n,
             )
+        for word, answer in (searches or {}).items():
+            request = {"path": "search", "query": {"q": word, "page": "0", "size": str(sizes[0])}, "page": 0}
+            request.update((change or {}).get(word, {}))
+            raw("search_page", request["path"], answer, ctx, request["query"], request["page"])
     docs = tuple(documents)
+    found = len({row["code"] for answer in (searches or {}).values() for row in answer["results"]})
     entries = tuple(
         m.PayloadEntry(
             metadata=d.model_dump(mode="json", exclude={"payload", "payload_hash"}),
@@ -116,8 +126,8 @@ def artifact(tmp_path, observed=None, sizes=(30, 30, 30, 30)):
             "requests_per_second": 1,
             "max_concurrency": 1,
         },
-        row_count=200,
-        product_count=100,
+        row_count=2 * (100 + found),
+        product_count=100 + found,
         request_count=len(docs) + 2,
         catalog_completion=m._willys_completion(docs),
         payloads=entries,

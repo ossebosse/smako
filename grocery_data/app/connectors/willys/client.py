@@ -18,7 +18,7 @@ from grocery_data.app.connectors.http import (
     retry_after_seconds,
     wait_out_outage,
 )
-from grocery_data.app.connectors.willys.models import validated_catalog_page
+from grocery_data.app.connectors.willys.models import SEARCH_SUPPLEMENT, validated_catalog_page
 from grocery_data.app.connectors.willys.parser import WillysParser
 from grocery_data.app.domain import (
     CatalogCompletion,
@@ -431,6 +431,28 @@ class WillysClient:
                         break
                 if category_complete:
                     completed_categories += 1
+            for query in () if explicitly_limited else SEARCH_SUPPLEMENT:
+                page, number_of_pages = 0, 1
+                while page < number_of_pages:
+                    search_page = await self._request(
+                        "GET",
+                        "/axfood/rest/v1/search",
+                        kind="search_page",
+                        store_external_id=store.external_id,
+                        params={"q": query, "page": page, "size": self.page_size},
+                        page_number=page,
+                    )
+                    documents.append(search_page)
+                    pages_fetched += 1
+                    results, number_of_pages = self._validated_catalog_page(
+                        json.loads(search_page.payload), requested_page=page,
+                    )
+                    for row in results:
+                        product_id = str(row.get("code") or "") if isinstance(row, dict) else ""
+                        if product_id and product_id not in seen_product_ids:
+                            product_ids.append(product_id)
+                            seen_product_ids.add(product_id)
+                    page += 1
             enrichment_ids = (
                 product_ids
                 if self.detail_enrichment_limit is None

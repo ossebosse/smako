@@ -1,5 +1,11 @@
 from pydantic import BaseModel, ConfigDict, Field
 
+# 2026-12-30: Willys sells these foods online but shows them in no category that
+# can be read (vinegar's own category answers 404), so no store had them. The
+# store's own search returns the same product rows. The words are fixed and are
+# part of a complete traversal, exactly like the leaves of the category tree.
+SEARCH_SUPPLEMENT = ("vin\u00e4ger", "matlagningsvin", "\u00e4ttiksprit", "mannagryn", "lasagneplattor")
+
 
 def validated_store_context(payload: object, expected: str) -> bool:
     """Accept exact store bindings and the observed explicit-false picking flag.
