@@ -3,6 +3,8 @@
 Runs on the host as root (systemd timer smako-image-retention.timer), because
 the scheduler container has no Docker access. Owner decision 2026-11-09: old
 Smako images are removed automatically so releases and backups keep disk space.
+Owner decision 2026-12-30: after two days instead of seven, because several
+releases a day at 4-5 GB each filled the disk (54 images, 122 GB).
 
 An image is kept when any of these holds:
 - a container uses it, running or stopped;
@@ -29,7 +31,7 @@ import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-KEEP_DAYS = 7
+KEEP_DAYS = 2
 KEEP_NEWEST = 3
 PROTECT_FILE = Path("/opt/smako/image-retention-protect.txt")
 RECEIPT = Path("/opt/smako/evidence/image-retention/latest.json")

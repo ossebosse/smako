@@ -57,6 +57,7 @@ separat; att filerna finns i Git ändrar inte en redan körande scheduler.
 | Containerloggar | Befintlig Compose-policy: högst fem loggfiler à 10 MB per container. Verifierad för app, scheduler och proxy på target 2026-10-20. |
 | Inaktiva källpayloads | 14 dagar; aktuella/LKG, två senaste per källscope, publicerad härkomst, incidenter och fältvalideringsreferenser undantas. Högst 32 snapshots behandlas per körning. |
 | Kommunala försök | 14 dagar; aktuell referensgraf, de två senaste försöken och äldre råfiler som fortfarande används av kopierade databaser bevaras. Sedan 2026-12-17 tas försökets egen databaskopia bort efter 14 dagar även när råfilerna bredvid behövs; varje ICA-kopia rymmer hela historiken och kopiorna hade vuxit till 120 GB. |
+| Packade kommunala försök | Ett försök som inget hänvisar till packas till en `.tar.xz` efter ett dygn (`STORAGE_PACK_AFTER_DAYS`). De två senaste och alla som används packas inte. Varje fil läses tillbaka och jämförs innan mappen tas bort, och den packade filen tas bort samma dag som mappen skulle ha gjort. Högst tio minuter per körning. |
 
 Importidentiteter, ursprungliga observationstider och metadata behålls när stora
 inaktiva produktposter/råkroppar tas bort. Metadata får en uttrycklig
@@ -355,7 +356,8 @@ en torrkörning. Kvitto: `/opt/smako/evidence/image-retention/latest.json`.
 
 En image behålls om en container (körande eller stoppad) använder den, om den
 är den närmaste release-basen (återgång) till en använd image, om den är yngre
-än 7 dagar, om den är bland de tre nyaste i ett repository som en container
+än 2 dagar (ägarbeslut 2026-12-30, tidigare 7: flera släpp om dagen på 4–5 GB
+styck hade blivit 54 images och 122 GB), om den är bland de tre nyaste i ett repository som en container
 använder, om den har en tagg utanför `smako*` eller saknar tagg, eller om den
 står i `/opt/smako/image-retention-protect.txt` (id eller tagg per rad, för
 väntande arbete). Allt annat tas bort med `docker image rm <taggar>` utan
