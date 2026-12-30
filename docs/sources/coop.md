@@ -898,7 +898,7 @@ Coops publika sökning av upphämtningsställen frågades en gång per ort (139 
 | Coop Online Syd | 6: Lund, Jägersro, Stadion, Råå, Väla, Härlöv | Upphämtningsstället på butikens adress hör till 730400 |
 | Områdets nätbutik | 3: Tomtebo (Ersbodas), Norrböle (Sörböles), Örnäset (Storhedens) | Upphämtningsstället på butikens adress hör till den nätbutiken |
 | Mindre butiker med egen nätbutik | 14: Hagastaden, Daglivs, Träkvista, Västerhaninge Centrum, Tyresö Centrum, Sveaplan i Eskilstuna, Kolla Parkstad, Eriksberg, Gamlestaden, Pilgatan i Västerås, Byske, Jörn, Lövånger, Burträsk | Som ovan |
-| Stora Coop utan | 1: Hus & Trädgård i Skellefteå | Bygg- och trädgårdsbutik bredvid Sörböle |
+| Stora Coop utan | 1: Hus & Trädgård i Skellefteå | Bygg- och trädgårdsbutik nära Sörböle. Den frågas inte längre och visas aldrig i Smako |
 
 - Tabellen med Coops svar butik för butik är `services/fixtures/coop_webshops.json`.
   Den skrivs av `municipal_cli coop-webshops`. Under `without` står de butiker som är
