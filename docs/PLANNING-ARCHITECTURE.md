@@ -1285,6 +1285,10 @@ bara sina kampanjer och de ordinarie priser som kampanjerna har visat.
   att läsa saknar bara den här butiken grundpriser, och resten byggs som vanligt.
 - Får butiken ett eget sortiment upphör lånet av sig självt.
 
+Prov 2026-12-30 med serverns riktiga data, utan publicering: 7 443 lånade priser
+bredvid butikens 49 kampanjvaror. Butiken räcker ensam till 1 906 av 2 979
+middagar. Hemköp Karhögstorg i Lund räcker med samma regler till 1 898.
+
 Kod: `grocery_data/app/domain/hemkop_nearby_base.py` (paret),
 `backend/app/providers/hemkop_nearby_base.py`.
 
