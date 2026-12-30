@@ -24,7 +24,12 @@ SHOPS = table.read_table()["shops"]
 
 
 def test_every_assignment_is_what_coop_itself_says_about_that_shop() -> None:
-    """The shop's ledger account is the webshop's id, or the pickup search names the webshop at its address."""
+    """The shop's ledger account is the webshop's id, or the pickup search names the webshop at its address.
+
+    One shop has the owner's word instead: Hus & Trädgård in Skellefteå, 100 metres from Sörböle.
+    """
+    assert [row["store_id"] for row in SHOPS if row.get("owner_decision")] == ["2477"]
+    assert table.assignments("2482")["2477"] == ("231700", "231300")
     assert len(SHOPS) == len({row["store_id"] for row in SHOPS})
     skane = {row["municipality_code"] for row in SHOPS if row["pickup_store_id"] == table.SOURCE_CONTEXT_ID}
     assert skane == {"1280", "1281", "1283", "1290"} and not any(table.webshops(code) for code in skane)
@@ -33,7 +38,7 @@ def test_every_assignment_is_what_coop_itself_says_about_that_shop() -> None:
         return re.sub(r"\W", "", text).casefold()
 
     for row in SHOPS:
-        if row["ledger_account_number"] != row["pickup_store_id"]:
+        if row["ledger_account_number"] != row["pickup_store_id"] and not row.get("owner_decision"):
             assert plain(row["store_address"]) == plain(row["pickup_address"]), row["store_name"]
             assert row["store_name"].startswith(("Stora Coop", "Coop Forum")), "a small shop never borrows prices"
         if row["pickup_store_id"] != table.SOURCE_CONTEXT_ID:

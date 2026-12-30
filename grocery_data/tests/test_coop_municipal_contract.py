@@ -126,7 +126,7 @@ def test_a_cafe_in_coops_register_is_listed_but_never_asked(municipal, monkeypat
     """Coop Kök och Café in Karlstad is in the register without a grocery shop's page (2026-12-30)."""
     from grocery_data.app.services import coop_municipal_refresh as refresh
 
-    assert refresh.NOT_GROCERY_SHOPS == {"2477", "3709"}  # And a building and garden shop in Skellefteå.
+    assert refresh.NOT_GROCERY_SHOPS == {"3709"}
     cafe = next(iter(approved_municipal_stores(municipal)))
     before = update_selection(municipal, now=NOW)
     monkeypatch.setattr(refresh, "NOT_GROCERY_SHOPS", frozenset({cafe}))

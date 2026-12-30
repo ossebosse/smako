@@ -111,14 +111,21 @@ async def review(shops_by_code, *, client=None) -> dict:
 
 
 def accept(proposal, *, path: Path = TABLE_PATH) -> dict:
-    """Put a proposal that a person has read into the table, municipality by municipality."""
+    """Put a proposal that a person has read into the table, municipality by municipality.
+
+    A shop the owner has decided about keeps that until Coop itself names a webshop for it.
+    """
     table = read_table(path)
     codes = set(proposal["without"])
     if not codes or any(row["municipality_code"] not in codes for row in proposal["shops"]):
         raise ValueError("not a proposal from 'coop-webshops'")
-    table["shops"] = sorted([row for row in table["shops"] if row["municipality_code"] not in codes]
+    named = {row["store_id"] for row in proposal["shops"]}
+    decided = [row for row in table["shops"] if row["municipality_code"] in codes and row.get("owner_decision") and row["store_id"] not in named]
+    without = {code: {identity: why for identity, why in shops.items() if identity not in {row["store_id"] for row in decided}}
+               for code, shops in proposal["without"].items()}
+    table["shops"] = sorted([row for row in table["shops"] if row["municipality_code"] not in codes] + decided
                             + [{**row, "captured_at": proposal["captured_at"]} for row in proposal["shops"]],
                             key=lambda row: (row["municipality_code"], row["ledger_account_number"]))
-    table["without"] = dict(sorted({**table["without"], **proposal["without"]}.items()))
+    table["without"] = dict(sorted({**table["without"], **without}.items()))
     path.write_text(json.dumps(table, ensure_ascii=False, indent=1) + "\n", encoding="utf-8", newline="\n")
     return {"municipalities": sorted(codes), "shops": len(proposal["shops"]), "webshops_in_all": len({r["pickup_store_id"] for r in table["shops"]})}

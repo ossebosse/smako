@@ -70,6 +70,14 @@ def test_a_read_proposal_replaces_only_its_own_municipalities(tmp_path):
     assert [(r["municipality_code"], r["store_id"], r.get("captured_at")) for r in saved["shops"]] == [
         ("1111", "3", "2027-01-02"), ("2222", "2", None)]
     assert saved["source"] == "s" and saved["without"] == {"1111": {}}
+    # The owner's own decision about a shop stays until Coop names a webshop for it.
+    decided = {**row, "store_id": "9", "ledger_account_number": "900", "owner_decision": "sells food too"}
+    path.write_text(json.dumps({**saved, "shops": [*saved["shops"], decided]}), "utf-8")
+    review.accept({**proposal, "without": {"1111": {"9": "none", "8": "none"}}}, path=path)
+    saved = review.read_table(path)
+    assert decided in saved["shops"] and saved["without"] == {"1111": {"8": "none"}}
+    review.accept({**proposal, "shops": [{**row, "store_id": "9", "pickup_store_id": "900"}]}, path=path)
+    assert [r["pickup_store_id"] for r in review.read_table(path)["shops"] if r["store_id"] == "9"] == ["900"]
     with pytest.raises(ValueError, match="not a proposal"):
         review.accept({**proposal, "without": {"2222": {}}}, path=path)
 

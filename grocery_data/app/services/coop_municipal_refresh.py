@@ -10,10 +10,7 @@ from grocery_data.app.services.freshness import price_max_age
 # In Coop's own shop register, but not grocery shops. Reviewed by number, never by name.
 # 3709: "Coop Kök och Café" in Karlstad. Its page at coop.se is gone (404 on 2026-12-30), so
 # it was asked again and again for campaigns that a café does not have.
-# 2477: "Stora Coop Hus&Trädgård Skellefteå", a building and garden shop 100 metres from Stora
-# Coop Sörböle: paint, grills, bathrooms and plants. Coop names no webshop for it, and its page
-# had no offers on 2026-12-30.
-NOT_GROCERY_SHOPS = frozenset({"2477", "3709"})
+NOT_GROCERY_SHOPS = frozenset({"3709"})
 
 
 def update_selection(inventory, outcomes=None, *, previous=None, now=None):

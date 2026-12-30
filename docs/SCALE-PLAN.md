@@ -110,7 +110,8 @@ områdets. Därför tas detta reda på för varje ny kommun, innan den sätts i 
    ```
 3. Läs förslaget. `shops` är butikerna med nätbutik, och `without` de som inte har någon.
    `look_at` är varje Stora Coop som ingen nätbutik hittades för. Ta reda på varför innan
-   du går vidare. Hus & Trädgård i Skellefteå är till exempel en byggbutik.
+   du går vidare, och fråga ägaren. Hus & Trädgård i Skellefteå har Sörböles priser efter
+   ägarens beslut. En sådan rad har `owner_decision` och ligger kvar när kommunen kontrolleras igen.
 4. Skriv in det i tabellen (`services/fixtures/coop_webshops.json`), i en gren:
    ```
    python -m grocery_data.municipal_cli coop-webshops --accept forslag.json
