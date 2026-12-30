@@ -1187,6 +1187,24 @@ förpackningens vikt gånger Matvaretabellens ätbara andel
 - **Ancho hos Willys** finns bara som hel torkad frukt. Recepten vill ha
   mald. Det är en lucka i sortimentet.
 
+## Granskade varor i hela Axfood och vanliga hyllnamn (2026-12-30)
+
+En artikel som granskats hos Willys, Hemköp eller City Gross gäller i alla tre
+(`ARTICLE_FAMILIES`, ägarbeslut 2026-11-07 och 2026-11-20). Uppslaget av kandidater
+(`intake_product_links.search_positions`) var till 2026-12-30 nycklat per kedja, så
+Willys fick aldrig det som granskats hos Hemköp om inte hyllnamnet råkade säga
+livsmedlet. Nu är uppslag och godkännande nycklade lika. Uppslaget godkänner inget:
+namn, märke, förpackning och alla övriga spärrar prövas som förut.
+
+Torr vetepasta godkänns också när hyllnamnet säger både form och "pasta" ("Fusilli
+Pasta", "Pasta Penne Rigate", "Snabbmakaroner"). De nya namnen kräver torrhyllan, och
+när butiken anger innehåll får det bara vara vete. Färsk, fryst, fylld och färdig
+pasta samt pasta av ägg, bönor, linser eller majs är andra livsmedel. Formen avgör
+fortfarande vad ett recept på spagetti får. "Rismjöl Glutenfritt" är rismjöl.
+
+Uppmätt på två aktiva listor: Willys Åkersberga täcker 2 436 av 2 979 middagar mot
+2 369 före, Willys Lund 2 415 mot 2 353 och Hemköp Karhögstorg 1 898 mot 1 859.
+
 ## Ordinarie pris från ICA-butikers kampanjer (ägarbeslut 2026-12-17)
 
 De flesta ICA-butiker finns i Smako bara genom sina kampanjer. Kampanjen visar
