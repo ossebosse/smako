@@ -1244,7 +1244,7 @@ Tre orsaker:
    2026-12-13) och P.A.N:s förkokta majsmjöl ("Majsmjöl Vitt Fint"). Majsmjölet och
    jordnötterna godtas bara när butikens förteckning säger förkokt respektive jordnötter
    utan salt. En svensk matbutik
-   får inte sälja vin över 3,5 %, så allt matlagningsvin på hyllan är samma lätta vin som
+   får inte sälja vin över 2,25 %, så allt matlagningsvin på hyllan är samma lätta vin som
    Zetas granskade. Rökt, marinerad och smaksatt tempeh, malen fänkål, färsk fänkål,
    suckat, rivet skal och saltat matlagningsvin är andra varor.
 3. **Willys sortiment saknar vinäger, matlagningsvin, ättiksprit, mannagryn och
