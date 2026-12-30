@@ -1,3 +1,8 @@
+# 2026-12-30: Hemköps ordinarie priser finns kvar efter kampanjen, 47 kommuner i drift
+
+App `app-08fd4e00ac96-7e1fd930`, schemaläggare **source-ops-08fd4e00ac96**,
+aktiverad 02:50 UTC. [Aktiveringsjournal](releases/main-20261230/ACTIVATED.md).
+
 # 2026-12-29 på dagen: Smako finns i 38 kommuner, 17 till är registrerade
 
 App `app-dad4ed2d5f81-6d02aebf`, schemaläggare **source-ops-dad4ed2d5f81**,
