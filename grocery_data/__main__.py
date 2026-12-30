@@ -53,6 +53,9 @@ from grocery_data.app.domain.community_evidence import (
     EvidenceVerificationStatus,
     ModerationDecision,
 )
+from grocery_data.app.domain.coop_syd_base import WEBSHOP_MUNICIPALITY as COOP_WEBSHOP_MUNICIPALITY
+from grocery_data.app.domain.coop_syd_base import WEBSHOP_SEARCH as COOP_WEBSHOP_SEARCH
+from grocery_data.app.domain.municipality import municipality_name
 from grocery_data.app.domain.physical_price import (
     PhysicalPriceComparison,
     PhysicalPriceObservation,
@@ -82,7 +85,6 @@ from grocery_data.app.services.coop_online_context_activation import (
     CoopOnlineContextActivationService,
 )
 from grocery_data.app.services.coop_refresh_configuration import (
-    COOP_STOCKHOLM_ONLINE_CONTEXT_IDS,
     COOP_VERIFIED_ONLINE_CONTEXT_IDS,
     assess_coop_refresh_configuration,
 )
@@ -526,20 +528,13 @@ _GLOBAL_OWN_COLLECTION_CONTEXTS = {Chain.LIDL: "Sverige"}
 # than one of these cities must still schedule exactly one catalogue job.
 _COOP_ONLINE_CONTEXT_CITIES: dict[str, frozenset[str]] = {
     "730400": frozenset({"lund", "hjärup", "hjarup", "malmö", "malmo"}),
-    # Owner decision 2026-12-21: each Stockholm store's own webshop is one
-    # context of its own. All six belong to the municipality's refresh city.
-    **{context_id: frozenset({"stockholm"}) for context_id in COOP_STOCKHOLM_ONLINE_CONTEXT_IDS},
+    # Owner decisions 2026-12-21 and 2026-12-30: each webshop is one context of
+    # its own and belongs to its shops' municipality.
+    **{context_id: frozenset({municipality_name(code).casefold()})
+       for context_id, code in COOP_WEBSHOP_MUNICIPALITY.items()},
 }
-# The pickup search that lists each context (the store's own town, as in the
-# 2026-12-20/21 pilot). Contexts without an entry use the requested city.
-_COOP_ONLINE_DISCOVERY_CITIES = {
-    "016041": "Stockholm",
-    "016170": "Spånga",
-    "030500": "Vällingby",
-    "035000": "Stockholm",
-    "252700": "Stockholm",
-    "256600": "Stockholm",
-}
+# The pickup search that lists each context. Contexts without an entry use the requested city.
+_COOP_ONLINE_DISCOVERY_CITIES = COOP_WEBSHOP_SEARCH
 _COOP_ONLINE_PARALLEL_DEFAULT = 3
 _COOP_ONLINE_PARALLEL_MAX = 7
 

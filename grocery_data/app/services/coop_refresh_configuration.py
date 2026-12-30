@@ -10,14 +10,15 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+from grocery_data.app.domain.coop_syd_base import WEBSHOP_SEARCH
+
 COOP_VERIFIED_ONLINE_CONTEXT_ID = "730400"
-# Owner decision 2026-12-21: the six Stockholm (0180) store-picked online shops,
-# each the Coop store's own webshop (its ledger account in Coop's public store
-# registry equals the context ID). Verified by two isolated pilot collections
-# 2026-12-20/21; see docs/sources/coop.md. Anything else still fails closed.
-COOP_STOCKHOLM_ONLINE_CONTEXT_IDS = ("016041", "016170", "030500", "035000", "252700", "256600")
+# Owner decisions 2026-12-21 (Stockholm) and 2026-12-30 (everywhere): the webshops
+# named shop by shop, with Coop's own evidence, in services/fixtures/coop_webshops.json;
+# see docs/sources/coop.md. Anything else still fails closed.
+COOP_STORE_WEBSHOP_CONTEXT_IDS = tuple(sorted(WEBSHOP_SEARCH))
 COOP_VERIFIED_ONLINE_CONTEXT_IDS = frozenset(
-    {COOP_VERIFIED_ONLINE_CONTEXT_ID, *COOP_STOCKHOLM_ONLINE_CONTEXT_IDS}
+    {COOP_VERIFIED_ONLINE_CONTEXT_ID, *COOP_STORE_WEBSHOP_CONTEXT_IDS}
 )
 
 
@@ -69,7 +70,7 @@ def assess_coop_refresh_configuration(
 ) -> CoopRefreshConfiguration:
     """Assess the exact shared scheduler/application Coop policy.
 
-    ``730400`` is required; the reviewed Stockholm contexts may be added.
+    ``730400`` is required; the reviewed store webshops may be added.
     Any other identifier fails the production preflight rather than silently
     broadening the crawl boundary.
     """
@@ -116,7 +117,7 @@ def require_coop_refresh_configuration(
 
 
 __all__ = [
-    "COOP_STOCKHOLM_ONLINE_CONTEXT_IDS",
+    "COOP_STORE_WEBSHOP_CONTEXT_IDS",
     "COOP_VERIFIED_ONLINE_CONTEXT_ID",
     "COOP_VERIFIED_ONLINE_CONTEXT_IDS",
     "CoopRefreshConfiguration",

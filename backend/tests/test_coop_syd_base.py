@@ -10,6 +10,7 @@ from app.models import OfferMetadata, Product, SourceProvenance, Store
 from app.providers.coop_syd_base import CoopSydBaseProvider, assigned_stores
 from app.providers.federated import FederatedGroceryPriceProvider
 
+from grocery_data.app.domain import coop_syd_base as table
 from grocery_data.tests.test_coop_municipality import inventory as real_inventory
 
 OBSERVED = datetime(2026, 10, 29, 9, tzinfo=UTC)
@@ -225,6 +226,50 @@ async def test_stockholm_webshop_never_prices_another_store():
     stores = await provider.find_stores("11366")
     assert "3706" not in {s.physical_store_external_id for s in stores}
     assert provider.report()["stora_coop_syd_base"]["stores"]["3706"]["status"] == "source_unavailable"
+
+
+def reviewed(monkeypatch, code):
+    """An approved store list with this municipality's shops, from the table and its evidence."""
+    rows = [row for row in table.read_table()["shops"] if row["municipality_code"] == code]
+    monkeypatch.setattr("app.providers.coop_syd_base.approved_inventory", lambda inventory, *, include_xtra: {
+        row["store_id"]: {"name": row["store_name"], "address": row["store_address"], "postal_code": row["store_postal_code"],
+                          "city": "Orten", "source_fields": {"source_id_namespace": "coop-public-store-registry",
+                                                             "ledger_account_number": row["ledger_account_number"]}}
+        for row in rows})
+    return {"area": {"municipality_code": code}}
+
+
+async def test_shops_that_share_the_areas_webshop_get_its_prices_and_it_is_read_once(monkeypatch):
+    """Owner decision 2026-12-30: Tomtebo in Umeå has no webshop of its own; Coop serves it from Ersboda's."""
+    inv = reviewed(monkeypatch, "2480")
+    shops, reads = [webshop("231400")], []
+
+    class Counting(Provider):
+        async def get_store_products(self, store):
+            reads.append(store)
+            return await super().get_store_products(store)
+
+    own = Counting([s for s, _p in shops], {s.store_id: [p] for s, p in shops})
+    provider = CoopSydBaseProvider(Provider(), own, inventory=inv)
+    by_identity = {s.physical_store_external_id: s for s in await provider.find_stores("90422")}
+    assert set(by_identity) == {"1437", "3516"} and reads == ["online-231400"]
+    ids = set()
+    for identity, store in by_identity.items():
+        (row,) = await provider.get_store_products(store.store_id)
+        assert row.source_provenance.provider_store_id == "231400" and row.store_name == store.name and row.price == 15.5
+        ids.add(row.product_id)
+        assert row.product_id.endswith(":stora-syd:" + identity)
+    assert len(ids) == 2
+    report = provider.report()["stora_coop_syd_base"]
+    assert report["stores"]["232400"]["status"] == "source_unavailable"  # Avion's own is missing: only Avion waits.
+    assert report["stores"]["3516"]["source_context_id"] == "231400"
+
+
+async def test_helsingborgs_stora_coop_have_coop_online_syd(monkeypatch):
+    provider = CoopSydBaseProvider(Provider(), source(), inventory=reviewed(monkeypatch, "1283"))
+    stores = await provider.find_stores("25220")
+    assert {s.physical_store_external_id for s in stores} == {"3852", "3854"}
+    assert all("Syd" not in s.name and s.price_label == "Ordinarie pris" for s in stores)
 
 
 async def test_own_finds_a_webshop_by_exact_id_without_a_pickup_link():

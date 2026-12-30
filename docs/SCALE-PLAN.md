@@ -29,7 +29,7 @@ Listan med de 40 kommunerna kommer från SCB, folkmängd 30 september 2026
 | Kedja | Vad kön hämtar | Vad som saknas |
 |---|---|---|
 | Hemköp | Butiker, kampanjer och fullt sortiment per nätbutik | Nätbutiker under 8 000 varor godkänns i kön när två fullständiga hämtningar visar samma storlek. Före drift läggs gränsen in i koden efter granskning. En butik som Hemköp själv säger saknar varor på nätet (Västerås C, 28 december) räknas som svarad och frågas igen nästa vecka; `status` visar den under `no_online_catalog` |
-| Coop, X:-tra | Butiker och kampanjer. Fullt sortiment för de godkända nätbutikerna | Nya nätbutiker måste hittas och godkännas en och en |
+| Coop, X:-tra | Butiker och kampanjer. Fullt sortiment för varje Stora Coops nätbutik (ägarbeslut 2026-12-30, 51 nätbutiker, [underlag](sources/coop.md)) | Mindre butiker med egen nätbutik (nio) ingår inte |
 | City Gross | Butiker och det kedjan publicerar per butik | – |
 | Lidl | Butiker | Rikslistan och reklambladet: en hämtning delas av alla kommuner samma dag, i högst fyra timmar |
 | Willys | Kampanjblad. Fullt sortiment tas emot från ägarens dator (`willys`) | Datorn måste vara igång |
@@ -96,6 +96,32 @@ kopia 34 sekunder i stället för 337, och den är 0,6 GB.
 vanlig kommun. Ett släpp skriver upp till fyra samtidigt innan sidan byts, så räkna med
 ungefär 40 minuters förberedelse med alla kommuner. En kölista utan fil läses aldrig in i minnet
 vid start. Kommunen är borta tills filen är skriven.
+
+## Coops nätbutiker i en ny kommun (ägarbeslut 2026-12-30)
+
+En Coop-butik med egen nätbutik får grundpriser från den. En Stora Coop utan egen får
+områdets. Därför tas detta reda på för varje ny kommun, innan den sätts i drift:
+
+1. Slå på kommunen i kön. Kön läser Coops butikslista tillsammans med kampanjerna.
+2. Fråga Coop, i schemaläggarens container. Kommandot ställer en fråga per ort, högst en
+   varannan sekund, och ändrar ingenting:
+   ```
+   python -m grocery_data.municipal_cli coop-webshops --municipality 1480 > forslag.json
+   ```
+3. Läs förslaget. `shops` är butikerna med nätbutik, och `without` de som inte har någon.
+   `look_at` är varje Stora Coop som ingen nätbutik hittades för. Ta reda på varför innan
+   du går vidare, och fråga ägaren. Hus & Trädgård i Skellefteå har Sörböles priser efter
+   ägarens beslut. En sådan rad har `owner_decision` och ligger kvar när kommunen kontrolleras igen.
+4. Skriv in det i tabellen (`services/fixtures/coop_webshops.json`), i en gren:
+   ```
+   python -m grocery_data.municipal_cli coop-webshops --accept forslag.json
+   ```
+5. Slå ihop och släpp. Sedan hämtar kön nätbutikerna, ungefär en halvtimme var och en gång
+   i veckan.
+
+`municipal_cli add` säger nej (`coop_shops_not_reviewed`) så länge en Coop-butik i
+kommunen inte är kontrollerad. Köns `status` visar samma sak under `coop_shops_not_reviewed`,
+även när en ny Coop öppnar i en kommun som redan är i drift.
 
 ## Sätta en kommun i drift (2026-12-29)
 

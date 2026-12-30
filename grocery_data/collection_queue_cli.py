@@ -19,6 +19,7 @@ from datetime import UTC, datetime
 
 from grocery_data.app.domain.municipality import municipality_name
 from grocery_data.app.services import collection_queue as cq
+from grocery_data.app.services.coop_webshop_review import not_reviewed
 
 # Words the source jobs use when a shop's site has refused us.
 REFUSED = ("access_stop", "accesschallenge", "access_challenge", "ratelimitstop", "blocked", "forbidden")
@@ -228,7 +229,10 @@ def main(argv=None) -> int:
         queue["lanes"] = sorted(set(queue["lanes"]) | set(args.lane) if on else set(queue["lanes"]) - set(args.lane))
         cq.write_json(root / "queue.json", queue)
         cq.read_queue(root)
-    print(json.dumps(cq.status_report(root, live_codes(), now=datetime.now(UTC)), ensure_ascii=False, indent=1))
+    report = cq.status_report(root, live_codes(), now=datetime.now(UTC))
+    # Also a shop that has opened since: nobody has looked up its webshop yet (municipal_cli coop-webshops).
+    waiting = {code: names for code in sorted({*report["municipalities"], *report["live_elsewhere"]}) if (names := not_reviewed(code))}
+    print(json.dumps({**report, "coop_shops_not_reviewed": waiting}, ensure_ascii=False, indent=1))
     return 0
 
 
