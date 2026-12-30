@@ -13,10 +13,9 @@ from dataclasses import dataclass
 from grocery_data.app.domain.coop_syd_base import WEBSHOP_SEARCH
 
 COOP_VERIFIED_ONLINE_CONTEXT_ID = "730400"
-# Owner decisions 2026-12-21 (Stockholm) and 2026-12-30 (every Stora Coop): the
-# webshops named shop by shop in coop_syd_base, with the evidence in
-# connectors/coop/fixtures/stora_coop_webshops_2026_12_30.json; see
-# docs/sources/coop.md. Anything else still fails closed.
+# Owner decisions 2026-12-21 (Stockholm) and 2026-12-30 (everywhere): the webshops
+# named shop by shop, with Coop's own evidence, in services/fixtures/coop_webshops.json;
+# see docs/sources/coop.md. Anything else still fails closed.
 COOP_STORE_WEBSHOP_CONTEXT_IDS = tuple(sorted(WEBSHOP_SEARCH))
 COOP_VERIFIED_ONLINE_CONTEXT_IDS = frozenset(
     {COOP_VERIFIED_ONLINE_CONTEXT_ID, *COOP_STORE_WEBSHOP_CONTEXT_IDS}

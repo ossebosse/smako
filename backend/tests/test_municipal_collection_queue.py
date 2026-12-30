@@ -154,7 +154,7 @@ def test_a_new_coop_webshop_is_never_collected_before_it_is_approved(root):
 
     enable(root, "0180", "1480", "1283", lanes=("coop",))
     assert set(cq.lane_environment(root, "coop", "1480")["COOP_ONLINE_CONTEXT_IDS"].split(",")) == {"730400", *WEBSHOP_SEARCH}
-    assert cq.online_shops(root, "coop", "1480") == ["252500", "252600", "255500"] and len(cq.online_shops(root, "coop", "0180")) == 6
+    assert cq.online_shops(root, "coop", "1480") == ["126350", "126406", "252500", "252600", "255500"] and len(cq.online_shops(root, "coop", "0180")) == 6
     # Nykvarn has no Coop with a webshop, and Helsingborg's shops have Coop Online Syd from Lund's collection.
     assert cq.online_shops(root, "coop", "0140") == cq.online_shops(root, "coop", "1283") == []
 

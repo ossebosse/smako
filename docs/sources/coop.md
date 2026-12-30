@@ -864,7 +864,7 @@ butiksregister är samma som nätbutikens id:
 | Stora Coop Västberga (2275) | 256600 | Stockholm |
 
 - Ägaren beslutade att varje nätbutiks ordinarie pris är baspris för just den
-  butiken (`coop-own-webshop-base-v1`, `coop_syd_base.OWN_WEBSHOP_TARGETS`).
+  butiken (`coop-own-webshop-base-v1`, `services/fixtures/coop_webshops.json`).
   Kampanjerna kommer som förut från butikens egna erbjudanden. En nätbutik utan
   användbar katalog lämnar bara den butiken utan baspris, och det redovisas.
   Den sätter aldrig pris på en annan butik. Lund och Malmö (730400) är
@@ -879,33 +879,39 @@ butiksregister är samma som nätbutikens id:
   Coop-butiker i kommunen har ingen egen nätbutik.
 - Återförsöksjobbet (`run_source_retry.py`) gäller fortfarande bara 730400.
 
-## Alla Stora Coop i de 55 kommunerna (ägarbeslut 2026-12-30)
+## Coops nätbutiker i de 55 kommunerna (ägarbeslut 2026-12-30)
 
 Den 30 december hade 7 av 59 Stora Coop grundpriser. De andra hade bara sina
 kampanjer. Ägaren beslutade att alla ska ha dem: från butikens egen nätbutik, eller
 från områdets när butiken inte har någon egen.
 
-Coops publika sökning av upphämtningsställen frågades en gång per ort (55 anrop,
-0,5 i sekunden). Svaret namnger varje butiks nätbutik (`storeId`):
+Samma dag beslutade ägaren att även mindre Coop-butiker med en egen nätbutik får
+grundpriser från den, och att varje ny kommun kontrolleras på samma sätt innan den
+sätts i drift (se SCALE-PLAN.md).
+
+Coops publika sökning av upphämtningsställen frågades en gång per ort (139 anrop,
+0,5 i sekunden, 353 butiker). Svaret namnger varje butiks nätbutik (`storeId`):
 
 | | Butiker | Bevis |
 |---|---|---|
-| Egen nätbutik | 49 | Butikens kontonummer i butiksregistret är nätbutikens id |
+| Stora Coop med egen nätbutik | 49 | Butikens kontonummer i butiksregistret är nätbutikens id |
 | Coop Online Syd | 6: Lund, Jägersro, Stadion, Råå, Väla, Härlöv | Upphämtningsstället på butikens adress hör till 730400 |
 | Områdets nätbutik | 3: Tomtebo (Ersbodas), Norrböle (Sörböles), Örnäset (Storhedens) | Upphämtningsstället på butikens adress hör till den nätbutiken |
-| Ingen | 1: Hus & Trädgård i Skellefteå | Säljer inte mat |
+| Mindre butiker med egen nätbutik | 14: Hagastaden, Daglivs, Träkvista, Västerhaninge Centrum, Tyresö Centrum, Sveaplan i Eskilstuna, Kolla Parkstad, Eriksberg, Gamlestaden, Pilgatan i Västerås, Byske, Jörn, Lövånger, Burträsk | Som ovan |
+| Stora Coop utan | 1: Hus & Trädgård i Skellefteå | Bygg- och trädgårdsbutik bredvid Sörböle |
 
-- Tabellen finns i `coop_syd_base.py`, underlaget butik för butik i
-  `fixtures/stora_coop_webshops_2026_12_30.json`. Ett test jämför dem.
-- Provkön hämtar varje nätbutik en gång i veckan, en i taget: 45 nya om ungefär en
-  halvtimme var, alltså ett knappt dygn. Kampanjerna går före som vanligt.
+- Tabellen med Coops svar butik för butik är `services/fixtures/coop_webshops.json`.
+  Den skrivs av `municipal_cli coop-webshops`. Under `without` står de butiker som är
+  kontrollerade och saknar egen nätbutik.
+- Provkön hämtar varje nätbutik en gång i veckan, en i taget: 57 nya om ungefär en
+  halvtimme var, alltså drygt ett dygn. Kampanjerna går före som vanligt.
 - En delad nätbutik läses en gång och ger pris åt alla sina butiker. En nätbutik som
   inte har hämtats, eller inte klarar kontrollerna (minst 8 000 varor), lämnar bara
   sina egna butiker utan grundpris.
 - Priserna är butikens nätpriser. Kampanjerna kommer som förut från butikens sida.
-- Mindre Coop-butiker ingår inte. Nio av dem har också en egen nätbutik: Träkvista,
-  Västerhaninge, Tyresö Centrum, Sveaplan i Eskilstuna, Gamlestaden, Eriksberg,
-  Pilgatan i Västerås, Byske och Jörn.
+- En mindre butik utan egen nätbutik lånar aldrig områdets priser.
+- En liten butik kan ha färre än 8 000 varor. Då godkänns den inte förrän gränsen för
+  just den nätbutiken är granskad mot en fullständig hämtning, som för Hagastaden.
 
 ## `nutritionCode` i butikserbjudanden (2026-12-22)
 

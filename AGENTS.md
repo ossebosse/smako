@@ -252,14 +252,16 @@
   keep each destination's own campaigns and exclude smaller Coop/X:-tra stores.
   This explicitly authorizes the Lund/Malmö association and beta activation.
 - Owner decision 2026-12-30: every Stora Coop has ordinary prices from its own
-  Coop webshop, or from its area's when it has none of its own. The shops, their
-  webshops and Coop's own evidence are in `coop_syd_base.py` and
-  `stora_coop_webshops_2026_12_30.json`; the collection queue fetches them.
-  Smaller Coop shops are not included, except Hagastaden and Daglivs (2026-12-21).
+  Coop webshop, or from its area's when it has none of its own. A smaller Coop
+  has them only from a webshop of its own. The shops, their webshops and Coop's
+  own evidence are in `services/fixtures/coop_webshops.json`; the collection
+  queue fetches them. Every new municipality is looked up the same way before it
+  goes live (`municipal_cli coop-webshops`, docs/SCALE-PLAN.md); `add` refuses
+  until it is done.
 - Production Coop crawling is restricted to
   `COOP_ALLOW_FULL_CRAWL=true` and `COOP_ONLINE_CONTEXT_IDS=730400`. Never
   broaden this allowlist without separately verified source and scope evidence.
-  The queue has its own list: 730400 and the webshops named in `coop_syd_base.py`.
+  The queue has its own list: 730400 and the webshops in `coop_webshops.json`.
 - Refreshes must retain valid LKG data on failure, validate candidates before
   atomic activation, report truthful source age, and use the shared operation
   lock. Never overlap a full refresh, source retry, backup or activation.

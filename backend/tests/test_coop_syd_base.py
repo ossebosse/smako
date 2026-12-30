@@ -1,10 +1,8 @@
 """Explicit owner policy, exact public destinations and ordinary checkout."""
 
-import json
 from copy import deepcopy
 from datetime import UTC, date, datetime
 from functools import lru_cache
-from pathlib import Path
 
 import pytest
 from app.errors import PriceProviderError
@@ -15,7 +13,6 @@ from app.providers.federated import FederatedGroceryPriceProvider
 from grocery_data.app.domain import coop_syd_base as table
 from grocery_data.tests.test_coop_municipality import inventory as real_inventory
 
-EVIDENCE = Path(table.__file__).parents[1] / "connectors/coop/fixtures/stora_coop_webshops_2026_12_30.json"
 OBSERVED = datetime(2026, 10, 29, 9, tzinfo=UTC)
 _inventory = lru_cache(maxsize=2)(real_inventory)
 
@@ -232,8 +229,8 @@ async def test_stockholm_webshop_never_prices_another_store():
 
 
 def reviewed(monkeypatch, code):
-    """An approved store list with this municipality's shops, from the evidence behind the table."""
-    rows = [row for row in json.loads(EVIDENCE.read_text(encoding="utf-8"))["rows"] if row["municipality_code"] == code]
+    """An approved store list with this municipality's shops, from the table and its evidence."""
+    rows = [row for row in table.read_table()["shops"] if row["municipality_code"] == code]
     monkeypatch.setattr("app.providers.coop_syd_base.approved_inventory", lambda inventory, *, include_xtra: {
         row["store_id"]: {"name": row["store_name"], "address": row["store_address"], "postal_code": row["store_postal_code"],
                           "city": "Orten", "source_fields": {"source_id_namespace": "coop-public-store-registry",

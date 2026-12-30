@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import re
 from pathlib import Path
 from types import SimpleNamespace
@@ -21,26 +20,24 @@ from grocery_data.app.services.coop_refresh_configuration import (
 STOCKHOLM = {"016041", "016170", "030500", "035000", "252700", "256600"}
 
 
-EVIDENCE = json.loads((Path(table.__file__).parents[1] / "connectors/coop/fixtures"
-                       / "stora_coop_webshops_2026_12_30.json").read_text(encoding="utf-8"))["rows"]
+SHOPS = table.read_table()["shops"]
 
 
 def test_every_assignment_is_what_coop_itself_says_about_that_shop() -> None:
     """The shop's ledger account is the webshop's id, or the pickup search names the webshop at its address."""
-    assert len(EVIDENCE) == len({row["store_id"] for row in EVIDENCE}) == 60
-    codes = {*table.TARGETS, *table.WEBSHOP_MUNICIPALITIES}
-    assert {(code, shop, *pair) for code in codes for shop, pair in table.assignments(code).items()} == {
-        (row["municipality_code"], row["store_id"], row["ledger_account_number"], row["pickup_store_id"]) for row in EVIDENCE}
+    assert len(SHOPS) == len({row["store_id"] for row in SHOPS})
+    skane = {row["municipality_code"] for row in SHOPS if row["pickup_store_id"] == table.SOURCE_CONTEXT_ID}
+    assert skane == {"1280", "1281", "1283", "1290"} and not any(table.webshops(code) for code in skane)
 
     def plain(text):
         return re.sub(r"\W", "", text).casefold()
 
-    for row in EVIDENCE:
+    for row in SHOPS:
         if row["ledger_account_number"] != row["pickup_store_id"]:
             assert plain(row["store_address"]) == plain(row["pickup_address"]), row["store_name"]
+            assert row["store_name"].startswith(("Stora Coop", "Coop Forum")), "a small shop never borrows prices"
         if row["pickup_store_id"] != table.SOURCE_CONTEXT_ID:
             assert table.WEBSHOP_SEARCH[row["pickup_store_id"]] == row["search"]
-    assert not set(table.TARGETS) & set(table.WEBSHOP_MUNICIPALITIES)
 
 
 def test_a_municipality_collects_each_of_its_webshops_once_and_none_of_skanes() -> None:
@@ -55,7 +52,7 @@ def test_a_municipality_collects_each_of_its_webshops_once_and_none_of_skanes() 
 
 
 def test_the_reviewed_webshops_are_the_only_additions() -> None:
-    assert STOCKHOLM < set(COOP_STORE_WEBSHOP_CONTEXT_IDS) and len(COOP_STORE_WEBSHOP_CONTEXT_IDS) == 51
+    assert STOCKHOLM < set(COOP_STORE_WEBSHOP_CONTEXT_IDS) and len(COOP_STORE_WEBSHOP_CONTEXT_IDS) == 63
     every = ",".join(["730400", *COOP_STORE_WEBSHOP_CONTEXT_IDS])
     ok = assess_coop_refresh_configuration(
         {"COOP_ALLOW_FULL_CRAWL": "true", "COOP_ONLINE_CONTEXT_IDS": every}

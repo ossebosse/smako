@@ -5,6 +5,7 @@ import shutil
 from datetime import UTC, datetime
 from pathlib import Path
 
+from grocery_data.app.services.coop_webshop_review import not_reviewed
 from grocery_data.app.services.municipal_rollout import add_municipality, refresh_scopes
 
 
@@ -28,9 +29,16 @@ def main(argv=None):
     handover = commands.add_parser("handover", help="move what the collection queue has fetched to the live site, before 'add'")
     handover.add_argument("--municipality", required=True)
     handover.add_argument("--apply", action="store_true", help="without it nothing is changed, only shown")
+    webshops = commands.add_parser("coop-webshops", help="ask Coop which webshop each Coop shop has, before 'add'")
+    webshops.add_argument("--municipality", action="append", default=[])
+    webshops.add_argument("--accept", type=Path, help="put a proposal that a person has read into the table (in the repository)")
     args = parser.parse_args(argv)
     if args.command == "handover":
         return _handover(args)
+    if args.command == "coop-webshops":
+        if bool(args.municipality) == bool(args.accept):
+            parser.error("choose --municipality or --accept")
+        return _coop_webshops(args)
     if args.command in {"list", "relay-scopes"}:
         scopes = refresh_scopes()
         if args.command == "relay-scopes":
@@ -62,9 +70,32 @@ def main(argv=None):
                 if report['status'] != 'PASS':
                     print(json.dumps(report, ensure_ascii=False))
                     return 2
+                if (waiting := not_reviewed(args.municipality)) or waiting is None:
+                    print(json.dumps({"status": "FAIL", "reason": "coop_shops_not_reviewed" if waiting else "no_coop_store_list",
+                                      "shops": waiting or [], "what_to_do": "municipal_cli coop-webshops, see docs/SCALE-PLAN.md"},
+                                     ensure_ascii=False))
+                    return 2
             result = add_municipality(args.municipality, args.postal_code, collected_by=args.collected_by, persist=True)
     print(json.dumps({"persisted": not args.dry_run, "registry": result,
                       "price_collection": "next_ordinary_refresh", "publication": "not_yet_verified"}, ensure_ascii=False))
+    return 0
+
+
+def _coop_webshops(args):
+    import asyncio
+
+    from grocery_data.app.services import coop_webshop_review as review
+
+    if args.accept:
+        print(json.dumps(review.accept(json.loads(args.accept.read_text(encoding="utf-8"))), ensure_ascii=False))
+        return 0
+    lists = {code: review.store_list(code) for code in args.municipality}
+    if missing := [code for code, inventory in lists.items() if inventory is None]:
+        print(json.dumps({"status": "FAIL", "reason": "no_coop_store_list", "municipalities": missing,
+                          "what_to_do": "let the collection queue fetch the Coop campaigns there first"}))
+        return 2
+    print(json.dumps(asyncio.run(review.review({code: review.shops_in(inventory) for code, inventory in lists.items()})),
+                     ensure_ascii=False, indent=1))
     return 0
 
 

@@ -53,11 +53,8 @@ from grocery_data.app.domain.community_evidence import (
     EvidenceVerificationStatus,
     ModerationDecision,
 )
-from grocery_data.app.domain.coop_syd_base import (
-    WEBSHOP_MUNICIPALITIES as COOP_WEBSHOP_MUNICIPALITIES,
-)
+from grocery_data.app.domain.coop_syd_base import WEBSHOP_MUNICIPALITY as COOP_WEBSHOP_MUNICIPALITY
 from grocery_data.app.domain.coop_syd_base import WEBSHOP_SEARCH as COOP_WEBSHOP_SEARCH
-from grocery_data.app.domain.coop_syd_base import webshops as coop_webshops
 from grocery_data.app.domain.municipality import municipality_name
 from grocery_data.app.domain.physical_price import (
     PhysicalPriceComparison,
@@ -534,7 +531,7 @@ _COOP_ONLINE_CONTEXT_CITIES: dict[str, frozenset[str]] = {
     # Owner decisions 2026-12-21 and 2026-12-30: each webshop is one context of
     # its own and belongs to its shops' municipality.
     **{context_id: frozenset({municipality_name(code).casefold()})
-       for code in COOP_WEBSHOP_MUNICIPALITIES for context_id in coop_webshops(code)},
+       for context_id, code in COOP_WEBSHOP_MUNICIPALITY.items()},
 }
 # The pickup search that lists each context. Contexts without an entry use the requested city.
 _COOP_ONLINE_DISCOVERY_CITIES = COOP_WEBSHOP_SEARCH

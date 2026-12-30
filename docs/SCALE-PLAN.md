@@ -97,6 +97,31 @@ vanlig kommun. Ett släpp skriver upp till fyra samtidigt innan sidan byts, så 
 ungefär 40 minuters förberedelse med alla kommuner. En kölista utan fil läses aldrig in i minnet
 vid start. Kommunen är borta tills filen är skriven.
 
+## Coops nätbutiker i en ny kommun (ägarbeslut 2026-12-30)
+
+En Coop-butik med egen nätbutik får grundpriser från den. En Stora Coop utan egen får
+områdets. Därför tas detta reda på för varje ny kommun, innan den sätts i drift:
+
+1. Slå på kommunen i kön. Kön läser Coops butikslista tillsammans med kampanjerna.
+2. Fråga Coop, i schemaläggarens container. Kommandot ställer en fråga per ort, högst en
+   varannan sekund, och ändrar ingenting:
+   ```
+   python -m grocery_data.municipal_cli coop-webshops --municipality 1480 > forslag.json
+   ```
+3. Läs förslaget. `shops` är butikerna med nätbutik, och `without` de som inte har någon.
+   `look_at` är varje Stora Coop som ingen nätbutik hittades för. Ta reda på varför innan
+   du går vidare. Hus & Trädgård i Skellefteå är till exempel en byggbutik.
+4. Skriv in det i tabellen (`services/fixtures/coop_webshops.json`), i en gren:
+   ```
+   python -m grocery_data.municipal_cli coop-webshops --accept forslag.json
+   ```
+5. Slå ihop och släpp. Sedan hämtar kön nätbutikerna, ungefär en halvtimme var och en gång
+   i veckan.
+
+`municipal_cli add` säger nej (`coop_shops_not_reviewed`) så länge en Coop-butik i
+kommunen inte är kontrollerad. Köns `status` visar samma sak under `coop_shops_not_reviewed`,
+även när en ny Coop öppnar i en kommun som redan är i drift.
+
 ## Sätta en kommun i drift (2026-12-29)
 
 Det kön redan har hämtat flyttas till driften. Inget hämtas en gång till. Kör i
