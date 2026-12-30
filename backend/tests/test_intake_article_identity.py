@@ -86,3 +86,33 @@ def test_retrieval_finds_the_article_through_bound_facts():
                                product_search_cache=SimpleNamespace(get_or_compute=lambda _key, compute: compute()))
     assert search_positions(prepared, facts).get(row["name"]) == frozenset({0})
     assert search_positions(prepared).get(row["name"]) is None
+
+
+def found_in(store_id, evidence, *, article=None):
+    product = new_collection(evidence)
+    product.store_id = store_id
+    fact = bound_fact(product, article or evidence["retailer_product_id"])
+    prepared = SimpleNamespace(universe=SimpleNamespace(products=[product]),
+                               product_search_cache=SimpleNamespace(get_or_compute=lambda _key, compute: compute()))
+    return product, fact, search_positions(prepared, {(product.store_id, product.product_id): fact})
+
+
+@pytest.mark.parametrize("chain", ["willys", "hemkop", "citygross"])
+def test_every_accepted_article_is_also_looked_up_in_the_other_axfood_chains(chain):
+    """Oatly's oat cream was reviewed at Hemköp and sold at Willys, but Willys never got it."""
+    accepted = 0
+    for key, row, evidence in CASES:
+        if evidence["store_id"].split(":")[1] not in {"willys", "hemkop", "citygross"}:
+            continue
+        product, fact, found = found_in(f"context:{chain}:another-store", evidence)
+        if compatible(key, product, fact):
+            accepted += 1
+            assert found.get(row["name"]) == frozenset({0}), (row["name"], evidence["store_id"])
+    assert accepted >= 100
+
+
+def test_the_lookup_stays_inside_the_article_family():
+    row, evidence = next((r, e) for _, r, e in CASES if r["name"] == "havregrädde" and "hemkop" in e["store_id"])
+    assert found_in("context:willys:another-store", evidence)[2].get(row["name"])
+    assert not found_in("context:coop:another-store", evidence)[2].get(row["name"])
+    assert not found_in("context:willys:another-store", evidence, article="other-article")[2].get(row["name"])

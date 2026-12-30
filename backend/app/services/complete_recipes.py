@@ -463,6 +463,33 @@ def project_retained_frozen_form(product, fact):
     return product
 
 
+# 2026-12-30: most shelf names say both the shape and "pasta" ("Fusilli Pasta",
+# "Pasta Penne Rigate", "Farfalle Nr 78 Pasta"), and only the bare shape was
+# accepted, so a store's plain and often cheapest pasta was left out.
+_NAMED_PASTA = re.compile(
+    r"(?:(?:durum|form|snabb|fullkorns)?pasta )?(?:mezzi )?"
+    r"(?:spaghetti|spagetti|penne(?: ziti)?|fusilli|(?:snabb|ideal)?makaroner|tagliatelle|rigatoni|farfalle|linguine|orecchiette)"
+    r"(?: rigate| rigati| klassiska| klippt| al bronzo| fullkorn| eko| ekologisk| ekologiska| krav| nr ?\d+| no ?\d+)*"
+    r"(?: (?:durum|snabb|fullkorns|fullkorn)?pasta)?(?: eko| ekologisk| fullkorn| krav)*")
+_PASTA_FORMULA = re.compile(
+    r"(?:ingredienser|pasta|av|och|mjöl|fullkornsmjöl|semolina|semolinamjöl|durumvete|durumvetemjöl|vete|vetemjöl"
+    r"|italienskt|italien|eu|sverige|råvaruursprung|ursprung|krav|ekologisk|ekologiska|ekologiskt|ingrediens|märkningen"
+    r"|verifierar|hög|standard|för|hållbar|jordbruk|\d+)")
+
+
+def _named_dry_wheat_pasta(label, category, declared):
+    """Shape and "pasta" on the dry shelf, and nothing but wheat when declared.
+
+    Fresh, frozen, filled and ready-made pasta, and pasta of eggs, beans, lentils
+    or maize, are other foods: their words are not in the name pattern, and a
+    declaration that says anything but wheat refuses the product.
+    """
+    if not _NAMED_PASTA.fullmatch(label) or re.search(r"färsk|fryst|frys|kyl|färdig|portion|barn|månader|kött|vegetarisk", category):
+        return False
+    words = re.findall(r"[^\W_]+", re.split(r"\bfår\b|\bdurumvetets\b", declared)[0])
+    return not words or ("vete" in " ".join(words) and all(_PASTA_FORMULA.fullmatch(w) for w in words))
+
+
 def _whole_food_identity(canonical, form, product, fact, requirements=()):
     """Whole-product label and declared form, never a substring suggestion.
 
@@ -634,6 +661,8 @@ def _whole_food_identity(canonical, form, product, fact, requirements=()):
             return form == "dry" and simple(r"(?:risoni|kritharaki|orzo)(?: pasta)?", "original|durumvete|durum")
         if canonical == "pasta" and "pack:stewing_macaroni" in requirements:
             return form == "dry" and simple(r"(?:gammaldags idealmakaroner|idealmakaroner gammaldags)")
+        if canonical == "pasta" and form == "dry" and _named_dry_wheat_pasta(label, category, declared):
+            return True
         return form == "dry" and simple(grains[canonical], "fullkorn|fullkorns|glutenfri|glutenfritt|snabb|original|durumvete|durum|malet|fint|finmalet|special|siktat|torkade|delade|skalade|split")
     legumes = {"kikärtor": "kikärtor|kikärter", "kidneybönor": "kidneybönor|röda kidneybönor", "svarta bönor": "svarta bönor", "bönor": "bönor|vita bönor|stora vita bönor|vita bönor stora", "majs": "majs|majskorn|sockermajs", "ärtor": "ärtor|ärter|gröna ärtor|gröna ärter"}
     if canonical in legumes:

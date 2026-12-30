@@ -26,7 +26,9 @@ INTAKE_IDENTITIES = {
     "mandel": ("as_sold", r"(?:sotmandel|mandel)(?: sot| naturell| naturella| hel| hela| skalad| skalade)*", "nuts"),
     "pumpakärnor": ("as_sold", r"pumpakarnor(?: naturell| naturella| skalade)*", "seed"),
     "solroskärnor": ("as_sold", r"solroskarnor(?: naturell| naturella| skalade)*", "seed"),
-    "rismjöl": ("dry", r"rismjol", "flour"),
+    # Risenta's flour is "Rismjöl" at Coop and ICA and "Rismjöl Glutenfritt" at
+    # Willys and Hemköp (2026-12-30). Rice has no gluten; it is the same bag.
+    "rismjöl": ("dry", r"rismjol(?: glutenfritt)?", "flour"),
 }
 INTAKE_PACK_KEYS = {
     "intake_butter": "smör", "intake_thyme": "timjan", "intake_rosemary": "rosmarin",
