@@ -291,7 +291,10 @@ def record(state, unit, *, status, started, finished, facts=None) -> dict:
     row = state.setdefault("units", {}).setdefault(unit["id"], {})
     if status == "ok" and facts.get("job_status") == "not_due":
         tries = max(1, row.get("missing_tries", 0), row.get("failures", 0))
-        row.update(kind=unit["kind"], last_attempt_at=started.isoformat(), next_attempt_at=(finished + wait(tries)).isoformat())
+        again = finished + wait(tries)
+        if unit.get("live") and unit["kind"] != "shop" and not row.get("failures") and not row.get("missing"):
+            again = rounds(unit["kind"], finished)[1]  # The chain has no shop there, or all have answered since this morning.
+        row.update(kind=unit["kind"], last_attempt_at=started.isoformat(), next_attempt_at=again.isoformat())
         return state
     asked = facts.pop("answers", {})
     selected = facts.pop("selected_shops", None)

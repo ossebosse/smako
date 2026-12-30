@@ -102,6 +102,20 @@ def test_nothing_due_yet_is_not_a_finished_round(status, good):
     assert cq.due_units([unit], state, now=asked + timedelta(minutes=15)) == [unit]
 
 
+@pytest.mark.parametrize("before,live,waits_for_morning", [
+    ({}, True, True), ({"failures": 1}, True, False), ({"missing": ["1"], "missing_tries": 1}, True, False), ({}, False, False)])
+def test_a_live_municipality_without_the_chain_is_asked_once_a_morning(before, live, waits_for_morning):
+    yesterday = datetime(2026, 12, 29, 8, 11, tzinfo=UTC)
+    at, morning = datetime(2026, 12, 30, 10, 0, tzinfo=UTC), datetime(2026, 12, 31, 4, 17, tzinfo=UTC)
+    unit = {"id": "0115", "kind": "offers", "shop": None, "municipality_code": "0115", "live": live}
+    state = {"units": {"0115": {"last_success_at": yesterday.isoformat(), **before}}}
+    cq.record(state, unit, status="ok", started=at, finished=at, facts={"job_status": "not_due", "shops": 0, "shops_ok": 0})
+    assert state["units"]["0115"]["next_attempt_at"] == (morning if waits_for_morning else at + timedelta(minutes=15)).isoformat()
+    if waits_for_morning:
+        assert cq.due_units([unit], state, now=morning - timedelta(minutes=1), live={"0115"}) == []
+        assert cq.due_units([unit], state, now=morning, live={"0115"}) == [unit]
+
+
 def test_a_shop_that_was_not_asked_is_still_missing(root):
     """2026-12-27: one of eight missing Coop shops was due, answered, and the other seven were forgotten."""
     unit, state = {"id": "0180", "kind": "offers"}, {}
