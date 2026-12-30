@@ -87,7 +87,7 @@ def prune_scope(root, *, protected_tokens, required_raw, now, apply=False, until
         safe_root(parent)
         if not parent.exists():
             continue
-        for path in parent.iterdir():
+        for path in sorted(parent.iterdir()):
             match = ATTEMPT.fullmatch(path.name)
             if match:
                 groups.setdefault(match[1], []).append(path)
@@ -96,7 +96,8 @@ def prune_scope(root, *, protected_tokens, required_raw, now, apply=False, until
     copies = (now - timedelta(days=setting("STORAGE_COPY_RETENTION_DAYS", 3, 2, 365))).timestamp()
     packing = (now - timedelta(days=setting("STORAGE_PACK_AFTER_DAYS", 1, 1, 365))).timestamp()
     candidates, folders = [], []
-    for identity, paths in groups.items():
+    # Oldest first: what the time does not reach is the newest.
+    for identity, paths in sorted(groups.items()):
         if identity in protected:
             continue
         inspected = [(path, inventory(path)) for path in paths]

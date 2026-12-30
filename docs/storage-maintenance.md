@@ -356,7 +356,8 @@ en torrkörning. Kvitto: `/opt/smako/evidence/image-retention/latest.json`.
 
 En image behålls om en container (körande eller stoppad) använder den, om den
 är den närmaste release-basen (återgång) till en använd image, om den är yngre
-än 7 dagar, om den är bland de tre nyaste i ett repository som en container
+än 2 dagar (ägarbeslut 2026-12-30, tidigare 7: flera släpp om dagen på 4–5 GB
+styck hade blivit 54 images och 122 GB), om den är bland de tre nyaste i ett repository som en container
 använder, om den har en tagg utanför `smako*` eller saknar tagg, eller om den
 står i `/opt/smako/image-retention-protect.txt` (id eller tagg per rad, för
 väntande arbete). Allt annat tas bort med `docker image rm <taggar>` utan
