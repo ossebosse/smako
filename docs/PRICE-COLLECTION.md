@@ -59,6 +59,19 @@ En observation före torsdagens start får inte skjuta upp torsdagshämtningen.
 Reläet och servern
 använder fortfarande sina befintliga arbetslås och publiceringskvitton.
 
+Willys varor utan varugrupp (2026-12-30): Willys säljer vinäger, matlagningsvin,
+ättiksprit, mannagryn och torra lasagneplattor på nätet, men visar dem inte i någon
+varugrupp som går att läsa (vinägerns egen grupp svarar 404). Därför saknades de i
+alla butiker, och en ensam Willys kunde inte täcka de middagar som behöver dem. En
+fullständig hämtning gör därför fem fasta sökningar i butikens egen sökning efter
+varugrupperna (`SEARCH_SUPPLEMENT` i `connectors/willys/models.py`, dokumentslaget
+`search_page`), med samma takt och samma stopp vid avvisning. En vara som också finns
+i en varugrupp behåller raden därifrån. Sökträffarna saknar varugrupp, och ingen
+hittas på. `source_artifact.py` kräver alla fem sökningar med alla sidor eller inga
+alls: en äldre reläversion skickar inga och godtas fortfarande. Servern måste därför
+få ändringen före reläet på ägarens dator. Ett nytt ord läggs till bara efter en
+kontroll att varan säljs men saknas i varugrupperna.
+
 `ICA_PRIMAT_BASE_ENABLED=true` låter det befintliga Primat-flödet planera en
 redan verifierad baskontext även innan den ingår i det aktiva prisunderlaget.
 Endast kommuner med exakt verifierade, fullständiga Primat-kontexter lämnar
