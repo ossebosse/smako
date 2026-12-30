@@ -72,15 +72,29 @@ def tidy_lane(root: Path, lane: str, code: str) -> None:
                       "removed_bytes": done.stdout.strip()[-200:]}), flush=True)
 
 
-def leave_ready(root: Path, lane: str, code: str) -> None:
+def leave_ready(root: Path, lane: str, code: str) -> bool:
     """The live site takes it over at its next pass (queue_served.py). Failing leaves yesterday's in use."""
     from grocery_data.app.services import queue_served
 
     try:
-        queue_served.leave_ready(root, lane, code)
+        return queue_served.leave_ready(root, lane, code)
     except (OSError, ValueError, RuntimeError) as exc:
         print(json.dumps({"event": "municipal_collection_not_left", "lane": lane, "municipality": code,
                           "error_type": type(exc).__name__}), flush=True)
+    return False
+
+
+def _has_news(row: dict, unit: dict, result: dict, now: datetime) -> bool:
+    """What is left makes the live site build the price list again, so nothing new is not left again.
+
+    A chain's job answers ``not_due`` when no shop was asked. On 2026-12-30 that was left every
+    quarter of an hour for a dozen municipalities, and Stockholm's list was built over and over.
+    Once a round it is still left: an earlier copy may have stopped before it left the morning's.
+    """
+    if (result.get("facts") or {}).get("job_status") != "not_due":
+        return True
+    left = row.get("left_at")
+    return not left or datetime.fromisoformat(left) < cq.rounds(unit["kind"], now)[0]
 
 
 def _yield_to_the_app() -> None:
@@ -125,8 +139,11 @@ def run_lane(root: Path, lane: str, live_codes: set[str], *, step: Callable[[Pat
         result = step(root, lane, due[0])
         cq.write_json(state_path, cq.record(state, due[0], status=result["status"], started=now, finished=clock(),
                                             facts=result.get("facts")))
-        if due[0]["live"] and due[0]["kind"] != "shop" and result["status"] == "ok":
-            leave_ready(root, lane, due[0]["municipality_code"])
+        row = state["units"][due[0]["id"]]
+        if (due[0]["live"] and due[0]["kind"] != "shop" and result["status"] == "ok" and _has_news(row, due[0], result, now)
+                and leave_ready(root, lane, due[0]["municipality_code"])):
+            row["left_at"] = clock().isoformat()
+            cq.write_json(state_path, state)
         steps, last = steps + 1, due[0]["municipality_code"]
         print(json.dumps({"event": "municipal_collection_step", "lane": lane, "unit": due[0]["id"], **result},
                          ensure_ascii=False), flush=True)
