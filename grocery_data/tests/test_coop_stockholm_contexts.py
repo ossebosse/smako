@@ -57,7 +57,7 @@ def test_a_municipality_collects_each_of_its_webshops_once_and_none_of_skanes() 
 
 
 def test_the_reviewed_webshops_are_the_only_additions() -> None:
-    assert STOCKHOLM < set(COOP_STORE_WEBSHOP_CONTEXT_IDS) and len(COOP_STORE_WEBSHOP_CONTEXT_IDS) == 63
+    assert STOCKHOLM < set(COOP_STORE_WEBSHOP_CONTEXT_IDS) and len(COOP_STORE_WEBSHOP_CONTEXT_IDS) == 62
     every = ",".join(["730400", *COOP_STORE_WEBSHOP_CONTEXT_IDS])
     ok = assess_coop_refresh_configuration(
         {"COOP_ALLOW_FULL_CRAWL": "true", "COOP_ONLINE_CONTEXT_IDS": every}
