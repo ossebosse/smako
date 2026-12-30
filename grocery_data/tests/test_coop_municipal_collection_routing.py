@@ -16,7 +16,7 @@ def configured(monkeypatch, tmp_path):
     return configure
 
 
-@pytest.mark.parametrize("code,city", [("1281", "Lund"), ("1280", "Malmö"), ("1480", "Göteborg")])
+@pytest.mark.parametrize("code,city", [("1281", "Lund"), ("1280", "Malmö"), ("1480", "Göteborg"), ("0140", "Nykvarn")])
 def test_exact_municipal_offers_replace_legacy_without_broadening_online(configured, code, city):
     configured(code, city)
     other = "Malmö" if city == "Lund" else "Lund"
@@ -28,8 +28,10 @@ def test_exact_municipal_offers_replace_legacy_without_broadening_online(configu
     assert managed[0]["city"] == city and managed[0]["municipality_code"] == code
     assert managed[0]["roles"] == ("offers",) and managed[0]["status"] == "not_applicable"
     baskets = [row for row in targets if row[2] == ("basket",)]
-    assert baskets == [(Chain.COOP, other if city == "Göteborg" else city, ("basket",))]
-    if city == "Göteborg":
+    # Göteborg's Stora Coop have webshops of their own; Lund and Malmö share one; Nykvarn has none.
+    expected = {"Göteborg": [city, other], "Nykvarn": [other]}.get(city, [city])
+    assert baskets == [(Chain.COOP, name, ("basket",)) for name in expected]
+    if city == "Nykvarn":
         assert any(row.get("city") == city and row.get("roles") == ("basket",)
                    and row["status"] == "skipped" for row in skipped)
 
