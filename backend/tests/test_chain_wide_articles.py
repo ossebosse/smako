@@ -104,3 +104,26 @@ def test_reviewed_composition_still_has_to_match_in_the_other_store():
     chain = proof["store_id"].split(":")[1]
     product, fact = in_store(proof, f"context:{chain}:lund-store")
     assert not _review_identity(proof, product, fact)  # no matching declaration
+
+
+def test_city_gross_publishes_a_gtin_the_axfood_review_did_not_record(link):
+    """Supply check 2026-12-30: City Gross carries the same article as Willys and
+    Hemköp and adds a GTIN. That GTIN is not a different product; a GTIN that
+    contradicts a reviewed one still is."""
+    _, _, proof = link
+    assert not proof.get("gtin")
+    product, fact = in_store(proof, "context:citygross:vasteras")
+    product.source_provenance.chain = "citygross"
+    product.gtin = "7310000000001"
+    assert _review_identity(proof, product, fact)
+    product, fact = in_store(proof, "context:citygross:vasteras", article="other-article")
+    product.gtin = "7310000000001"
+    assert not _review_identity(proof, product, fact)
+    product, fact = in_store(proof, "context:coop:store")
+    product.gtin = "7310000000001"
+    assert not _review_identity(proof, product, fact)
+    # Willys and Hemköp publish no GTIN: one there is not the reviewed product.
+    other = "willys" if proof["store_id"].split(":")[1] == "hemkop" else "hemkop"
+    product, fact = in_store(proof, f"context:{other}:store")
+    product.gtin = "7310000000001"
+    assert not _review_identity(proof, product, fact)

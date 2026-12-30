@@ -1220,6 +1220,51 @@ listorna för Österåker och Lund:
 Därefter: Willys Åkersberga 2 517, Willys Lund 2 496, Hemköp Karhögstorg 1 959 och
 ICA Maxi Gunnesbo 1 625 (1 609 före).
 
+## Varor i de nya kommunerna (receptkontrollen 2026-12-30)
+
+Kommunerna som kom i drift natten till 30 december har nästan bara Willys och City Gross
+med fullt sortiment (Vallentuna, Upplands Väsby och Upplands-Bro en enda Willys). Den
+dagliga receptkontrollen visade därför många fler stoppade recept där än i Lund och Malmö.
+Tre orsaker:
+
+1. **City Gross fick inte det som granskats hos Willys och Hemköp.** City Gross har samma
+   artikelnummer och dessutom en streckkod, som granskningarna hos Willys och Hemköp
+   saknar. Den skillnaden räknades som en annan vara, fast en artikel enligt ägarbeslutet
+   2026-11-20 är samma vara i alla tre kedjorna. Nu godtas en City Gross-vara med samma
+   artikel, samma namn, märke och förpackning. Har någon granskning av artikeln en annan
+   streckkod än varan är det fortfarande en annan vara, och hos Willys och Hemköp, som inte
+   anger streckkoder, betyder en streckkod fortfarande något annat.
+2. **Samma livsmedel under ett annat märkes namn** (`PACKAGE_WEIGHT_IDENTITIES`, med samma
+   spärrar som tidigare hyllnamn): paneer (Params "Paneer", ICA:s "Ost Paneer 8% Arla"),
+   naturell tempeh, hela fänkålsfrön ("Fänkål Hel Påse", "Fänkålsfrö Hela"), Five Spice som
+   femkryddor, kanderade apelsinskal ("Apelsinskal Kanderat", ICA:s "Apelsinskal Dr.
+   Oetker"), lösviktsteet "Ceylon Te", vitt och rött matlagningsvin, Santa Marias malda
+   "Chili Ancho" (City Gross namn på den granskade burken), rostade osaltade jordnötter
+   ("Jordnötter Rostade", Willys "Jordnötter Osaltade", rostade i olja enligt ägarbeslutet
+   2026-12-13) och P.A.N:s förkokta majsmjöl ("Majsmjöl Vitt Fint"). Majsmjölet och
+   jordnötterna godtas bara när butikens förteckning säger förkokt respektive jordnötter
+   utan salt. En svensk matbutik
+   får inte sälja vin över 3,5 %, så allt matlagningsvin på hyllan är samma lätta vin som
+   Zetas granskade. Rökt, marinerad och smaksatt tempeh, malen fänkål, färsk fänkål,
+   suckat, rivet skal och saltat matlagningsvin är andra varor.
+3. **Willys sortiment saknar vinäger, matlagningsvin, ättiksprit, mannagryn och
+   lasagneplattor**, eftersom de inte ligger i någon varugrupp. Sökningarna som hämtar dem
+   (se docs/PRICE-COLLECTION.md) gäller från nästa hela hämtning med ett relä som har
+   ändringen. Det är den största enskilda orsaken: äppelcidervinäger ensam stoppar 373
+   varianter i varje kommun med bara Willys.
+
+Uppmätt på servern med betans prislistor (`scripts/ops/recipe_supply_health.py`, samma
+dag, före och efter): stoppade varianter av 9 119 i de tolv kommuner som kontrollerades
+sjönk från 11 917 till 10 933, och ingen ny ingrediens stoppades. Mest i kommunerna med
+City Gross: Växjö 669 → 393, Värmdö 701 → 538, Västerås 768 → 618, Uppsala 332 → 245,
+Malmö 248 → 190. I kommunerna med bara Willys blir det mindre förrän Willys vinäger och
+matlagningsvin är hämtade (punkt 3).
+
+Kvar efter detta, utan en ny regel eller ny granskning: anchochili hos Willys (bara hel
+torkad), klibbigt rismjöl, tapiokapärlor, kefir och gelatinblad
+(säljs i gram respektive styck, recepten vill ha ml respektive gram), nötkött till gryta
+(se 2026-12-15), råa vannameiräkor hos Willys, och varor som butikerna inte säljer.
+
 ## Ordinarie pris från ICA-butikers kampanjer (ägarbeslut 2026-12-17)
 
 De flesta ICA-butiker finns i Smako bara genom sina kampanjer. Kampanjen visar
