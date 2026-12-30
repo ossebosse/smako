@@ -393,6 +393,8 @@ def _campaigns_unread(prepared, store, now=None):
     source = store.source_provenance
     if store.chain not in {"hemkop", "willys"} or store.coverage == "offers_only" or not source or not source.source_observed_at:
         return False
+    if source.approximate_from:
+        return False  # The age of another shop's range says nothing about this shop's campaigns.
     monday, _ = collection_slots(now, frozenset({0}))
     return source.source_observed_at < monday and now > monday + timedelta(hours=12)
 
@@ -462,6 +464,8 @@ def _markers(prepared, contexts, mark):
             "with_recipes": with_recipes, "valid_to": ends,
             "campaigns_unread": _campaigns_unread(prepared, store),
             "offers_only": store.coverage == "offers_only", "ordinary_prices": ordinary[store.store_id],
+            **({"approximate_from": store.source_provenance.approximate_from}
+               if store.source_provenance and store.source_provenance.approximate_from else {}),
         })
     return rows
 

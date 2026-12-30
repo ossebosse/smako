@@ -44,7 +44,10 @@ def scope(root, monkeypatch):
 
 
 def asked(root, at, *, lanes=("hemkop",), status="ok"):
-    """The queue has asked for this municipality in these chains at this time."""
+    """The queue has asked for this municipality in these chains at this time.
+
+    A test that lets the refresh read the clock asks now as well: a new round begins every morning.
+    """
     queue = cq.read_queue(root)
     queue["lanes"] = list(lanes)
     cq.write_json(root / "queue.json", queue)
@@ -191,7 +194,7 @@ def ready_to_build(monkeypatch, codes, *, built=(), catalogue=True):
 
 async def test_the_list_is_built_without_asking_a_shop_and_a_lost_answer_from_the_app_is_not_a_new_build(root, scope, monkeypatch):
     await collect_hemkop(root)
-    asked(root, NOW)
+    asked(root, datetime.now(UTC))
     worker.leave_ready(root, "hemkop", CODE)
     done = ready_to_build(monkeypatch, [CODE])
     path = scoped_environment(scope)["DEMAND_REFRESH_STATE_PATH"]
@@ -211,7 +214,7 @@ async def test_the_list_is_built_without_asking_a_shop_and_a_lost_answer_from_th
 
 async def test_a_failed_build_is_tried_again_though_nothing_is_waiting_in_the_queue(root, scope, monkeypatch):
     await collect_hemkop(root)
-    asked(root, NOW)
+    asked(root, datetime.now(UTC))
     worker.leave_ready(root, "hemkop", CODE)
     monkeypatch.setattr(cq, "quiet_until", lambda *a, **k: None)
     ready_to_build(monkeypatch, [CODE], built=["Lund"])
@@ -254,7 +257,7 @@ def test_the_ordinary_refresh_takes_its_own_municipalities_before_the_queues(roo
 
 async def test_a_municipality_with_campaigns_only_waits_for_a_catalogue_without_trying_again(root, scope, monkeypatch):
     await collect_hemkop(root)
-    asked(root, NOW)
+    asked(root, datetime.now(UTC))
     worker.leave_ready(root, "hemkop", CODE)
     done = ready_to_build(monkeypatch, [CODE], catalogue=False)
     path = scoped_environment(scope)["DEMAND_REFRESH_STATE_PATH"]
@@ -276,7 +279,7 @@ def read_ica(root, tmp_path, monkeypatch, shops):
     """Primat's daily job has finished these ICA shops, number -> when, and the morning's other chains are in."""
     import sqlite3
 
-    asked(root, NOW)
+    asked(root, datetime.now(UTC))
     path = tmp_path / "catalog.sqlite"
     with sqlite3.connect(path) as db:
         db.execute("CREATE TABLE IF NOT EXISTS stores(store_id TEXT PRIMARY KEY, store_json TEXT)")
@@ -329,7 +332,7 @@ async def test_a_finished_ica_shop_gives_a_new_list_and_the_next_list_keeps_its_
     assert runner._refresh_queue_served(None, [scope]) == []  # Nothing new.
 
     await collect_hemkop(root)
-    asked(root, NOW)
+    asked(root, datetime.now(UTC))
     worker.leave_ready(root, "hemkop", CODE)
     runner._refresh_queue_served(None, [scope])
     assert len(calls) == 1 and seen[1][0] == "false" and "--external-cache" not in seen[1][1]

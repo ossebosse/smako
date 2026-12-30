@@ -92,6 +92,8 @@ class Fake:
             rows[1].update(price_mechanism="regular")
             if getattr(self, "everyday", False):  # Hemköp's "Alltid bra pris!": no end, no saving.
                 rows[1].update(price_mechanism="sale_price", offer_description="Alltid bra pris!", applied_offer={"valid_to": None})
+        if getattr(self, "borrowed", False):
+            rows[1].update(source_provenance={"source_provider": "own", "approximate_from": "Hemköp Sundbyberg"})
         likes = (request or {}).get("personal", {}).get("profile", {}).get("likes", [])
         total = 81.4 if "lök" in likes else 63.4  # The week with two onion dinners costs 18 kr more.
         recipe = {"name": "Pannbiff med lök och potatis", "servings": 2, "instructions": ["Stek biffarna.", "Koka potatisen."],
@@ -109,7 +111,7 @@ class Fake:
                                       "allocations": [{"name": "potatis", "quantity": 600, "unit": "g"}] if home else [],
                                       "at_home": [{"name": n, "quantity": 5, "unit": "g", "sources": ["dinner-1"]}
                                                   for n in (request or {}).get("personal", {}).get("staples_at_home", [])]},
-                         "optimized_basket": {"total": total, "store_count": 1, "verification_status": "VERIFIED_WITH_ESTIMATES",
+                         "optimized_basket": {"total": total, "store_count": 1, "verification_status": getattr(self, "verification", "VERIFIED_WITH_ESTIMATES"),
                                               "stores": [{"store_id": "s1", "store_name": "Testbutiken Lund", "subtotal": total, "items": rows}]}}}
 
     def answer(self, method, path, query, body):
@@ -225,7 +227,8 @@ class Fake:
             shop = {"store_id": "s1", "name": "Testbutiken Lund", "logo": "willys", "latitude": 55.70, "longitude": 13.19, "address": "Storgatan 1",
                     "campaigns": 2, "with_recipes": 1, "valid_to": "2026-12-20", "offers_only": False, "distance_km": 1.2}
             return 200, {"area_postal_code": "22350", "area_name": "Lund", "latitude": 55.70, "longitude": 13.19, "recipes_ready": True,
-                         "stores": [shop, {**shop, "store_id": "s2", "name": "Butiken utan plats", "latitude": None, "longitude": None, "distance_km": None, "with_recipes": 0, "offers_only": True}]}
+                         "stores": [shop, {**shop, "store_id": "s2", "name": "Butiken utan plats", "latitude": None, "longitude": None, "distance_km": None, "with_recipes": 0, "offers_only": not getattr(self, "borrowed", False),
+                                          **({"approximate_from": "Hemköp Sundbyberg"} if getattr(self, "borrowed", False) else {})}]}
         if path == "store-map/all":
             shop = {"store_id": "s1", "name": "Testbutiken Lund", "logo": "willys", "latitude": 55.70, "longitude": 13.19, "address": "Storgatan 1",
                     "campaigns": 2, "with_recipes": 1, "valid_to": "2026-12-20", "offers_only": False, "distance_km": None, "postal_code": "22350"}
@@ -591,6 +594,21 @@ def test_the_shopping_list_marks_goods_on_offer(ui):
     expect(page.locator(".line-offer")).to_have_text("Medlemspris, 2 för 100 kr, t.o.m. 22/11, ord. 69,90 kr")
     expect(page.locator(".line.is-offer .line-name")).to_have_text("Nötfärs 12%")
     shot("kampanj")
+
+
+def test_prices_borrowed_from_another_shop_are_shown_as_approximate(ui):
+    """Owner decision 2026-12-30: Hemköp Solna Centrum has Hemköp Sundbyberg's ordinary prices."""
+    name, page, fake, shot = ui
+    fake.borrowed, fake.verification = True, "VERIFIED"
+    add_potatoes(name, page)
+    plan_meat_dinners(name, page)
+    expect(page.locator(".line", has_text="Gul lök lösvikt").locator(".line-price")).to_have_text("ca 3,50 kr")
+    expect(page.locator(".line", has_text="Nötfärs 12%").locator(".line-price")).to_have_text("59,90 kr")
+    expect(page.locator(".store-sum")).to_have_text("ca 63,40 kr")
+    expect(page.get_by_text("Vi har inte hyllpriserna i Testbutiken Lund. Priser med ”ca” kommer från Hemköp Sundbyberg och kan skilja sig lite.")).to_be_visible()
+    expect(page.get_by_text("Varor som säljs per vikt har ett uppskattat pris")).to_have_count(0)
+    assert page.evaluate("SmakoNext.totalText()").startswith("ca ")
+    shot("borrowed-prices")
 
 
 @pytest.mark.parametrize(("text", "shown"), [
@@ -1127,6 +1145,19 @@ def pick_salmon(page, first=True):
     item = page.get_by_role("dialog", name="Laxfilé")
     item.get_by_role("button", name="Lägg till Ugnsbakad lax").click()
     item.get_by_role("button", name="Visa matplan").click()
+
+
+def test_the_map_says_whose_prices_a_shop_borrows(ui):
+    name, page, fake, shot = ui
+    if name == "b":
+        pytest.skip(LIST_ONLY)
+    fake.borrowed = True
+    open_map(page)
+    page.locator(".map-list").get_by_role("button", name=re.compile("Butiken utan plats")).click()
+    shop = page.get_by_role("dialog", name="Butiken utan plats")
+    expect(shop.get_by_text("Kampanjerna är butikens egna. Övriga priser är ungefärliga och kommer från Hemköp Sundbyberg.")).to_be_visible()
+    expect(shop.get_by_text("Smako har bara kampanjpriserna")).to_have_count(0)
+    shot("map-borrowed-prices")
 
 
 def test_a_new_visitor_sees_the_south_and_finds_shops_by_zooming_or_by_position(ui):

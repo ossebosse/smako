@@ -216,12 +216,13 @@
     if (shop.with_recipes) text.append(el("p", `${number(shop.with_recipes)} av dem har recept för dig`, "meta"));
     if (shop.campaigns_unread) text.append(el("p", "Vi kunde inte läsa butikens kampanjer senast, så några kan saknas här.", "hint unread"));
     head.append(logo(shop.logo, "logo big"), text); const status = el("p", "Hämtar kampanjerna.", "hint", { role: "status" });
-    body.replaceChildren(head, ...(shop.offers_only ? [el("p", shop.ordinary_prices ? `Smako har butikens kampanjer och ordinarie pris på ${plural(shop.ordinary_prices, "vara", "varor")} som har varit på kampanj. Övriga varor köps i andra butiker.` : "Smako har bara kampanjpriserna i den här butiken. Varor utan kampanj köps i andra butiker.", "hint only-offers")] : []), status);
+    body.replaceChildren(head, ...(shop.offers_only ? [el("p", shop.ordinary_prices ? `Smako har butikens kampanjer och ordinarie pris på ${plural(shop.ordinary_prices, "vara", "varor")} som har varit på kampanj. Övriga varor köps i andra butiker.` : "Smako har bara kampanjpriserna i den här butiken. Varor utan kampanj köps i andra butiker.", "hint only-offers")]
+      : shop.approximate_from ? [el("p", `Kampanjerna är butikens egna. Övriga priser är ungefärliga och kommer från ${shop.approximate_from}.`, "hint only-offers")] : []), status);
     let data;
     try { data = await api("/api/store-map/store", request({ store_id: shop.store_id }, shop)); } catch (error) { status.textContent = error.message; return; }
     status.textContent = data.recipes_ready ? "" : "Smako letar fortfarande recept till kampanjerna. De visas här när de är klara.";
     if (!data.recipes_ready) void whenReady(body, shop, status, opts);
-    if (!data.offers.length && !data.others.length) { status.textContent = shop.offers_only ? "Vi hittar inga kampanjer i butiken just nu." : "Smako har butikens vanliga priser och använder dem i matplanen."; return; }
+    if (!data.offers.length && !data.others.length) { status.textContent = shop.offers_only ? "Vi hittar inga kampanjer i butiken just nu." : shop.approximate_from ? "Vi hittar inga kampanjer i butiken just nu, men du kan handla resten av varorna här." : "Smako har butikens vanliga priser och använder dem i matplanen."; return; }
     if (data.offers.length) { const box = el("section", null, "offers"); box.append(el("h3", "Kampanjer med recept"), ...data.offers.map(o => offerRow(o, shop, opts))); body.append(box); }
     if (data.others.length) {
       // Open from the start, a part at a time: a big shop has several hundred.

@@ -1363,7 +1363,13 @@
   }
   const pickedKey = () => `smako.next.picked.${S.plan?.plan_id}.${S.plan?.revision}`;
   const picked = () => { try { return new Set(JSON.parse(localStorage.getItem(pickedKey())) || []); } catch (_) { return new Set(); } };
-  function basket() { const b = S.plan?.plan?.optimized_basket; return b ? { ...b, estimated: b.verification_status === "VERIFIED_WITH_ESTIMATES" } : null; }
+  // A shop without prices of its own can borrow a nearby shop's (owner decision 2026-12-30); the row says whose.
+  const borrowed = row => row.source_provenance?.approximate_from || null;
+  function basket() {
+    const b = S.plan?.plan?.optimized_basket; if (!b) return null;
+    const weighed = b.verification_status === "VERIFIED_WITH_ESTIMATES";
+    return { ...b, weighed, estimated: weighed || b.stores.some(s => s.items.some(borrowed)) };
+  }
   // How much of what you pay goes into the recipes (as under "Inköp och förbrukning").
   function usedView() {
     const c = S.plan?.plan?.personal?.checks, b = basket();
@@ -1426,7 +1432,7 @@
       const section = el("details", null, "store"), context = names.get(store.store_id), head = el("summary");
       section.open = open;
       const title = el("span", null, "store-title"); title.append(el("span", store.store_name, "store-name"), el("span", [context?.address, plural(store.items.length, "vara", "varor")].filter(Boolean).join(" · "), "store-note"));
-      head.append(title, el("span", money(store.subtotal), "store-sum")); section.append(head);
+      head.append(title, el("span", `${store.items.some(borrowed) ? "ca " : ""}${money(store.subtotal)}`, "store-sum")); section.append(head);
       const groups = new Map(AISLES.map(([key]) => [key, []]));
       for (const row of store.items) groups.get(aisle(row)).push(row);
       for (const [key, label] of AISLES) {
@@ -1444,12 +1450,16 @@
             approximate(row) ? `räknat som ungefär ${amount(Math.round(row.purchased_usable_quantity), "g")}` : null,
             squeezed(row) ? `pressa saften, ungefär ${amount(Math.round(row.purchased_usable_quantity), "ml")}` : null].filter(Boolean).join(" · "), "line-note"));
           if (onOffer(row)) { line.classList.add("is-offer"); text.append(el("span", offerNote(row), "line-offer")); }
-          line.append(check, text, el("span", money(row.total_price), "line-price")); section.append(line);
+          line.append(check, text, el("span", `${borrowed(row) ? "ca " : ""}${money(row.total_price)}`, "line-price")); section.append(line);
         }
       }
       box.append(section);
     }
-    if (b.estimated) box.append(el("p", "Varor som säljs per vikt har ett uppskattat pris. Det du betalar beror på vad de väger.", "hint"));
+    for (const store of b.stores) {
+      const from = store.items.map(borrowed).find(Boolean);
+      if (from) box.append(el("p", `Vi har inte hyllpriserna i ${store.store_name}. Priser med ”ca” kommer från ${from} och kan skilja sig lite.`, "hint"));
+    }
+    if (b.weighed) box.append(el("p", "Varor som säljs per vikt har ett uppskattat pris. Det du betalar beror på vad de väger.", "hint"));
     if (b.stores.some(s => s.items.some(i => i.drained_weight_from_package))) box.append(el("p", "Där det står ”vikten är med spad” anger förpackningen ingen vikt utan spad. Smako räknar då med hela vikten, så när du häller av spadet kan det bli mindre än receptet behöver.", "hint"));
     box.append(el("p", "Priserna är de vi senast hämtade från butikerna. Hyllpriset kan ha ändrats.", "hint"));
     update();

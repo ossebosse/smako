@@ -228,6 +228,12 @@
   (`disable_store_offers_flyer`) still gives the campaigns its own store page
   shows. This applies to every such shop. The answer must be proven to be that
   shop's, and every row check still applies.
+- Owner decision 2026-12-30: Hemköp Solna Centrum (4138), which has no online
+  range, borrows Hemköp Sundbyberg's (4168) ordinary prices as approximate ones
+  (`hemkop_nearby_base.py`). Only this pair. The shop's own campaigns and shown
+  ordinary prices win, Sundbyberg's campaigns never come along, and the person
+  sees "ca" and whose price it is. Another pair needs its own measurement and
+  its own owner decision.
 - PriceUniverse is shared and source-driven, and `USER_SPECIFIC` offers must
   never enter the shared artifact. Owner decision 2026-11-24: items and store
   prices learned from members' receipts (`member_rewards.py`) may be planned.

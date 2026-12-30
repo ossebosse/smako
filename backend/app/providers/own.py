@@ -636,6 +636,18 @@ class OwnGroceryPriceProvider(GroceryPriceProvider):
             found.append(store)
         return found
 
+    async def exact_store_catalogue(self, chain: str, shop: str, *, city: str) -> list[Store]:
+        """The approved range of exactly this shop, also outside the municipality that is being built.
+
+        For an owner-reviewed assignment only, like ``exact_online_context``: the caller
+        names the shop, and it is not offered as a shop to buy in.
+        """
+        found = await self._find_stores_for_coverage(
+            "", accepted_coverage={"full_online_catalog"}, source_locality=city,
+            empty_message="Ingen godkänd katalog")
+        return [s for s in found if s.chain.casefold() == chain and s.price_context_type == "online_store"
+                and s.source_store_id == s.physical_store_external_id == shop]
+
     async def find_offer_stores(self, postal_code: str) -> list[Store]:
         """Discover offers-only stores for explicit diagnostics/enrichment.
 
