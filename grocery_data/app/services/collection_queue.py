@@ -279,7 +279,8 @@ def record(state, unit, *, status, started, finished, facts=None) -> dict:
     shop was asked: what is known stays, and the job is asked again after the same wait. On
     2026-12-27 that answer was taken for a full round and seven missing shops were forgotten.
     It also asks only the shops whose time has come, so ``missing`` names the shops: one that
-    was not asked is still missing, whatever the others answered.
+    was not asked is still missing, whatever the others answered. A job that says which shops
+    the municipality has (``selected_shops``) ends that for a shop that is no longer one of them.
     """
     from grocery_data.app.services.campaign_refresh_policy import QUICK_RETRIES
 
@@ -293,7 +294,9 @@ def record(state, unit, *, status, started, finished, facts=None) -> dict:
         row.update(kind=unit["kind"], last_attempt_at=started.isoformat(), next_attempt_at=(finished + wait(tries)).isoformat())
         return state
     asked = facts.pop("answers", {})
-    missing = sorted({shop for shop in row.get("missing", ()) if shop not in asked} | {shop for shop, good in asked.items() if not good})
+    selected = facts.pop("selected_shops", None)
+    missing = sorted(shop for shop in {shop for shop in row.get("missing", ()) if shop not in asked} | {shop for shop, good in asked.items() if not good}
+                     if selected is None or shop in selected)
     row.update(kind=unit["kind"], last_attempt_at=started.isoformat(), last_status=status, facts=facts, missing=missing)
     if status == "ok":
         seconds, asked_again = round((finished - started).total_seconds()), row.get("missing_tries", 0)

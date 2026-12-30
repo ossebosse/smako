@@ -1234,6 +1234,21 @@ gamla kampanjer (14 dagar) tar dem inte. Varje hämtning fyller också på från
 kampanjer som finns kvar. Kod: `grocery_data/app/services/hemkop_shown_prices.py`,
 `backend/app/providers/hemkop_ordinary_prices.py`.
 
+Prov 2026-12-29: hemleveransen från Hemköp Bålsta (4003) visas för alla fyra
+butikerna i Solna, men är inte deras priser. Hela sortimentet (11 518 varor)
+lästes en gång och jämfördes med butikernas egna visade ordinarie priser:
+
+| Butik i Solna | Samma pris som Bålsta | Mer än 10 % fel |
+|---|---|---|
+| Solna Centrum (4138) | 40 % | 2 % |
+| Huvudsta (4607) | 17 % | 29 % |
+| Ulriksdal (4647) | 16 % | 39 % |
+| Frösunda (4655) | 14 % | 34 % |
+
+Bålstas sortiment används därför inte som grundpris för någon av dem. Solna
+Centrum har samma pris som Hemköp Sundbyberg (4168) på 47 av 48 varor. Att
+använda det är ägarens beslut och är inte gjort.
+
 ## Egna recept och recept från länk (ägarbeslut 2026-12-05)
 
 En person som själv lägger in ett recept, skrivet eller från en länk

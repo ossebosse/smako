@@ -67,6 +67,8 @@ def judge(result: dict) -> dict:
                "answers": {str(shop): row.get("status") in GOOD for shop, row in outcomes.items() if isinstance(row, dict)},
                "shop_errors": sorted({str(row.get("cause") or row.get("error_type") or row.get("reason") or row.get("status") or "")[:120] for row in outcomes.values()
                                       if isinstance(row, dict) and row.get("status") not in GOOD} - {""})}
+    if "selected_shops" in result:
+        summary["selected_shops"] = [str(shop) for shop in result["selected_shops"]]
     stopped = refused({k: v for k, v in result.items() if k in {"status", "outcomes", "error_type"}})
     return {"status": "blocked" if stopped else "failed" if bad else "ok", "facts": summary}
 
