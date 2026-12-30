@@ -22,7 +22,7 @@ from grocery_data.tests.test_municipal_rollout import (
 )
 
 
-async def build(manager, city, postal, identities, offers_only=()):
+async def build(manager, city, postal, identities, offers_only=(), borrows=()):
     class Provider(_CountingProvider):
         async def find_stores(self, postal_code):
             return self.stores if postal_code == postal else []
@@ -31,6 +31,8 @@ async def build(manager, city, postal, identities, offers_only=()):
         "city": city, "postal_code": postal, "latitude": 55.60 + i * .02, "longitude": 13.00,
         **({"coverage": "offers_only"} if identity in offers_only else {})})
         for i, identity in enumerate(identities)]
+    stores = [s.model_copy(update={"source_provenance": s.source_provenance.model_copy(update={"approximate_from": "Hemköp Bredvid"})})
+              if s.store_id in borrows else s for s in stores]
     products = [_product("product-" + identity, canonical, store_id=identity, snapshot_id=identity,
                          price=10+i, quantity=1000, index=i)
                 for i, (identity, canonical) in enumerate(zip(identities, ("ris", "tofu"), strict=False))]
@@ -138,3 +140,10 @@ async def test_a_store_with_only_offers_is_marked_in_the_store_list(registry, mo
     assert rows["own:hemkop:malmo-other"]["offers_only"] is True
     assert rows["own:hemkop:malmo-other"]["range_note"] == "bara veckans erbjudanden"
     assert rows["own:hemkop:4247"]["offers_only"] is False and "range_note" not in rows["own:hemkop:4247"]
+    # Owner decision 2026-12-30: a shop with another shop's prices sells whole recipes, at about those prices.
+    manager = PreparedPriceUniverseManager()
+    monkeypatch.setattr(plan, "GLOBAL_PREPARED_PRICE_UNIVERSES", manager)
+    await build(manager, "Malmö", "21120", ["own:hemkop:4247", "own:hemkop:malmo-other"], borrows=("own:hemkop:malmo-other",))
+    rows = {r["context_id"]: r for r in (await plan.available_price_contexts(postal_code="21120"))["contexts"]}
+    assert rows["own:hemkop:malmo-other"]["offers_only"] is False
+    assert rows["own:hemkop:malmo-other"]["range_note"] == "ungefärliga priser" and "range_note" not in rows["own:hemkop:4247"]

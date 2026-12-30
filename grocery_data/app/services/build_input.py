@@ -19,11 +19,14 @@ from grocery_data.app.services import queue_handover as qh
 def catalogues_in_use(database, code, *, environment=None) -> list[str]:
     """This municipality's approved catalogues, and those of chains that have one for the whole country."""
     from grocery_data.app.domain.coop_syd_base import assignments
+    from grocery_data.app.domain.hemkop_nearby_base import borrowed
     from grocery_data.app.domain.municipality import municipality_name
     from grocery_data.app.services.area_membership import approved_municipal_stores
 
     inventory = cq.read_json(qh.live_folder("hemkop", code, environment) / "source-state.json", {}).get("inventory")
-    own = {"hemkop": {f":hemkop:{shop}" for shop in approved_municipal_stores(inventory)} if inventory else set(),
+    hemkop = set(approved_municipal_stores(inventory)) if inventory else set()
+    hemkop |= {nearby.shop for nearby in borrowed(hemkop).values()}
+    own = {"hemkop": {f":hemkop:{shop}" for shop in hemkop},
            "coop": {f"coop:online:{shop}" for _ledger, shop in assignments(code).values()},
            "willys": {municipality_name(code).casefold()}}
     with closing(sqlite3.connect(Path(database).resolve().as_uri() + "?mode=ro", uri=True)) as db:

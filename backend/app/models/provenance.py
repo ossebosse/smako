@@ -49,6 +49,8 @@ class SourceProvenance(BaseModel):
     )
     official_product_url: str | None = Field(default=None, exclude_if=lambda value: value is None)
     quantity_limit_source_url: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    # The shop whose ordinary price stands in for this shop's own, which Smako does not know.
+    approximate_from: str | None = Field(default=None, min_length=1, exclude_if=lambda value: value is None)
     # Omit absent transport metadata to preserve existing immutable product hashes.
     collection_location: Literal["LOCAL_RELAY"] | None = Field(
         default=None, exclude_if=lambda value: value is None

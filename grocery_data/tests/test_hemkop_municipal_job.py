@@ -1,5 +1,6 @@
 import gzip
 import json
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -40,6 +41,28 @@ def test_official_register_drives_catalog_selection_independently_of_predefined_
         assert {t.store_external_id for t in result.targets} == online
         assert not any(t.store_external_id=='4517' for t in result.targets)
     engine.dispose()
+
+
+def test_a_new_range_in_the_nearby_shop_makes_a_new_list_only_where_it_is_borrowed(tmp_path):
+    from grocery_data.app.services.hemkop_municipal_job import source_plan
+
+    live = tmp_path / 'grocery.sqlite'
+    environment = {'GROCERY_DATABASE_URL': 'sqlite:///' + live.as_posix(), 'HEMKOP_MUNICIPAL_ROOT': str(tmp_path / 'municipal'),
+                   'HEMKOP_MUNICIPAL_OFFERS_ENABLED': 'true', 'REFRESH_CITY': 'Lund', 'REFRESH_MUNICIPALITY_CODE': '1281'}
+    with sqlite3.connect(live) as db:
+        db.execute('CREATE TABLE catalog_snapshots (id, chain, scope_key, state, is_active)')
+        db.execute("INSERT INTO catalog_snapshots VALUES ('first', 'hemkop', 'sundbyberg:hemkop:4168', 'promoted', 1)")
+
+    def fingerprint(shop):
+        write(tmp_path / 'municipal/1281/source-state.json', {'approved_store_ids': [shop], 'store_schedule': {}, 'database': 'offers',
+                                                              'next_inventory_at': '2027-01-01T00:00:00+00:00'})
+        return source_plan(city='Lund', environment=environment)['fingerprint']
+
+    before = {shop: fingerprint(shop) for shop in ('4138', '4607')}
+    with sqlite3.connect(live) as db:
+        db.execute("UPDATE catalog_snapshots SET is_active=0")
+        db.execute("INSERT INTO catalog_snapshots VALUES ('second', 'hemkop', 'sundbyberg:hemkop:4168', 'promoted', 1)")
+    assert fingerprint('4138') != before['4138'] and fingerprint('4607') == before['4607']
 
 
 @pytest.mark.parametrize('code,city,postal', [('1281', 'Lund', '22350'), ('1280', 'Malmö', '21120')])

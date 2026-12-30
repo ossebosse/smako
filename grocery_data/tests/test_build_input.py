@@ -63,6 +63,21 @@ async def test_only_the_municipalitys_own_catalogues_are_copied(root, tmp_path):
     assert rows(copy, "SELECT count(*) FROM products") == [(32,)] and rows(live, "SELECT count(*) FROM products") == [(64,)]
 
 
+async def test_a_shop_that_borrows_prices_brings_the_other_shops_catalogue(root, monkeypatch):
+    """Owner decision 2026-12-30: Hemköp Solna Centrum has Hemköp Sundbyberg's prices until it has its own."""
+    await collect_hemkop(root)
+    move(root)
+    live = root.parent / "grocery_data.sqlite"
+    snapshot(live, "a", "hemkop", "sundbyberg:hemkop:4168")
+    snapshot(live, "b", "hemkop", "sundbyberg:hemkop:4608")
+    monkeypatch.setattr("grocery_data.app.services.area_membership.approved_municipal_stores", lambda _: {"4138": None, "4607": None})
+    folder = qh.live_folder("hemkop", "0184", None)
+    folder.mkdir(parents=True)
+    assert not build_input.has_catalogue(live, "0184")  # Hemköp's list of shops has not been read.
+    (folder / "source-state.json").write_text(json.dumps({"inventory": {"stores": ["solna"]}}))
+    assert build_input.catalogues_in_use(live, "0184") == ["a"] and build_input.has_catalogue(live, "0184")
+
+
 async def test_rows_that_a_whole_table_points_at_come_along(root, tmp_path):
     await collect_hemkop(root)
     move(root)

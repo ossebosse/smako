@@ -1186,6 +1186,8 @@ async def available_price_contexts(postal_code: str = "22350",
         value["offers_only"] = bool(store and store.coverage == "offers_only")
         if value["offers_only"]:
             value["range_note"] = "bara veckans erbjudanden"
+        elif store and store.source_provenance and store.source_provenance.approximate_from:
+            value["range_note"] = "ungefärliga priser"
         contexts.append(value)
     if latitude is not None:
         contexts.sort(key=lambda row: (row["distance_km"] is None, row["distance_km"] or 0, row["display_name"]))

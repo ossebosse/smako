@@ -828,12 +828,14 @@ def test_a_shop_whose_campaigns_were_not_read_says_so(area, monkeypatch):
     monkeypatch.setattr(store_map, "_history", lambda *_: {("coop", "1"): {"problem": "unread"}, ("coop", "2"): {"problem": "few"}})
     tuesday = datetime(2026, 12, 22, 12, tzinfo=UTC)
 
-    def unread(chain="coop", identity="3", coverage="full_catalog", observed=datetime(2026, 12, 17, 2, tzinfo=UTC)):
+    def unread(chain="coop", identity="3", coverage="full_catalog", observed=datetime(2026, 12, 17, 2, tzinfo=UTC), borrowed=None):
         store = SimpleNamespace(chain=chain, physical_store_external_id=identity, coverage=coverage,
-                                source_provenance=SimpleNamespace(source_observed_at=observed))
+                                source_provenance=SimpleNamespace(source_observed_at=observed, approximate_from=borrowed))
         return store_map._campaigns_unread(area, store, tuesday)
 
     assert unread(identity="1") and not unread(identity="2") and not unread()
     # Karhögstorg 2026-12-22: the range, with its campaigns, was from Thursday.
     assert unread("hemkop") and not unread("hemkop", observed=datetime(2026, 12, 21, 3, tzinfo=UTC))
     assert not unread("hemkop", coverage="offers_only")
+    # Solna Centrum: only the ordinary prices come from the other shop's range.
+    assert not unread("hemkop", borrowed="Hemköp Sundbyberg")

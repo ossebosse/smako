@@ -835,6 +835,15 @@ async def build_city_price_universe(
             from app.providers.hemkop_ordinary_prices import HemkopOrdinaryPriceProvider
 
             provider = HemkopOrdinaryPriceProvider(provider, database=hemkop_offer_database)
+    from grocery_data.app.domain.hemkop_nearby_base import POLICY_VERSION as HEMKOP_NEARBY_POLICY
+    from grocery_data.app.domain.hemkop_nearby_base import borrowed
+
+    hemkop_borrows = bool(borrowed(hemkop_municipal_stores or ()))
+    if hemkop_borrows:
+        from app.providers.hemkop_nearby_base import HemkopNearbyBaseProvider
+
+        provider = HemkopNearbyBaseProvider(provider, own, database=database, shops=hemkop_municipal_stores)
+        packed_sources.append(provider)
     coop_sources = list(coop_offer_sources)
     if coop_municipality_inventory is not None:
         coop_sources.append({"database": coop_offer_database, "inventory": coop_municipality_inventory})
@@ -958,6 +967,8 @@ async def build_city_price_universe(
             if assigned_stores(coop_syd_base_inventory):
                 strategy_version += "+" + str(policy_version(
                     coop_syd_base_inventory.get("area", {}).get("municipality_code")))
+        if hemkop_borrows:
+            strategy_version += "+" + HEMKOP_NEARBY_POLICY
         build_started = perf_counter()
         with activate_performance_trace() as trace, _network_disabled() as attempts:
             try:

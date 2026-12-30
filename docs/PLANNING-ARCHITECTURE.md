@@ -1264,8 +1264,29 @@ lästes en gång och jämfördes med butikernas egna visade ordinarie priser:
 | Frösunda (4655) | 14 % | 34 % |
 
 Bålstas sortiment används därför inte som grundpris för någon av dem. Solna
-Centrum har samma pris som Hemköp Sundbyberg (4168) på 47 av 48 varor. Att
-använda det är ägarens beslut och är inte gjort.
+Centrum har samma pris som Hemköp Sundbyberg (4168) på 47 av 48 varor.
+
+### Solna Centrum lånar Sundbybergs priser (ägarbeslut 2026-12-30)
+
+Hemköp Solna Centrum (4138) har Hemköp Sundbybergs (4168) ordinarie priser som
+ungefärligt grundpris. Beslutet gäller bara de två butikerna. Ett annat par
+behöver en egen mätning och ett eget beslut. De andra tre i Solna har fortsatt
+bara sina kampanjer och de ordinarie priser som kampanjerna har visat.
+
+- Butikens egna priser går före: en artikel med ett eget visat ordinarie pris
+  lånas inte, och inte heller en vars egen kampanj är lika dyr eller dyrare än
+  det lånade priset. Sundbybergs kampanjer och medlemspriser följer aldrig med.
+- Raden säger vems priset är (`SourceProvenance.approximate_from`). I
+  inköpslistan står ”ca” före priset och summan, med en förklaring under listan.
+  Butikslistan säger ”ungefärliga priser” och kartan vilken butik de kommer från.
+- Artikelns identitet, innehåll och granskningar är oförändrade, eftersom det är
+  samma vara i samma kedja. Bara priset är ungefärligt.
+- Solnas prislista byggs om när Sundbyberg får ett nytt sortiment. Går det inte
+  att läsa saknar bara den här butiken grundpriser, och resten byggs som vanligt.
+- Får butiken ett eget sortiment upphör lånet av sig självt.
+
+Kod: `grocery_data/app/domain/hemkop_nearby_base.py` (paret),
+`backend/app/providers/hemkop_nearby_base.py`.
 
 ## Egna recept och recept från länk (ägarbeslut 2026-12-05)
 

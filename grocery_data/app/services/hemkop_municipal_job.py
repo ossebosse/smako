@@ -4,6 +4,7 @@ import json
 import os
 import sqlite3
 from collections import Counter
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
@@ -45,11 +46,34 @@ def source_plan(*, city=None, environment=None, now=None):
     inventory_due = enabled and (not state or datetime.fromisoformat(state['next_inventory_at']) <= now)
     if inventory_fetch is not None:
         inventory_due = enabled and inventory_fetch <= now
+    nearby = _nearby_ranges(state.get('approved_store_ids') or (), environment)
     fingerprint = hashlib.sha256(json.dumps({'area': area.model_dump(mode='json'), 'enabled': enabled,
-        'database': state.get('database'), 'approved': state.get('approved_store_ids')}, sort_keys=True).encode()).hexdigest()
+        'database': state.get('database'), 'approved': state.get('approved_store_ids'),
+        **({'nearby_base': nearby} if nearby else {})}, sort_keys=True).encode()).hexdigest()
     return {'enabled': enabled, 'work_due': bool(enabled and (inventory_due or due)),
         'inventory_due': inventory_due, 'due_store_ids': due, 'store_schedule': schedules,
         'fingerprint': fingerprint, 'external_price_requests': 0}
+
+
+def _nearby_ranges(shops, environment):
+    """The approved range behind each borrowed price: a new one there makes a new price list here."""
+    from grocery_data.app.domain.hemkop_nearby_base import POLICY_VERSION, borrowed
+
+    sources = borrowed(shops)
+    if not sources:
+        return {}
+    env = os.environ if environment is None else environment
+    database = Path(make_url(env.get('GROCERY_DATABASE_URL', 'sqlite:///var/grocery/grocery_data.sqlite')).database)
+    found = {'policy': POLICY_VERSION}
+    try:
+        with closing(sqlite3.connect(database.resolve().as_uri() + '?mode=ro', uri=True)) as db:
+            for shop, nearby in sources.items():
+                row = db.execute("SELECT id FROM catalog_snapshots WHERE chain='hemkop' AND is_active=1 "
+                                 "AND state='promoted' AND scope_key LIKE ?", (f'%:hemkop:{nearby.shop}',)).fetchone()
+                found[shop] = row[0] if row else None
+    except (OSError, sqlite3.Error):
+        pass
+    return found
 
 
 def source_inputs(*, city):
