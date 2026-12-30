@@ -176,9 +176,9 @@ def online_shops(root, lane, code) -> list[str]:
         return sorted(identity for identity, store in approved_municipal_stores(state["inventory"]).items()
                       if store.online_shopping is True)
     if lane == "coop":
-        from grocery_data.app.domain.coop_syd_base import OWN_WEBSHOP_TARGETS
+        from grocery_data.app.domain.coop_syd_base import webshops
 
-        return sorted(OWN_WEBSHOP_TARGETS.get(code, {}).values())
+        return list(webshops(code))
     return []
 
 

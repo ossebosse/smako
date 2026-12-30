@@ -2,10 +2,10 @@
 
 The existing OWN catalogue supplies ordinary prices and immutable lineage.
 Physical campaigns continue through the ordinary municipal offer provider.
-Lund/Malmö: Coop Online Syd (730400) prices three Stora Coop stores; any gap
-fails the build as before. Stockholm: each store's own webshop prices that
-store; a webshop without a usable catalogue leaves only that store without
-base prices (reported), never another store's prices.
+Skåne: Coop Online Syd (730400) prices the Stora Coop stores; any gap fails the
+build as before. Elsewhere: each store's own webshop, or the area's webshop named
+for exactly that store; a webshop without a usable catalogue leaves only its
+stores without base prices (reported), never another store's prices.
 """
 
 import pickle
@@ -125,13 +125,15 @@ class CoopSydBaseProvider(GroceryPriceProvider):
             return baseline
         if not self._loaded:
             loaded = {}
+            waiting = list(self.targets)
             for identity, official in self.targets.items():
                 context_id = self.sources[identity]
+                waiting.remove(identity)
                 if context_id == SOURCE_CONTEXT_ID:
                     if context_id not in loaded:
                         loaded[context_id] = await self._source_rows(
                             context_id, None)
-                else:
+                elif context_id not in loaded:
                     try:
                         loaded[context_id] = await self._source_rows(
                             context_id, official["city"])
@@ -195,8 +197,9 @@ class CoopSydBaseProvider(GroceryPriceProvider):
                     **({} if context_id == SOURCE_CONTEXT_ID
                        else {"source_context_id": context_id, "status": "assigned"}),
                 }
-                if context_id != SOURCE_CONTEXT_ID:
-                    del loaded[context_id], source, lineage, ordinary  # priced its only shop
+                del source, lineage, ordinary
+                if context_id != SOURCE_CONTEXT_ID and context_id not in {self.sources[other] for other in waiting}:
+                    del loaded[context_id]  # priced its last shop
             self._loaded = True
         # Replace the metadata of the same physical checkout; no duplicate shop.
         return [*(s for s in baseline if s.store_id not in self.stores),
