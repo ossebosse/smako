@@ -216,7 +216,10 @@ PACKAGE_WEIGHT_IDENTITIES = {
         r"bak|gelatin|skafferi|övrigt", r"pulver|vegansk|agar", r"agar|pektin"),
     # Plain black tea leaves sold by mass.
     ("svart te", "dry"): (
-        r"svart te(?: (?:yellow label|english breakfast|ceylon|assam|eko|ekologiskt|lösvikt|\d+-pack))*",
+        # Loose "Ceylon Te" (Horse Head 350 g) is black tea leaves, as the reviewed Ahmad
+        # "Ceylon Tea" (which keeps its own review: the English name is no shelf name here).
+        (r"(?:svart te(?: (?:yellow label|english breakfast|ceylon|assam|eko|ekologiskt|lösvikt|\d+-pack))*"
+         r"|ceylon te(?: (?:lösvikt|eko|ekologiskt))*)"),
         r"\bte\b", r"earl|grey|smak|chai|vanilj|citron|lemon|peach|mango|caramel|bär|jordgubb|mix|lady",
         r"arom|bergamott|skal|frukt|karamell|socker"),
     # Canned water chestnuts; mass includes the water.
@@ -339,6 +342,68 @@ PACKAGE_WEIGHT_IDENTITIES = {
         r"(?:laktosfri )?vispgrädde(?: (?:laktosfri|eko|ekologisk|krav|svensk|\d+(?:[,.]\d+)? ?%|\d+ ?dl))*",
         r"grädde|mejeri|matlagning", r"växt|vegan|havre|soja|kokos|imitation|spray|vispad|ersättning",
         r"vegetabil|palm|socker|kokos|havre|soja"),
+    # Supply check 2026-12-30 (the new municipalities, Willys and Hemköp only):
+    # the same foods as the reviewed products, under the names other brands use.
+    # Plain paneer, also Param's and ICA's name for Apetina's ("Ost Paneer 8% Arla").
+    ("paneer", "as_sold"): (
+        r"(?:ost )?paneer(?: (?:cheese|ost|original|naturell|eko|ekologisk|arla|\d+(?:[,.]\d+)? ?%))*",
+        r"ost|mejeri", r"krydd|marin|tikka|masala|chili|grill|vegan|växt|tofu|spenat|palak|smak|färdig|curry|sås",
+        r"\b(?:kryddor|chili|vitlök|olja)\b|stärkelse|vegetabil"),
+    # Plain tempeh, whole or diced, as Yipin's reviewed "Tempeh Original Fast Tärnad/vegansk".
+    # Smoked, marinated and teriyaki tempeh are other foods.
+    ("tempeh", "as_sold"): (
+        r"tempeh(?: (?:original|naturell|fast|färsk|helbit|tärnad|tärnad/vegansk|vegansk|eko|ekologisk))*",
+        r"vegetari|tofu|tempeh", r"rökt|alspån|marin|teriyaki|bbq|chili|ingefära|curry|smak|krydd|sås",
+        r"sirap|ättika|rök|teriyaki|sojasås|socker|ingefära|chili"),
+    # Whole fennel seeds on the spice shelf: Kockens "Fänkål Hel", Santa Maria "Fänkålsfrö Hela".
+    # Ground fennel, fresh fennel, tea and sausage are other foods.
+    ("fänkålsfrön", "dry"): (
+        r"(?:fänkål hel|fänkålsfrö(?:n)?(?: hela)?)(?: (?:påse|burk|eko|ekologisk|ekologiska))*",
+        r"krydd|skafferi", r"malen|mald|malet|\bte\b|salami|korv|färs|knäcke|klass|frukt|grönt",
+        r"\b(?:salt|socker)\b|anis|citrongräs|\bte\b"),
+    # Ground Chinese five spice under its English name, as Risberg's reviewed "Five Spice".
+    ("femkryddor", "dry"): (
+        r"(?:five spice|fem ?kryddor|kinesisk femkrydda)(?: (?:kinesisk stil|chinese|kryddmix|kryddblandning|risberg|påse|burk|eko|ekologisk))*",
+        r"krydd|skafferi|asia|asien|världen", r"sås|marinad|paste|kit|nötter|chips|anka|kyckling|fläsk",
+        r"\b(?:salt|socker)\b|stärkelse|vetemjöl|glutamat|smakförstärkare"),
+    # Cooking wine as Zeta's reviewed bottles. A Swedish grocery may sell no wine over 3.5 %,
+    # so every "matlagningsvin" on its shelf is the same low-alcohol cooking wine (ICA, Zeta,
+    # Garant Eko). Salted or flavoured cooking wine, and alcohol-free wine, are other foods.
+    ("vitt matlagningsvin", "as_sold"): (
+        r"(?:vitt matlagningsvin|matlagningsvin vitt?)(?: (?:eko|ekologisk|ekologiskt|\d+(?:[,.]\d+)? ?%))*",
+        r"vinäger|matlagning|krydd|skafferi|smaksätt", r"alkoholfri|glögg|rött|röd|rosé|marsala|sherry|dryck",
+        r"\bsalt\b|socker|arom|druvmust|krydd"),
+    ("rött matlagningsvin", "as_sold"): (
+        r"(?:rött matlagningsvin|matlagningsvin (?:rött|röd))(?: (?:eko|ekologisk|ekologiskt|\d+(?:[,.]\d+)? ?%))*",
+        r"vinäger|matlagning|krydd|skafferi|smaksätt", r"alkoholfri|glögg|vitt?\b|rosé|marsala|sherry|dryck",
+        r"\bsalt\b|socker|arom|druvmust|krydd"),
+    # P.A.N. precooked white maize flour; City Gross names the reviewed bag "Majsmjöl Vitt
+    # Fint" and Adelina's raw "Majsmjöl Vit" looks the same, so the declaration must say
+    # precooked (a missing declaration refuses: the lookahead matches the empty text).
+    ("förkokt vitt majsmjöl", "dry"): (
+        r"(?:majsmjöl vitt? fint|majsmjöl vitt?|förkokt vitt majsmjöl|harina p\.?a\.?n\.?(?: blanca)?)",
+        r"mjöl|skafferi|bak", r"gult|gul\b|polenta|grov|masa|tortilla|ströbröd|glutenfri mix|mix",
+        r"^(?!.*förkok)|socker|\bsalt\b|stärkelse"),
+    # Santa Maria's ground ancho, as the reviewed "Chili Ancho Burk" (City Gross leaves out
+    # "Burk"). Whole dried ancho in a bag or on the produce shelf is another food.
+    ("anchochili", "dry"): (
+        r"chili ancho(?: (?:burk|mald|malen))*",
+        r"krydd|skafferi", r"torkad|\bhel\b|hela|klass|frukt|grönt|flakes|flingor",
+        r"\bsalt\b|socker|vitlök|spiskummin|oregano"),
+    # Shelled roasted unsalted peanuts, as Estrella's reviewed "Jordnötter Rostade Osaltade":
+    # City Gross calls the bag "Jordnötter Rostade", Willys sells "Jordnötter Osaltade" roasted
+    # in oil (owner decision 2026-12-13). The declaration must name the peanuts and no salt.
+    ("rostade jordnötter", "as_sold"): (
+        r"jordnötter (?:rostade(?: osaltade)?|osaltade)",
+        r"nöt|snacks|godis|skafferi|bak", r"\bsalt|chili|honung|dragera|choklad|fågel|säck|djur|smör|bågar|ringar",
+        r"^(?!.*jordnöt)|\bsalt\b|stärkelse|socker|krydd|arom|honung|chili|glukos"),
+    # Candied orange peel as Dr. Oetker's reviewed "Apelsinskal Kanderat" (ICA calls the same
+    # 100 g bag "Apelsinskal Dr. Oetker"). Dried grated peel and candied citron (suckat) are other foods.
+    ("kanderade apelsinskal", "as_sold"): (
+        (r"(?:kanderade? |kanderat )apelsinskal(?: (?:hackade?|eko))*"
+         r"|apelsinskal (?:kanderade?|kanderat)(?: (?:hackade?|eko))*|apelsinskal dr\.? ?oetker"),
+        r"bak|mjöl|skafferi|tårt", r"rivet|riven|torkat|malet|mald|choklad|doppade|krydd|suckat|cedrat",
+        r"choklad|kakao|cedrat"),
 }
 
 
@@ -671,6 +736,17 @@ def same_label(evidence, product, global_identity=False):
                     for field in ("package_quantity", "package_unit", "sale_model")))
 
 
+@lru_cache(maxsize=1)
+def _article_gtins():
+    """GTINs recorded by any review of an article; a City Gross product with another is another product."""
+    found = {}
+    for row in entries().values():
+        for evidence in (*row.get("reviewed_links", ()), *row.get("evidence", ())):
+            if evidence.get("retailer_product_id") and evidence.get("gtin"):
+                found.setdefault(evidence["retailer_product_id"], set()).add(evidence["gtin"])
+    return found
+
+
 def _review_identity(evidence, product, fact):
     provenance = getattr(product, "source_provenance", None)
     original = evidence.get('source_provenance', {})
@@ -701,9 +777,15 @@ def _review_identity(evidence, product, fact):
             or not (same_store or (global_identity and (same_chain or other_chain)))
             or not identified
             or any(getattr(provenance, field, None) != original.get(field) for field in store_fields)
-            # Willys and Hemköp rows carry no GTIN; a City Gross review may.
+            # Willys and Hemköp rows carry no GTIN; a City Gross review may. City Gross
+            # also publishes one for an article reviewed at Willys or Hemköp: there the
+            # article is the identity (supply check 2026-12-30, owner decision 2026-11-20).
             or ((evidence.get("gtin") or None) != (getattr(product, "gtin", None) or None)
-                and not (other_chain and evidence.get("gtin") and not getattr(product, "gtin", None)))
+                and not (other_chain and evidence.get("gtin") and not getattr(product, "gtin", None))
+                and not (other_chain and _chain(product.store_id) == "citygross"
+                         and not evidence.get("gtin") and evidence.get("retailer_product_id")
+                         and not _article_gtins().get(evidence["retailer_product_id"], set())
+                         - {getattr(product, "gtin", None)}))
             or not same_label(evidence, product, global_identity)):
         return False
     if fact is not None:
