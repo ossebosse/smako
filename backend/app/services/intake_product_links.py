@@ -970,7 +970,10 @@ def search_positions(prepared, facts=None):
     These positions are retrieval only; all request gates run after retrieval.
     Retailer article ids come from each product's provenance or from facts
     bound to that exact product and snapshot, so reviewed links keep finding
-    the same article after a new collection.
+    the same article after a new collection. An article is looked up in its whole
+    family, as the reviews are (``ARTICLE_FAMILIES``): until 2026-12-30 it was
+    looked up per chain, so a store of Willys never got what was reviewed at
+    Hemköp unless the shelf name happened to say the food.
 
     Goes through every product (3 s in Malmö), so the app does it when a list is
     taken into use (meal_prepared_artifacts.found_ahead) and keeps it apart from
@@ -992,7 +995,7 @@ def search_positions(prepared, facts=None):
         for row in entries().values():
             for evidence in row.get("reviewed_links", ()):
                 if evidence.get("retailer_product_id"):
-                    articles.setdefault((_chain(evidence["store_id"]), evidence["retailer_product_id"]), set()).add(row["name"])
+                    articles.setdefault((_article_family(evidence["store_id"]), evidence["retailer_product_id"]), set()).add(row["name"])
                 key = (evidence["store_id"], evidence["product_id"], evidence["source_snapshot_id"])
                 scoped.setdefault(key, set()).add(row["name"])
                 if evidence.get('gtin'):
@@ -1004,7 +1007,7 @@ def search_positions(prepared, facts=None):
                     gtins.setdefault(evidence["gtin"], set()).add(row["name"])
                 else:
                     if evidence.get("retailer_product_id"):
-                        articles.setdefault((_chain(evidence["store_id"]), evidence["retailer_product_id"]), set()).add(row["name"])
+                        articles.setdefault((_article_family(evidence["store_id"]), evidence["retailer_product_id"]), set()).add(row["name"])
                     key = (evidence["store_id"], evidence["product_id"], evidence["source_provenance"]["source_snapshot_id"])
                     scoped.setdefault(key, set()).add(row["name"])
         positions = {}
@@ -1023,7 +1026,7 @@ def search_positions(prepared, facts=None):
             if articles:
                 fact = facts.get((product.store_id, product.product_id)) if facts is not None else None
                 for article in _articles(product, fact):
-                    names = names | articles.get((_chain(product.store_id), article), set())
+                    names = names | articles.get((_article_family(product.store_id), article), set())
             for name in names:
                 positions.setdefault(name, set()).add(n)
         return MappingProxyType({name: frozenset(values) for name, values in positions.items()})
