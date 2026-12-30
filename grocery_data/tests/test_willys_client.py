@@ -8,6 +8,8 @@ from grocery_data.app.connectors.http import RetryPolicy
 from grocery_data.app.connectors.willys.client import WillysClient
 from grocery_data.app.domain import Chain, CoverageLevel, SourceStore
 
+EMPTY_SEARCH = {"results": [], "pagination": {"currentPage": 0, "numberOfPages": 1}}
+
 
 def _store() -> SourceStore:
     return SourceStore(
@@ -52,6 +54,8 @@ async def test_catalog_uses_public_store_context_and_pagination() -> None:
                     "pagination": {"currentPage": page, "numberOfPages": 2},
                 },
             )
+        if path.endswith("/search"):
+            return httpx.Response(200, json=EMPTY_SEARCH)
         raise AssertionError(f"unexpected request: {request.url}")
 
     transport = httpx.MockTransport(handler)
@@ -77,13 +81,14 @@ async def test_catalog_uses_public_store_context_and_pagination() -> None:
         "category_tree",
         "catalog_page",
         "catalog_page",
+        *["search_page"] * 5,
     ]
     assert all(
         "csrf-secret" not in json.dumps(document.model_dump(mode="json"))
         for document in batch.documents
     )
-    assert len(requests) == 6
-    assert batch.transport.request_count == 6
+    assert len(requests) == 11
+    assert batch.transport.request_count == 11
     assert batch.catalog_completion is not None
     assert batch.catalog_completion.is_full_traversal
     assert batch.catalog_completion.products_observed == 2
@@ -136,6 +141,8 @@ async def test_catalog_accepts_only_proven_terminal_null_results_page() -> None:
                     },
                 },
             )
+        if path.endswith("/search"):
+            return httpx.Response(200, json=EMPTY_SEARCH)
         raise AssertionError(f"unexpected request: {request.url}")
 
     http_client = httpx.AsyncClient(
@@ -155,7 +162,7 @@ async def test_catalog_accepts_only_proven_terminal_null_results_page() -> None:
 
     assert batch.catalog_completion is not None
     assert batch.catalog_completion.is_full_traversal
-    assert batch.catalog_completion.pages_fetched == 2
+    assert batch.catalog_completion.pages_fetched == 2 + 5
     assert batch.catalog_completion.products_observed == 30
 
 
@@ -223,6 +230,8 @@ async def test_optional_detail_enrichment_captures_gtin_response() -> None:
             )
         if path.endswith("/p/p1"):
             return httpx.Response(200, json={"code": "p1", "ean": "7310000000001"})
+        if path.endswith("/search"):
+            return httpx.Response(200, json=EMPTY_SEARCH)
         raise AssertionError(f"unexpected request: {request.url}")
 
     http_client = httpx.AsyncClient(

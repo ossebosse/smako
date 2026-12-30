@@ -156,7 +156,7 @@ def _category_path(payload: dict[str, Any]) -> tuple[str, ...]:
 
 
 class WillysParser:
-    parser_version = "willys-parser-v6-picking-contract"
+    parser_version = "willys-parser-v7-search-supplement"
 
     def __init__(self, *, accept_sales_price_object: bool = True) -> None:
         self.accept_sales_price_object = accept_sales_price_object
@@ -486,8 +486,12 @@ class WillysParser:
                     error_message="Willys catalogue lacks a reviewed matching store context",
                     parser_version=self.parser_version,
                 )])
-        for document, reference in zip(raw.documents, references, strict=True):
-            if document.kind not in {"catalog_page", "product_detail"}:
+        # A product found by search keeps the row, and the category, of its own
+        # category page when it has one. Search answers name no category.
+        documents = sorted(zip(raw.documents, references, strict=True),
+                           key=lambda pair: pair[0].kind == "search_page")
+        for document, reference in documents:
+            if document.kind not in {"catalog_page", "product_detail", "search_page"}:
                 continue
             if document.http_status != 200:
                 failures.append(
@@ -552,6 +556,8 @@ class WillysParser:
                             parser_version=self.parser_version,
                         )
                     )
+                    continue
+                if document.kind == "search_page" and str(row.get("code") or "").strip() in products:
                     continue
                 row_reference = f"{reference}#results[{index}]"
                 try:

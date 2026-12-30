@@ -257,20 +257,23 @@ def _review_schema_diff(
             change for change in diff.type_changed
             if not reviewed_hemkop_physical_offer_type_change(change)
         )
-    elif chain == Chain.WILLYS and parser_version in {"willys-parser-v3", "willys-parser-v4", "willys-parser-v5", "willys-parser-v6-picking-contract"}:
+    elif chain == Chain.WILLYS and parser_version in {"willys-parser-v3", "willys-parser-v4", "willys-parser-v5", "willys-parser-v6-picking-contract", "willys-parser-v7-search-supplement"}:
         from grocery_data.app.connectors.willys.schema_review import (
             reviewed_willys_schema_diff,
             reviewed_willys_type_change,
         )
 
-        nullable_price = parser_version in {"willys-parser-v5", "willys-parser-v6-picking-contract"}
+        search_supplement = parser_version == "willys-parser-v7-search-supplement"
+        picking_contract = search_supplement or parser_version == "willys-parser-v6-picking-contract"
+        nullable_price = picking_contract or parser_version == "willys-parser-v5"
         reviewed = reviewed_willys_schema_diff(
             diff, nullable_price=nullable_price, schemas=schemas,
-            picking_contract=parser_version == "willys-parser-v6-picking-contract",
+            picking_contract=picking_contract, search_supplement=search_supplement,
         )
         required_type_changes = tuple(
             change for change in diff.type_changed
-            if not reviewed_willys_type_change(change, nullable_price=nullable_price)
+            if not reviewed_willys_type_change(
+                change, nullable_price=nullable_price, search_supplement=search_supplement)
         )
     else:
         return diff

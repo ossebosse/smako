@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from grocery_data.app.connectors.willys.connector import WillysConnector
 from grocery_data.app.connectors.willys.models import (
+    SEARCH_SUPPLEMENT,
     validated_catalog_page,
     validated_store_context,
 )
@@ -139,6 +140,33 @@ def _verify_scope(manifest):
         raise SourceArtifactError("unapproved legacy geographic source scope")
 
 
+def _verified_searches(documents: list[RawFetch], tree: RawFetch, *, size: str) -> list[RawFetch]:
+    """All fixed searches with every page, or none (relay releases before v7)."""
+    if not documents:
+        return []
+    pages: dict[str, dict[int, RawFetch]] = defaultdict(dict)
+    for d in documents:
+        query, n = d.query.get("q"), d.page_number
+        if query not in SEARCH_SUPPLEMENT or n is None or n < 0 or n in pages[query]:
+            raise SourceArtifactError("unapproved search or duplicate page")
+        if d.query != {"q": query, "page": str(n), "size": size}:
+            raise SourceArtifactError("search request shape changed")
+        if d.fetched_at < tree.fetched_at:
+            raise SourceArtifactError("search observation precedes context activation")
+        rows, count = validated_catalog_page(d.json_payload(), requested_page=n)
+        if len(rows) > int(size) or any(not isinstance(row, dict) or not row.get("code") for row in rows):
+            raise SourceArtifactError("search product identity missing or page oversized")
+        pages[query][n] = d
+        if n >= count:
+            raise SourceArtifactError("search page outside its own answer")
+    for query in SEARCH_SUPPLEMENT:
+        partition = pages.get(query, {})
+        counts = {validated_catalog_page(d.json_payload())[1] for d in partition.values()}
+        if len(counts) != 1 or set(partition) != set(range(*counts)):
+            raise SourceArtifactError("search supplement is incomplete")
+    return documents
+
+
 def _willys_completion(documents: tuple[RawFetch, ...], *, area=None, boundary=None, contexts=APPROVED_WILLYS_CONTEXTS) -> dict[str, CatalogCompletion]:
     """Derive completion from tree/pages; never trust a producer PASS flag."""
     allowed = contexts
@@ -221,6 +249,9 @@ def _willys_completion(documents: tuple[RawFetch, ...], *, area=None, boundary=N
                     if not isinstance(row, dict) or not row.get("code"):
                         raise SourceArtifactError("catalog product identity missing")
                     products.add(str(row["code"]))
+        searched = _verified_searches(by_kind["search_page"], tree, size=sizes[context])
+        for d in searched:
+            products.update(str(row["code"]) for row in validated_catalog_page(d.json_payload())[0])
         if len(products) < 100:
             raise SourceArtifactError("catalog product count below normal minimum")
         completion[context] = CatalogCompletion(
@@ -228,7 +259,7 @@ def _willys_completion(documents: tuple[RawFetch, ...], *, area=None, boundary=N
             limited=False,
             expected_categories=len(leaves),
             completed_categories=len(leaves),
-            pages_fetched=sum(map(len, pages.values())),
+            pages_fetched=sum(map(len, pages.values())) + len(searched),
             products_observed=len(products),
         )
     return completion
@@ -266,7 +297,8 @@ def verify_source_artifact(path: Path, *, now: datetime | None = None) -> Verifi
             if (
                 manifest.collector_version != WillysConnector.connector_version
                 or manifest.parser_version not in {
-                    "willys-parser-v3", "willys-parser-v4", "willys-parser-v5", WillysParser.parser_version,
+                    "willys-parser-v3", "willys-parser-v4", "willys-parser-v5",
+                    "willys-parser-v6-picking-contract", WillysParser.parser_version,
                 }
             ):
                 raise SourceArtifactError("unqualified collector/parser version")
@@ -311,7 +343,7 @@ def verify_source_artifact(path: Path, *, now: datetime | None = None) -> Verifi
                     "store_context": "store/active",
                     "category_tree": "leftMenu/categorytree",
                 }
-                if d.kind not in {*routes, "catalog_page"}:
+                if d.kind not in {*routes, "catalog_page", "search_page"}:
                     raise SourceArtifactError("unsupported raw evidence kind")
                 if (
                     route.scheme != "https"
@@ -324,6 +356,8 @@ def verify_source_artifact(path: Path, *, now: datetime | None = None) -> Verifi
                     raise SourceArtifactError("raw path mismatch")
                 if d.kind == "catalog_page" and not route.path.startswith(prefix + "c/"):
                     raise SourceArtifactError("catalog path mismatch")
+                if d.kind == "search_page" and route.path != prefix + "search":
+                    raise SourceArtifactError("search path mismatch")
                 if (
                     d.method != ("POST" if d.kind == "store_activation" else "GET")
                     or d.http_status != 200
@@ -552,7 +586,7 @@ async def import_source_candidate(
             observations = [
                 d.fetched_at
                 for d in verified.documents
-                if d.store_external_id == context and d.kind == "catalog_page"
+                if d.store_external_id == context and d.kind in {"catalog_page", "search_page"}
             ]
             if (observations and (min(observations) < oldest or max(observations) <= newest)
                     and active_snapshot_id != unchanged_snapshot_id):
