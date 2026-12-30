@@ -366,7 +366,7 @@ PACKAGE_WEIGHT_IDENTITIES = {
         r"(?:five spice|fem ?kryddor|kinesisk femkrydda)(?: (?:kinesisk stil|chinese|kryddmix|kryddblandning|risberg|påse|burk|eko|ekologisk))*",
         r"krydd|skafferi|asia|asien|världen", r"sås|marinad|paste|kit|nötter|chips|anka|kyckling|fläsk",
         r"\b(?:salt|socker)\b|stärkelse|vetemjöl|glutamat|smakförstärkare"),
-    # Cooking wine as Zeta's reviewed bottles. A Swedish grocery may sell no wine over 3.5 %,
+    # Cooking wine as Zeta's reviewed bottles. A Swedish grocery sells no wine over 2.25 %,
     # so every "matlagningsvin" on its shelf is the same low-alcohol cooking wine (ICA, Zeta,
     # Garant Eko). Salted or flavoured cooking wine, and alcohol-free wine, are other foods.
     ("vitt matlagningsvin", "as_sold"): (
