@@ -103,8 +103,8 @@ En Coop-butik med egen nätbutik får grundpriser från den. En Stora Coop utan 
 områdets. Därför tas detta reda på för varje ny kommun, innan den sätts i drift:
 
 1. Slå på kommunen i kön. Kön läser Coops butikslista tillsammans med kampanjerna.
-2. Fråga Coop, i schemaläggarens container. Kommandot ställer en fråga per ort, högst en
-   varannan sekund, och ändrar ingenting:
+2. Fråga Coop, i schemaläggarens container. Kommandot ställer en fråga per ort och en per
+   nätbutik, högst en varannan sekund, och ändrar ingenting:
    ```
    python -m grocery_data.municipal_cli coop-webshops --municipality 1480 > forslag.json
    ```
@@ -112,6 +112,11 @@ områdets. Därför tas detta reda på för varje ny kommun, innan den sätts i 
    `look_at` är varje Stora Coop som ingen nätbutik hittades för. Ta reda på varför innan
    du går vidare, och fråga ägaren. Hus & Trädgård i Skellefteå har Sörböles priser efter
    ägarens beslut. En sådan rad har `owner_decision` och ligger kvar när kommunen kontrolleras igen.
+   `empty` betyder att Coop listar butiken som hämtställe men att nätbutiken saknar varor, som
+   Coop Gamlestaden i Göteborg. `milk_hits` är antalet träffar på "mjölk" och följer butikens
+   storlek. Hagastaden hade 172 träffar och 6 567 varor, Spånga 242 och 11 488. En nätbutik med
+   färre än 8 000 varor godkänns först när den har en egen gräns i `verified_context_minimum_products`,
+   satt efter en hel hämtning där alla kategorier och sidor stämmer.
 4. Skriv in det i tabellen (`services/fixtures/coop_webshops.json`), i en gren:
    ```
    python -m grocery_data.municipal_cli coop-webshops --accept forslag.json

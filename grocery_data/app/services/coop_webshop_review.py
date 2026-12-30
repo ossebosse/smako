@@ -15,6 +15,11 @@ from pathlib import Path
 
 from grocery_data.app.domain.coop_syd_base import TABLE_PATH, read_table
 
+# Every webshop with goods sells milk, and the number of hits follows its size. On 2026-12-30:
+# 0 at Coop Gamlestaden (749 categories, no product), 172 at Coop Hagastaden (6,567 products),
+# 242 at Stora Coop Spånga (11,488), 272 at Stora Coop Vinsta (14,285).
+EVERYDAY_FOOD = "mjölk"
+
 
 def plain(text) -> str:
     return re.sub(r"\W", "", str(text or "")).casefold()
@@ -98,13 +103,38 @@ async def ask(searches, *, client=None) -> dict[str, list[dict]]:
     return answers
 
 
+async def hits(webshops, *, client=None) -> dict[str, int]:
+    """One product search in each webshop. Coop also lists pickup points whose webshop is empty."""
+    from grocery_data.app.connectors.coop.online_catalog_client import CoopOnlineCatalogClient
+
+    owned = client is None
+    client = client or CoopOnlineCatalogClient(allow_full_crawl=False, allowed_context_ids=tuple(webshops), requests_per_second=0.5)
+    try:
+        return {webshop: (await client.fetch_search(webshop, EVERYDAY_FOOD)).documents[-1].json_payload()["results"]["count"]
+                for webshop in webshops}
+    finally:
+        if owned:
+            await client.aclose()
+
+
+def leave_out_empty(part, found) -> dict:
+    """A shop whose webshop has no goods has no webshop. A large one is looked at by a person."""
+    empty = [row for row in part["shops"] if not found[row["pickup_store_id"]]]
+    return {"shops": [row for row in part["shops"] if row not in empty],
+            "without": part["without"] | {row["store_id"]: f"empty: {row['pickup_store_id']}" for row in empty},
+            "look_at": part["look_at"] + [{**row, "same_address": [row["pickup_store_id"]]} for row in empty if large(row)]}
+
+
 async def review(shops_by_code, *, client=None) -> dict:
-    """The towns first, then a Stora Coop that no town listed by its own name."""
+    """The towns first, then a Stora Coop that no town listed by its own name. Last, whether the webshops have goods."""
     answers = await ask(sorted({shop["city"].strip() for shops in shops_by_code.values() for shop in shops.values()}), client=client)
     unclear = {row["store_name"] for code, shops in shops_by_code.items() for row in match(code, shops, answers)["look_at"]}
     answers |= await ask(sorted(unclear - set(answers)), client=client)
     found = {code: match(code, shops, answers) for code, shops in sorted(shops_by_code.items())}
-    return {"captured_at": datetime.now(UTC).date().isoformat(), "requests": len(answers),
+    goods = await hits(sorted({row["pickup_store_id"] for part in found.values() for row in part["shops"]}), client=client)
+    found = {code: leave_out_empty(part, goods) for code, part in found.items()}
+    return {"captured_at": datetime.now(UTC).date().isoformat(), "requests": len(answers) + len(goods),
+            "milk_hits": goods,
             "shops": [row for part in found.values() for row in part["shops"]],
             "without": {code: part["without"] for code, part in found.items()},
             "look_at": [row for part in found.values() for row in part["look_at"]]}

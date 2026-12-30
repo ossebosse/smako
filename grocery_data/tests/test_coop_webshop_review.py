@@ -24,8 +24,13 @@ def point(name, address, shop, number="1"):
 class Coop:
     """Coop's pickup search: town or shop name -> the pickup points it lists."""
 
-    def __init__(self, answers, pages=1):
-        self.answers, self.pages, self.asked = answers, pages, []
+    def __init__(self, answers, pages=1, empty=()):
+        self.answers, self.pages, self.empty, self.asked, self.searched = answers, pages, empty, [], []
+
+    async def fetch_search(self, webshop, query):
+        self.searched.append((webshop, query))
+        payload = {"results": {"count": 0 if webshop in self.empty else 240}}
+        return SimpleNamespace(documents=[SimpleNamespace(json_payload=lambda: payload)])
 
     async def fetch_point_of_services(self, search):
         self.asked.append(search)
@@ -51,7 +56,24 @@ def test_own_webshop_then_the_areas_for_a_stora_coop_and_none_for_a_small_shop_w
     assert result["without"] == {"9999": {"4": "area: 100", "5": "none"}}
     assert [row["store_name"] for row in result["look_at"]] == ["Stora Coop Bygg"]
     # The town once, then only the large shops the town did not explain.
-    assert coop.asked == ["Orten", "Coop Forum Dold", "Stora Coop Bygg"] and result["requests"] == 3
+    assert coop.asked == ["Orten", "Coop Forum Dold", "Stora Coop Bygg"]
+    # One question to each webshop, however many shops it serves.
+    assert coop.searched == [("100", "mjölk"), ("200", "mjölk"), ("600", "mjölk")] and result["requests"] == 6
+
+
+def test_a_pickup_point_whose_webshop_is_empty_is_not_a_webshop():
+    """Coop Gamlestaden 2026-12-30: listed for pickup, 749 categories and not one product."""
+    shops = {"1": shop("Stora Coop Tom", "Storgatan 1", "100"), "2": shop("Coop Tom", "Torget 2", "200"),
+             "3": shop("Coop Full", "Vägen 3", "300")}
+    coop = Coop({"Orten": [point("Stora Coop Tom", "Storgatan 1", "100"), point("Coop Tom", "Torget 2", "200"),
+                           point("Coop Full", "Vägen 3", "300")]}, empty={"100", "200"})
+    result = asyncio.run(review.review({"9999": shops}, client=coop))
+    assert [row["store_id"] for row in result["shops"]] == ["3"]
+    assert result["without"] == {"9999": {"1": "empty: 100", "2": "empty: 200"}}
+    assert result["milk_hits"] == {"100": 0, "200": 0, "300": 240}
+    # A Stora Coop always has prices from somewhere, so a person looks at that one.
+    assert [row["store_name"] for row in result["look_at"]] == ["Stora Coop Tom"]
+    assert table.read_table()["without"]["1480"]["449"] == "empty: 126406" and "126406" not in table.webshops("1480")
 
 
 def test_an_answer_on_several_pages_is_never_read_as_the_whole_answer():
