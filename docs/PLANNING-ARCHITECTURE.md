@@ -1205,6 +1205,21 @@ fortfarande vad ett recept på spagetti får. "Rismjöl Glutenfritt" är rismjö
 Uppmätt på två aktiva listor: Willys Åkersberga täcker 2 436 av 2 979 middagar mot
 2 369 före, Willys Lund 2 415 mot 2 353 och Hemköp Karhögstorg 1 898 mot 1 859.
 
+Fyra hyllnamn till samma dag (`PACKAGE_WEIGHT_IDENTITIES`), prövade mot varorna i
+listorna för Österåker och Lund:
+
+- "Majsmjöl Grovmalet" är polenta och majsgryn: samma streckkod (8000439101301) som
+  ICA:s redan godkända "Majsmjöl Polenta Grovmalen". Finmalet räknas bara när namnet
+  säger polenta.
+- "Bamboo Shoot(s)" i vatten är bambuskott, och "Kronärtskocks- Hjärtan" är
+  kronärtskockshjärtan. Willys anger avrunnen vikt för båda.
+- Mörk balsamvinäger är balsamvinäger, även med "från Modena", "I.G.P." eller
+  "Sigillo". Vit, rosé, crema och glaze är andra varor.
+- Hel torkad ancho är inte receptens anchochili, som är granskad som mald krydda.
+
+Därefter: Willys Åkersberga 2 517, Willys Lund 2 496, Hemköp Karhögstorg 1 959 och
+ICA Maxi Gunnesbo 1 625 (1 609 före).
+
 ## Ordinarie pris från ICA-butikers kampanjer (ägarbeslut 2026-12-17)
 
 De flesta ICA-butiker finns i Smako bara genom sina kampanjer. Kampanjen visar

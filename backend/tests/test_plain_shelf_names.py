@@ -2,8 +2,11 @@
 from types import SimpleNamespace
 
 import pytest
+from app.models.product import QuantityConfidence
 from app.services.complete_recipes import _whole_food_identity
 from app.services.content_pack_requirements import compatible
+from app.services.intake_product_links import compatible as plain
+from app.services.intake_product_links import entries
 
 DRY, WHEAT = "Skafferi > Pasta, ris & matgryn > Pasta > Kort pasta", "DURUMVETE. Kan innehålla spår av SOJA, ÄGG och SENAP."
 
@@ -72,3 +75,59 @@ def flour(name, declared=None):
 def test_rice_flour_named_gluten_free_is_the_same_flour():
     assert flour("Rismjöl") and flour("Rismjöl Glutenfritt") and flour("Rismjöl Glutenfritt", "Rismjöl. Kan innehålla spår av soja.")
     assert not flour("Klibbigt Rismjöl") and not flour("Rismjöl Glutenfritt Mix") and not flour("Rismjöl Glutenfritt", "Rismjöl, socker.")
+
+
+def identity(food, form):
+    return next(key for key, row in entries().items() if row["name"] == food and row["form"] == form)
+
+
+def shelf(name, category, unit="g", amount=200.0, **changes):
+    return SimpleNamespace(**({"name": name, "brand": None, "gtin": None, "product_id": "p", "store_id": "context:willys:x",
+                               "category": category, "sale_model": "fixed_package", "purchase_terms": None,
+                               "package_quantity": amount, "package_unit": unit, "usable_quantity": amount, "usable_unit": unit,
+                               "quantity_confidence": QuantityConfidence.EXACT, "source_provenance": None} | changes))
+
+
+CANS, FLOUR = "Skafferi > Konserver & burkar > Grönsakskonserver", "Skafferi > Bakning > Mjöl"
+VINEGAR = "Skafferi > Kryddor & smaksättare > Vinäger & ättika > Balsamvinäger"
+
+
+@pytest.mark.parametrize("food,form,item", [
+    # The same bag as ICA's "Majsmjöl Polenta Grovmalen" by barcode (8000439101301).
+    ("majsgryn", "dry", shelf("Majsmjöl Grovmalet", FLOUR)), ("polenta", "dry", shelf("Majsmjöl Grovmalet", FLOUR)),
+    ("polenta", "dry", shelf("Polentagryn", "Smaker från världen > Balkan > Skafferivaror från Balkan")),
+    ("bambuskott", "preserved_drained", shelf("Bamboo Shoot Skivor i Vatten", "Skafferi > Asien > Grönsakskonserver")),
+    ("bambuskott", "preserved_drained", shelf("Bamboo Shoots Sliced In Water", "Skafferi")),
+    ("kronärtskocka", "preserved_drained", shelf("Kronärtskocks- Hjärtan", CANS)),
+    ("balsamvinäger", "as_sold", shelf("Balsamvinäger", VINEGAR, "ml")),
+    ("balsamvinäger", "as_sold", shelf("Balsamvinäger Från Modena", VINEGAR, "ml")),
+    # Willys' search answers name no shelf.
+    ("balsamvinäger", "as_sold", shelf("Balsamvinäger Från Modena", None, "ml")),
+    ("balsamvinäger", "as_sold", shelf("Balsamvinäger I.G.P. Sigillo rosso", VINEGAR, "ml"))])
+def test_the_same_food_under_the_name_on_the_shelf(food, form, item):
+    assert plain(identity(food, form), item)
+
+
+@pytest.mark.parametrize("food,form,item", [
+    # Fine maize flour is for baking unless the name says polenta; crumbs and mixes are other foods.
+    ("majsgryn", "dry", shelf("Majsmjöl Finmalet", FLOUR)), ("polenta", "dry", shelf("Majsmjöl", FLOUR)),
+    ("polenta", "dry", shelf("Ströbröd Instant Majsmjöl Glutenfritt", FLOUR)),
+    ("bambuskott", "preserved_drained", shelf("Bamboo Razor Original Rakhyvel", "Hälsa & Skönhet > Rakartiklar")),
+    ("bambuskott", "preserved_drained", shelf("Bambumatta", "Asien > Sushi & Japansk smaksättning")),
+    ("kronärtskocka", "preserved_drained", shelf("Kronärtskockor i Olja", CANS)),
+    ("kronärtskocka", "preserved_drained", shelf("Kronärtskocka Örtmarinad", "Delikatessen")),
+    ("balsamvinäger", "as_sold", shelf("Balsamvinäger Vit", VINEGAR, "ml")),
+    ("balsamvinäger", "as_sold", shelf("Balsamvinäger Rosé", VINEGAR, "ml")),
+    ("balsamvinäger", "as_sold", shelf("Crema Balsamvinäger Original", VINEGAR, "ml")),
+    ("balsamvinäger", "as_sold", shelf("Balsamvinäger", VINEGAR, "ml", quantity_confidence=QuantityConfidence.ESTIMATED)),
+    # The reviewed ancho is ground mild chili, not the whole dried fruit.
+    ("anchochili", "dry", shelf("Chilli Ancho Torkad Klass 1", "Frukt & Grönt > Kryddor & smaksättare > Chili"))])
+def test_near_names_are_still_other_foods(food, form, item):
+    assert not plain(identity(food, form), item)
+
+
+def test_a_declaration_of_something_else_refuses_the_name():
+    assert not plain(identity("balsamvinäger", "as_sold"), shelf("Balsamvinäger", VINEGAR, "ml"), fact("Vinäger, majsstärkelse, socker."))
+    assert not plain(identity("polenta", "dry"), shelf("Majsmjöl Grovmalet", FLOUR), fact("Majsmjöl, salt."))
+    assert plain(identity("polenta", "dry"), shelf("Majsmjöl Grovmalet", FLOUR), fact("Gult majsmjöl Kan innehålla spår av SOJA."))
+    assert plain(identity("balsamvinäger", "as_sold"), shelf("Balsamvinäger", VINEGAR, "ml"), fact("Vinäger av vin, koncentrerad druvmust 40%."))
