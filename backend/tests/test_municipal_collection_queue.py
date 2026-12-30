@@ -116,6 +116,33 @@ def test_a_live_municipality_without_the_chain_is_asked_once_a_morning(before, l
         assert cq.due_units([unit], state, now=morning, live={"0115"}) == [unit]
 
 
+def test_an_answer_without_news_does_not_build_the_list_again(root, monkeypatch):
+    """2026-12-30: a dozen lists were built every quarter of an hour, Stockholm's for 13 minutes each time."""
+    enable(root, "0180")
+    left, answers = [], []
+    monkeypatch.setattr(worker, "leave_ready", lambda _root, _lane, code: left.append(code) or True)
+
+    def visit(at, job_status, missing=("7",)):
+        def step(*_):
+            answers.append(job_status)
+            asked = {} if job_status == "not_due" else {"6": True, **dict.fromkeys(missing, False)}
+            return {"status": "ok", "facts": {"job_status": job_status, "answers": asked}}
+
+        ticks = iter(at + timedelta(seconds=n) for n in range(100))
+        worker.run_lane(root, "lidl", set(), step=step, tidy=lambda *_: None, clock=lambda: next(ticks),
+                        free=lambda: 500 * 1024**3, served=lambda: {"0180"})
+        return len(answers), len(left)
+
+    morning = datetime(2026, 12, 30, 5, 6, tzinfo=UTC)  # After the quiet hour.
+    assert visit(morning, "completed") == (1, 1)
+    # One shop is missing, and the chain's own job says that its turn has not come.
+    assert visit(morning + timedelta(minutes=16), "not_due") == (2, 1)
+    assert visit(morning + timedelta(minutes=32), "not_due") == (3, 1)
+    assert visit(morning + timedelta(minutes=48), "completed", missing=()) == (4, 2)  # The shop answered.
+    # The next morning an earlier copy may have collected and stopped before it left anything.
+    assert visit(morning + timedelta(days=1), "not_due") == (5, 3)
+
+
 def test_a_shop_that_was_not_asked_is_still_missing(root):
     """2026-12-27: one of eight missing Coop shops was due, answered, and the other seven were forgotten."""
     unit, state = {"id": "0180", "kind": "offers"}, {}
