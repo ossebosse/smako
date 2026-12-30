@@ -1,3 +1,8 @@
+# 2026-12-30 på dagen: Coopbutiker får priser från sin egen nätbutik, 51 kommuner i drift
+
+App `app-4be96267598e-b22a3919`, schemaläggare **source-ops-4be96267598e**,
+aktiverad 09:47 UTC. [Aktiveringsjournal](releases/main-20261230d/ACTIVATED.md) för dagens två släpp.
+
 # 2026-12-30: Hemköps ordinarie priser finns kvar efter kampanjen, 47 kommuner i drift
 
 App `app-08fd4e00ac96-7e1fd930`, schemaläggare **source-ops-08fd4e00ac96**,
