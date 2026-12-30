@@ -144,8 +144,8 @@ PACKAGE_WEIGHT_IDENTITIES = {
     # Canned bamboo shoots: shops publish only the net mass including brine,
     # so the recipe gets less drained bamboo than written.
     ("bambuskott", "preserved_drained"): (
-        r"bambuskott(?: (?:skivade|strimlade|i bitar|hela|eko|ekologiska))*",
-        r"konserv|bambuskott", r"sås|wok|mix", r"\b(?:socker|olja|chili)\b|kryddor"),
+        r"bambuskott(?: (?:skivade|strimlade|i bitar|hela|eko|ekologiska))*|bamboo shoots? (?:skivor i vatten|sliced in water)",
+        r"konserv|bambuskott|skafferi", r"sås|wok|mix", r"\b(?:socker|olja|chili)\b|kryddor"),
     # Plain hot-smoked salmon portions; the mass may include skin.
     ("varmrökt lax", "as_sold"): (
         r"varmrökt lax(?: (?:naturell|portionsbit|portionsbitar|dubbelbit|enkelfilé|i bit|bit))*",
@@ -171,21 +171,27 @@ PACKAGE_WEIGHT_IDENTITIES = {
         r"halloumi(?: (?:ost|grillost|original|light|lätt|eko|ekologisk|block|\d+(?:[,.]\d+)? ?%))*",
         r"ost|halloumi", r"fries|strips|chili|krydd|panerad|wrap|burgare|smaksatt|tärnad",
         r"\b(?:chili|kryddor|vitlök)\b"),
-    # Coarse maize grits / polenta; dry mass.
+    # Coarse maize grits / polenta; dry mass. Willys and Hemköp call the bag ICA names
+    # "Majsmjöl Polenta Grovmalen" (8000439101301) "Majsmjöl Grovmalet" (2026-12-30).
     ("majsgryn", "dry"): (
-        r"(?:glutenfri )?(?:polenta(?: majsgryn| eko| ekologisk| grovmalen)*|majsgryn(?: eko| ekologisk| polenta)*|majsmjöl polenta grovmalen)",
+        r"(?:glutenfri )?(?:polenta(?: majsgryn| eko| ekologisk| grovmalen)*|polentagryn|majsgryn(?: eko| ekologisk| polenta)*|majsmjöl (?:polenta )?grovmal(?:en|et))",
         r"gryn|skafferi|mjöl|polenta|majs", r"snabb|färdig|instant|kaka|kakor|chips|flingor", r"\b(?:salt|socker|olja|vatten)\b"),
     ("polenta", "dry"): (
-        r"(?:glutenfri )?(?:polenta(?: majsgryn| eko| ekologisk| grovmalen| finmalen)*|majsgryn(?: eko| ekologisk| polenta)*|majsmjöl polenta (?:grovmalen|finmalen))",
+        r"(?:glutenfri )?(?:polenta(?: majsgryn| eko| ekologisk| grovmalen| finmalen)*|polentagryn|majsgryn(?: eko| ekologisk| polenta)*|majsmjöl (?:polenta )?grovmal(?:en|et)|majsmjöl polenta finmalen)",
         r"gryn|skafferi|mjöl|polenta|majs", r"snabb|färdig|instant|kaka|kakor|chips|flingor", r"\b(?:salt|socker|olja|vatten)\b"),
     # Cooked peeled prawns, frozen or in brine; the mass may include glaze or brine.
     ("räkor", "cooked_drained"): (
         r"(?:sallads)?räkor(?: (?:handskalade|skalade|i lake|kokta|kokta & skalade|vannamei|vannamei kokta & skalade|msc|s|m|l|xl|\d+/\d+))*",
         r"räk|skaldjur|fisk", r"panerad|smaksatt|ramslök|med skal|rå|scampi|sallad med|röra|chili|vitlök|tempura|nudlar|paj",
         r"\b(?:socker|olja|kryddor|ramslök|vitlök|chili)\b|panering|vetemjöl"),
+    # Dark balsamic vinegar as poured; white and rosé, glazes and creams are other foods.
+    ("balsamvinäger", "as_sold"): (
+        r"balsamvinäger(?: (?:från modena|di modena|i\.?g\.?p\.?|sigillo (?:rosso|blu)|eko|ekologisk))*",
+        r"vinäger|skafferi", r"\bvit\b|bianco|ros[eé]|crema|creme|glaze|kräm|dressing",
+        r"stärkelse|olja|glukos|\bsocker\b|vitvins|frukt|hallon|fikon"),
     # Artichoke hearts in brine (not oil-marinated).
     ("kronärtskocka", "preserved_drained"): (
-        r"kronärtskocks-?hjärtan(?: (?:i lag|hela|halvor|kvartar|eko|ekologiska))*",
+        r"kronärtskocks-? ?hjärtan(?: (?:i lag|hela|halvor|kvartar|eko|ekologiska))*",
         r"konserv|grönsak|skafferi|kronärtskock", r"olja|marinerad|grillad|kräm|tapenade", r"\bolja\b|örter|vitlök"),
     # Japonica sushi rice, dry.
     ("sushiris", "dry"): (
