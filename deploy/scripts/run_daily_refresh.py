@@ -118,6 +118,12 @@ RELOAD_SECONDS = 1_500
 
 
 def _reload_runtime() -> dict[str, Any]:
+    return _reload_request()()
+
+
+def _reload_request() -> Callable[[], dict[str, Any]]:
+    """What asks the app to load the municipality's list. Reads the settings now, so that it can
+    be sent from a thread while the settings are another municipality's."""
     try:
         base_url = _required("INTERNAL_APP_BASE_URL").rstrip("/")
         token = _required("BETA_ADMIN_TOKEN")
@@ -132,6 +138,10 @@ def _reload_runtime() -> dict[str, Any]:
             "X-Request-ID": f"scheduled-refresh-{uuid4().hex}",
         },
     )
+    return lambda: _ask_to_load(request)
+
+
+def _ask_to_load(request) -> dict[str, Any]:
     try:
         with urllib.request.urlopen(request, timeout=RELOAD_SECONDS) as response:
             payload = json.loads(response.read())
@@ -271,6 +281,50 @@ def _stop_before_the_app() -> None:
         pass
 
 
+def _load_list(status, reload, artifact_store, *, city, exit_code, previous, promoted) -> int:
+    """Ask the app to load the list on disk and write down what it answers. Returns the exit code."""
+    try:
+        status["runtime_reload"] = reload()
+    except RuntimeReloadUnavailable as exc:
+        # Disk activation is valid and may be the only way a crash-looping
+        # app can recover on restart. Do not restore the older pointer.
+        status["runtime_reload"] = {
+            "status": "deferred",
+            "reason": "app_unavailable",
+            "error_type": type(exc).__name__,
+        }
+        disk_universe_id = _active_disk_universe_id(artifact_store, city=city)
+        if disk_universe_id is not None:
+            status["runtime_reload"]["disk_price_universe_id"] = disk_universe_id
+        confirmed = _confirm_loaded_runtime(disk_universe_id)
+        status["disk_manifest_rollback"] = {
+            "status": "not_attempted",
+            "reason": "candidate_retained_for_restart",
+        }
+        if confirmed is None:
+            return 2
+        status["runtime_reload"] = confirmed
+    except RuntimeReloadRejected as exc:
+        status["runtime_reload"] = {
+            "status": "failed",
+            "error_type": type(exc).__name__,
+        }
+        try:
+            status["disk_manifest_rollback"] = _restore_restart_lkg(
+                artifact_store,
+                city=city,
+                previous=previous,
+                promoted=promoted,
+            )
+        except Exception as rollback_exc:  # noqa: BLE001 - report class only
+            status["disk_manifest_rollback"] = {
+                "status": "failed",
+                "error_type": type(rollback_exc).__name__,
+            }
+        return 1
+    return exit_code
+
+
 def _run_locked(
     operations_lock: RefreshRunLock,
     *,
@@ -278,7 +332,13 @@ def _run_locked(
     command: list[str] | None = None,
     run_kind: str = "daily_refresh",
     status_writer: Callable[[dict[str, Any]], None] | None = None,
+    load_beside: dict[str, Any] | None = None,
 ) -> int:
+    """Build, publish and have the app load the list.
+
+    With ``load_beside`` the app is not asked here. The caller gets what ``_load_list`` needs in it
+    and asks while it builds the next municipality's list.
+    """
     command = command or build_refresh_command()
     timeout_seconds = int(os.getenv("REFRESH_TIMEOUT_SECONDS", "7200"))
     if not 300 <= timeout_seconds <= 7200:
@@ -359,50 +419,14 @@ def _run_locked(
                 if previous_manifest is not None and promoted_manifest == previous_manifest
                 else None
             )
-            try:
-                status["runtime_reload"] = loaded or _reload_runtime()
-            except RuntimeReloadUnavailable as exc:
-                # Disk activation is valid and may be the only way a crash-looping
-                # app can recover on restart. Do not restore the older pointer.
-                status["runtime_reload"] = {
-                    "status": "deferred",
-                    "reason": "app_unavailable",
-                    "error_type": type(exc).__name__,
-                }
-                disk_universe_id = _active_disk_universe_id(
-                    artifact_store,
-                    city=city,
-                )
-                if disk_universe_id is not None:
-                    status["runtime_reload"]["disk_price_universe_id"] = disk_universe_id
-                confirmed = _confirm_loaded_runtime(disk_universe_id)
-                status["disk_manifest_rollback"] = {
-                    "status": "not_attempted",
-                    "reason": "candidate_retained_for_restart",
-                }
-                if confirmed is not None:
-                    status["runtime_reload"] = confirmed
-                    exit_code = completed.returncode
-                else:
-                    exit_code = 2
-            except RuntimeReloadRejected as exc:
-                status["runtime_reload"] = {
-                    "status": "failed",
-                    "error_type": type(exc).__name__,
-                }
-                try:
-                    status["disk_manifest_rollback"] = _restore_restart_lkg(
-                        artifact_store,
-                        city=city,
-                        previous=previous_manifest,
-                        promoted=promoted_manifest,
-                    )
-                except Exception as rollback_exc:  # noqa: BLE001 - report class only
-                    status["disk_manifest_rollback"] = {
-                        "status": "failed",
-                        "error_type": type(rollback_exc).__name__,
-                    }
-                exit_code = 1
+            if load_beside is not None and loaded is None:
+                status["runtime_reload"] = {"status": "deferred", "reason": "loaded_beside_the_next_list"}
+                load_beside.update(status=status, exit_code=completed.returncode, previous=previous_manifest,
+                                   promoted=promoted_manifest)
+                exit_code = 2
+            else:
+                exit_code = _load_list(status, (lambda: loaded) if loaded else _reload_runtime, artifact_store, city=city,
+                                       exit_code=completed.returncode, previous=previous_manifest, promoted=promoted_manifest)
         else:
             status["runtime_reload"] = {
                 "status": "not_attempted",
@@ -419,6 +443,11 @@ def _run_locked(
                 "error_type": type(exc).__name__,
             }
         )
+    return _close_run(status, exit_code, artifact_store, city=city, status_writer=status_writer)
+
+
+def _close_run(status, exit_code, artifact_store, *, city, status_writer=None) -> int:
+    """The chains' receipts for the list and the app's answer, and the run's status."""
     status["completed_at"] = datetime.now(UTC).isoformat()
     status["exit_code"] = exit_code
     status["status"] = "complete" if exit_code == 0 else "degraded" if exit_code == 2 else "failed"
@@ -960,9 +989,12 @@ def _close_finished_ica(plan, state, now) -> str | None:
     return str(closed.path) if closed.path else None
 
 
-def _run_queue_served(lock, *, started_at) -> int:
-    """Build and publish a municipality from what the collection queue has fetched. No shop is asked."""
-    from datetime import timedelta
+def _run_queue_served(lock, *, started_at, load_beside=None) -> int:
+    """Build and publish a municipality from what the collection queue has fetched. No shop is asked.
+
+    ``load_beside``: see ``_run_locked``. A list the app has not loaded yet is ``pending_runtime``, so
+    the next pass sees to it if this one is interrupted.
+    """
 
     from grocery_data.app.services import queue_served
 
@@ -1013,7 +1045,8 @@ def _run_queue_served(lock, *, started_at) -> int:
         try:
             if with_ica:  # As for Malmö: the closed cache's own checks decide about every shop.
                 os.environ['OWN_SOURCES_ONLY'] = 'false'
-            code = _run_locked(lock, started_at=started_at, command=command, status_writer=capture_status)
+            code = _run_locked(lock, started_at=started_at, command=command, status_writer=capture_status,
+                               load_beside=load_beside)
         finally:
             if with_ica:
                 os.environ.pop('OWN_SOURCES_ONLY') if own_only is None else os.environ.update(OWN_SOURCES_ONLY=own_only)
@@ -1037,6 +1070,8 @@ def _run_queue_served(lock, *, started_at) -> int:
     published = (not plan['build'] or 0 in {code, run_status.get('refresh_exit_code')}
                  or _artifact_store().active_manifest_bytes(plan['city']) != before)
     if code in {0, 2} and active and published:
+        if load_beside:
+            load_beside.update(universe_id=active.universe_id, state=json.loads(json.dumps(state)))
         state.pop('retry_at', None)
         if plan['build']:
             state.pop('taken_in_at', None)
@@ -1047,21 +1082,80 @@ def _run_queue_served(lock, *, started_at) -> int:
         else:
             state['pending_runtime'] = {'universe_id': active.universe_id}
     else:
-        failures = state.get('failures', 0) + 1
-        state.update(failures=failures,
-                     retry_at=(ended + timedelta(minutes=min(360, 15 * 2 ** min(failures - 1, 5)))).isoformat())
+        if load_beside:
+            load_beside.clear()  # Nothing new to load.
+        _try_again_later(state, ended)
     state['last_check'] = {**plan, 'exit_code': code}
     save()
+    return code
+
+
+def _try_again_later(state, ended) -> None:
+    from datetime import timedelta
+
+    failures = state.get('failures', 0) + 1
+    state.update(failures=failures,
+                 retry_at=(ended + timedelta(minutes=min(360, 15 * 2 ** min(failures - 1, 5)))).isoformat())
+
+
+def _loaded_beside(built, answer) -> int:
+    """Write down what the app answered about a list it loaded while the next one was built.
+
+    ``answer`` waits for it and gives (the answer, seconds), or raises as ``_reload_runtime`` does.
+    In the municipality's own settings. A list the app refuses is taken back as in ``_run_locked``,
+    and the municipality is where it was before the list was built.
+    """
+    path, city, store = Path(os.environ['DEMAND_REFRESH_STATE_PATH']), os.environ['REFRESH_CITY'], _artifact_store()
+    status, seconds = built['status'], 0
+
+    def reload():
+        nonlocal seconds
+        loaded, seconds = answer()
+        return loaded
+
+    code = _load_list(status, reload, store, city=city, exit_code=built['exit_code'], previous=built['previous'],
+                      promoted=built['promoted'])
+    code = _close_run(status, code, store, city=city)
+    state = json.loads(path.read_text(encoding='utf-8'))
+    last_check = {**state.get('last_check', {}), 'exit_code': code}
+    if status['runtime_reload'].get('status') == 'failed':
+        state = built['state']
+        _try_again_later(state, datetime.now(UTC))
+    elif status['runtime_reload'].get('new_price_universe_id') == built['universe_id']:
+        state.pop('pending_runtime', None)
+        # The quiet hours are kept by how long a municipality takes in all.
+        state['build_seconds'] = state.get('build_seconds', 0) + seconds
+    state['last_check'] = last_check
+    atomic_write_bytes(path, json.dumps(state, ensure_ascii=False).encode())
     return code
 
 
 # The operation lock is given back between passes (every quarter of an hour), so a new try for
 # Lund or Malmö, a delivery or the backup never waits for every municipality in the queue.
 QUEUE_SERVED_PASS_SECONDS = 1_800
+# The app's process may need 4.5 GB (lists_on_disk.NEEDED_BYTES) and a build beside it 0.5-1 GB.
+ROOM_FOR_BOTH_KB = 6 << 20
+
+
+def _room_for_both() -> bool:
+    """Whether the next list can be built while the app loads the last one."""
+    try:
+        lines = Path('/proc/meminfo').read_text(encoding='ascii').splitlines()
+    except OSError:
+        return True
+    return next((int(line.split()[1]) for line in lines if line.startswith('MemAvailable:')), ROOM_FOR_BOTH_KB) >= ROOM_FOR_BOTH_KB
 
 
 def _refresh_queue_served(lock, scopes, *, clock=monotonic) -> list[dict]:
-    """After the municipalities that collect their own prices, and never into their nights."""
+    """After the municipalities that collect their own prices, and never into their nights.
+
+    The app works a new list out in a process of its own, which takes about as long as building
+    it. On 2026-12-31 every build waited for that, and a round of 51 municipalities took over
+    five hours with most of the server idle. Now the next list is built meanwhile. It is still
+    one build and one loading at a time, and the lock is held until the last list is loaded.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
     from grocery_data.app.services import collection_queue, queue_served
     from grocery_data.app.services.municipal_rollout import (
         municipal_environment,
@@ -1078,18 +1172,46 @@ def _refresh_queue_served(lock, scopes, *, clock=monotonic) -> list[dict]:
             continue
         if plan['work_due']:
             waiting.append((plan['arrived_at'] or '', plan['state'].get('build_seconds') or 900, row, scope))
-    for _arrived, seconds, row, scope in sorted(waiting, key=lambda item: item[0]):
-        if clock() - began > QUEUE_SERVED_PASS_SECONDS:
-            outcomes.append({**row, 'exit_code': 0, 'status': 'next_pass'})
-            continue
-        if collection_queue.quiet_until(datetime.now(UTC), seconds=seconds * 1.25):
-            outcomes.append({**row, 'exit_code': 0, 'status': 'after_the_live_night'})
-            continue
+    loading = None
+
+    def finish_loading() -> None:
+        nonlocal loading
+        if loading is None:
+            return
+        (row, scope, built, answer), loading = loading, None
         try:
             with municipal_environment(scope):
-                outcomes.append({**row, 'exit_code': _run_queue_served(lock, started_at=datetime.now(UTC))})
-        except Exception as exc:  # noqa: BLE001 - the municipality keeps its last list
-            outcomes.append({**row, 'exit_code': 1, 'error_type': type(exc).__name__})
+                row['exit_code'] = _loaded_beside(built, answer.result)
+        except Exception as exc:  # noqa: BLE001 - the list is on disk, and the next pass has it loaded
+            row.update(exit_code=1, error_type=type(exc).__name__)
+
+    def timed(ask):
+        asked = monotonic()
+        return ask(), round(monotonic() - asked)
+
+    with ThreadPoolExecutor(1, thread_name_prefix='load-list') as beside:
+        for _arrived, seconds, row, scope in sorted(waiting, key=lambda item: item[0]):
+            outcomes.append(row)
+            if clock() - began > QUEUE_SERVED_PASS_SECONDS:
+                row.update(exit_code=0, status='next_pass')
+                continue
+            if collection_queue.quiet_until(datetime.now(UTC), seconds=seconds * 1.25):
+                row.update(exit_code=0, status='after_the_live_night')
+                continue
+            if loading and not _room_for_both():
+                finish_loading()
+            built = {}
+            try:
+                with municipal_environment(scope):
+                    row['exit_code'] = _run_queue_served(lock, started_at=datetime.now(UTC), load_beside=built)
+                    ask = _reload_request() if built else None
+            except Exception as exc:  # noqa: BLE001 - the municipality keeps its last list
+                row.update(exit_code=1, error_type=type(exc).__name__)
+                continue
+            if ask:
+                finish_loading()  # The app is asked for one list at a time.
+                loading = row, scope, built, beside.submit(timed, ask)
+        finish_loading()
     return outcomes
 
 
