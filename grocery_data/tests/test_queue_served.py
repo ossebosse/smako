@@ -177,7 +177,7 @@ async def test_one_list_waits_for_the_mornings_other_chains_but_not_all_day(root
 def ready_to_build(monkeypatch, codes, *, built=(), catalogue=True):
     done, active = [], dict.fromkeys(built, "old")
 
-    def run(lock, *, started_at, command, status_writer):
+    def run(lock, *, started_at, command, status_writer, load_beside):
         done.append((os.environ["REFRESH_CITY"], command[-3:]))
         active[os.environ["REFRESH_CITY"]] = "new"
         status_writer({"runtime_reload": {"status": "deferred"}})
@@ -259,7 +259,7 @@ def test_lund_and_malmo_go_first_and_the_queue_never_builds_into_their_nights(mo
     monkeypatch.setattr(qs, "plan", lambda *, now, environment: {"work_due": True, "arrived_at": arrived[environment["MUNICIPAL_REFRESH_SCOPE"]],
                                                                  "state": {"build_seconds": 600}})
     built, clock = [], iter([0, 0, 1_000, 1_900])
-    monkeypatch.setattr(runner, "_run_queue_served", lambda lock, *, started_at: built.append(os.environ["MUNICIPAL_REFRESH_SCOPE"]) or 0)
+    monkeypatch.setattr(runner, "_run_queue_served", lambda lock, *, started_at, load_beside: built.append(os.environ["MUNICIPAL_REFRESH_SCOPE"]) or 0)
     monkeypatch.setattr(cq, "quiet_until", lambda now, *, seconds: None)
     outcomes = runner._refresh_queue_served(None, municipalities, clock=lambda: next(clock))
     assert built == ["0183", "0180"] and outcomes[-1] == {"municipality_code": "0184", "city": "0184", "exit_code": 0, "status": "next_pass"}
@@ -343,7 +343,7 @@ async def test_a_finished_ica_shop_gives_a_new_list_and_the_next_list_keeps_its_
     calls, seen = closed_ica(monkeypatch, tmp_path), []
     ready_to_build(monkeypatch, [CODE], built=["Lund"])
 
-    def run(lock, *, started_at, command, status_writer):
+    def run(lock, *, started_at, command, status_writer, load_beside):
         seen.append((os.environ["OWN_SOURCES_ONLY"], command))
         status_writer({"runtime_reload": {"new_price_universe_id": "old"}})
         return 0
