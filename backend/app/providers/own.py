@@ -943,9 +943,15 @@ class OwnGroceryPriceProvider(GroceryPriceProvider):
         if row.get("physical_offer_qualified") is False:
             return None
         current_price = _positive_float(row.get("sale_price"))
-        if current_price is None and self._include_conditional_offer_products:
+        source_fields = row.get("source_fields") or {}
+        offer_only = ((store.coverage if store else row.get("coverage")) == "offers_only"
+                      or row.get("source_channel") == "offers"
+                      or source_fields.get("regular_price_current_verified") is False)
+        if current_price is None and offer_only and self._include_conditional_offer_products:
             # Conditional amount is a ranking signal only. The offer contract
             # below retains its quantity; ordinary_price remains unknown.
+            # A row of a whole range has no place for an unknown ordinary price,
+            # and "3 för 89" does not say what one costs: it is left out.
             contract_prices = [o.price / o.required_packages
                                for r in self._promotion_rows(row)
                                if (o := self._offer_from_row(r, chain=chain)) is not None]
@@ -972,10 +978,6 @@ class OwnGroceryPriceProvider(GroceryPriceProvider):
             return None
 
         regular_price = _positive_float(row.get("regular_price"))
-        source_fields = row.get("source_fields") or {}
-        offer_only = ((store.coverage if store else row.get("coverage")) == "offers_only"
-                      or row.get("source_channel") == "offers"
-                      or source_fields.get("regular_price_current_verified") is False)
         ordinary_price = (None if source_fields.get("regular_price_current_verified") is False
                           else regular_price if offer_only
                           else max(current_price, regular_price or current_price))

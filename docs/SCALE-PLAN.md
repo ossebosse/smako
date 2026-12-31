@@ -66,6 +66,11 @@ Dessutom krävs `MUNICIPAL_QUEUE_ENABLED=true` i schemaläggarens inställningar
 med en kedja och några kommuner, och läs av disk och tid i `status` innan fler läggs
 till.
 
+`status` visar också `lists_not_built`: kommuner i drift vars senaste prislista inte gick
+igenom kontrollerna, så att en äldre visas (2026-12-31). Kön kan se frisk ut ändå. Listan
+provas igen efter 15 minuter, sedan med dubbelt så lång väntan, högst 6 timmar. Orsaken står i
+`reports/operations/pipeline-incidents.json`.
+
 ## Alla 40 största och Stockholms län i drift (ägarens beslut 2026-12-29)
 
 De 40 största kommunerna och hela Stockholms län sätts i drift nu, utan att vänta på ICA:s
