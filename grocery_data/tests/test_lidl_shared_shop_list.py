@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from grocery_data.app.connectors.lidl import municipality_inventory as shops
-from grocery_data.app.domain import RawFetch
+from grocery_data.app.domain import RawFetch, SourceStore
 from grocery_data.app.services import lidl_municipal_job as job
 
 NOW = datetime(2026, 12, 31, 7, tzinfo=UTC)
@@ -86,3 +86,26 @@ def test_the_job_passes_the_list_on(tmp_path, monkeypatch):
     saved(tmp_path, registry)
     asyncio.run(job.run_source_job(environment=env, now=NOW + timedelta(minutes=16)))
     assert asked == [("0115", None), ("0115", registry)]
+
+
+def shop(number, status="inside", reason="official_position_in_scb_municipality"):
+    return {"store": SourceStore(chain="lidl", external_id=number, name=f"Lidl {number}", coverage="offers_only",
+                                 price_context_type="physical_store", physical_store_external_id=number,
+                                 raw_reference=URLS[0]).model_dump(mode="json"),
+            "geographic_evidence": {"status": status, "reason": reason}, "collection_selected": status == "inside"}
+
+
+def test_a_list_saved_before_the_inner_borders_were_told_apart_is_still_used(monkeypatch):
+    area = {"city": "Stockholm", "mode": "municipality", "municipality_code": "0180"}
+    now = {"stores": [shop("0100"), shop("0113")], "selected_store_ids": ["0100", "0113"]}
+    monkeypatch.setattr(shops, "build_inventory", lambda *_args: now)
+    base = {"schema": "lidl-municipal-inventory-v1", "area": area, "registry": {}, "boundary": {}}
+    saved = {**base, "stores": [shop("0100"), shop("0113", "unknown", "position_within_10m_of_regso_boundary")],
+             "selected_store_ids": ["0100"]}
+    assert sorted(shops.approved_lidl_stores(saved)) == ["0100"]
+    assert sorted(shops.approved_lidl_stores({**base, **now})) == ["0100", "0113"]  # Read again.
+    # Any other difference is still refused.
+    for other in ({**saved, "stores": [shop("0100"), shop("0113", "outside", "elsewhere")]}, {**saved, "selected_store_ids": []},
+                  {**saved, "stores": saved["stores"][:1]}):
+        with pytest.raises(ValueError):
+            shops.approved_lidl_stores(other)

@@ -143,9 +143,15 @@ def approved_lidl_stores(inventory):
     if inventory.get('schema') != 'lidl-municipal-inventory-v1':
         raise ValueError('unsupported Lidl inventory')
     rebuilt = build_inventory(GeographicArea.model_validate(inventory['area']), inventory['registry'], inventory['boundary'])
-    if rebuilt['stores'] != inventory['stores'] or rebuilt['selected_store_ids'] != inventory['selected_store_ids']:
+    # A list saved before 2027 left out shops beside a border between two areas of the
+    # municipality. They come in when the list is read again, twice a week.
+    later = {new['store']['external_id'] for old, new in zip(inventory['stores'], rebuilt['stores'], strict=True)
+             if old['geographic_evidence']['reason'] == 'position_within_10m_of_regso_boundary' and new['collection_selected']}
+    rows = [r for r in rebuilt['stores'] if r['store']['external_id'] not in later]
+    if (rows != [r for r in inventory['stores'] if r['store']['external_id'] not in later]
+            or [i for i in rebuilt['selected_store_ids'] if i not in later] != inventory['selected_store_ids']):
         raise ValueError('saved Lidl selection differs from official evidence')
-    return {r['store']['external_id']: SourceStore.model_validate(r['store']) for r in rebuilt['stores'] if r['collection_selected']}
+    return {r['store']['external_id']: SourceStore.model_validate(r['store']) for r in rows if r['collection_selected']}
 
 
 async def discover(area, output, *, registry=None):

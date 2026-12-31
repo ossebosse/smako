@@ -51,13 +51,15 @@ def test_a_municipality_collects_each_of_its_webshops_once_and_none_of_skanes() 
     assert table.webshops("1283") == table.webshops("1281") == table.webshops("0140") == table.webshops(None) == ()
     assert table.assignments("1283")["3852"] == ("105710", "730400")
     assert table.policy_version("1290") == "stora-coop-syd-base-v1" and table.policy_version("2480") == "coop-own-webshop-base-v1"
+    # Kristinedal's position is 10 m from a border inside Jönköping; it was looked up on 2026-12-31.
+    assert table.assignments("0680")["1853"] == ("075600", "075600")
     assert cli._coop_online_contexts_for_city("Umeå") == ("231400", "232400")
     assert cli._coop_online_contexts_for_city("Helsingborg") == ()  # Lund and Malmö collect Coop Online Syd.
     assert cli._coop_online_discovery_city("252500", "Göteborg") == "Hisings Backa"
 
 
 def test_the_reviewed_webshops_are_the_only_additions() -> None:
-    assert STOCKHOLM < set(COOP_STORE_WEBSHOP_CONTEXT_IDS) and len(COOP_STORE_WEBSHOP_CONTEXT_IDS) == 62
+    assert STOCKHOLM < set(COOP_STORE_WEBSHOP_CONTEXT_IDS) and len(COOP_STORE_WEBSHOP_CONTEXT_IDS) == 63
     every = ",".join(["730400", *COOP_STORE_WEBSHOP_CONTEXT_IDS])
     ok = assess_coop_refresh_configuration(
         {"COOP_ALLOW_FULL_CRAWL": "true", "COOP_ONLINE_CONTEXT_IDS": every}

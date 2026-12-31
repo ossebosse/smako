@@ -1,7 +1,7 @@
 """SCB RegSO 2025 follows municipal boundaries; explicit optional evidence.
 
 No geocoding or new radius. Coordinates come from the official store register.
-Boundary-near points stay unknown. Legacy address/locality modes are unchanged.
+Points near the municipality's own border stay unknown. Legacy address/locality modes are unchanged.
 """
 import hashlib
 import json
@@ -58,8 +58,9 @@ def _ring(x, y, ring):
     inside, near = False, False
     scale = math.cos(math.radians(y))
     for a, b in pairwise(ring):
-        # Conservative 10 m uncertainty around ANY RegSO edge (including
-        # internal divisions). Do not silently round a border point inside.
+        # Within 10 m of ANY RegSO edge, also one between two areas of the same
+        # municipality; _placed tells those apart. Do not silently round a
+        # border point inside.
         ax, ay = (a[0]-x)*scale*111320, (a[1]-y)*111320
         bx, by = (b[0]-x)*scale*111320, (b[1]-y)*111320
         dx, dy = bx-ax, by-ay
@@ -90,12 +91,8 @@ def _features(*bound):
     return validate_boundary(dict(zip(_BOUND, bound, strict=True)))
 
 
-@lru_cache(maxsize=8192)
-def _placed(x, y, *bound):
-    features = _features(*bound)
-    bounds = _bounds(bound[-1])
-    if x < bounds[0]-.001 or x > bounds[2]+.001 or y < bounds[1]-.001 or y > bounds[3]+.001:
-        return "outside", "official_position_outside_scb_municipality"
+def _covered(x, y, features):
+    """Whether one of the municipality's areas holds the point, and whether an edge is within 10 m."""
     hit, near = False, False
     for feature in features:
         geometry = feature["geometry"]
@@ -104,7 +101,25 @@ def _placed(x, y, *bound):
             results = [_ring(x, y, ring) for ring in rings]
             hit |= results[0][0] and not any(v[0] for v in results[1:])
             near |= any(v[1] for v in results)
+    return hit, near
+
+
+@lru_cache(maxsize=8192)
+def _placed(x, y, *bound):
+    features = _features(*bound)
+    bounds = _bounds(bound[-1])
+    if x < bounds[0]-.001 or x > bounds[2]+.001 or y < bounds[1]-.001 or y > bounds[3]+.001:
+        return "outside", "official_position_outside_scb_municipality"
+    hit, near = _covered(x, y, features)
     if near:
+        # The areas divide the municipality too. On 2026-12-31 that left out 18 shops, among them
+        # Coop Sveavägen in the middle of Stockholm. When everything within 10 m is in the
+        # municipality the edge is one of those; its own border still leaves the shop unknown.
+        scale = math.cos(math.radians(y)) * 111320
+        around = [(x + r*math.cos(turn)/scale, y + r*math.sin(turn)/111320)
+                  for r in (3.5, 7, 10.3) for turn in (math.tau*n/24 for n in range(24))]
+        if hit and all(_covered(*point, features)[0] for point in around):
+            return "inside", "official_position_in_scb_municipality"
         return "unknown", "position_within_10m_of_regso_boundary"
     return ("inside", "official_position_in_scb_municipality") if hit else ("outside", "official_position_outside_scb_municipality")
 

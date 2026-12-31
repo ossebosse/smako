@@ -131,6 +131,13 @@ områdets. Därför tas detta reda på för varje ny kommun, innan den sätts i 
 5. Slå ihop och släpp. Sedan hämtar kön nätbutikerna, ungefär en halvtimme var och en gång
    i veckan.
 
+Primats butiksregister (`GET /stores`, kostar ingen kvot) säger vilka butiker som har hela
+sortimentet där (`tier: full`) och går att jämföra med. Den 31 december hittade det Coop
+Kristinedal i Jönköping. För en Coop som bara är hämtställe visar Primat ortens Stora Coops priser:
+25 av 25 varor var lika i tre av tre stickprov. Det är alltså inte butikens egna. Holmsund och
+Hörnefors svarar med egna varor, men utan en enda kampanj, medan nätbutiker i drift har 10–13 på
+samma sökningar. Coop pekar dem till Avion i Umeå. De används inte.
+
 `municipal_cli add` säger nej (`coop_shops_not_reviewed`) så länge en Coop-butik i
 kommunen inte är kontrollerad. Köns `status` visar samma sak under `coop_shops_not_reviewed`,
 även när en ny Coop öppnar i en kommun som redan är i drift.

@@ -105,6 +105,32 @@ def test_hole_boundary_and_missing_position_are_not_guessed():
     assert position_membership(13,55.5,e)[0]=='unknown'
 
 
+def two_areas(gap=0.0):
+    """A municipality of two squares that meet at longitude 13.5, or leave a gap there."""
+    e=evidence('1281');data=json.loads(e['payload']);left,right=(copy.deepcopy(data['features'][0]) for _ in range(2))
+    left['geometry']={'type':'Polygon','coordinates':[[[13,55],[13.5,55],[13.5,56],[13,56],[13,55]]]}
+    right['geometry']={'type':'Polygon','coordinates':[[[13.5+gap,55],[14,55],[14,56],[13.5+gap,56],[13.5+gap,55]]]}
+    data.update(features=[left,right],numberMatched=2,numberReturned=2)
+    e['payload']=json.dumps(data);e['source_sha256']=hashlib.sha256(e['payload'].encode()).hexdigest()
+    return e
+
+
+METRE = 1/111320  # of latitude; a metre of longitude is about 1.75 times as many degrees here
+
+
+@pytest.mark.parametrize(('longitude','latitude','status'),[
+    (13.5+3*METRE,55.5,'inside'),(13.5-3*METRE,55.5,'inside'),  # Between the municipality's own areas.
+    (13+3*METRE,55.5,'unknown'),(13-3*METRE,55.5,'unknown'),  # At the municipality's border.
+    (13.5+3*METRE,55+5*METRE,'unknown'),  # Both at once.
+    (13.2,55.5,'inside'),(12.9,55.5,'outside')])
+def test_only_the_municipalitys_own_border_makes_a_shop_unknown(longitude,latitude,status):
+    assert position_membership(longitude,latitude,two_areas())[0]==status
+
+
+def test_a_gap_between_the_areas_is_not_guessed():
+    assert position_membership(13.5-3*METRE,55.5,two_areas(gap=5*METRE))[0]=='unknown'
+
+
 def test_map_integer_string_account_fix_does_not_relax_identity():
     coop, _, sources=inputs();store=make_store(coop[0],sources[0])
     fresh=store.model_copy(update={'source_fields':{'ledger_account_number':int(store.source_fields['ledger_account_number'])}})
