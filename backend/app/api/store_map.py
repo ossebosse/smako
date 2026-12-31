@@ -8,9 +8,11 @@ import time
 from typing import Literal
 
 from app.config import get_settings
-from app.models.personal import PrivateModel
+from app.models.personal import ExtraNeed, PrivateModel
+from app.models.recipe import Recipe
 from app.services import (
     campaign_images,
+    campaign_prices,
     campaign_recipes,
     external_recipes,
     linked_recipe_costs,
@@ -176,6 +178,42 @@ async def offer_recipes(payload: OfferRequest, response: Response):
         raise HTTPException(404, "Kampanjen gäller inte längre. Ladda om butiken.")
     found["external"] = external_recipes.links_for(found["ingredients"], payload.choices, on_date=store_map.today())
     return found
+
+
+class ListRow(PrivateModel):
+    name: str = Field(min_length=1, max_length=120)
+    unit: str = Field(min_length=1, max_length=8)
+    quantity: float = Field(gt=0, le=1_000_000)
+
+
+class PickedItem(PrivateModel):
+    store_id: str = Field(min_length=1, max_length=200)
+    product_key: str = Field(pattern=r"^[a-f0-9]{32}$")
+
+
+class ListRequest(PrivateModel):
+    """The shopping list of a week whose shops only have campaign prices in Smako."""
+
+    postal_code: str = Field(pattern=_POSTCODE)
+    choices: store_map.MapChoices = Field(default_factory=store_map.MapChoices)
+    store_ids: list[str] = Field(min_length=1, max_length=200)
+    rows: list[ListRow] = Field(max_length=400)
+    recipe_ids: list[str] = Field(default_factory=list, max_length=21)
+    recipes: list[Recipe] = Field(default_factory=list, max_length=21)  # The person's own.
+    extras: list[ExtraNeed] = Field(default_factory=list, max_length=200)
+    picks: list[PickedItem] = Field(default_factory=list, max_length=21)
+
+
+@router.post("/campaign-prices")
+async def campaign_prices_for_list(payload: ListRequest, request: Request, response: Response):
+    """What the goods on the list that are on campaign in the person's shops cost; the others have no price."""
+    _private(response)
+    prepared = await _prepared_near(payload.postal_code)
+    if not getattr(request.app.state, "store_map_tasks", None):
+        await asyncio.to_thread(campaign_recipes.prepare, prepared, get_settings())
+    return await asyncio.to_thread(
+        campaign_prices.prices, prepared, get_settings(), payload.rows, recipe_ids=payload.recipe_ids, recipes=payload.recipes,
+        extras=payload.extras, picks=payload.picks, store_ids=payload.store_ids, choices=payload.choices)
 
 
 class LinkedRequest(OfferRequest):
