@@ -1,3 +1,8 @@
+# 2026-12-31 på eftermiddagen: snabbare morgnar, mindre Coopbutiker godtas
+
+App `app-fbf10c89d9d0-1977f525`, schemaläggare **source-ops-fbf10c89d9d0**,
+aktiverad 14:41 UTC. [Aktiveringsjournal](releases/main-20261231b/ACTIVATED.md).
+
 # 2026-12-31: Recepten hittar sina varor i de nya kommunerna, nekade prislistor försöker igen
 
 App `app-9cab64c8dd3b-5655b6a8`, schemaläggare **source-ops-9cab64c8dd3b**,
