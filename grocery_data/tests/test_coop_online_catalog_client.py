@@ -790,8 +790,9 @@ def test_outage_delays_are_bounded(monkeypatch, value) -> None:
         ("235380", 6_281, 5_650),
         ("236075", 3_197, 2_875),
         ("236077", 3_873, 3_485),
-        # Träkvista: the exact 2026-12-31 traversal.
+        # Träkvista and Kristinedal: the exact 2026-12-31 traversals.
         ("016195", 6_252, 5_625),
+        ("075600", 7_034, 6_330),
     ],
 )
 def test_small_context_has_its_own_reviewed_floor(monkeypatch, context_id, observed, floor) -> None:
