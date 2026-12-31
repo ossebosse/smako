@@ -364,6 +364,34 @@ async def test_a_finished_ica_shop_gives_a_new_list_and_the_next_list_keeps_its_
     assert len(calls) == 1 and seen[1][0] == "false" and "--external-cache" not in seen[1][1]
 
 
+async def test_an_ica_shop_left_out_for_want_of_a_register_is_used_once_the_register_has_it(root, scope, monkeypatch, tmp_path):
+    from grocery_data.app.services import ica_offer_job
+
+    calls, register = closed_ica(monkeypatch, tmp_path), {}
+    ready_to_build(monkeypatch, [CODE], built=["Lund"])
+    monkeypatch.setattr(ica_offer_job, "stores_in_municipality", lambda *, city, root: register)
+    read_ica(root, tmp_path, monkeypatch, {"ica:1": NOW - timedelta(hours=1)})
+    path = scoped_environment(scope)["DEMAND_REFRESH_STATE_PATH"]
+    cq.write_json(path, {"ica_base": {"ica:1": (NOW - timedelta(hours=1)).isoformat()}, "ica_shops": {},
+                         "ica_left_out": {"ica:1": "not_in_icas_own_register"}})
+    assert runner._refresh_queue_served(None, [scope]) == []  # It gives no list of its own.
+
+    await collect_hemkop(root)
+
+    def next_morning():
+        asked(root, datetime.now(UTC))
+        worker.leave_ready(root, "hemkop", CODE)
+        assert runner._refresh_queue_served(None, [scope])[0]["exit_code"] == 2
+
+    next_morning()
+    assert not calls  # ICA still does not name the shop.
+    register["1"] = object()
+    next_morning()
+    state = cq.read_json(path, {})
+    assert calls[0]["shops"] == ["ica:1"] and calls[0]["official"] is register
+    assert state["ica_shops"] == {"ica:1": 9000} and state["ica_left_out"] == {}
+
+
 async def test_ica_that_cannot_be_used_never_stops_the_other_chains(root, scope, monkeypatch, tmp_path):
     calls = closed_ica(monkeypatch, tmp_path, error=ValueError("no link"))
     done = ready_to_build(monkeypatch, [CODE], built=["Lund"])

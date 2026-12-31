@@ -960,22 +960,28 @@ def _close_finished_ica(plan, state, now) -> str | None:
 
     Returns the new cache's file. A failure is written down and never stops the other chains' list.
     """
-    if not plan['ica_ready']:
-        return None
     from grocery_data.app.services import queue_served
     from grocery_data.app.services.ica_offer_job import stores_in_municipality
 
+    offers = os.getenv('ICA_STRUCTURED_OFFERS_ROOT')
+    official = stores_in_municipality(city=plan['city'], root=Path(offers) if offers else Path(
+        make_url(os.environ['GROCERY_DATABASE_URL']).database).parent / 'ica-structured-offers')
+    # ICA Kvantum Liljeholmen was read on 2026-12-29, before ICA's own register of Stockholm was
+    # there, and would have been left out until it was read again a month later.
+    known_now = any(why == 'not_in_icas_own_register' and shop.removeprefix('ica:') in official
+                    for shop, why in state.get('ica_left_out', {}).items())
+    if not plan['ica_ready'] and not known_now:
+        return None
+
     sys.path[:0] = [p for p in [str(Path(__file__).resolve().parents[2] / 'backend')] if p not in sys.path]
     database_url = os.environ['GROCERY_DATABASE_URL']
-    database = Path(make_url(database_url).database)
     try:
         from app.services.ica_catalogue_base import close_for_build
 
         closed = close_for_build(
             catalogue=queue_served.ica_catalogue(os.environ), database_url=database_url, city=plan['city'],
             postal_code=os.environ['REFRESH_POSTAL_CODE'], shops=list(plan['ica_finished']),
-            official=stores_in_municipality(city=plan['city'], root=Path(os.getenv(
-                'ICA_STRUCTURED_OFFERS_ROOT') or database.parent / 'ica-structured-offers')),
+            official=official,
             output=Path(os.environ['PRICE_UNIVERSE_CACHE_ROOT']) / 'refresh-candidates' / f"ica-{plan['municipality_code']}.json",
             max_age_hours=price_max_age_hours(),
             minimum_products=int(os.getenv('PRIMAT_ICA_CATALOG_MIN_PRODUCTS', '1000')))
