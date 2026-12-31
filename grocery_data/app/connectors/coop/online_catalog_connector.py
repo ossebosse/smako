@@ -59,9 +59,11 @@ class CoopOnlineCatalogConnector:
     # with all 748 categories and every page reconciled, no conflicting prices
     # and a price on every product: Byske 3,615, Burträsk 6,281, Jörn 3,197 and
     # Lövånger 3,873 unique products.
+    # Coop Träkvista (Ekerö), the same evening and with the same checks: 6,252.
     verified_context_minimum_products: ClassVar[dict[str, int]] = {
         "015320": 5_150,
         "016041": 6_200,
+        "016195": 5_625,
         "126400": 6_350,
         "235160": 3_250,
         "235380": 5_650,
