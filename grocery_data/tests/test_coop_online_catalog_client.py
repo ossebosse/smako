@@ -776,21 +776,32 @@ def test_outage_delays_are_bounded(monkeypatch, value) -> None:
         CoopOnlineCatalogClient(public_api_config=_config())
 
 
-def test_small_stockholm_context_has_its_own_reviewed_floor(monkeypatch) -> None:
-    # Hagastaden (016041): two exact 2026-12-20/21 traversals saw 6,902 and 6,898.
+@pytest.mark.parametrize(
+    ("context_id", "observed", "floor"),
+    [
+        # Hagastaden: two exact 2026-12-20/21 traversals saw 6,902 and 6,898.
+        ("016041", 6_898, 6_200),
+        # Västerhaninge: the exact 2026-12-31 traversal saw 5,726.
+        ("015320", 5_726, 5_150),
+    ],
+)
+def test_small_context_has_its_own_reviewed_floor(monkeypatch, context_id, observed, floor) -> None:
     monkeypatch.setenv("COOP_ALLOW_FULL_CRAWL", "true")
-    monkeypatch.setenv("COOP_ONLINE_CONTEXT_IDS", "016041,730400")
-    hagastaden = CoopOnlineCatalogConnector.for_exact_full_collection("016041")
+    monkeypatch.setenv("COOP_ONLINE_CONTEXT_IDS", f"{context_id},730400")
+    small = CoopOnlineCatalogConnector.for_exact_full_collection(context_id)
     syd = CoopOnlineCatalogConnector.for_exact_full_collection("730400")
-    assert hagastaden.minimum_full_catalog_products == 6_200
+    assert small.minimum_full_catalog_products == floor
+    assert observed * 0.85 < floor < observed * 0.95  # Still catches a collapsed range.
     assert syd.minimum_full_catalog_products == 8_000
     assert (
-        CoopOnlineCatalogConnector.for_replay(context_ids=("016041",)).minimum_full_catalog_products
-        == 6_200
+        CoopOnlineCatalogConnector.for_replay(
+            context_ids=(context_id,)
+        ).minimum_full_catalog_products
+        == floor
     )
     assert (
         CoopOnlineCatalogConnector.for_replay(
-            context_ids=("016041", "730400")
+            context_ids=(context_id, "730400")
         ).minimum_full_catalog_products
         == 8_000
     )
