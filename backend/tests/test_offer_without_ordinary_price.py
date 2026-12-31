@@ -131,6 +131,21 @@ def test_own_normalization_keeps_missing_ordinary_price():
     assert result.offers[0].max_quantity == 3
 
 
+@pytest.mark.parametrize("total,count", [(89, 3), (40, 2)])
+def test_a_bundle_in_a_whole_range_never_becomes_the_ordinary_price(total, count):
+    # Willys 2026-12-30: 89/3 kr has too many decimals and stopped two municipalities' lists; 40/2 was shown as 20 kr.
+    from app.providers.own import OwnGroceryPriceProvider
+
+    provider = OwnGroceryPriceProvider(base_url="http://127.0.0.1", include_offers_only=True, include_conditional_offer_products=True)
+    row = {"id": "synthetic", "name": "Fryst pizza", "chain": "willys", "store_id": "willys", "store_name": "Willys",
+           "coverage": "full_catalog", "source_channel": "catalog", "sale_price": None, "comparison_price": 96.86,
+           "comparison_unit": "kg", "sale_model": "unknown", "quantity_confidence": "unknown",
+           "promotions": [{"type": "multibuy", "price": total, "quantity": count, "valid_to": "2027-01-03"}]}
+    assert provider._product_from_row(row) is None
+    known = provider._product_from_row({**row, "sale_price": 34.9})
+    assert known.price == 34.9 and [(o.price, o.required_packages) for o in known.offers] == [(total, count)]
+
+
 def test_auditor_rejects_separately_valid_lines_exceeding_combined_cap():
     item = BasketCalculator().calculate_item(need(1800), candidate())
     duplicate = item.model_copy(update={"ingredient": "mjölk till sås"})

@@ -45,6 +45,20 @@ def served_codes() -> set[str]:
     return {scope["municipality_code"] for scope in refresh_scopes() if scope.get("collected_by") == "queue"}
 
 
+def lists_not_built() -> dict[str, dict]:
+    """Live municipalities whose latest price list did not pass, so an older one is still shown."""
+    from grocery_data.app.services.municipal_rollout import refresh_scopes, scoped_environment
+
+    rows = {}
+    for scope in refresh_scopes():
+        if scope.get("collected_by") != "queue":
+            continue
+        state = cq.read_json(scoped_environment(scope)["DEMAND_REFRESH_STATE_PATH"], {})
+        if state.get("failures"):
+            rows[scope["municipality_code"]] = {key: state.get(key) for key in ("failures", "retry_at", "last_success_at")}
+    return rows
+
+
 def refused(value) -> bool:
     """Looks at what the job said, not at the names of its fields."""
     if isinstance(value, dict):
@@ -232,7 +246,7 @@ def main(argv=None) -> int:
     report = cq.status_report(root, live_codes(), now=datetime.now(UTC))
     # Also a shop that has opened since: nobody has looked up its webshop yet (municipal_cli coop-webshops).
     waiting = {code: names for code in sorted({*report["municipalities"], *report["live_elsewhere"]}) if (names := not_reviewed(code))}
-    print(json.dumps({**report, "coop_shops_not_reviewed": waiting}, ensure_ascii=False, indent=1))
+    print(json.dumps({**report, "coop_shops_not_reviewed": waiting, "lists_not_built": lists_not_built()}, ensure_ascii=False, indent=1))
     return 0
 
 

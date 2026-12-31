@@ -189,6 +189,8 @@ def ready_to_build(monkeypatch, codes, *, built=(), catalogue=True):
         monkeypatch.setattr(runner, "_has_catalogue", lambda: True)
     monkeypatch.setattr(PreparedUniverseArtifactStore, "read_active",
                         lambda self, city: SimpleNamespace(universe_id=active[city]) if city in active else None)
+    monkeypatch.setattr(PreparedUniverseArtifactStore, "active_manifest_bytes",
+                        lambda self, city: active[city].encode() if city in active else None)
     return done
 
 
@@ -223,6 +225,30 @@ async def test_a_failed_build_is_tried_again_though_nothing_is_waiting_in_the_qu
     now, state = datetime.now(UTC), cq.read_json(scoped_environment(scope)["DEMAND_REFRESH_STATE_PATH"], {})
     assert state["taken_in_at"] and state["failures"] == 1
     assert not plan(scope, now)["work_due"] and plan(scope, now + timedelta(minutes=20))["build"]
+
+
+async def test_a_list_that_does_not_pass_is_not_taken_for_a_new_one_because_the_old_is_still_there(root, scope, monkeypatch):
+    # Jönköping and Eskilstuna 2026-12-30: exit 2, the list of the day before still in use, and nothing was tried again.
+    await collect_hemkop(root)
+    asked(root, datetime.now(UTC))
+    worker.leave_ready(root, "hemkop", CODE)
+    monkeypatch.setattr(cq, "quiet_until", lambda *a, **k: None)
+    ready_to_build(monkeypatch, [CODE], built=["Lund"])
+    build = runner._run_locked
+    monkeypatch.setattr(runner, "_run_locked", lambda *a, **k: 2)
+    assert [r["exit_code"] for r in runner._refresh_queue_served(None, [scope])] == [2]
+    now, path = datetime.now(UTC), scoped_environment(scope)["DEMAND_REFRESH_STATE_PATH"]
+    state = cq.read_json(path, {})
+    assert state["taken_in_at"] and state["failures"] == 1 and "last_success_at" not in state and "pending_runtime" not in state
+    assert not plan(scope, now)["work_due"] and plan(scope, now + timedelta(minutes=20))["build"]
+    assert list(collection_queue_cli.lists_not_built()) == [CODE]
+
+    cq.write_json(path, {key: value for key, value in state.items() if key != "retry_at"})
+    monkeypatch.setattr(runner, "_run_locked", build)
+    runner._refresh_queue_served(None, [scope])
+    state = cq.read_json(path, {})
+    assert state["failures"] == 0 and state["last_success_at"] and "taken_in_at" not in state
+    assert collection_queue_cli.lists_not_built() == {}
 
 
 def test_lund_and_malmo_go_first_and_the_queue_never_builds_into_their_nights(monkeypatch):
@@ -353,11 +379,11 @@ async def test_ica_that_cannot_be_used_never_stops_the_other_chains(root, scope,
 def test_two_failed_lists_with_ica_are_followed_by_one_without(root, scope, monkeypatch, tmp_path):
     closed_ica(monkeypatch, tmp_path)
     ready_to_build(monkeypatch, [CODE], built=["Lund"])
-    used = []
+    used, build = [], runner._run_locked
 
-    def run(lock, *, started_at, command, status_writer):
+    def run(lock, **known):
         used.append(os.environ.get("OWN_SOURCES_ONLY"))
-        return 1 if used[-1] == "false" else 2
+        return 1 if used[-1] == "false" else build(lock, **known)
 
     monkeypatch.setattr(runner, "_run_locked", run)
     monkeypatch.setenv("OWN_SOURCES_ONLY", "true")

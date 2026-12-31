@@ -977,6 +977,7 @@ def _run_queue_served(lock, *, started_at) -> int:
         atomic_write_bytes(path, json.dumps(state, ensure_ascii=False).encode())
 
     began, run_status, command = monotonic(), {}, build_refresh_command()
+    before = _artifact_store().active_manifest_bytes(plan['city'])
     if plan['build']:
         state['taken_in_at'] = state.get('taken_in_at') or plan['arrived_at'] or started_at.isoformat()
         save()  # What is taken in is no longer waiting in the queue; only this remembers that a list is due.
@@ -1031,7 +1032,11 @@ def _run_queue_served(lock, *, started_at) -> int:
                        'exit_code': code, **run_status})
     ended = datetime.now(UTC)
     active = _artifact_store().read_active(plan['city'])
-    if code in {0, 2} and active:
+    # A list that did not pass leaves the previous one in use, and the refresh then answers 2 as when only
+    # the app was away. Every published list writes its manifest anew; 0 is also said when nothing had changed.
+    published = (not plan['build'] or 0 in {code, run_status.get('refresh_exit_code')}
+                 or _artifact_store().active_manifest_bytes(plan['city']) != before)
+    if code in {0, 2} and active and published:
         state.pop('retry_at', None)
         if plan['build']:
             state.pop('taken_in_at', None)
