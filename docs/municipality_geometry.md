@@ -14,8 +14,10 @@ Fetch complete feature counts for the requested code, explicit EPSG:4326,
 store original payload and hash/version/observation, validate every feature's
 municipality code. Retain source store ID, coordinate source/hash/time and
 coordinates. Missing/conflicting evidence stays unknown. Point-in-polygon
-supports holes/multipolygons. A conservative 10 m margin around every RegSO
-edge (including internal edges) produces unknown instead of guessing inclusion.
+supports holes/multipolygons. A conservative 10 m margin around the municipality's
+own border produces unknown instead of guessing inclusion. Beside an edge between
+two of its areas the shop is inside only when 72 points out to 10.3 m around it
+are all in the municipality (2026-12-31; until then 18 shops were left out).
 It is an uncertainty exclusion, not an area expansion or search radius.
 
 Retailer coordinate accuracy and boundary changes since 2025 remain limitations.
