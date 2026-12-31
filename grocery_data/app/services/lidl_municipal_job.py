@@ -167,7 +167,10 @@ def approved_reference(database, identity, *, root, outcome):
 
 
 async def run_source_job(*, environment=None, now=None):
-    from grocery_data.app.connectors.lidl.municipality_inventory import discover
+    from grocery_data.app.connectors.lidl.municipality_inventory import (
+        discover,
+        recent_registry,
+    )
     from grocery_data.app.domain import GeographicArea
     from grocery_data.scripts.collect_lidl_municipality import collect, recent_bundle
 
@@ -191,7 +194,8 @@ async def run_source_job(*, environment=None, now=None):
             seed = env.get("LIDL_MUNICIPAL_INVENTORY") if not inventory else None
             inventory = read(Path(seed)) if seed else await discover(GeographicArea(
                 city=municipality_name(config["municipality_code"]), mode="municipality",
-                municipality_code=config["municipality_code"]), attempt / "inventory")
+                municipality_code=config["municipality_code"]), attempt / "inventory",
+                registry=recent_registry(root, now=now))
             if inventory["area"]["municipality_code"] != config["municipality_code"]:
                 raise ValueError("wrong municipality")
             _approved(inventory)
