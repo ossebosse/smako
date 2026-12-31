@@ -5,8 +5,10 @@ import hashlib
 import json
 import re
 from collections import Counter
+from datetime import datetime, timedelta
 from pathlib import Path
 from xml.etree import ElementTree
+from zoneinfo import ZoneInfo
 
 from grocery_data.app.connectors.lidl.client import LidlClient
 from grocery_data.app.connectors.lidl.models import sanitized_store_detail, validated_store_detail
@@ -15,6 +17,7 @@ from grocery_data.app.services.area_membership import assess_area
 from grocery_data.app.services.municipality_geometry import bind_position, fetch_boundary
 
 SITEMAP = "https://www.lidl.se/s/sv-SE/butiker/sitemap.xml"
+REGISTRY_SHARED = timedelta(hours=4)
 DETAIL = re.compile(r"https://www\.lidl\.se/s/sv-SE/butiker/[^/]+/[^/]+/$")
 
 
@@ -58,6 +61,31 @@ async def fetch_registry(output, *, sitemap=None):
         return registry
     finally:
         await client.aclose()
+
+
+def recent_registry(root, *, now):
+    """Every Lidl shop in the country as another municipality has just read them, or None.
+
+    The list is the same for everyone. On 2026-12-31 all 53 municipalities read its 214 pages
+    each, close to four minutes a time, and Lidl's campaigns were ready first at 11:42. The
+    pages keep the time they were read. A list where a page failed is not passed on.
+    """
+    today = now.astimezone(ZoneInfo("Europe/Stockholm")).date()
+    for path in sorted(Path(root).glob("*/attempts/*/inventory/national/registry.json"),
+                       key=lambda p: p.stat().st_mtime, reverse=True)[:3]:
+        try:
+            registry = json.loads(path.read_text(encoding="utf-8"))
+            rows = registry["details"]
+            if (any(row["status"] != "success" for row in rows)
+                    or sorted(row["url"] for row in rows) != detail_urls(RawFetch.model_validate(registry["sitemap"]))):
+                continue
+            observed = [datetime.fromisoformat(raw["fetched_at"]) for raw in (registry["sitemap"], *(row["raw"] for row in rows))]
+        except (OSError, ValueError, KeyError, TypeError, ElementTree.ParseError):
+            continue  # Half written, or no longer readable: read it anew.
+        if (timedelta(0) <= now - min(observed) <= REGISTRY_SHARED
+                and {at.astimezone(ZoneInfo("Europe/Stockholm")).date() for at in observed} == {today}):
+            return registry
+    return None
 
 
 def build_inventory(area, registry, boundary):
