@@ -1,3 +1,8 @@
+# 2026-12-31: Recepten hittar sina varor i de nya kommunerna, nekade prislistor försöker igen
+
+App `app-9cab64c8dd3b-5655b6a8`, schemaläggare **source-ops-9cab64c8dd3b**,
+aktiverad 08:06 UTC. [Aktiveringsjournal](releases/main-20261231/ACTIVATED.md).
+
 # 2026-12-30 på eftermiddagen: prislistorna byggs bara om när det finns något nytt
 
 App `app-575c7fc4b7fe-20313ebd`, schemaläggare **source-ops-575c7fc4b7fe**,

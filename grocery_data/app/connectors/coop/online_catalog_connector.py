@@ -55,10 +55,18 @@ class CoopOnlineCatalogConnector:
     # Coop Kolla Parkstad (Kungsbacka): the exact traversal on 2026-12-31
     # observed 7,060 unique priced products, with all 748 categories and 770
     # pages reconciled and no conflicting prices.
+    # Four village shops in Skellefteå, the exact traversals on 2026-12-31, each
+    # with all 748 categories and every page reconciled, no conflicting prices
+    # and a price on every product: Byske 3,615, Burträsk 6,281, Jörn 3,197 and
+    # Lövånger 3,873 unique products.
     verified_context_minimum_products: ClassVar[dict[str, int]] = {
         "015320": 5_150,
         "016041": 6_200,
         "126400": 6_350,
+        "235160": 3_250,
+        "235380": 5_650,
+        "236075": 2_875,
+        "236077": 3_485,
     }
     full_catalog_page_size = 48
     _VERIFIED_CONTEXT_LABELS: ClassVar[dict[str, str]] = {
