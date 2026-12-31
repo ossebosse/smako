@@ -783,6 +783,8 @@ def test_outage_delays_are_bounded(monkeypatch, value) -> None:
         ("016041", 6_898, 6_200),
         # Västerhaninge: the exact 2026-12-31 traversal saw 5,726.
         ("015320", 5_726, 5_150),
+        # Kolla Parkstad: the exact 2026-12-31 traversal saw 7,060.
+        ("126400", 7_060, 6_350),
     ],
 )
 def test_small_context_has_its_own_reviewed_floor(monkeypatch, context_id, observed, floor) -> None:

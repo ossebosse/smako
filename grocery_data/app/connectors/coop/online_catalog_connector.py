@@ -52,9 +52,13 @@ class CoopOnlineCatalogConnector:
     # Coop Västerhaninge (Haninge) is a small shop too: the exact traversal on
     # 2026-12-31 observed 5,726 unique priced products, with all 748 categories
     # and 763 pages reconciled and no conflicting prices.
+    # Coop Kolla Parkstad (Kungsbacka): the exact traversal on 2026-12-31
+    # observed 7,060 unique priced products, with all 748 categories and 770
+    # pages reconciled and no conflicting prices.
     verified_context_minimum_products: ClassVar[dict[str, int]] = {
         "015320": 5_150,
         "016041": 6_200,
+        "126400": 6_350,
     }
     full_catalog_page_size = 48
     _VERIFIED_CONTEXT_LABELS: ClassVar[dict[str, str]] = {
