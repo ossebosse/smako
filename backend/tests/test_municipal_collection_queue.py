@@ -249,6 +249,27 @@ def test_the_queue_waits_when_the_disk_is_needed_by_the_live_site(root):
     assert cq.read_json(root / "lidl/state.json", {})["waiting"] == "disk_floor"
 
 
+@pytest.mark.parametrize(("removes", "steps", "waiting"), [(True, 2, None), (False, 0, "chain_folder_full")])
+def test_a_full_folder_is_tidied_before_the_chain_waits(root, monkeypatch, removes, steps, waiting):
+    """2026-12-31: tidying followed a finished step only, so City Gross's full folder stayed full."""
+    enable(root, "1480", "0380")
+    monkeypatch.setattr(cq, "folder_bytes", lambda path: old.stat().st_size * 1024**3 if old.exists() else 0)
+    old, tidied = root / "lidl" / "old-round", []
+    old.parent.mkdir(parents=True)
+    old.write_bytes(b"x" * 15)
+
+    def tidy(_root, lane, code):
+        tidied.append((lane, code))
+        if removes:
+            old.unlink(missing_ok=True)
+
+    ticks = iter(NOON + timedelta(minutes=n) for n in range(1000))
+    assert worker.run_lane(root, "lidl", set(), step=lambda *_: {"status": "ok"}, tidy=tidy, clock=lambda: next(ticks),
+                           free=lambda: 500 * 1024**3) == steps
+    assert cq.read_json(root / "lidl/state.json", {}).get("waiting") == waiting
+    assert tidied[0] == ("lidl", "1480") and len(tidied) == (2 if removes else 1)  # And once more after the last step.
+
+
 def test_hemkop_shops_come_from_the_official_store_list_one_at_a_time(root, monkeypatch):
     enable(root, "1480", lanes=("hemkop",))
     monkeypatch.setattr(cq, "online_shops", lambda _r, lane, code: ["4001", "4002"] if (root / "read").exists() else [])
@@ -504,6 +525,8 @@ def test_only_the_queues_own_inbox_goes_to_the_queue(root, monkeypatch, tmp_path
     monkeypatch.setenv("MUNICIPAL_QUEUE_MIN_FREE_GB", "10000000")
     with pytest.raises(source_cli.SourceArtifactError, match="disk_floor"):
         source_cli.take_in_for_queue(sent)
+    assert tidied == [("willys", "1480")]  # Tidied first, but the disk is still needed.
+    tidied.clear()
     monkeypatch.setenv("MUNICIPAL_QUEUE_MIN_FREE_GB", "0")
 
     area.municipality_code = "1280"  # went live after the file was sent
