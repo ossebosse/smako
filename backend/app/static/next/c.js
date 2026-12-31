@@ -251,10 +251,12 @@
   // A list to choose from: ``body()`` is what to ask, ``use(row)`` what a choice does.
   function suggestList({ body, use, label, name, seen }) {
     const list = el("div", null, "suggest-list"), note = el("p", "Letar rätter som passar.", "hint", { role: "status" });
-    const card = row => {
+    const card = dish => N.withSizes(dish, { draw: sized, note: s => `ca ${Math.round(s.adds.total)} kr` });
+    const sized = (row, sizes) => {
       const c = el("article", null, "suggest"), t = el("div"), home = row.from_pantry.map(i => i.name), facts = nutritionOf(row);
       t.append(el("h3", row.name), el("p", about(row), "meta")); if (facts) t.append(el("p", facts, "meta"));
       if (home.length) t.append(el("p", `Använder ${home.join(", ")} från skafferiet`, "fits"));
+      if (sizes) t.append(sizes);
       c.append(t, button(label, () => use(row), "btn small primary", { "aria-label": name(row) })); return c;
     };
     async function load() {

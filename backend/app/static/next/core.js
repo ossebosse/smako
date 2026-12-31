@@ -1111,6 +1111,38 @@
     else if (r.mine === 1) row.append(el("span", "Föreslås oftare för dig.", "hint"));
     const box = el("div"); box.append(row, status); return box;
   }
+  // The sizes of a dish (services/recipe_sizes.py). Every size that can be bought is shown with its
+  // price and the person chooses (owner decision 2026-12-31).
+  const SIZES = { simple: "Enkel", standard: "Lagom", extended: "Med allt", base: "Vanlig", protein: "Mer protein" };
+  // A recipe in the plan says its size in its variant ID; "base" is mostly a dish with one size.
+  const sizeName = row => SIZES[row?.size || /(?:^|-)(simple|standard|extended|protein)$/.exec(row?.design?.variant_id || "")?.[1]] || null;
+  const sizedName = row => [row.name, sizeName(row)].filter(Boolean).join(", ");
+  const allOf = words => words.length > 1 ? `${words.slice(0, -1).join(", ")} och ${words.at(-1)}` : words.join("");
+  // What this size has that the smallest one does not.
+  function sizeDifference(row, smallest) {
+    if (row === smallest) return null;
+    const names = r => r.ingredients.map(i => i.name), more = names(row).filter(n => !names(smallest).includes(n)), less = names(smallest).filter(n => !names(row).includes(n));
+    if (!more.length && !less.length) return "Samma ingredienser i andra mängder.";
+    return [more.length ? `Även ${allOf(more)}.` : null, less.length ? `Utan ${allOf(less)}.` : null].filter(Boolean).join(" ");
+  }
+  // ``draw(row, choice)`` makes the card for one size; it is drawn again when the person taps another one.
+  function withSizes(dish, { draw, note, start = null, onPick = null }) {
+    const sizes = dish.sizes || [dish]; let card = null;
+    const show = row => {
+      let box = null;
+      if (sizes.length > 1) {
+        const chips = el("div", null, "chips", { role: "radiogroup", "aria-label": `Välj variant av ${dish.name}` }), more = sizeDifference(row, sizes[0]); box = el("div", null, "sizes");
+        for (const s of sizes) {
+          const b = button(null, () => { if (s === row) return; onPick?.(s); const old = card; show(s); old.replaceWith(card); card.querySelector('.sizes [aria-checked="true"]').focus({ preventScroll: true }); }, "chip small", { role: "radio", "aria-checked": String(s === row) });
+          b.append(el("span", sizeName(s)), el("small", note(s) || plural(s.ingredients.length, "ingrediens", "ingredienser"))); chips.append(b);
+        }
+        box.append(chips); if (more) box.append(el("p", more, "meta"));
+      }
+      if (dish.not_sold?.length) { box ||= el("div", null, "sizes"); box.append(el("p", `Går inte att köpa i affärerna just nu: ${allOf(dish.not_sold.map(s => SIZES[s]))}.`, "meta")); }
+      card = draw(row, box);
+    };
+    show(start || sizes.find(s => s.recipe_id === dish.recipe_id) || sizes[0]); return card;
+  }
   // extra(slot): more on the card from another interface (Alternativ C: its campaign items).
   function recipeCard(slot, { actions = true, extra = null, swap = null } = {}) {
     const another = swap && (() => swap(slot)); // Without ``swap`` the card has no "Byt recept".
@@ -1118,7 +1150,7 @@
     card.append(el("p", `Dag ${slot.day} · ${MEALS[slot.meal_type] || "Måltid"}`, "eyebrow"), el("h3", recipe?.name || "Tom måltid"));
     if (!recipe) { if (actions) card.append(...(another ? [button("Föreslå ett recept", another, "btn")] : []), button("Recept från en länk", () => linkRecipe(slot.id), "btn quiet")); return card; }
     const minutes = recipe.design?.active_minutes ?? recipe.design?.time?.active_minutes;
-    card.append(el("p", [plural(recipe.servings, "portion", "portioner"), plural(recipe.ingredients.length, "ingrediens", "ingredienser"), minutes ? `${minutes} min` : null].filter(Boolean).join(" · "), "meta"));
+    card.append(el("p", [sizeName(recipe), plural(recipe.servings, "portion", "portioner"), plural(recipe.ingredients.length, "ingrediens", "ingredienser"), minutes ? `${minutes} min` : null].filter(Boolean).join(" · "), "meta"));
     const facts = nutritionText(slot.id); if (facts) card.append(el("p", facts, "meta nutrition-facts"));
     if (recipe.source) {
       const a = el("a", `Så lagar du rätten: ${recipe.source.site}`, "recipe-source-link");
@@ -1326,9 +1358,11 @@
     box.append(el("h2", "Sök recept"), el("p", "Lägg receptet i matplanen eller lägg dess ingredienser i inköpslistan.", "meta"), form,
       button("Lägg till recept från en länk", () => linkRecipe(), "btn quiet link-open"), status, results);
     const slots = () => [...(S.plan?.plan?.personal?.slots || [])].sort((a, b) => a.day - b.day);
-    function result(row) {
+    const result = dish => withSizes(dish, { note: () => null, draw: found });
+    function found(row, sizes) {
       const card = el("article", null, "recipe search-hit");
       card.append(el("h3", row.name), el("p", [POPULAR_LABEL[row.popularity], plural(row.servings, "portion", "portioner"), plural(row.ingredients.length, "ingrediens", "ingredienser"), row.active_minutes ? `${row.active_minutes} min` : null].filter(Boolean).join(" · "), "meta"));
+      if (sizes) card.append(sizes);
       const more = el("details", null, "recipe-more"), list = el("ul", null, "ingredients");
       for (const i of row.ingredients) list.append(el("li", `${number(i.quantity)} ${i.unit} ${i.name}`));
       more.append(el("summary", "Visa ingredienser"), list); card.append(more);
@@ -1561,7 +1595,7 @@
     mapChoices, mapShopping, staplesAtHome, foodText, foodView, foodNote, planServings, createFromPicks, addPicks, suggestionChoices, suggestionWeek, suggestMeals, emptyMeals, fillMeals, anotherMeal,
     wholeShops, readPlace, calculateList, updateListInPlan, forgetPlan, startOver, isLostPlan, fail, planHasRecipes, itemsChanged, basket, totalText, guest, set,
     // Used by c.js (the map and the plan together).
-    chooseStores, onOffer, offerNote, onlyOffers,
+    chooseStores, onOffer, offerNote, onlyOffers, withSizes, sizeName, sizedName,
     // Used by d.js (one slot per meal).
     mode, saveFood, createWeek, pickedRecipe, releasePlan, AISLES, aisle, slotChoices, slotProteins, mealServings, nutritionView, nutritionSummary, staplesChoice, choice, recipeCard, recipeDetails, loadRatings, ratings, meal, limit, myFood,
     MEAL_TYPES, DIETS, COOK, INGREDIENTS, CUISINES, ORGANIC, POPULARITY, STORES, pickedLabel, listed,

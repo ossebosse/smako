@@ -3,7 +3,8 @@
 A found recipe can be put in the meal plan (a new dinner or in place of a
 meal) or its ingredients added to the shopping list. One result per dish
 (``design.base_id``): the variant with the median number of ingredients, at
-the requested number of portions. Results are ranked by name match, then
+the requested number of portions, with the dish's other sizes to choose from
+(recipe_sizes.py, owner decision 2026-12-31). Results are ranked by name match, then
 general popularity (recipe_popularity.py), then name.
 """
 
@@ -12,6 +13,7 @@ from __future__ import annotations
 import re
 import unicodedata
 
+from app.services import recipe_sizes
 from app.services.computed_once import computed_once
 
 MAX_RESULTS = 30
@@ -37,17 +39,22 @@ def _dishes(servings: int):
     for variants in by_base.values():
         variants.sort(key=lambda r: (len(r.ingredients), r.design.variant_id))
         recipe = variants[(len(variants) - 1) // 2]
-        rows.append((recipe, _norm(recipe.name), tuple(_norm(i.name) for i in recipe.ingredients)))
+        filling = recipe_sizes.split(recipe.design.variant_id)[0]
+        sizes = {s: r for r in variants for f, s in (recipe_sizes.split(r.design.variant_id),) if f == filling}
+        rows.append((recipe, _norm(recipe.name), tuple(_norm(i.name) for i in recipe.ingredients),
+                     tuple(sizes[s] for s in recipe_sizes.ORDER if s in sizes)))
     return tuple(rows)
 
 
 def _summary(recipe) -> dict:
+    from app.services import campaign_recipes
     from app.services.complete_recipes import identity
     from app.services.recipe_popularity import popularity
 
     d = recipe.design
     return {
         "recipe_id": identity(recipe), "base_id": d.base_id, "name": recipe.name,
+        "size": recipe_sizes.size_of(recipe, campaign_recipes.library()),
         "servings": recipe.servings, "meal_type": d.meal_types[0], "cuisines": list(d.cuisines),
         "vegetarian": d.vegetarian, "fish": d.fish, "popularity": popularity(d.base_id),
         "active_minutes": d.active_minutes, "total_minutes": d.total_minutes or d.estimated_minutes,
@@ -60,15 +67,16 @@ def search(query: str, servings: int = 2, meal_type: str | None = None, limit: i
     if not words:
         return []
     found = []
-    for recipe, name, ingredients in _dishes(servings):
+    for recipe, name, ingredients, sizes in _dishes(servings):
         if meal_type and meal_type not in recipe.design.meal_types:
             continue
         if not all(w in name or any(w in i for i in ingredients) for w in words):
             continue
         in_name = sum(w in name for w in words)
-        found.append((-in_name, -(recipe_popularity(recipe) or 3), recipe.name, recipe))
+        found.append((-in_name, -(recipe_popularity(recipe) or 3), recipe.name, recipe, sizes))
     found.sort(key=lambda row: row[:3])
-    return [_summary(row[3]) for row in found[:max(1, min(limit, MAX_RESULTS))]]
+    return [{**_summary(recipe), **({"sizes": [_summary(r) for r in sizes]} if len(sizes) > 1 else {})}
+            for *_, recipe, sizes in found[:max(1, min(limit, MAX_RESULTS))]]
 
 
 def recipe_popularity(recipe):

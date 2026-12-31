@@ -479,7 +479,12 @@ def campaign_product(prepared, store_id, product_id):
 
 
 def recipes_for(prepared, store_id, product_id, choices, servings, shopping=ANYWHERE, *, at_home=(), sort="fit"):
-    """Smako's dishes for one campaign item: where it matters most first, or the cheapest per portion."""
+    """Smako's dishes for one campaign item: where it matters most first, or the cheapest per portion.
+
+    A dish with several sizes (recipe_sizes.py) has them all in ``sizes``, each with its price; the row
+    itself is the one that costs least to buy. ``not_sold`` are the sizes the shops cannot supply.
+    """
+    from app.services import recipe_sizes
     from app.services.recipe_popularity import popularity
     from app.services.recipe_search import _summary
 
@@ -516,18 +521,32 @@ def recipes_for(prepared, store_id, product_id, choices, servings, shopping=ANYW
     chosen = []
     for base, rows in variants.items():
         rows.sort(key=lambda v: (v[0], len(v[1].ingredients), v[1].design.variant_id))
-        rank, recipe, ingredient, amount, index = rows[(len(rows) - 1) // 2]
+        rank, recipe, ingredient, amount, index = rows[0]
         if rank == 3 and best < 3:
             continue
-        chosen.append((rank, -(popularity(base) or 3), -amount, recipe.name, recipe, ingredient, index))
+        usable = {}  # An item that fits two ingredients of a recipe counts for the more important one.
+        for _, _, ingredient_, _, index_ in rows:
+            usable.setdefault(index_, ingredient_)
+        every = recipe_sizes.siblings(recipe, library)
+        sizes = [(i, usable[i]) for i in every.values() if i in usable] or [(index, ingredient)]
+        chosen.append((rank, -(popularity(base) or 3), -amount, recipe.name, sizes, [s for s, i in every.items() if i in blocked]))
     chosen.sort(key=lambda row: row[:4])
     found = []
-    for *_, recipe, ingredient, index in chosen if sort == "price" else chosen[:MAX_RECIPES]:
-        wanted = recipe_costs.in_portions(recipe, servings)
-        found.append((wanted, ingredient, costs.of(index, wanted, ingredient)))
+    for *_, sizes, not_sold in chosen if sort == "price" else chosen[:MAX_RECIPES]:
+        rows = []
+        for index, ingredient in sizes:
+            wanted = recipe_costs.in_portions(library[index], servings)
+            rows.append((wanted, ingredient, costs.of(index, wanted, ingredient)))
+        # The first of the cheapest: the smallest one when none has a price.
+        found.append((min(rows, key=lambda row: row[2]["total"] if row[2] else float("inf")), rows, not_sold))
     if sort == "price":  # A dish without a price comes last, in the ordinary order.
-        found.sort(key=lambda row: row[2]["portion"] if row[2] else float("inf"))
-    found = [{**_summary(wanted), "ingredient": ingredient, "price": price} for wanted, ingredient, price in found[:MAX_RECIPES]]
+        found.sort(key=lambda row: row[0][2]["portion"] if row[0][2] else float("inf"))
+
+    def shown(wanted, ingredient, price):
+        return {**_summary(wanted), "ingredient": ingredient, "price": price}
+
+    found = [{**shown(*first), **({"sizes": [shown(*row) for row in rows]} if len(rows) > 1 else {}),
+              **({"not_sold": not_sold} if not_sold else {})} for first, rows, not_sold in found[:MAX_RECIPES]]
     return {"recipes": found, "total": len(chosen), "hidden": len(hidden - variants.keys() - missing),
             "missing": len(missing - variants.keys()),
             "ingredients": list(dict.fromkeys(names)), "checked": True, "ready": True}

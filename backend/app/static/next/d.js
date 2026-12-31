@@ -458,11 +458,13 @@
     };
     const tellNote = (...parts) => { note.className = "hint"; note.replaceChildren(...parts); };
     const more = button("Visa andra förslag", () => { seen = [...seen, ...shown].slice(-200); void load(); }, "btn small"); more.hidden = true;
-    const card = row => {
+    const card = dish => N.withSizes(dish, { draw: sized, note: s => allFew() ? null : `ca ${Math.round(s.adds.total)} kr` });
+    const sized = (row, sizes) => {
       const c = el("article", null, "suggest"), t = el("div"), home = row.from_pantry.map(i => i.name), facts = nutritionOf(row);
       t.append(el("h3", row.name), el("p", about(row), "meta")); if (facts) t.append(el("p", facts, "meta"));
       if (home.length) t.append(el("p", `Använder ${home.join(", ")} från skafferiet`, "fits"));
-      c.append(t, button("Välj", () => { put({ key: row.recipe_id, name: row.name, meal_type: wishOf(target).meal, recipe_id: row.recipe_id, recipe: null, base: row.base_id, about: about(row) }, target); box.close(); }, "btn small primary", { "aria-label": `Välj ${row.name}` })); return c;
+      if (sizes) t.append(sizes);
+      c.append(t, button("Välj", () => { put({ key: row.recipe_id, name: row.name, meal_type: wishOf(target).meal, recipe_id: row.recipe_id, recipe: null, base: row.base_id, size: row.size || null, about: about(row) }, target); box.close(); }, "btn small primary", { "aria-label": `Välj ${N.sizedName(row)}` })); return c;
     };
     async function load(fresh = true) {
       const mine = ++turn; if (fresh) loading("Smako letar rätter som passar …"); let data;
@@ -497,7 +499,7 @@
     if (slot) card = N.recipeCard({ ...slot, day }, { actions: false, extra: s => { const box = el("div"); box.append(...[offerBadges(s), pickNote(s)].filter(Boolean)); return box.childElementCount ? box : null; } });
     else {
       card = el("article", null, "recipe"); const more = el("details", null, "recipe-more");
-      card.append(el("p", `Dag ${day} · ${MEALS[pick.meal_type]}`, "eyebrow"), el("h3", pick.name), el("p", pick.item ? `${pick.item} köps på ${pick.store}` : pick.about || "", "meta")); if (pick.item && isFew(pick.store_id)) card.append(N.onlyOffers());
+      card.append(el("p", `Dag ${day} · ${MEALS[pick.meal_type]}`, "eyebrow"), el("h3", pick.name), el("p", [N.sizeName(pick), pick.item ? `${pick.item} köps på ${pick.store}` : pick.about].filter(Boolean).join(" · "), "meta")); if (pick.item && isFew(pick.store_id)) card.append(N.onlyOffers());
       more.append(el("summary", "Visa receptet"));
       more.addEventListener("toggle", async () => { if (!more.open || more.childElementCount > 1) return;
         const wait = el("p", "Hämtar receptet.", "hint", { role: "status" }); more.append(wait);

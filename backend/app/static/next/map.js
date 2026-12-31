@@ -22,18 +22,21 @@
   const pickKey = row => row.recipe_id || row.url;
   const isPicked = row => picks().some(p => p.key === pickKey(row));
   // A chosen recipe and the campaign item it was chosen for.
-  const pickOf = (row, offer, shop, recipe = null) => ({ key: pickKey(row), name: row.name, meal_type: row.meal_type || "dinner", recipe_id: row.recipe_id || null, recipe,
+  const pickOf = (row, offer, shop, recipe = null) => ({ key: pickKey(row), name: row.name, meal_type: row.meal_type || "dinner", recipe_id: row.recipe_id || null, recipe, size: row.size || null,
     store: shop.name, store_id: shop.store_id, offers_only: Boolean(shop.offers_only), item: offer.name,
     pick: offer.product_key ? { slot_id: "new", store_id: shop.store_id, store_name: shop.name.slice(0, 160), product_key: offer.product_key, name: offer.name.slice(0, 240), ...(row.ingredient ? { ingredient: row.ingredient } : {}) } : null });
-  async function addPick(row, offer, shop, recipe = null) {
+  // ``instead``: the chosen size of the same dish, which this one replaces.
+  async function addPick(row, offer, shop, recipe = null, instead = null) {
     const limits = N.guest(), cap = limits?.recipes || 21;
-    if (picks().length >= cap) throw new Error(limits ? `Som gäst väljer du högst ${cap} recept. Med ett konto får du fler.` : `Du kan välja högst ${cap} recept.`);
+    if (!instead && picks().length >= cap) throw new Error(limits ? `Som gäst väljer du högst ${cap} recept. Med ett konto får du fler.` : `Du kan välja högst ${cap} recept.`);
     if (list.before && !await list.before(shop)) return;
-    const pick = pickOf(row, offer, shop, recipe); list.added?.(pick); picks().push(pick);
+    const pick = pickOf(row, offer, shop, recipe);
+    if (instead) saved[list.key] = picks().map(p => p.key === instead.key ? { ...pick, ...(p.wish ? { wish: p.wish } : {}) } : p);
+    else { list.added?.(pick); picks().push(pick); }
     savePicks(); snack();
   }
   // A suggestion chosen before there is a plan waits with the recipes from the map.
-  const suggested = row => ({ key: pickKey(row), name: row.name, meal_type: row.meal_type || "dinner", recipe_id: row.recipe_id, recipe: null, base: row.base_id, about: row.about || "", ...(row.tried ? { tried: row.tried } : {}) });
+  const suggested = row => ({ key: pickKey(row), name: row.name, meal_type: row.meal_type || "dinner", recipe_id: row.recipe_id, recipe: null, base: row.base_id, size: row.size || null, about: row.about || "", ...(row.tried ? { tried: row.tried } : {}) });
   function addRow(row) { if (!picks().some(p => p.key === pickKey(row))) { picks().push(suggested(row)); savePicks(); } }
   function swapPick(key, row) { saved[list.key] = picks().map(p => p.key === key ? suggested(row) : p); savePicks(); }
   function removePick(key) { saved[list.key] = picks().filter(p => p.key !== key); savePicks(); snack(); }
@@ -97,7 +100,7 @@
     top.append(picture(offer, "offer-img big"), text);
     const mine = el("p", null, "my-food"); mine.append(el("span", `Dina matval: ${N.foodText()}`), button("Ändra", () => { closeSheets(); location.hash = "#matval"; }, "link"));
     const list = el("div", null, "offer-recipes"); body.append(top, mine, status, list);
-    let data;
+    let data; const sized = {}; // The size looked at, for each dish.
     const load = async () => { data = await api("/api/store-map/recipes", request({ store_id: offer.store_id, product_id: offer.product_id, servings: N.planServings(), at_home: N.staplesAtHome(), sort: saved.mapSort === "price" ? "price" : "fit" }, shop)); };
     const SORTS = [["fit", "Passar varan bäst"], ["price", "Billigast per portion"]];
     // The heading with a sort button that opens a list (owner report 2026-12-25: the choices were buttons).
@@ -133,13 +136,13 @@
       return box;
     };
     try { await load(); } catch (error) { status.textContent = error.message; return; }
-    const addButton = (row, add) => {
+    const addButton = (row, add, other = null) => {
       const b = button("", async () => {
         if (isPicked(row)) { removePick(pickKey(row)); draw(); return; }
         status.textContent = "";
         try { await add(); } catch (error) { status.textContent = error.message; status.scrollIntoView({ block: "center" }); } draw();
       }, "btn small");
-      const draw = () => { const on = isPicked(row); b.textContent = on ? "Tillagt" : "Lägg till"; b.classList.toggle("primary", !on); b.setAttribute("aria-pressed", String(on)); b.setAttribute("aria-label", `${on ? "Ta bort" : "Lägg till"} ${row.name}`); };
+      const draw = () => { const on = isPicked(row); b.textContent = on ? "Tillagt" : other ? `Byt till ${N.sizeName(row)}` : "Lägg till"; b.classList.toggle("primary", !on); b.setAttribute("aria-pressed", String(on)); b.setAttribute("aria-label", other && !on ? `Byt till ${N.sizeName(row)} av ${row.name}` : `${on ? "Ta bort" : "Lägg till"} ${N.sizedName(row)}`); };
       draw(); return b;
     };
     function draw() {
@@ -150,13 +153,17 @@
         list.append(el("p", "Priset per portion räknar det som går åt. I butiken köper du hela förpackningar. Det du har valt under \"Har du hemma?\" räknas inte med.", "hint"));
         const note = opts.shops?.priceNote(shop); if (note) list.append(el("p", note, "hint"));
       }
-      for (const row of data.recipes) {
-        const card = el("article", null, "map-recipe"), facts = el("div");
-        facts.append(el("h4", row.name), el("p", [{ breakfast: "Frukost", snack: "Mellanmål" }[row.meal_type], plural(row.ingredients.length, "ingrediens", "ingredienser"), row.active_minutes ? `${row.active_minutes} min` : null].filter(Boolean).join(" · "), "meta"), recipePrice(row.price));
-        card.append(facts, addButton(row, async () => addPick(row, offer, shop)), opts.adder?.(row, { offer, shop, status }) || "");
+      const smako = (row, sizes, all) => {
+        const card = el("article", null, "map-recipe"), facts = el("div"), other = isPicked(row) ? null : picks().find(p => all.some(s => pickKey(s) === p.key));
+        facts.append(el("h4", row.name), el("p", [all.length > 1 ? null : N.sizeName(row), { breakfast: "Frukost", snack: "Mellanmål" }[row.meal_type], plural(row.ingredients.length, "ingrediens", "ingredienser"), row.active_minutes ? `${row.active_minutes} min` : null].filter(Boolean).join(" · "), "meta"), recipePrice(row.price));
+        card.append(facts, addButton(row, async () => addPick(row, offer, shop, null, other), other), sizes || "", (!other && opts.adder?.(row, { offer, shop, status })) || "");
         const more = el("details", null, "recipe-more"), ul = el("ul", null, "ingredients");
         for (const i of row.ingredients) ul.append(el("li", `${number(i.quantity)} ${i.unit} ${i.name}`));
-        more.append(el("summary", "Visa ingredienserna"), ul); card.append(more); list.append(card);
+        more.append(el("summary", "Visa ingredienserna"), ul); card.append(more); return card;
+      };
+      for (const dish of data.recipes) {
+        const all = dish.sizes || [dish], start = all.find(s => s.recipe_id === sized[dish.base_id]) || all.find(isPicked);
+        list.append(N.withSizes(dish, { start, note: s => s.price && s.price.total !== null ? about(s.price.total) : null, onPick: s => { sized[dish.base_id] = s.recipe_id; }, draw: (row, sizes) => smako(row, sizes, all) }));
       }
       if (data.external.length) {
         list.append(el("h3", "Från andra sidor"), el("p", "Namnet passar varan. Smako läser receptet när du trycker på Visa ingredienser och pris. Hur rätten lagas står på sidan.", "hint"));
