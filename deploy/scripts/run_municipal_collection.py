@@ -40,6 +40,22 @@ def run_step(root: Path, lane: str, unit: dict) -> dict:
         return {"status": "failed", "facts": {"error_type": "step_ended_without_answer"}}
 
 
+def wait_for_room(root: Path, lane: str, code: str, *, tidy: Callable[[Path, str, str], None],
+                  free: Callable[[], int] | None = None) -> str | None:
+    """Why the chain must wait for disk, asked again after tidying its folder.
+
+    Tidying otherwise follows a finished step. On 2026-12-31 City Gross's folder was full
+    before the first step, so nothing was tidied and 40 municipalities waited.
+    """
+    def ask():
+        return cq.room_to_collect(root, lane, free_bytes=free() if free else shutil.disk_usage(root).free)
+
+    if ask() is None:
+        return None
+    tidy(root, lane, code)
+    return ask()
+
+
 def receive(root: Path, lane: str, code: str, artifact: Path) -> dict:
     """Take in what the owner's computer has fetched, as a step in the chain's own folder.
 
@@ -50,7 +66,7 @@ def receive(root: Path, lane: str, code: str, artifact: Path) -> dict:
 
     (root / lane).mkdir(parents=True, exist_ok=True)
     with RefreshRunLock(root / lane / "delivery.lock"):
-        if reason := cq.room_to_collect(root, lane, free_bytes=shutil.disk_usage(root).free):
+        if reason := wait_for_room(root, lane, code, tidy=tidy_lane):
             return {"status": "failed", "facts": {"error_type": reason}}
         cq.write_lane_registry(root, lane, cq.read_queue(root), [code])
         started = datetime.now(UTC)
@@ -128,7 +144,7 @@ def run_lane(root: Path, lane: str, live_codes: set[str], *, step: Callable[[Pat
         elif due and cq.quiet_until(now, seconds=cq.expected_seconds(due[0], state)):
             waiting = "live_municipalities_night"
         elif due:
-            waiting = cq.room_to_collect(root, lane, free_bytes=free() if free else shutil.disk_usage(root).free)
+            waiting = wait_for_room(root, lane, due[0]["municipality_code"], tidy=tidy, free=free)
         if state.get("waiting") != waiting:
             state["waiting"] = waiting
             cq.write_json(state_path, state)
