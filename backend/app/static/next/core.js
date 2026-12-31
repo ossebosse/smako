@@ -224,8 +224,20 @@
   }
 
   // ---- Place ---------------------------------------------------------------
+  // Alternativ D (owner decision 2026-12-31): the shops are only the ones the person has chosen on the map, kept in
+  // saved.shops with their names, so that the list can be read without a connection. What was chosen by hand before stays.
+  function chosenShops(contexts) {
+    const known = new Map(contexts.map(c => [c.context_id, c])), covered = new Set(contexts.map(c => c.base_price_context_id).filter(Boolean));
+    if (!saved.shops) {
+      const before = saved.storeMode === "specific" ? saved.storeIds || [] : saved.storeMode === "municipality" ? contexts.map(c => c.context_id).filter(id => !covered.has(id)) : [];
+      saved.shops = before.filter(id => known.has(id)).map(id => ({ id }));
+    }
+    for (const shop of saved.shops) { const c = known.get(shop.id); if (c) Object.assign(shop, { name: c.display_name, offers_only: Boolean(c.offers_only) }); }
+    S.storeIds = saved.shops.map(s => s.id).filter(id => known.has(id)); persist();
+  }
   function chooseStores() {
     const contexts = S.location?.contexts || [];
+    if (mode.perMeal) return chosenShops(contexts);
     if (saved.storeMode === "specific" && saved.storeIds?.length) { const known = new Set(contexts.map(c => c.context_id)); S.storeIds = saved.storeIds.filter(id => known.has(id)); }
     else if (saved.storeMode === "municipality") {
       // A Stora Coop priced from Coop Online Syd stands in for the online shop
@@ -243,14 +255,20 @@
     if (!S.storeIds.length) S.storeIds = contexts.map(c => c.context_id);
     saved.storeIds = S.storeIds; persist();
   }
-  async function lookup(postcode) {
+  // ``shops``: the postcode belongs to the shops chosen on the map, not to the person (Alternativ D).
+  async function lookup(postcode, { shops = false } = {}) {
     const postal = String(postcode || "").replace(/\s/g, "");
     if (!/^\d{5}$/.test(postal)) throw new Error("Ange ett postnummer med fem siffror.");
     const data = await api(`/api/shopping-location?postal_code=${encodeURIComponent(postal)}`);
     if (data.status !== "eligible" || !data.contexts?.length) throw new Error(data.message || "Vi har inga butiker med priser nära det postnumret än.");
-    S.location = data; saved.postcode = postal; saved.area = data.area_postal_code; chooseStores(); clearError(); emit();
+    if (!shops) saved.postcode = postal;
+    // In Alternativ D a postcode only moves the map: the chosen shops, and their prices, stay until another shop is chosen.
+    if (shops || !mode.perMeal || !S.storeIds.length || S.location?.area_postal_code === data.area_postal_code) { S.location = data; saved.shopCode = postal; saved.area = data.area_postal_code; chooseStores(); }
+    persist(); clearError(); emit();
     return data;
   }
+  // The start of a calculation: the shops may not have been read when Smako was opened (no connection).
+  const readPlace = async () => { if (!S.location && saved.shopCode) await lookup(saved.shopCode, { shops: true }); };
   // Products are prepared per area; a typed postcode is first resolved to its area (Lund, Malmö …).
   const areaCode = () => S.location?.area_postal_code || saved.area || saved.postcode || "22350";
   const placeText = () => S.location ? `${S.location.municipality_name || S.location.area_name} · ${S.storeIds.length} ${S.storeIds.length === 1 ? "butik" : "butiker"}` : "Välj postnummer";
@@ -283,7 +301,10 @@
     return { diet: f.diet, allergies: f.allergies, exclusions: f.exclusions, cuisines: saved.settings.cuisines, dinner: dinnerChoices({ ...saved.settings, cooking: f.cooking }) };
   }
   // The map suggests only recipes that can be bought in the shops the plan may use.
-  const mapShopping = () => { const n = saved.settings.maxStores; return S.storeIds.length ? { store_ids: S.storeIds.slice(), max_stores: n === "all" ? null : Math.min(Number(n) || 2, 4) } : {}; };
+  // In Alternativ D shops with only campaign prices cannot sell a whole recipe, and shops in another place (``code``) say nothing.
+  const wholeShops = () => S.storeIds.filter(id => !S.location?.contexts?.find(c => c.context_id === id)?.offers_only);
+  const elsewhere = code => Boolean(code) && ![saved.shopCode, S.location?.area_postal_code].includes(code);
+  const mapShopping = code => { const n = saved.settings.maxStores; return S.storeIds.length && !(mode.perMeal && (!wholeShops().length || elsewhere(code))) ? { store_ids: S.storeIds.slice(), max_stores: n === "all" ? null : Math.min(Number(n) || 2, 4) } : {}; };
   const staplesAtHome = () => (saved.settings.staples || []).filter(v => STAPLE_NAMES.has(v));
   function foodText() {
     const f = myFood(), parts = [f.diet === "mixed" ? "äter allt" : DIETS.find(d => d[0] === f.diet)[1].toLowerCase()];
@@ -430,6 +451,7 @@
   const guest = () => S.state?.account?.membership === "guest" ? S.state.account.guest_limits || null : null;
   const limit = (key, fallback) => guest()?.[key] ?? fallback;
   function storeFields() {
+    if (mode.perMeal && !S.storeIds.length) throw new Error("Välj först en affär på kartan.");
     if (!S.location || !S.storeIds.length) throw new Error("Ange ditt postnummer först, så vet vi vilka butiker som gäller.");
     const all = saved.settings.maxStores === "all";
     return { postal_code: S.location.area_postal_code || saved.postcode, allowed_store_ids: S.storeIds.slice(),
@@ -591,7 +613,7 @@
   }
   const calculateList = () => run("Letar upp de billigaste butikerna", async () => {
     if (!S.items.length) throw new Error("Lägg till minst en vara först.");
-    await saveItems();
+    await readPlace(); await saveItems();
     keep(await job("/api/plans", baseRequest([]), "Letar upp de billigaste butikerna"));
   });
   const change = (title, action, fields) => run(title, async () => {
@@ -630,13 +652,12 @@
   });
   // ---- Alternativ D: every meal is a slot the person fills, worked out together --------
   const mealServings = type => Math.max(1, Math.min(meal(type).servings, limit("servings", 8)));
-  // ``only``: the shops to buy in instead of the chosen ones; ``also``: shops beside the chosen ones.
   // Afterwards each recipe knows its slot in the plan.
-  const createWeek = (week, { only = null, also = [] } = {}) => run("Räknar ut inköpen", async () => {
+  const createWeek = week => run("Räknar ut inköpen", async () => {
     if (week.length > limit("recipes", 21)) throw new Error(`Du har valt fler recept än de ${limit("recipes", 21)} som ryms i planen. Ta bort något.`);
     const problem = MEAL_TYPES.map(([type, label]) => week.some(p => p.meal_type === type) && mealProblem(type) ? `${label}, ${mealProblem(type).toLowerCase()}` : "").find(Boolean);
     if (problem) throw new Error(problem);
-    await saveItems();
+    await readPlace(); await saveItems();
     const meals = [], slots = [], personal = [], known = new Set((S.location?.contexts || []).map(c => c.context_id));
     for (const [type] of MEAL_TYPES) {
       const own = week.filter(p => p.meal_type === type), servings = mealServings(type); if (!own.length) continue;
@@ -651,19 +672,17 @@
     // What the plan before had set aside in the pantry is free for this one.
     if (S.state?.reservations?.[S.plan?.plan_id]?.length) { await releasePlan(S.plan); await refreshState(); }
     const request = baseRequest(meals);
-    if (only) Object.assign(request, { allowed_store_ids: only, max_stores: only.length, store_cap: "all_selected" });
-    else request.allowed_store_ids = [...new Set([...request.allowed_store_ids, ...also])];
     Object.assign(request.personal, { slots, ...(personal.length ? { store_picks: personal } : {}) });
     keep(await job("/api/plans", request, "Räknar ut inköpen"));
     for (const pick of week) { pick.slot = pick.nextSlot; delete pick.nextSlot; pick.recipe = slots.find(s => s.id === pick.slot).recipe; }
     persist();
   });
   // What to ask for when suggesting dishes for one slot. ``wish``: { protein, cuisines, organic, ingredients, cooking, meal }.
-  function slotChoices(wish, others, shops) {
+  function slotChoices(wish, others) {
     const f = myFood(), s = saved.settings, type = wish.meal, only = ["chicken", "fish", "meat"].includes(wish.protein) ? wish.protein : null;
     const diet = wish.protein === "vegan" || f.diet === "vegan" ? "vegan" : wish.protein === "vegetarian" ? "vegetarian" : f.diet === "meat" && type !== "dinner" ? "mixed" : f.diet;
     return { postal_code: areaCode(), choices: { diet, allergies: f.allergies, exclusions: f.exclusions, cuisines: wish.cuisines, dinner: dinnerChoices(wish), every_meal: true },
-      shopping: shops ? { store_ids: shops, max_stores: null } : mapShopping(), servings: mealServings(type), meal_type: type, at_home: staplesAtHome(), limits: cleanLimits(type),
+      shopping: mapShopping(), servings: mealServings(type), meal_type: type, at_home: staplesAtHome(), limits: cleanLimits(type),
       organic_percent: Number(wish.organic ?? s.organic) || 0, use_pantry: s.usePantry, popularity_floor: POPULARITY_FLOORS[s.popularity] ?? 3,
       likes: type === "dinner" ? s.likes : [], mixed: type === "dinner" && !only, ...(only ? { protein: only } : {}),
       recipe_ids: others.filter(p => !p.recipe).map(p => p.recipe_id), recipes: others.filter(p => p.recipe).map(p => p.recipe) };
@@ -1401,6 +1420,8 @@
     const saving = offerSaving(row);
     return [row.membership_required ? "Medlemspris" : "Kampanj", offerTerms(row.offer_description), until, saving ? `ord. ${money(row.regular_total_price)}` : null].filter(Boolean).join(", ");
   }
+  // One look for "only campaign prices" wherever a shop is named: the pin on the map has the same sign.
+  const onlyOffers = (text = "Bara kampanjpriser") => { const tag = el("span", null, "only-tag"); tag.append(el("b", "%", null, { "aria-hidden": "true" }), text); return tag; };
   const totalText = () => { const b = basket(); return b ? `${b.estimated ? "ca " : ""}${money(b.total)}` : ""; };
   function storesView({ open = true } = {}) {
     const box = el("div", null, "stores"), b = basket(), done = picked();
@@ -1431,7 +1452,7 @@
     for (const store of shops) {
       const section = el("details", null, "store"), context = names.get(store.store_id), head = el("summary");
       section.open = open;
-      const title = el("span", null, "store-title"); title.append(el("span", store.store_name, "store-name"), el("span", [context?.address, plural(store.items.length, "vara", "varor")].filter(Boolean).join(" · "), "store-note"));
+      const title = el("span", null, "store-title"); title.append(el("span", store.store_name, "store-name"), el("span", [context?.address, plural(store.items.length, "vara", "varor")].filter(Boolean).join(" · "), "store-note")); if (mode.perMeal && context?.offers_only) title.append(onlyOffers());
       head.append(title, el("span", `${store.items.some(borrowed) ? "ca " : ""}${money(store.subtotal)}`, "store-sum")); section.append(head);
       const groups = new Map(AISLES.map(([key]) => [key, []]));
       for (const row of store.items) groups.get(aisle(row)).push(row);
@@ -1520,7 +1541,8 @@
   async function start() {
     try { await loadState(); } catch (error) { fail(error); }
     if (S.plan?.request?.personal?.extras && !S.items.length && !S.state?.shopping_initialized) S.items = structuredClone(S.plan.request.personal.extras);
-    if (saved.postcode) { try { await lookup(saved.postcode); } catch (_) { /* asked for again where it is needed */ } }
+    const chosen = mode.perMeal && saved.shopCode;
+    if (chosen || saved.postcode) { try { await lookup(chosen || saved.postcode, { shops: Boolean(chosen) }); } catch (_) { /* asked for again where it is needed */ } }
     if (S.state?.plan_known === false) settleLostPlan();
     emit(); starting = false;
   }
@@ -1537,9 +1559,9 @@
 
   window.SmakoNext = { el, button, money, number, amount, S, saved, persist, on, emit, start, keepTyped, lookup, placeText, postcodeBox, storePicker, itemsEditor, settings, moreChoices, settingsSummary, recipesView, recipeSearch, linkRecipe, storesView, areaCode, usedView, atHomeView, busyView, showBusy, errorView,
     mapChoices, mapShopping, staplesAtHome, foodText, foodView, foodNote, planServings, createFromPicks, addPicks, suggestionChoices, suggestionWeek, suggestMeals, emptyMeals, fillMeals, anotherMeal,
-    calculateList, updateListInPlan, forgetPlan, startOver, isLostPlan, fail, planHasRecipes, itemsChanged, basket, totalText, guest, set,
+    wholeShops, readPlace, calculateList, updateListInPlan, forgetPlan, startOver, isLostPlan, fail, planHasRecipes, itemsChanged, basket, totalText, guest, set,
     // Used by c.js (the map and the plan together).
-    chooseStores, onOffer, offerNote,
+    chooseStores, onOffer, offerNote, onlyOffers,
     // Used by d.js (one slot per meal).
     mode, saveFood, createWeek, pickedRecipe, releasePlan, AISLES, aisle, slotChoices, slotProteins, mealServings, nutritionView, nutritionSummary, staplesChoice, choice, recipeCard, recipeDetails, loadRatings, ratings, meal, limit, myFood,
     MEAL_TYPES, DIETS, COOK, INGREDIENTS, CUISINES, ORGANIC, POPULARITY, STORES, pickedLabel, listed,

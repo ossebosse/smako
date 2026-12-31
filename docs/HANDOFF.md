@@ -1,3 +1,15 @@
+# 2026-12-31: Affärer väljs på kartan i Alternativ D (inte aktiverat)
+
+Ägarens beställning, godkänd efter förslag samma dag. Hur det fungerar:
+[STORE-MAP.md](STORE-MAP.md), avsnittet "Affärerna väljs på kartan". Grenen heter
+`choose-shops-on-map`. Den är inte inslagen i `main` och inte aktiverad på beta.
+
+- Ersätter frågan om inköpslista med eller utan priser från 2026-12-27. Listan
+  utan priser är nu en lista där kampanjvarorna har pris.
+- Nytt på servern: `POST /api/store-map/campaign-prices`. Inga nya data, inga
+  ändrade priser. B och C delar `core.js` och `map.js` men fungerar som förut.
+- Webbläsarprov lokalt: `SMAKO_UI_SHOTS=<mapp>` sparar bilder av varje läge.
+
 # 2026-12-27: Inköpslista med eller utan priser i Alternativ D (inte aktiverat)
 
 Ägarens beställning. Recept från kartbutiker som bara har kampanjpriser i Smako

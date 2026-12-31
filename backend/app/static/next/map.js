@@ -14,8 +14,8 @@
   const libraryId = recipe => recipe?.design ? `${recipe.design.base_id}:${recipe.design.version}:${recipe.design.variant_id}` : null;
 
   // ---- Chosen recipes ------------------------------------------------------
-  // Alternativ D keeps the whole week in its own list, and says itself when recipes wait.
-  const list = { key: "mapPicks", added: null, waiting: null };
+  // Alternativ D keeps the whole week in its own list, chooses the shop before its recipe (``before``) and has its own bar.
+  const list = { key: "mapPicks", added: null, before: null, bar: null };
   const useList = options => Object.assign(list, options);
   const picks = () => saved[list.key] || (saved[list.key] = []);
   const savePicks = () => { persist(); emit(); };
@@ -25,9 +25,10 @@
   const pickOf = (row, offer, shop, recipe = null) => ({ key: pickKey(row), name: row.name, meal_type: row.meal_type || "dinner", recipe_id: row.recipe_id || null, recipe,
     store: shop.name, store_id: shop.store_id, offers_only: Boolean(shop.offers_only), item: offer.name,
     pick: offer.product_key ? { slot_id: "new", store_id: shop.store_id, store_name: shop.name.slice(0, 160), product_key: offer.product_key, name: offer.name.slice(0, 240), ...(row.ingredient ? { ingredient: row.ingredient } : {}) } : null });
-  function addPick(row, offer, shop, recipe = null) {
+  async function addPick(row, offer, shop, recipe = null) {
     const limits = N.guest(), cap = limits?.recipes || 21;
     if (picks().length >= cap) throw new Error(limits ? `Som gäst väljer du högst ${cap} recept. Med ett konto får du fler.` : `Du kan välja högst ${cap} recept.`);
+    if (list.before && !await list.before(shop)) return;
     const pick = pickOf(row, offer, shop, recipe); list.added?.(pick); picks().push(pick);
     savePicks(); snack();
   }
@@ -38,11 +39,15 @@
   function removePick(key) { saved[list.key] = picks().filter(p => p.key !== key); savePicks(); snack(); }
   let snackBar = null;
   function snack() {
-    snackBar?.remove(); snackBar = null;
-    if (!picks().length || !/^#karta(\/|$)/.test(location.hash) || list.waiting?.() === false) return;
-    snackBar = el("div", null, "snack", { role: "status" });
-    snackBar.append(el("span", `${picks().length} recept ${picks().length === 1 ? "valt" : "valda"}`), button("Visa matplan", () => { closeSheets(); location.hash = "#mat"; }, "snack-go"));
-    ([...sheets].at(-1) || document.body).append(snackBar); // In the sheet on top, or it cannot be pressed.
+    const gone = () => { snackBar?.remove(); snackBar = null; };
+    if (!/^#karta(\/|$)/.test(location.hash)) return gone();
+    const bar = list.bar ? list.bar() : picks().length ? { text: `${picks().length} recept ${picks().length === 1 ? "valt" : "valda"}`, action: "Visa matplan", hash: "#mat" } : null;
+    if (!bar) return gone();
+    const host = [...sheets].at(-1) || document.body, key = JSON.stringify(bar); // In the sheet on top, or it cannot be pressed.
+    if (snackBar?.parentNode === host && snackBar.dataset.bar === key) return; // Not read out again when nothing is new.
+    gone(); snackBar = el("div", null, "snack", { role: "status" });
+    snackBar.append(el("span", bar.text), button(bar.action, () => { closeSheets(); location.hash = bar.hash; }, "snack-go"));
+    snackBar.dataset.bar = key; host.append(snackBar);
   }
   window.addEventListener("hashchange", () => { snackBar?.remove(); snackBar = null; closeSheets(); });
 
@@ -81,7 +86,7 @@
   }
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
   // A shop from the overview of the south carries its own area's postcode.
-  const request = (extra, shop) => ({ postal_code: shop?.postal_code || saved.postcode, choices: N.mapChoices(), shopping: N.mapShopping(), ...extra });
+  const request = (extra, shop) => ({ postal_code: shop?.area_code || shop?.postal_code || saved.postcode, choices: N.mapChoices(), shopping: N.mapShopping(shop?.area_code || shop?.postal_code || saved.postcode), ...extra });
 
   // ---- One campaign item ---------------------------------------------------
   // opts.adder(row, context) may give a recipe more buttons beside "Lägg till" (Alternativ C).
@@ -143,6 +148,7 @@
       if (data.recipes.length) {
         list.append(data.total > 1 ? sorting() : el("h3", "Smakos recept"));
         list.append(el("p", "Priset per portion räknar det som går åt. I butiken köper du hela förpackningar. Det du har valt under \"Har du hemma?\" räknas inte med.", "hint"));
+        const note = opts.shops?.priceNote(shop); if (note) list.append(el("p", note, "hint"));
       }
       for (const row of data.recipes) {
         const card = el("article", null, "map-recipe"), facts = el("div");
@@ -164,7 +170,7 @@
           else if (d) facts.append(recipePrice(read.price));
           facts.append(a);
           if (row.check.length && !against.length) facts.append(el("p", `Kontrollera själv: ${row.check.join(", ")}.${d?.checks?.unclear?.length ? ` Smako vet inte vad de här innehåller: ${d.checks.unclear.join(", ")}.` : ""}`, "check-self"));
-          card.append(facts, addButton(row, async () => N.linkRecipe(null, { url: row.url, draft: row.read?.draft || null, onPick: recipe => { addPick({ ...row, name: recipe.name }, offer, shop, recipe); draw(); } })), opts.adder?.(row, { offer, shop, status, external: true }) || "");
+          card.append(facts, addButton(row, async () => N.linkRecipe(null, { url: row.url, draft: row.read?.draft || null, onPick: recipe => void addPick({ ...row, name: recipe.name }, offer, shop, recipe).then(draw, error => { status.textContent = error.message; }) })), opts.adder?.(row, { offer, shop, status, external: true }) || "");
           if (d) {
             const more = el("details", null, "recipe-more"), ul = el("ul", null, "ingredients");
             for (const i of d.ingredients) ul.append(el("li", i.text, i.status === "heading" ? "part" : null));
@@ -210,14 +216,33 @@
       try { if ((await api("/api/store-map/store", request({ store_id: shop.store_id }, shop))).recipes_ready) return void (status.isConnected && fillShop(body, shop, opts)); } catch { /* The next round asks again. */ }
     }
   }
+  // Alternativ D (owner decision 2026-12-31): the shop is chosen, or taken away, at the top of its own page.
+  // Under the button: what to do when none of the chosen shops has ordinary prices.
+  function chooseBox(shop, shops) {
+    const box = el("div", null, "choose-shop"), act = el("div"), told = el("p", null, "hint", { role: "status" }), note = el("div");
+    const press = async () => {
+      const b = act.firstChild; b.disabled = true; told.textContent = "";
+      try { told.textContent = await shops.toggle(shop) || ""; } catch (error) { told.textContent = error.message; }
+      b.disabled = false; if (box.isConnected) act.firstChild.focus();
+    };
+    let was = null;
+    const draw = () => {
+      const on = shops.has(shop.store_id), next = shops.note(shop);
+      if (on !== was) { was = on; act.replaceChildren(button(on ? "Ta bort affären" : "Handla här", press, `btn${on ? "" : " primary"}`)); }
+      if ((next?.textContent || "") !== note.textContent) note.replaceChildren(next || "");
+    };
+    draw(); box.append(act, told, note);
+    const off = N.on(() => { if (box.isConnected) draw(); else off(); }); return box;
+  }
   async function fillShop(body, shop, opts = {}) {
     const head = el("div", null, "shop-head"), text = el("div");
     text.append(el("p", [shop.address, km(shop.distance_km)].filter(Boolean).join(" · "), "meta"), el("p", shop.campaigns ? `${plural(shop.campaigns, "kampanj", "kampanjer")}${shop.valid_to ? ` · de flesta t.o.m. ${day(shop.valid_to)}` : ""}` : "Inga kampanjer just nu", "meta"));
     if (shop.with_recipes) text.append(el("p", `${number(shop.with_recipes)} av dem har recept för dig`, "meta"));
     if (shop.campaigns_unread) text.append(el("p", "Vi kunde inte läsa butikens kampanjer senast, så några kan saknas här.", "hint unread"));
     head.append(logo(shop.logo, "logo big"), text); const status = el("p", "Hämtar kampanjerna.", "hint", { role: "status" });
-    body.replaceChildren(head, ...(shop.offers_only ? [el("p", shop.ordinary_prices ? `Smako har butikens kampanjer och ordinarie pris på ${plural(shop.ordinary_prices, "vara", "varor")} som har varit på kampanj. Övriga varor köps i andra butiker.` : "Smako har bara kampanjpriserna i den här butiken. Varor utan kampanj köps i andra butiker.", "hint only-offers")]
-      : shop.approximate_from ? [el("p", `Kampanjerna är butikens egna. Övriga priser är ungefärliga och kommer från ${shop.approximate_from}.`, "hint only-offers")] : []), status);
+    const few = opts.shops && shop.offers_only ? [N.onlyOffers(), el("p", shop.ordinary_prices ? `Smako har butikens kampanjer och vanligt pris på ${plural(shop.ordinary_prices, "vara", "varor")} som har varit på kampanj. Övriga varor har inget pris här.` : "Smako har bara kampanjpriserna i den här butiken. Varor utan kampanj har inget pris här.", "hint only-offers")] : null;
+    body.replaceChildren(head, ...(opts.shops ? [chooseBox(shop, opts.shops)] : []), ...(few || (shop.offers_only ? [el("p", shop.ordinary_prices ? `Smako har butikens kampanjer och ordinarie pris på ${plural(shop.ordinary_prices, "vara", "varor")} som har varit på kampanj. Övriga varor köps i andra butiker.` : "Smako har bara kampanjpriserna i den här butiken. Varor utan kampanj köps i andra butiker.", "hint only-offers")]
+      : shop.approximate_from ? [el("p", `Kampanjerna är butikens egna. Övriga priser är ungefärliga och kommer från ${shop.approximate_from}.`, "hint only-offers")] : [])), status);
     let data;
     try { data = await api("/api/store-map/store", request({ store_id: shop.store_id }, shop)); } catch (error) { status.textContent = error.message; return; }
     status.textContent = data.recipes_ready ? "" : "Smako letar fortfarande recept till kampanjerna. De visas här när de är klara.";
@@ -275,10 +300,12 @@
       sources: Object.fromEntries([["sweden", SWEDEN], ...DETAILS.map((file, i) => [`area${i}`, file])].map(([id, file]) => [id, { type: "vector", url: url(file), attribution: "© OpenStreetMap" }])),
       layers: [{ id: "back", type: "background", paint: { "background-color": "#eef1ec" } }, ...from("sweden", 0, 24), ...DETAILS.flatMap((_, i) => from(`area${i}`, DETAILS_FROM, 24))] };
   }
-  function pin(shop, open) {
+  // ``few``: show that a shop only has campaign prices (Alternativ D).
+  function pin(shop, open, few = false) {
     // Every campaign, not only the ones with recipes: ICA's 99 campaigns looked like one (owner report 2026-12-22).
-    const b = button(null, () => open(shop), "pin", { "aria-label": `${shop.name}, ${plural(shop.campaigns, "kampanj", "kampanjer")}${shop.with_recipes ? `, ${number(shop.with_recipes)} med recept` : ""}` });
-    b.append(logo(shop.logo, "pin-logo")); if (shop.campaigns) b.append(el("span", String(shop.campaigns), "pin-badge")); return b;
+    const b = button(null, () => open(shop), "pin", { "aria-label": `${shop.name}, ${plural(shop.campaigns, "kampanj", "kampanjer")}${shop.with_recipes ? `, ${number(shop.with_recipes)} med recept` : ""}${few && shop.offers_only ? ", bara kampanjpriser" : ""}` });
+    b.append(logo(shop.logo, "pin-logo")); if (shop.campaigns) b.append(el("span", String(shop.campaigns), "pin-badge"));
+    if (few && shop.offers_only) { b.classList.add("few"); b.append(el("span", "%", "pin-few", { "aria-hidden": "true" })); } return b;
   }
   // Kilometres between two [longitude, latitude] points.
   function distance([a, b], [c, d]) {
@@ -294,7 +321,7 @@
   }
   const townsOf = areas => areas.length > 6 ? `${areas.length} kommuner` : inWords(areas.map(a => a.area_name));
   const inWords = names => names.length > 1 ? `${names.slice(0, -1).join(", ")} och ${names.at(-1)}` : names.join("");
-  async function drawMap(box, { stores, areas, home }, { open, stillHere, located, openArea }) {
+  async function drawMap(box, { stores, areas, home }, { open, stillHere, located, openArea, few = false }) {
     const gl = await loadLibrary(); if (!stillHere()) return null;
     // On a phone the map starts below the text and runs under the tab bar: keep the south in the part that shows.
     const rect = box.getBoundingClientRect(), hidden = matchMedia("(min-width:900px)").matches ? 0 : Math.max(0, Math.min(rect.height / 2, rect.bottom - innerHeight + 72));
@@ -327,7 +354,7 @@
     if (home) new gl.Marker({ element: el("span", null, "here postcode", { role: "img", "aria-label": "Ditt postnummer" }) }).setLngLat(home).addTo(map);
     // Shops nearest last, so the nearest lies on top where pins meet.
     const pins = new Map(), shops = [];
-    for (const s of [...near].reverse()) { const e = pin(s, open); pins.set(s.store_id, e); shops.push({ at: spot(s), shown: false, marker: new gl.Marker({ element: e, anchor: "bottom" }).setLngLat(spot(s)) }); }
+    for (const s of [...near].reverse()) { const e = pin(s, open, few); pins.set(s.store_id, e); shops.push({ at: spot(s), shown: false, marker: new gl.Marker({ element: e, anchor: "bottom" }).setLngLat(spot(s)) }); }
     // Without a postcode there is one marker per town until the person zooms in.
     // Towns whose names would lie on each other share one, named after the one with most shops.
     const shopsShown = () => !areas?.length || map.getZoom() >= SHOPS_FROM;
@@ -363,14 +390,23 @@
   }
   // offer: options for the campaign items (see openOffer). week (Alternativ C): the plan's shops,
   // numbered, a panel above the map, and a shop to open first.
-  function screen({ openPlace, offer: offerOpts = {}, week = null }) {
+  // shops (Alternativ D): the shops are chosen here. { has, toggle, note, priceNote, place }: is it chosen, choose it or take it
+  // away, what to say when none has ordinary prices, whose prices a recipe has, and the postcode that moves the map.
+  // everywhere: every shop although there is a postcode, for a shop in another place.
+  function screen({ openPlace, offer: offers = {}, week = null, shops = null, everywhere = false }) {
     let alive = true, drawn = null, timer = null, data = null, me = null;
-    const overview = !saved.postcode, wide = matchMedia("(min-width:900px)");
+    const offerOpts = shops ? { ...offers, shops } : offers;
+    const overview = everywhere || !saved.postcode, wide = matchMedia("(min-width:900px)");
     const root = el("div", null, "map-screen"), head = el("div", null, "map-head"), side = el("aside", null, "map-side"), stage = el("div", null, "map-stage"), box = el("div", null, "map-box"), list = el("section", null, "map-list");
     const lead = el("p", "Hämtar butikerna.", "lead", { role: "status" }), notice = el("p", null, "hint", { role: "status" });
-    const place = el("div", null, "links"); place.append(button(saved.postcode ? N.placeText() : "Ange postnummer", openPlace, "btn small", { "aria-label": saved.postcode ? `Var du handlar: ${N.placeText()}. Ändra` : "Ange postnummer" }), button("Mina matval", () => { location.hash = "#matval"; }, "btn small quiet"));
+    const place = el("div", null, "links");
+    place.append(shops ? shops.place() : button(saved.postcode ? N.placeText() : "Ange postnummer", openPlace, "btn small", { "aria-label": saved.postcode ? `Var du handlar: ${N.placeText()}. Ändra` : "Ange postnummer" }),
+      button("Mina matval", () => { location.hash = "#matval"; }, "btn small quiet"));
     head.append(el("h1", "Kampanjer nära dig"), lead, notice, place);
-    const legend = el("p", "Tryck på en butik för att se kampanjerna. Siffran visar hur många kampanjer butiken har.", "hint map-legend"); legend.hidden = true;
+    const legend = shops ? el("div", null, "map-legend") : el("p", "Tryck på en butik för att se kampanjerna. Siffran visar hur många kampanjer butiken har.", "hint map-legend"); legend.hidden = true;
+    if (shops) { const signs = el("ul", null, "map-signs"), sign = (node, text) => { const li = el("li"); node.setAttribute("aria-hidden", "true"); li.append(node, text); signs.append(li); };
+      sign(el("span", null, "sign-tick"), "Affär du har valt"); sign(el("b", "%", "pin-few"), "Bara kampanjpriser"); sign(el("span", "12", "pin-badge"), "Antal kampanjer");
+      legend.append(el("p", "Tryck på en affär för att se kampanjerna och välja att handla där.", "hint"), signs); }
     head.append(legend); stage.append(box); side.append(head, ...(week?.panel ? [week.panel] : []), list); root.append(side, stage);
     function open(shop) {
       drawn?.pins.forEach((e, id) => e.classList.toggle("on", id === shop.store_id));
@@ -388,16 +424,25 @@
     }
     function shopRow(s) {
       const r = button(null, () => open(s), "row"), t = el("span"), far = me && s.latitude != null ? distance(me, spot(s)) : s.distance_km;
-      t.append(el("span", s.name, "row-title"), el("span", [km(far), plural(s.campaigns, "kampanj", "kampanjer"), s.with_recipes ? `${number(s.with_recipes)} med recept` : null, s.campaigns_unread ? "några kampanjer kan saknas" : null, s.offers_only ? (s.ordinary_prices ? "kampanjer och några ordinarie priser" : "bara kampanjpriser") : null].filter(Boolean).join(" · "), "row-note"));
-      r.append(logo(s.logo), t, el("span")); return r;
+      t.append(el("span", s.name, "row-title"), el("span", [km(far), plural(s.campaigns, "kampanj", "kampanjer"), s.with_recipes ? `${number(s.with_recipes)} med recept` : null, s.campaigns_unread ? "några kampanjer kan saknas" : null, s.offers_only && !shops ? (s.ordinary_prices ? "kampanjer och några ordinarie priser" : "bara kampanjpriser") : null].filter(Boolean).join(" · "), "row-note"));
+      if (!shops) { r.append(logo(s.logo), t, el("span")); return r; }
+      const line = el("div", null, "shop-line"), on = shops.has(s.store_id); if (s.offers_only) t.append(N.onlyOffers());
+      const b = button(on ? "Ta bort" : "Handla här", async () => { b.disabled = true; let told; try { told = await shops.toggle(s); } catch (error) { told = error.message; } b.disabled = false; notice.textContent = told || "";
+        [...list.querySelectorAll(".shop-line")].find(n => n.dataset.shop === s.store_id)?.querySelector(".btn")?.focus({ preventScroll: true }); }, `btn small${on ? " quiet" : ""}`, { "aria-label": on ? `Ta bort ${s.name}` : `Handla på ${s.name}` });
+      line.dataset.shop = s.store_id; line.classList.toggle("mine", on); r.append(logo(s.logo), t); line.append(r, b); return line;
     }
+    // Chosen shops are green with a tick, on the map as in the list.
+    function marks() {
+      drawn?.pins.forEach((e, id) => { const on = shops.has(id); e.dataset.label ||= e.getAttribute("aria-label"); e.classList.toggle("mine", on); e.setAttribute("aria-label", `${e.dataset.label}${on ? ", vald" : ""}`); });
+    }
+    const off = shops ? N.on(() => { marks(); shopList(); snack(); }) : null;
     let shownKey = null;
     function shopList() {
       if (!data) return;
       const rows = el("div", null, "rows"), without = data.stores.filter(s => s.latitude == null);
       const towns = overview && drawn && !drawn.shopsShown();
       // Moving the map redraws the list only when other shops come into view.
-      const key = JSON.stringify([towns, towns ? null : visible().map(s => [s.store_id, s.with_recipes, s.campaigns]), me]);
+      const key = JSON.stringify([towns, towns ? null : visible().map(s => [s.store_id, s.with_recipes, s.campaigns, shops?.has(s.store_id)]), me]);
       if (key === shownKey) return; shownKey = key;
       if (towns) {
         // The whole south: the towns, each zooms the map in.
@@ -422,10 +467,12 @@
     const located = (at, message) => { if (at) me = at; notice.textContent = message || ""; shopList(); };
     async function load(first = true) {
       let found;
-      try { found = await api(overview ? "/api/store-map/all" : "/api/store-map", overview ? { choices: N.mapChoices(), shopping: N.mapShopping() } : request({})); }
+      try { found = await api(overview ? "/api/store-map/all" : "/api/store-map", overview ? { choices: N.mapChoices(), shopping: shops ? {} : N.mapShopping() } : request({})); }
       catch (error) { if (alive) { lead.textContent = error.message; if (first && !overview) stage.hidden = true; } return; }
       if (!alive) return;
       data = found;
+      // Which place a shop belongs to decides which prices Smako reads when it is chosen.
+      if (shops) for (const s of data.stores) { s.area_code = s.postal_code || data.area_postal_code; s.area_name = data.area_name || data.areas?.find(a => a.area_postal_code === s.area_code)?.area_name; }
       const waiting = data.recipes_ready ? "" : " Smako letar recept till kampanjerna, det tar ungefär en minut.";
       lead.textContent = overview
         ? (data.areas.length ? `Smako har kampanjer från ${plural(data.stores.length, "butik", "butiker")} i ${townsOf(data.areas)}. Zooma in där du vill handla, ange ditt postnummer eller tryck på knappen som visar var du är.${waiting}` : "Kampanjerna går inte att visa just nu. Försök igen om en stund.")
@@ -436,17 +483,24 @@
       shopList();
       if (!first) return;
       try {
-        drawn = await drawMap(box, { stores: data.stores, areas: overview ? data.areas : null, home: overview ? null : [data.longitude, data.latitude] }, { open, openArea, located, stillHere: () => alive });
+        drawn = await drawMap(box, { stores: data.stores, areas: overview ? data.areas : null, home: overview ? null : [data.longitude, data.latitude] }, { open, openArea, located, stillHere: () => alive, few: Boolean(shops) });
         if (!alive) { drawn?.map.remove(); return; }
         if (drawn && overview) { drawn.map.on("moveend", shopList); shopList(); }
         root.dataset.map = drawn ? "drawn" : "none";
         if (drawn && week) markWeek(drawn, week, data.stores);
-        const first = week?.focus && data.stores.find(s => s.store_id === week.focus); if (first) open(first);
+        const first = week?.focus && data.stores.find(s => s.store_id === week.focus);
+        if (shops) {
+          marks();
+          // Without a postcode the map opens where the person's shops are.
+          const at = overview && drawn && data.stores.find(s => s.latitude != null && (first ? s === first : shops.has(s.store_id)));
+          if (at) drawn.map.fitBounds(around(drawn.gl, spot(at), data.stores.filter(s => s.latitude != null)), { padding: 56, maxZoom: 14, animate: false });
+        }
+        if (first) open(first);
       } catch (_) { if (alive) { root.dataset.map = "none"; stage.hidden = true; list.prepend(el("p", "Kartan går inte att visa i din webbläsare. Välj butik i listan i stället.", "hint")); } }
     }
     void load();
     snack();
-    return { node: root, dispose() { alive = false; clearTimeout(timer); drawn?.map.remove(); drawn = null; } };
+    return { node: root, dispose() { alive = false; off?.(); clearTimeout(timer); drawn?.map.remove(); drawn = null; } };
   }
 
   // ---- The week's shops (Alternativ C) ---------------------------------------
@@ -527,5 +581,5 @@
     for (const r of rows) { const p = el("div", null, "pick"), t = el("div"); t.append(el("strong", r.name), el("p", text(r), "meta")); p.append(t); box.append(p); }
     return box;
   }
-  N.storeMap = { useList, screen, picksPanel, pickNotes, picks, addRow, swapPick, removePick, libraryId, pickOf, closeSheets, miniMap, logo };
+  N.storeMap = { useList, screen, picksPanel, pickNotes, picks, addRow, swapPick, removePick, libraryId, pickOf, closeSheets, miniMap, logo, distance, refreshBar: snack };
 })();

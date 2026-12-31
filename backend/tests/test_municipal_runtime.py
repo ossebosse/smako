@@ -138,7 +138,7 @@ async def test_a_store_with_only_offers_is_marked_in_the_store_list(registry, mo
     monkeypatch.setattr(plan, "get_settings", lambda: Settings(max_price_age_hours=NON_FRESHNESS_TEST_MAX_AGE_HOURS))
     rows = {r["context_id"]: r for r in (await plan.available_price_contexts(postal_code="21120"))["contexts"]}
     assert rows["own:hemkop:malmo-other"]["offers_only"] is True
-    assert rows["own:hemkop:malmo-other"]["range_note"] == "bara veckans erbjudanden"
+    assert rows["own:hemkop:malmo-other"]["range_note"] == "bara kampanjpriser"
     assert rows["own:hemkop:4247"]["offers_only"] is False and "range_note" not in rows["own:hemkop:4247"]
     # Owner decision 2026-12-30: a shop with another shop's prices sells whole recipes, at about those prices.
     manager = PreparedPriceUniverseManager()

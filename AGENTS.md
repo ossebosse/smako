@@ -191,6 +191,13 @@
   known matches stay hidden. The chains' logos are used until the owner removes
   them. The map suggests only recipes whose ingredients the allowed shops sell.
   See docs/STORE-MAP.md.
+- Owner decisions 2026-12-31 (Alternativ D): shops are chosen only on the map;
+  no other page asks where the person shops, it points at the map. One price
+  area at a time, changed only after a yes. A recipe tapped in a shop chooses
+  that shop. "Bara kampanjpriser" has the same sign everywhere, the map pin
+  included. Without a shop with ordinary prices, offer the nearest that has them
+  or the whole list where only campaign goods have a price, never an ordinary
+  or invented one. See docs/STORE-MAP.md.
 - Owner decision 2026-12-16 (store map): a suggested recipe shows its price per
   portion (the used share) and what there is to pay for whole packages, from
   the planner's own checkout (`recipe_costs.py`); never a price when an
