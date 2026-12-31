@@ -1185,7 +1185,7 @@ async def available_price_contexts(postal_code: str = "22350",
         # bought there alone. Say so where the store is chosen.
         value["offers_only"] = bool(store and store.coverage == "offers_only")
         if value["offers_only"]:
-            value["range_note"] = "bara veckans erbjudanden"
+            value["range_note"] = "bara kampanjpriser"
         elif store and store.source_provenance and store.source_provenance.approximate_from:
             value["range_note"] = "ungefärliga priser"
         contexts.append(value)

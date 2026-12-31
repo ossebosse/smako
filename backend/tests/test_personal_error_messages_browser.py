@@ -47,7 +47,7 @@ def open_page(pw, url, state):
             return state(route)
         if path == "shopping-location":
             return route.fulfill(status=200, content_type="text/html", body=HTML_ERROR)
-        body = {"enabled": True} if path == "recipe-library" else {}
+        body = {"recipe-library": {"enabled": True}, "store-map/all": {"recipes_ready": True, "areas": [], "stores": []}}.get(path, {})
         return route.fulfill(status=200, content_type="application/json", body=json.dumps(body))
 
     page.route("**/api/**", api)
@@ -78,10 +78,10 @@ def test_postcode_lookup_with_html_response_is_plain(site):
     with sync_playwright() as pw:
         browser, page, errors = open_page(
             pw, site, lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(ok)))
-        page.locator("#place").click()
-        page.get_by_label("Ditt postnummer").fill("22350")
-        page.get_by_role("button", name="Hitta butiker").click()
-        expect(page.locator("#place-dialog")).to_contain_text("Servern svarade oväntat")
-        assert not any(raw in page.locator("#place-dialog").inner_text() for raw in RAW_TEXT)
+        page.locator("nav.tabs").get_by_role("link", name="Karta").click()
+        page.get_by_label("Postnummer", exact=True).fill("22350")
+        page.get_by_role("button", name="Visa", exact=True).click()
+        expect(page.locator(".map-place")).to_contain_text("Servern svarade oväntat")
+        assert not any(raw in page.locator("main").inner_text() for raw in RAW_TEXT)
         assert not errors
         browser.close()

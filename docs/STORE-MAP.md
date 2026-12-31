@@ -92,19 +92,12 @@ beslut); `/ui/a` leder hit.
 - "Vad är du sugen på?" gäller rutan: protein, matkök, ekologiskt, antal
   ingredienser, tid och måltid. Ekologiskt styr bara rutans förslag. Andelen för
   hela inköpslistan ligger under rutorna.
-- Recept från kartan låser hela inköpslistan till de butiker de valdes i.
-  Har Smako bara kampanjpriser i någon av dem frågar Matplan (ägaren 2026-12-27):
-  bara inköpslistan utan priser, eller de billigaste varorna i personens valda
-  butiker, med kampanjvarorna från kartbutikerna. Svaret gäller just de
-  kartbutikerna (`saved.shopAnswer`) och går att ändra. Recept från förslag eller
-  länk räknas som vanligt utan fråga. Går listan inte att köpa i kartbutikerna kan
-  personen ta med sina valda butiker (ägaren 2026-12-25).
-- Listan utan priser görs i webbläsaren (`plainRows` i `d.js`): samma vara från
-  flera recept läggs ihop, "Har du hemma?" och skafferiets egna varor räknas av,
-  och kampanjvaran är märkt med sin butik. Ingen plan skapas, så "Jag har handlat"
-  finns inte för den. Skafferiet räknas inte av när personen har allergier eller
-  Ät inte, som i en plan. Recepten sparas i webbläsaren så att listan går att
-  öppna igen utan nät.
+- Affärerna väljs bara på kartan, se nästa avsnitt.
+- Listan med bara kampanjpriser görs i webbläsaren (`plainRows` i `d.js`): samma
+  vara från flera recept läggs ihop, "Har du hemma?" och skafferiets egna varor
+  räknas av. Ingen plan skapas, så "Jag har handlat" finns inte för den. Skafferiet
+  räknas inte av när personen har allergier eller Ät inte, som i en plan. Recepten
+  och de senaste priserna sparas i webbläsaren så att listan går att öppna utan nät.
 - "Fisk och skaldjur" ger rätter med fisk eller skaldjur i. Rätter med bara
   fisksås, sardeller eller räkpasta räknas som smaksatta och visas bland de övriga
   förslagen. Planens egna regler för fiskmiddagar är oförändrade.
@@ -120,6 +113,35 @@ beslut); `/ui/a` leder hit.
 
 Gäller alla alternativ: Sortera på kartan är en lista som fälls ut, och "Börja
 om" tömmer veckan direkt i stället för att vänta på servern.
+
+### Affärerna väljs på kartan (ägarbeslut 2026-12-31)
+
+Gäller Alternativ D. B och C väljer butiker som förut.
+
+- Tryck på en affär: kampanjerna visas som förut, med "Handla här" överst. Är den
+  vald står det "Ta bort affären". Listan under kartan har samma knapp.
+- "Var handlar du?", valen "Nära mig", "Hela kommunen" och "Välj själv" och det
+  automatiska valet av alla butiker inom 3 km finns inte i D. Andra sidor
+  hänvisar till kartan, och en knapp där leder tillbaka. Postnumret finns bara på
+  kartan och flyttar bara den. Tidigare egna val av butiker följer med.
+- Ett recept från en affär väljer affären, utan fråga. Kampanjvaran köps där även
+  när flera affärer jämförs. Tas affären bort är receptet kvar, men inte varan.
+- Ett prisområde i taget: "Vill du byta till Lund? Dina affärer i Halmstad tas
+  bort." Först efter ett ja byts området.
+- Rutan "Dina affärer" i Matplan har alltid "Välj affärer till Smako att jämföra".
+  "Högst antal affärer" visas först när minst två är valda.
+- Affärer med bara kampanjpriser (`offers_only`) har samma märke överallt, "%" och
+  "Bara kampanjpriser" (`onlyOffers` i `core.js`): streckad kant och "%" på kartan,
+  i listan, i affärens ruta, i "Dina affärer", på receptet och i inköpslistan.
+- Har ingen vald affär vanliga priser föreslås den närmaste som har det, räknat
+  från de valda affärerna. Personen kan lägga till den, se den på kartan eller
+  "Fortsätt med bara kampanjpriser". Svaret gäller just de affärerna och går att
+  ändra.
+- Med bara kampanjpriser visas hela inköpslistan, och bara det som är på kampanj i
+  de valda affärerna har pris (`POST /api/store-map/campaign-prices`,
+  `campaign_prices.py`). Varorna och summorna är planerarens egna. Går mängden inte
+  att köpa, eller tog kassan ordinarie pris, får raden inget pris. "4 för 60" när
+  listan behöver en visas men räknas inte, utom för varan man valde på kartan.
 
 ## Förslag i Matplan (Alternativ C, ägarbeslut 2026-12-22)
 
@@ -220,5 +242,6 @@ slutdatum (sortimentet var från 2026-11-05).
 
 ## Tester
 
-`backend/tests/test_store_map.py`, kartproven i
-`backend/tests/test_trial_interfaces_browser.py` och `test_ui_language.py`.
+`backend/tests/test_store_map.py`, `test_campaign_prices.py`, kartproven i
+`backend/tests/test_trial_interfaces_browser.py` och
+`test_alternative_d_browser.py`, och `test_ui_language.py`.

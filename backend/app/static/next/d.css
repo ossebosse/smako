@@ -35,3 +35,44 @@
 @keyframes load-slide{from{transform:translateX(-100%)}to{transform:translateX(290%)}}
 @media(prefers-reduced-motion:reduce){.ui-d .load-bar i{animation:none}}
 .ui-d .next-step{display:grid;gap:var(--s2)}
+
+/* Only campaign prices: the same sign on the map, in lists and in the shopping list (owner decision 2026-12-31) */
+.ui-d .only-tag{display:inline-flex;align-items:center;gap:6px;justify-self:start;width:max-content;max-width:100%;padding:2px 10px 2px 3px;border:1.5px dashed var(--deal);border-radius:var(--r-full);background:var(--deal-soft);color:var(--deal);font:600 .8125rem/1.4 var(--font)}
+.ui-d :is(.only-tag b,.pin-few){display:grid;place-items:center;flex:none;width:18px;height:18px;border-radius:50%;background:var(--deal);color:light-dark(#fff,#2a1405);font:700 .7rem/1 var(--font)}
+.ui-d .pin.few{border:2px dashed #b54708}
+.ui-d .pin .pin-few{position:absolute;bottom:-9px;left:-9px;width:20px;height:20px;border:2px solid #fff;background:#b54708;color:#fff}
+/* A chosen shop: green with a tick */
+.ui-d .pin.mine{border-color:#173e35;background:#e3f2ea;box-shadow:0 0 0 2px #173e35,0 2px 8px rgb(0 0 0/.28)}
+.ui-d .pin.mine::after{border-top-color:#173e35}
+.ui-d .pin.mine::before,.ui-d .sign-tick{content:"";width:20px;height:20px;border-radius:50%;background:#173e35 var(--tick) center/14px no-repeat}
+.ui-d .pin.mine::before{position:absolute;bottom:-9px;right:-9px;border:2px solid #fff}
+.ui-d .map-signs{display:flex;flex-wrap:wrap;gap:var(--s1) var(--s4);margin:var(--s1) 0 0;padding:0;list-style:none;font:var(--t-small);color:var(--ink-2)}
+.ui-d .map-signs li{display:flex;align-items:center;gap:6px}
+.ui-d .map-signs .pin-badge{position:static}
+.ui-d .map-legend .hint{margin:0}
+/* The postcode that moves the map */
+.ui-d .map-place{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center}
+.ui-d .map-place input{width:8.5rem;min-height:40px}
+.ui-d .map-place .hint{flex-basis:100%;margin:0}
+.ui-d .map-place .hint:empty{display:none}
+/* A shop in the list under the map, with its own button */
+.ui-d .shop-line{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:var(--s2);padding-right:var(--s3)}
+.ui-d .shop-line+.shop-line{border-top:1px solid var(--line)}
+.ui-d .shop-line .row{border:0}
+.ui-d .shop-line .only-tag{margin-top:4px}
+@media (max-width:520px){ /* The button under the name, so that names and the sign keep their room. */
+  .ui-d .shop-line{grid-template-columns:minmax(0,1fr);gap:0}
+  .ui-d .shop-line .row{padding-bottom:var(--s2)}
+  .ui-d .shop-line>.btn{justify-self:start;margin:0 0 var(--s3) calc(var(--s4) + 56px + var(--s3))}
+}
+.ui-d .shop-line.mine{box-shadow:inset 4px 0 0 var(--brand)}
+.ui-d :is(.choose-shop,.map-note){display:grid;gap:var(--s2)}
+.ui-d .choose-shop .btn.primary{width:100%}
+.ui-d .choose-shop p{margin:0}
+.ui-d .choose-shop :is(p,div):empty{display:none}
+.ui-d .map-note{padding:var(--s3) var(--s4);border-radius:var(--r-md);background:var(--deal-soft)}
+/* "Dina affärer" and the list where only the campaigns have a price */
+.ui-d .my-shops{display:grid;gap:var(--s2);margin:0;padding:0;list-style:none;width:100%}
+.ui-d .my-shops li{display:flex;flex-wrap:wrap;gap:var(--s1) var(--s3);align-items:center;font-weight:600}
+.ui-d .campaign-sum{margin:0;padding:var(--s3) var(--s4);border-radius:var(--r-md);background:var(--deal-soft);color:var(--ink);font-weight:600}
+.ui-d .plain .line-price{color:var(--deal)}
