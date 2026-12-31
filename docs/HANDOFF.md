@@ -1,8 +1,8 @@
-# 2026-12-31: Affärer väljs på kartan i Alternativ D (inte aktiverat)
+# 2026-12-31: Affärer väljs på kartan i Alternativ D (på beta)
 
 Ägarens beställning, godkänd efter förslag samma dag. Hur det fungerar:
-[STORE-MAP.md](STORE-MAP.md), avsnittet "Affärerna väljs på kartan". Grenen heter
-`choose-shops-on-map`. Den är inte inslagen i `main` och inte aktiverad på beta.
+[STORE-MAP.md](STORE-MAP.md), avsnittet "Affärerna väljs på kartan". Inslaget i `main`
+(#238) och aktiverat, se [journalen](releases/main-20261231c/ACTIVATED.md).
 
 - Ersätter frågan om inköpslista med eller utan priser från 2026-12-27. Listan
   utan priser är nu en lista där kampanjvarorna har pris.
