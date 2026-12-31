@@ -1,6 +1,7 @@
 # 2026-12-31 på kvällen: affärer väljs på kartan
 
-App `app-b36a0ffb2927-e61fe285`, aktiverad omkring 18:20 UTC. Schemaläggaren byttes inte.
+App `app-b36a0ffb2927-e61fe285`, aktiverad omkring 18:20 UTC. Schemaläggare
+**source-ops-b36a0ffb2927**, aktiverad för sig 18:50 UTC.
 [Aktiveringsjournal](releases/main-20261231c/ACTIVATED.md).
 
 # 2026-12-31 på eftermiddagen: snabbare morgnar, mindre Coopbutiker godtas
