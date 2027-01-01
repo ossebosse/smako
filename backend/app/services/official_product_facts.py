@@ -527,7 +527,7 @@ def shell_egg_quantity_proofs(products, result):
     return result
 
 
-def project_usable_quantity(product, fact, *, allow_estimates=False, required_unit=None):
+def project_usable_quantity(product, fact, *, allow_estimates=False, required_unit=None, ingredient=None):
     """Request-local quantity projection; immutable source price stays intact."""
     from app.services.intake_product_links import project_reviewed_quantity
 
@@ -536,7 +536,7 @@ def project_usable_quantity(product, fact, *, allow_estimates=False, required_un
     if fact is not None and _mass_blocking(fact.conflicts):
         return product
     reviewed = project_reviewed_quantity(product, fact, allow_estimates=allow_estimates,
-                                         required_unit=required_unit)
+                                         required_unit=required_unit, ingredient=ingredient)
     if reviewed is not product:
         return reviewed
     if required_unit not in {None, "g", "ml"}:

@@ -101,6 +101,22 @@ def _oil_roasted_peanuts(composition):
     return len(parts) > 1 and all(_ROASTING_OIL.fullmatch(p) for p in parts[1:])
 
 
+# Owner request 2027-01-01: Willys and Hemköp print no declaration for their
+# tortillas. Santa Maria's and Garant's "Tortilla Original" are wheat-flour
+# breads (72 % wheat flour on the same Santa Maria article at Coop; Garant's own
+# declaration begins with wheat flour). Other brands need their declaration: City
+# Gross sells a gluten-free bread as plain "Tortilla Medium" (Old El Paso, 216 g).
+_WHEAT_TORTILLA_BRANDS = {"santa maria", "garant"}
+_WHEAT_TORTILLA_LABEL = re.compile(r"tortilla original(?: (?:small|medium|large|s|m|l))?(?: \d+-?p(?:ack)?)?")
+
+
+def _undeclared_wheat_tortilla(product, composition):
+    """A missing declaration still proves nothing about allergens."""
+    return (not composition.strip()
+            and " ".join((getattr(product, "brand", None) or "").casefold().split()) in _WHEAT_TORTILLA_BRANDS
+            and bool(_WHEAT_TORTILLA_LABEL.fullmatch(" ".join(product.name.casefold().split()))))
+
+
 def compatible(keys, product, fact):
     from app.services.complete_recipes import _supplier_classification
     if not set(keys) <= PACK_KEYS:
@@ -148,7 +164,8 @@ def compatible(keys, product, fact):
             canonical = INTAKE_PACK_KEYS[key]
             if not intake_whole_identity(canonical, INTAKE_IDENTITIES[canonical][0], text, composition):
                 return False
-        if key in rules and not re.search(rules[key], text + (" " + composition if key == "tortilla" else "")):
+        if (key in rules and not re.search(rules[key], text + (" " + composition if key == "tortilla" else ""))
+                and not (key == "tortilla" and _undeclared_wheat_tortilla(product, composition))):
             return False
         if key == "chicken_breast" and re.search(r"lår|inner", text):
             return False
