@@ -15,10 +15,12 @@ A municipality is served this way when its scope says ``"collected_by": "queue"`
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import sqlite3
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 
 from grocery_data.app.services import collection_queue as cq
@@ -29,15 +31,28 @@ from grocery_data.app.services import queue_handover as qh
 WAIT_FOR_THE_REST = timedelta(hours=3)
 # A catalogue that did not pass the live site's checks is looked at again after this, not at every pass.
 TRY_AGAIN = timedelta(hours=6)
+# A round's own database. ICA's job writes a new one every morning and never changes an older one.
+ROUND_DATABASE = re.compile(r"\d{8}T\d{6}-[0-9a-f]{8}(?:[0-9a-f]{4})?\.sqlite")
 
 
 def ready_folder(root, lane, code) -> Path:
     return Path(root) / lane / "ready" / code
 
 
-def _link(source, target):
-    """The same file under a second name. A database is copied: SQLite must know a file by one name only."""
-    if Path(source).suffix.startswith(".sqlite"):
+def _finished(path, in_use) -> bool:
+    """An earlier round's database, which is only read from now on: no state names it and no journal is beside it."""
+    return (ROUND_DATABASE.fullmatch(path.name) is not None and path.name not in in_use
+            and not any(path.with_name(path.name + end).exists() for end in ("-wal", "-shm", "-journal")))
+
+
+def _link(source, target, *, in_use=""):
+    """The same file under a second name. A database in use is copied: SQLite must know it by one name only.
+
+    Earlier rounds' databases are linked. On 2027-01-01 every municipality had four of ICA's,
+    copied here and once more at the live site, and the chain's folder was full before the
+    morning was over.
+    """
+    if Path(source).suffix.startswith(".sqlite") and not _finished(Path(source), in_use):
         return shutil.copy2(source, target)
     try:
         os.link(source, target)
@@ -55,7 +70,8 @@ def leave_ready(root, lane, code, *, environment=None) -> bool:
     for leftover in (staged, old):
         if leftover.exists():
             shutil.rmtree(leftover)
-    qh.stage_folder(source, staged, final=qh.live_folder(lane, code, environment), queue=root, copy=_link)
+    in_use = "".join((source / name).read_text(encoding="utf-8") for name in qh.STATE_FILES if (source / name).is_file())
+    qh.stage_folder(source, staged, final=qh.live_folder(lane, code, environment), queue=root, copy=partial(_link, in_use=in_use))
     if ready.exists():
         os.replace(ready, old)  # The refresh may take it at any moment, and gets a whole one.
     os.replace(staged, ready)
