@@ -564,8 +564,9 @@ def suggest(prepared, choices, *, week=None, servings=2, shopping=None, pantry=(
     ``mixed`` shows the cheapest of each kind (MIX); without it the cheapest dishes of all.
     ``fill`` chooses dishes for ``count`` empty meals of the week instead, by the week's own rules.
     ``protein`` keeps one kind of dish, of any meal type.
+    The cheapest size of a dish is suggested; its other sizes that fit are in ``sizes``, with their prices.
     """
-    from app.services import store_map
+    from app.services import recipe_sizes, store_map
     from app.services.planning_rules import load
     from app.services.recipe_popularity import popularity
     from app.services.recipe_search import _summary
@@ -654,13 +655,31 @@ def suggest(prepared, choices, *, week=None, servings=2, shopping=None, pantry=(
     else:
         chosen, told, _ = choose()
     chosen.sort(key=lambda p: (p[0], p[1]))
-    return {"ready": True, "likes": told, "suggestions": [{
-        **_summary(wanted),
-        "adds": {"total": round(found[0], 2), "portion": round(found[1] / wanted.servings, 2)},
-        "from_pantry": adding.from_pantry(index, wanted),
-        "likes": [t for t in terms if index in _naming(t, id(library))],
-        **({"nutrition": nutrition.of(index, wanted)} if nutrition else {}),
-    } for _, _, index, wanted, found in chosen]}
+
+    def shown(index, wanted, found):
+        return {
+            **_summary(wanted),
+            "adds": {"total": round(found[0], 2), "portion": round(found[1] / wanted.servings, 2)},
+            "from_pantry": adding.from_pantry(index, wanted),
+            "likes": [t for t in terms if index in _naming(t, id(library))],
+            **({"nutrition": nutrition.of(index, wanted)} if nutrition else {}),
+        }
+
+    fitting = {} if fill else {w[3]: w for w in waiting}  # A whole week is chosen together, for its price.
+
+    def with_sizes(index, wanted, found):
+        rows = []
+        for other in recipe_sizes.siblings(library[index], library).values() if fitting else ():
+            if other == index:
+                rows.append(shown(index, wanted, found))
+            elif other in fitting:
+                *_, amounts, costs = fitting[other]
+                cost = adding.organic_total(other, amounts, costs) if adding.share else adding.total(costs)
+                if cost is not None:
+                    rows.append(shown(other, amounts, cost))
+        return {**shown(index, wanted, found), **({"sizes": rows} if len(rows) > 1 else {})}
+
+    return {"ready": True, "likes": told, "suggestions": [with_sizes(*p[2:]) for p in chosen]}
 
 
 def _in_the_same_shops(adding, groups, places, terms, library, choose):

@@ -893,3 +893,72 @@ def test_the_list_in_two_tabs_loses_nothing(d):
     add("te 100 g")
     assert saved() == [("ris", 750), ("smör", 500), ("mjölk", 1000), ("te", 100)]
     assert page.evaluate("SmakoNext.S.items.map(row => row.query)") == ["ris", "smör", "mjölk", "te"]
+
+
+JACOB = [("simple", 169.65, 8, []), ("standard", 237.01, 11, ["rimmat fläsk", "äppelcidervinäger", "strösocker"]),
+         ("extended", 251.3, 13, ["rimmat fläsk", "äppelcidervinäger", "strösocker", "vitkål", "morot"])]
+
+
+def jacob(size, total, minutes, more, **extra):
+    return {"recipe_id": f"jacob:1.0.0:{size}", "base_id": "jacob", "size": size, "name": "Flygande Jacob med ris", "servings": 2, "meal_type": "dinner",
+            "active_minutes": minutes, "total_minutes": 60, "popularity": 5, "fish": False, "vegetarian": False, "ingredient": "lax",
+            "ingredients": [{"name": n, "quantity": 100, "unit": "g"} for n in ["kyckling", "banan", *more]], **extra}
+
+
+def test_the_sizes_of_a_dish_have_names_and_prices_and_the_person_chooses(d):
+    """Owner decision 2026-12-31: Smako chose the middle size and said nothing."""
+    page, fake, shot = d
+    answer = fake.answer
+    sizes = [jacob(*row, price={"portion": row[1] / 5, "total": row[1], "servings": 2, "packages": None}) for row in JACOB]
+
+    def with_sizes(method, path, query, body):
+        status, data = answer(method, path, query, body)
+        if path == "store-map/recipes":
+            data["recipes"] = [{**sizes[0], "sizes": sizes[:2], "not_sold": ["extended"]}, {**sizes[0], "base_id": "ensam", "recipe_id": "ensam:1:simple", "name": "Ensam gryta"}]
+        if path == "personal/suggestions" and data["ready"]:
+            rows = [jacob(*row, adds={"total": row[1], "portion": 30}, from_pantry=[]) for row in JACOB]
+            data["suggestions"] = [{**rows[0], "sizes": rows}]
+        return status, data
+
+    fake.answer = with_sizes
+    start(page)
+    page.locator("nav.tabs").get_by_role("link", name="Karta").click()
+    open_shop(page, "Testbutiken Lund").get_by_role("button", name=re.compile("Laxfilé")).click()
+    item = page.get_by_role("dialog", name="Laxfilé")
+    card = item.locator(".map-recipe").filter(has=page.get_by_role("heading", name="Flygande Jacob med ris"))
+    chips = card.get_by_role("radio")
+    expect(chips).to_have_text(["Enkelca 170 kr", "Lagomca 237 kr"])
+    expect(chips.first).to_be_checked()
+    expect(card).to_contain_text("Att handla för 2 portioner: ca 170 kr")
+    expect(card).to_contain_text("Går inte att köpa i affärerna just nu: Med allt.")
+    expect(item.locator(".map-recipe").filter(has_text="Ensam gryta")).to_contain_text("Enkel · 2 ingredienser")
+    shot("sizes-map", full_page=False)
+    card.get_by_role("button", name="Lägg till Flygande Jacob med ris, Enkel").click()
+    expect(card.get_by_role("button", name="Ta bort Flygande Jacob med ris, Enkel")).to_be_visible()
+    # Another size of the same dish takes its place.
+    chips.last.click()
+    expect(chips.last).to_be_checked()
+    expect(chips.last).to_be_focused()
+    expect(card).to_contain_text("Även rimmat fläsk, äppelcidervinäger och strösocker.")
+    expect(card).to_contain_text("Att handla för 2 portioner: ca 237 kr")
+    expect(card.get_by_role("button", name="Byt mot ett recept i veckan")).to_have_count(0)
+    card.get_by_role("button", name="Byt till Lagom av Flygande Jacob med ris").click()
+    expect(card.get_by_role("button", name="Ta bort Flygande Jacob med ris, Lagom")).to_be_visible()
+    item.get_by_role("button", name="Visa matplan").click()
+    slot = page.locator("article.slot")
+    expect(slot).to_have_count(1)
+    expect(slot).to_contain_text("Lagom · Laxfilé köps på Testbutiken Lund")
+    shot("sizes-week")
+    # The same choice among the suggestions.
+    page.locator(".slot-empty").get_by_role("button", name="Välj recept").click()
+    sheet = page.get_by_role("dialog", name="Välj recept")
+    chips = sheet.get_by_role("radio")
+    expect(chips).to_have_text(["Enkelca 170 kr", "Lagomca 237 kr", "Med alltca 251 kr"])
+    chips.last.click()
+    expect(sheet.locator(".suggest")).to_contain_text("Ca 251 kr till")
+    expect(sheet.locator(".suggest")).to_contain_text("Även rimmat fläsk, äppelcidervinäger, strösocker, vitkål och morot.")
+    shot("sizes-suggestions", full_page=False)
+    sheet.get_by_role("button", name="Välj Flygande Jacob med ris, Med allt").click()
+    expect(slot).to_have_count(2)
+    expect(slot.last).to_contain_text("Med allt")
+    assert [p["key"] for p in page.evaluate("SmakoNext.saved.week")] == ["jacob:1.0.0:standard", "jacob:1.0.0:extended"]

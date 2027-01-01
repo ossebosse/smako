@@ -198,6 +198,11 @@
   included. Without a shop with ordinary prices, offer the nearest that has them
   or the whole list where only campaign goods have a price, never an ordinary
   or invented one. See docs/STORE-MAP.md.
+- Owner decision 2026-12-31 (sizes of a dish): a dish with several variants shows
+  every one that can be bought, with its own name and price, and the person
+  chooses; Smako never picks a dearer one silently. Names: Enkel, Lagom, Med allt,
+  Vanlig, Mer protein (`recipe_sizes.py`, `SIZES` in `core.js`). See
+  docs/STORE-MAP.md.
 - Owner decision 2026-12-16 (store map): a suggested recipe shows its price per
   portion (the used share) and what there is to pay for whole packages, from
   the planner's own checkout (`recipe_costs.py`); never a price when an

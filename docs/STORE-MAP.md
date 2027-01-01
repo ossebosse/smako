@@ -143,6 +143,25 @@ Gäller Alternativ D. B och C väljer butiker som förut.
   att köpa, eller tog kassan ordinarie pris, får raden inget pris. "4 för 60" när
   listan behöver en visas men räknas inte, utom för varan man valde på kartan.
 
+### Rättens storlekar väljs av personen (ägarbeslut 2026-12-31)
+
+Samma rätt finns ofta med få, fler eller alla ingredienser (`simple`, `standard`,
+`extended`). Smako tog den mellersta som gick att köpa och sa inget. Med fler
+affärer gick fler att köpa, så "Flygande Jacob med ris" gav 205 kr i en affär men
+271 kr med åtta (ägarens rapport).
+
+- Alla storlekar som går att köpa visas på receptkortet med namn och pris:
+  **Enkel**, **Lagom** och **Med allt**. Rätter med extra protein har **Vanlig**
+  och **Mer protein**. Kortet säger vad den valda har utöver den minsta, och vilka
+  som inte går att köpa i affärerna.
+- Den som kostar minst att köpa är förvald, så fler affärer gör aldrig det
+  förvalda dyrare. Utan pris är den minsta förvald.
+- Gäller kartan, "Välj recept" och "Sök recept". Namnet följer med till veckan.
+  En annan storlek av en vald rätt byter plats med den.
+- En annan fyllning (`6e8c5a64-simple`) är en annan rätt och visas inte som storlek.
+- `recipe_sizes.py` vet vilka storlekar en rätt har, `SIZES` i `core.js` vad de
+  heter. "Fyll veckan" i C väljer fortfarande själv, efter pris.
+
 ## Förslag i Matplan (Alternativ C, ägarbeslut 2026-12-22)
 
 Under recepten i Matplan visas sex rätter i taget med ungefär vad var och en
