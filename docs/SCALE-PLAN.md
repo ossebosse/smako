@@ -15,7 +15,11 @@ i drift. Den är avstängd tills ägaren startar den.
   veckan, utspritt över dygnen.
 - Kön står still när Lund och Malmö hämtas: 02.30–06.45 natten till måndag (alla
   baspriser) och 05.00–06.00 övriga nätter (kampanjer). Den stannar också när
-  mindre än 60 GB disk är ledigt eller när en kedjas mapp når 15 GB.
+  mindre än 60 GB disk är ledigt eller när en kedjas mapp når 30 GB. Gränsen var 15 GB
+  till den 1 januari 2027. ICA:s mapp nådde den då före klockan 7, med en kommun kvar.
+  Varje omgång i ICA:s mapp har en egen databas med en veckas kampanjer, och de växer
+  tills veckan är full. Äldre omgångar delas nu mellan kön och driften i stället för att
+  kopieras, och en delad fil räknas en gång.
 - En hämtning som ingen prislista använder packas efter ett dygn, och de två senaste
   lämnas som de är. Den sparas i 14 dagar som förut (se `storage-maintenance.md`).
 - Misslyckas en butik försöker kön igen efter 15 minuter, sedan glesare. Säger

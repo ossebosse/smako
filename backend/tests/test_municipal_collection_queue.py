@@ -256,7 +256,7 @@ def test_a_full_folder_is_tidied_before_the_chain_waits(root, monkeypatch, remov
     monkeypatch.setattr(cq, "folder_bytes", lambda path: old.stat().st_size * 1024**3 if old.exists() else 0)
     old, tidied = root / "lidl" / "old-round", []
     old.parent.mkdir(parents=True)
-    old.write_bytes(b"x" * 15)
+    old.write_bytes(b"x" * 30)
 
     def tidy(_root, lane, code):
         tidied.append((lane, code))

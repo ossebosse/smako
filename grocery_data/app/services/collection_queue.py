@@ -319,15 +319,16 @@ def record(state, unit, *, status, started, finished, facts=None) -> dict:
 
 
 def folder_bytes(path) -> int:
-    path = Path(path)
-    return sum(p.stat().st_size for p in path.rglob("*") if p.is_file() and not p.is_symlink()) if path.exists() else 0
+    """What the folder takes on the disk. A file with several names there is counted once."""
+    files = (p.stat() for p in Path(path).rglob("*") if p.is_file() and not p.is_symlink())
+    return sum({(f.st_dev, f.st_ino): f.st_size for f in files}.values())
 
 
 def room_to_collect(root, lane, *, free_bytes, environment=None) -> str | None:
     """Why the chain must wait for disk, or None. The live site's space always comes first."""
     env = os.environ if environment is None else environment
     floor, cap = (int(env.get(name, default)) * 1024**3 for name, default in
-                  (("MUNICIPAL_QUEUE_MIN_FREE_GB", "60"), ("MUNICIPAL_QUEUE_MAX_CHAIN_GB", "15")))
+                  (("MUNICIPAL_QUEUE_MIN_FREE_GB", "60"), ("MUNICIPAL_QUEUE_MAX_CHAIN_GB", "30")))
     if free_bytes < floor:
         return "disk_floor"
     return "chain_folder_full" if folder_bytes(Path(root) / lane) >= cap else None

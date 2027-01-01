@@ -124,7 +124,7 @@ async def test_the_worker_leaves_a_whole_copy_and_the_refresh_takes_it_over(root
     worker.leave_ready(root, "hemkop", CODE)
     ready, source = qs.ready_folder(root, "hemkop", CODE), qh.queue_folder(root, "hemkop", CODE)
     attempt = next((source / "attempts").iterdir()).name
-    # Large files are the same file under two names, but never a database.
+    # Large files are the same file under two names, but never a database in use.
     assert os.path.samefile(source / f"attempts/{attempt}/locator.json", ready / f"attempts/{attempt}/locator.json")
     assert not os.path.samefile(source / f"attempts/{attempt}/offers.sqlite", ready / f"attempts/{attempt}/offers.sqlite")
     found = plan(scope)
@@ -145,6 +145,36 @@ async def test_the_worker_leaves_a_whole_copy_and_the_refresh_takes_it_over(root
     qs.take_in(environment=environment, minimum_products=1)
     assert [p.name for p in qh.live_folder("hemkop", CODE).parent.iterdir()] == [CODE]
     assert not list(ready.parent.iterdir())
+
+
+def test_only_the_database_in_use_is_copied_and_earlier_rounds_are_shared(root):
+    """2027-01-01: four of ICA's rounds per municipality were copied twice, and the chain's folder was full."""
+    source = qh.queue_folder(root, "ica_offers", CODE)
+    source.mkdir(parents=True)
+    names = [f"202612{day}T051112-72ac14b{day % 10}.sqlite" for day in (28, 29, 30, 31)]
+    for name in [*names, "register.sqlite"]:
+        (source / name).write_bytes(name.encode() * 1000)
+    (source / f"{names[1]}-wal").write_bytes(b"not finished")
+    cq.write_json(source / "structured-source.json", {"database": str(source / names[-1])})
+    before = cq.folder_bytes(root / "ica_offers")
+    assert qs.leave_ready(root, "ica_offers", CODE)
+    ready = qs.ready_folder(root, "ica_offers", CODE)
+    shared = {name for name in (p.name for p in source.iterdir()) if os.path.samefile(source / name, ready / name)}
+    # The one in use, one with a journal and one that is not a round's keep a file of their own.
+    assert shared == {names[0], names[2]}
+    assert all((ready / name).read_bytes() == (source / name).read_bytes() for name in [*names, "register.sqlite"])
+    # What is shared takes its place on the disk once.
+    own = sum(p.stat().st_size for p in ready.iterdir() if p.name not in shared)
+    assert cq.folder_bytes(root / "ica_offers") == before + own
+    # The next morning today's round is an earlier one, and the live site's copy of it is shared in turn.
+    live = qh.live_folder("ica_offers", CODE)
+    live.parent.mkdir(parents=True, exist_ok=True)
+    qh.put_in_place(ready, live)
+    newest = "20270101T051112-72ac14b2.sqlite"
+    (source / newest).write_bytes(b"new")
+    cq.write_json(source / "structured-source.json", {"database": str(source / newest)})
+    assert qs.leave_ready(root, "ica_offers", CODE)
+    assert os.path.samefile(source / names[-1], ready / names[-1]) and not os.path.samefile(source / newest, ready / newest)
 
 
 async def test_a_catalogue_that_does_not_pass_is_left_out_and_not_tried_at_every_pass(root, scope):
