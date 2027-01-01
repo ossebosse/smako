@@ -5,6 +5,40 @@ länk. Smako läser ingrediensraderna och portionerna från receptsidan och
 länkar till sidan för tillagningen. Receptet ligger kvar i personens egen plan
 och går aldrig in i det gemensamma receptbiblioteket.
 
+## Läsa i förväg för kartan (ägarbeslut 2027-01-01)
+
+Kartan visar recept från andra sidor som Smakos egna, se
+[STORE-MAP.md](../STORE-MAP.md). Då behöver ingredienserna vara lästa innan någon
+trycker. `scripts/read_external_recipes.py` läser dem från adresserna i
+`external-recipe-links.json`:
+
+```
+python scripts/read_external_recipes.py --output <mapp>/external-recipes.json --limit 25
+```
+
+- Bara fakta sparas: namn, portioner, tid och ingrediensrader. Aldrig metod,
+  bilder eller beskrivning. Filen ligger utanför Git.
+- En sida i taget per webbplats med minst en halv sekunds paus (normalt en),
+  robots.txt följs enligt RFC 9309, och fem fel i rad stoppar webbplatsen.
+  Avbryts körningen fortsätter nästa där den slutade. Ett recept läses om efter
+  180 dagar och tas bort om sidan är borta.
+- Full läsning är 2 371 sidor och är insamling av data. Den kräver ägarens
+  godkännande varje gång och ingår inte i något schema.
+
+Granskning av villkoren 2027-01-01. Alla fyra tillåter receptsidorna i robots.txt.
+
+| Webbplats | Recept i listan | Villkor | Läses i förväg |
+|---|---|---|---|
+| Arla | 1 617 | inga användarvillkor hittade | ja |
+| Zeta | 590 | inga användarvillkor hittade | ja |
+| Recepten.se | 164 | "Avtal" säger inget om läsning eller kopiering | ja |
+| Tasteline | 2 529 | punkt 4: bara privat, icke-kommersiellt bruk | nej |
+
+Att inga villkor hittades är inte ett tillstånd. Katalogskyddet
+(upphovsrättslagen 49 §) kan gälla den som hämtar en väsentlig del av en
+samling. Säger en webbplats nej tas den bort ur `READ_AHEAD` i
+`external_recipe_facts.py`; då visas bara namn och länk igen.
+
 ## Så fungerar det
 
 1. I dialogen **Välj recept / Redigera recept** klistrar personen in en länk
@@ -16,7 +50,7 @@ och går aldrig in i det gemensamma receptbiblioteket.
    vad personen ska göra. Personen granskar och sparar med den vanliga
    ändringen `edit`; planen räknas om som för andra egna recept.
 4. Receptet får `source` (`RecipeSource`: länk, webbplats, hämtdatum). Planens
-   kort visar länken **Så lagar du rätten: <webbplats>**. Tillagningssteget är
+   kort visar knappen **Laga efter receptet hos <webbplats>**. Tillagningssteget är
    en enda mening om att tillagningen finns i originalreceptet.
 5. **Ägarbeslut 2026-12-06: ett recept från en länk läggs alltid till.** En
    rad som personen lämnar utan mängd sparas i `Recipe.unpriced`

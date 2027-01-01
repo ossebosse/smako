@@ -246,6 +246,12 @@
   ordinary prices win, Sundbyberg's campaigns never come along, and the person
   sees "ca" and whose price it is. Another pair needs its own measurement and
   its own owner decision.
+- Owner decision 2027-01-01: recipes from other sites are shown on the map like
+  Smako's own, with ingredients, time and price. Facts are read ahead of time
+  only from the sites in `READ_AHEAD` (`external_recipe_facts.py`); never method
+  text or pictures, and the file stays outside Git. Tasteline's terms allow
+  private use only, so it is read one recipe at a time when a person asks. A
+  full read is live collection. See docs/STORE-MAP.md.
 - PriceUniverse is shared and source-driven, and `USER_SPECIFIC` offers must
   never enter the shared artifact. Owner decision 2026-11-24: items and store
   prices learned from members' receipts (`member_rewards.py`) may be planned.

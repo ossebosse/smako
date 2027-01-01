@@ -1,3 +1,17 @@
+# 2027-01-01: Recept från andra sidor visas som våra (inte aktiverat)
+
+Ägarens beställning "gör steg 1 o 2". Grenen `linked-recipes-like-ours`. Hur det
+fungerar: [STORE-MAP.md](STORE-MAP.md), "Recept från andra sidor visas som våra".
+Villkor och läsning: [LINK-IMPORT.md](recipes/LINK-IMPORT.md).
+
+- Steg 1: samma kort, direkt **Lägg till**, tid och knappen **Laga efter
+  receptet hos …** i veckan. Fungerar utan någon ny fil.
+- Steg 2: `scripts/read_external_recipes.py` och `POST
+  /api/store-map/external-recipes`. Kräver filen `external-recipes.json` på
+  servern. Utan den visas namnen som förut.
+- Kvar för ägaren: godkänna den fulla läsningen (2 371 sidor från Arla, Zeta och
+  Recepten.se) och aktivera beta. Bara 73 recept är lästa, som prov.
+
 # 2026-12-31: Rättens storlekar har namn och pris (på beta)
 
 Ägarens rapport och beslut. Kartan tog den mellersta varianten som gick att köpa,
