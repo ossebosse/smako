@@ -36,7 +36,8 @@ class PurchaseTerms(BaseModel):
     quantity_basis: Literal[
         "source_approximation", "source_interval", "source_exact", "requirement", "unknown"
     ] = "unknown"
-    deposit_status: Literal["not_applicable", "verified_separately", "estimated_separately", "unknown"] = "not_applicable"
+    # unknown: the shop says a deposit is added, not how large. not_stated: a drink that may have one.
+    deposit_status: Literal["not_applicable", "verified_separately", "estimated_separately", "unknown", "not_stated"] = "not_applicable"
     critical_blockers: tuple[str, ...] = ()
     limit_scope: Literal["offer", "household_campaign"] = "offer"
 
@@ -85,7 +86,7 @@ class PurchaseTerms(BaseModel):
 
     @property
     def usage(self) -> str:
-        if self.critical_blockers or self.deposit_status == "unknown":
+        if self.critical_blockers or self.deposit_status in {"unknown", "not_stated"}:
             return "blocked"
         if self.uniform_weight_rate:
             return 'estimated'

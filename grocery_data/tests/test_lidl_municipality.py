@@ -68,7 +68,7 @@ def test_failed_official_detail_remains_unknown_and_visible():
 def documented(result):
     """Products bound to the PDF caption; structured-row fallbacks are separate."""
     return [p for p in result.products if p.source_fields['document_product_binding'].get('identity_method')
-            != 'lidl-structured-national-offer-v1']
+            != 'lidl-structured-national-offer-v2']
 
 
 def test_bound_rows_no_ordinary_prices_and_original_observation():

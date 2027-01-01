@@ -64,6 +64,7 @@ def qualify(publication, pdf, products, source_rows):
                 captions.append((block, "\n".join(title), bs))
             for block, title, bs in captions:
                 decision = {"page": page.number + 1, "title": title, "bbox": list(block["bbox"]),
+                            "caption": " ".join(" ".join(s["text"] for s in bs).split()),
                             "status": "review", "reason": "exact_compound_identity_missing_or_nonunique"}
                 decisions.append(decision)
                 first_body = next((s['text'] for s in bs if s['font'] == 'LidlFontCondPro-Book'), '')
@@ -222,7 +223,8 @@ def qualify_caption(page, block, spans, captions, prices, product, source_rows, 
     dates = re.findall(r"\b(?:Mån|Tis|Ons|Tors?|Fre|Lör|Sön)\s+(\d{1,2})/(\d{1,2})", header)
     if len(dates) != 2:
         raise ValueError("page_period_missing_or_not_full_campaign")
-    window = [f'{start[:4]}-{int(m):02d}-{int(d):02d}' for d, m in dates]
+    # "Mån 28/12 – Sön 3/1": the page writes no year, and a week may cross into the next.
+    window = [f'{int(start[:4]) + (int(m) < int(start[5:7]) - 6)}-{int(m):02d}-{int(d):02d}' for d, m in dates]
     if not start <= window[0] <= window[1] <= end:
         raise ValueError('page_period_outside_publication')
     start, end = window
@@ -283,31 +285,56 @@ def qualify_caption(page, block, spans, captions, prices, product, source_rows, 
                 "document_price_equals_source", "explicit_page_dates", "national_publication_scope"]}
 
 
-STRUCTURED_METHOD = "lidl-structured-national-offer-v1"
-_NON_BEVERAGE_LIQUIDS = ('Oljor, kryddor och såser', 'Färdigrätter')
+STRUCTURED_METHOD = "lidl-structured-national-offer-v2"
+_NON_BEVERAGE_LIQUIDS = ('Oljor, kryddor och såser', 'Färdigrätter', 'Ost, mejeriprodukter och ägg',
+                         'Djupfryst mat (Djupfryst mat)')
+_NOT_FOOD = {'Blommor & växter', 'Husdjursartiklar'}
+_CRITICAL = re.compile(r"\b(?:max|gäller|endast|utvalda|personlig\w*|aktiver\w*|kupong\w*|just for you)\b", re.IGNORECASE)
+_LIMIT = re.compile(r"Max\s+(\d+)\s+(förp|köp|st|kg)\b\.?\s*/\s*hushåll", re.IGNORECASE)
+
+
+_CAPTION_PACKAGE = re.compile(r"(?<![\w.,])\d+(?:\s*[×x]\s*\d+)?(?:[,.]\d+)?\s*(?:kg|g|ml|cl|dl|l)\b")
+_CAPTION_COMPARISON = re.compile(r"Jfr\s+(\d+[,.]\d{2})\s*kr\s*/\s*(kg|l)\b")
+
+
+def contradicts(decision, product):
+    """The leaflet says something else about the product, or sets a condition beside it.
+
+    Most captions are left aside only because their layout proves too little: the price stands
+    too far away, or the title is broken in another way. That is no reason to hide the price
+    Lidl states in its own national list (45 reduced foods on 1 January 2027)."""
+    reason, caption = decision.get("reason") or "", decision.get("caption") or ""
+    if reason.endswith("conflict") or reason == "local_critical_condition_requires_review":
+        return True
+    if _CRITICAL.search(_LIMIT.sub("", caption)):
+        return True
+    packages = {normalized(found.replace("×", "x")) for found in _CAPTION_PACKAGE.findall(caption)}
+    stated = normalized((product.package_text or "").replace("×", "x"))
+    if packages and not any(found in stated for found in packages) and product.package_quantity:
+        return True
+    comparison = _CAPTION_COMPARISON.search(caption)
+    return bool(comparison and product.comparison_price and comparison[2] == product.comparison_unit
+                and Decimal(comparison[1].replace(",", ".")) != product.comparison_price)
 
 
 def structured_offer_proof(product, rows, metadata):
     """National campaign proof from Lidl's own structured offer row.
 
     Used when the PDF caption cannot be bound exactly. Lidl's offer list is the
-    national campaign for all Swedish stores; only closed cases qualify: one
-    food row with complete identity, one current non-multibuy offer for a fixed
-    g/kg (or non-beverage ml/l) package, inside the national publication
-    period, nationally eligible and without coupon, activation, variant or
-    deposit conditions. Returns None when any condition is unproven.
+    national campaign for all Swedish stores. One food row with its complete
+    title, one current offer inside the national publication period, nationally
+    eligible, without coupon, activation or unread condition. What is not
+    stated stays so in the purchase terms: a choice between kinds, a deposit, or
+    how food sold by weight is packed. Such a price is shown and never planned
+    with. Returns None when the price or a condition is unproven.
     """
     p = product
-    if len(rows) != 1 or "Mat och nära mat" not in p.category_path or not p.gtin:
+    if len(rows) != 1 or "Mat och nära mat" not in p.category_path or _NOT_FOOD & set(p.category_path):
         return None
     row = rows[0]
-    if normalized(row.get('fullTitle', '')) != normalized((p.brand or '') + p.name):
+    if normalized(row.get('fullTitle', '')) not in {normalized((p.brand or '') + p.name), normalized(p.name)}:
         return None
-    if len(p.offers) != 1 or p.offers[0].quantity or p.sale_unit != 'st':
-        return None
-    if not p.package_quantity or p.package_unit not in {'g', 'kg', 'ml', 'l'}:
-        return None
-    if p.package_unit in {'ml', 'l'} and not any(c in p.category_path for c in _NON_BEVERAGE_LIQUIDS):
+    if len(p.offers) != 1 or p.sale_unit not in {'st', 'kg'}:
         return None
     fields = p.source_fields
     if (not fields.get('price_valid_at_observation') or not fields.get('shared_price_universe_eligible')
@@ -326,25 +353,55 @@ def structured_offer_proof(product, rows, metadata):
     start, end = offer.valid_from.isoformat(), offer.valid_to.isoformat()
     if not (metadata['offer_start'][:10] <= start <= end <= metadata['offer_end'][:10]):
         return None
-    description = html.unescape(re.sub("<[^>]+>", " ", row.get("keyfacts", {}).get("description", "")))
-    conditions = re.sub(r'Max\s+\d+\s+förp\.?/hushåll', '', description, flags=re.IGNORECASE)
-    if re.search(r"välj|olika|sorter|max|kupong|aktiver|personlig|pant|just for you", conditions, re.IGNORECASE):
+    description = html.unescape(re.sub("<[^>]+>", " ", row.get("keyfacts", {}).get("description", "") or ""))
+    limits = set(_LIMIT.findall(description))
+    if len(limits) > 1 or _CRITICAL.search(_LIMIT.sub("", description)):
         return None
-    limits = re.findall(r"Max\s+(\d+)\s+förp", description, re.IGNORECASE)
-    if len(set(limits)) > 1:
+    limit, counted = next(((int(n), unit.casefold()) for n, unit in limits), (None, None))
+    weighed = p.sale_unit == 'kg'
+    if counted == 'kg' and not weighed:
         return None
+    count = offer.quantity or 1
+    if count > 1 and (weighed or counted in {'förp', 'st'}):
+        return None  # "Max 3 förp." beside "2 för" does not say how many times the offer is given.
+    open_choice = bool(re.search(r"\bvälj\b|\bolika\b|\bsorter\b|/", _LIMIT.sub("", description), re.IGNORECASE)
+                       or fields.get('comparison_range'))
+    factor = {'g': 1, 'ml': 1, 'kg': 1000, 'l': 1000}.get(p.package_unit or '')
+    if p.comparison_price and p.package_quantity and not open_choice:
+        amount = (p.package_quantity * factor / 1000 if factor and p.comparison_unit in {'kg', 'l'}
+                  else p.package_quantity if p.package_unit == p.comparison_unit == 'st' else None)
+        if amount and abs(p.comparison_price * amount * count - offer.price) > offer.price * Decimal('.01') + Decimal('.05'):
+            return None
+    approximate = float(p.average_weight_kg) * 1000 if weighed and p.average_weight_kg else None
+    piece = not weighed and not p.package_quantity and bool(re.search(r"\bStyckpris\b", description))
+    if weighed:
+        form = 'variable_package' if approximate else 'loose_weight' if re.search(r"\bLösvikt\b", description) else 'unresolved'
+    else:
+        form = 'piece' if piece else 'fixed_package' if p.package_quantity and p.package_unit else 'unresolved'
+    said = bool(re.search(r"\bpant\b", description, re.IGNORECASE))
+    drink = 'Drycker' in p.category_path or p.package_unit in {'ml', 'l'} and not any(
+        c in p.category_path for c in _NON_BEVERAGE_LIQUIDS)
     from grocery_data.app.domain.purchase_terms import PurchaseTerms
-    terms = PurchaseTerms(source_reference='lidl-structured-offer:' + p.external_product_id,
-        purchase_form='fixed_package', quantity_basis='source_exact', limit_scope='household_campaign')
-    text = f"{row['fullTitle']} {p.package_text} {offer.price} kr ({start}–{end})"
-    return {"purchase_terms": terms.model_dump(mode='json'), "price_basis_unit": 'package',
+    terms = PurchaseTerms(source_reference='lidl-structured-offer:' + p.external_product_id, purchase_form=form,
+        quantity_basis={'variable_package': 'source_approximation', 'loose_weight': 'requirement',
+                        'unresolved': 'unknown'}.get(form, 'source_exact'),
+        approximate_package_g=approximate, complete_group_size=count,
+        maximum_purchase_g=limit * 1000 if counted == 'kg' else None,
+        identity_scope='campaign_group' if open_choice else 'product',
+        variant_selection='required' if open_choice else 'resolved',
+        deposit_status='unknown' if said else 'not_stated' if drink else 'not_applicable',
+        limit_scope='household_campaign')
+    text = f"{row['fullTitle']} {p.package_text or ('/kg' if weighed else '/st')} {offer.price} kr ({start}–{end})"
+    return {"purchase_terms": terms.model_dump(mode='json'), "price_basis_unit": 'kg' if weighed else 'package',
             "product_id": p.external_product_id, "gtin": p.gtin, "source_name": p.name,
-            "package_label": None, "explicit_piece_purchase": False,
+            "package_label": None, "explicit_piece_purchase": piece,
             "full_title": row["fullTitle"], "brand": p.brand, "package_text": p.package_text,
             "page_number": None, "bbox": None, "text": text, "price_bbox": None,
             "text_sha256": hashlib.sha256(text.encode()).hexdigest(), "price": str(offer.price),
-            "member_only": offer.member_only, "max_packages_per_household": int(limits[0]) if limits else None,
+            "member_only": offer.member_only,
+            "max_packages_per_household": limit if counted != 'kg' else None,
             "drained_quantity_g": None,
-            "deposit_status": "not_applicable_verified_non_beverage_package",
+            "deposit_status": "additional_amount_unknown" if said else "not_stated" if drink
+                else "not_applicable_verified_non_beverage_package",
             "identity_method": STRUCTURED_METHOD, "required_source_text": [], "price_token": str(offer.price),
             "valid_from": start, "valid_to": end, "reviewed_source_description": description}
