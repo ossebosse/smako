@@ -49,24 +49,26 @@ fungerade redan på betan. De stod som blockerade bara för att referensen är g
 
 ## Inte löst: säljs inte som receptet kräver
 
-Inget av detta är bytt. Förslagen behöver ägarens svar.
+Ägaren godkände 2027-01-01 sex av förslagen (20 varianter): bittergurka, mungbönsstärkelse,
+sattu, fjälster, mangold och rökt makrill. De är gjorda som egna receptversioner, se
+[granskningen av ersättarna](../unsold-substitutes-20270101/README.md). Resten är inte bytt.
 
 | Ingrediens | Varianter | Vad som finns | Förslag |
 |---|---|---|---|
 | klibbigt rismjöl | 10 | vanligt rismjöl | inget; degen blir inte seg med vanligt rismjöl |
 | tapiokapärlor | 10 | inget | inget |
-| uradlinser | 8 | torra belugalinser | belugalinser, ny receptversion |
-| bittergurka | 6 | inget | zucchini, mildare smak |
-| mungbönsstärkelse | 3 | majsstärkelse, potatismjöl | potatismjöl; nudlarna blir mindre klara |
+| uradlinser | 8 | torra belugalinser | inget; belugalinser kokar inte sönder och ger en annan rätt |
+| bittergurka | 6 | inget | **gjort**: zucchini, mildare smak |
+| mungbönsstärkelse | 3 | majsstärkelse, potatismjöl | **gjort**: potatismjöl; nudlarna blir mjukare |
 | bläckfisk, hel | 3 | ringar | inget; ringar går inte att fylla |
 | kalvlägg med ben | 3 | inget | inget; högrev blir en annan rätt |
 | fläsksida med svål | 3 | färskt sidfläsk utan uppgift om svål; rimmat med svål | vänta tills en butik anger svål |
 | vetegluten | 3 | inget | fast tofu, men rätten är hemgjord seitan |
-| sattu | 3 | kikärtsmjöl | kikärtsmjöl rostat i torr panna |
-| fjälster | 3 | Coop säljer 5 m utan vikt | forma korvarna utan skinn |
-| mangold | 3 | frö och salladsmix | grönkål eller spenat |
+| sattu | 3 | kikärtsmjöl | **gjort**: kikärtsmjöl rostat i torr panna |
+| fjälster | 3 | Coop säljer 5 m utan vikt | **gjort**: korvarna formas utan skinn |
+| mangold | 3 | frö och salladsmix | **gjort**: fryst hackad grönkål i smeten |
 | risflingor | 2 | inget | inget |
-| rökt makrill | 2 | hel varmrökt makrill hos Coop | receptet rensar hel fisk, 80 % ätbart (Matvaretabellen 04.024) |
+| rökt makrill | 2 | hel varmrökt makrill hos Coop | **gjort**: receptet rensar en hel makrill |
 | kastanjer | 2 | färska i skal hos Coop, säsongsvara | receptet kokar och skalar dem när de säljs |
 | pektin | 2 | pektinpulver utan uppgift om typ | vänta tills typen är känd |
 

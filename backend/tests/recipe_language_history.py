@@ -38,8 +38,10 @@ def language_successors():
 
 @lru_cache(maxsize=1)
 def blocked_review():
-    """Dishes that now cook what the stores only sell raw or dry (2027-01-01)."""
-    return json.loads((ROOT.parents[3] / "docs/reviews/blocked-ingredients-20270101/recipe-review.json").read_bytes())
+    """Dishes that cook what the stores only sell raw or dry, or use a substitute (2027-01-01)."""
+    reviews = [json.loads((ROOT.parents[3] / f"docs/reviews/{name}/recipe-review.json").read_bytes())
+               for name in ("blocked-ingredients-20270101", "unsold-substitutes-20270101")]
+    return {"corrected": [row for review in reviews for row in review["corrected"]]}
 
 
 def before_blocked_id(recipe_id):

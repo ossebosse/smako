@@ -73,6 +73,8 @@ ACCEPTED = [
     ("svarta linser", "dry", item("Belugalinser Eko", "Linser"), fact("Ekologiska belugalinser.", "Kan innehålla spår av vete.")),
     ("kaffe", "dry", item("Bryggkaffe Mellanrost", COFFEE, 450.0), None),
     ("kaffe", "dry", item("Prezzo Mellanrost Bryggkaffe", "Skafferi", 450.0), None),
+    ("hel varmrökt makrill", "as_sold", by_weight("Varmrökt Makrill", "Fisk & skaldjur > Rökt fisk", 400.0),
+     fact("MAKRILL (Scomber scombrus)", "salt")),
 ]
 
 REJECTED = [
@@ -98,6 +100,10 @@ REJECTED = [
     ("kaffe", "dry", item("Hela Bönor Mellanrost", COFFEE, 450.0), None),
     ("kaffe", "dry", item("Bryggkaffe Koffeinfritt Mellanrost", COFFEE, 425.0), None),
     ("kaffe", "dry", item("Cold Brew Kaffekoncentrat", "Dryck > Kaffe > Snabbkaffe", 500.0, "ml"), None),
+    ("hel varmrökt makrill", "as_sold", by_weight("Varmrökt Makrillfilé Jägarkryddad", "Fisk & skaldjur > Rökt fisk", 200.0), None),
+    ("hel varmrökt makrill", "as_sold", by_weight("Varmrökt Makrill", "Fisk & skaldjur > Rökt fisk", 400.0),
+     fact("MAKRILL (Scomber scombrus)", "salt", "socker", "svartpeppar")),
+    ("hel varmrökt makrill", "as_sold", item("Makrillfilé i Tomatsås", "Skafferi > Fiskkonserver", 125.0), None),
 ]
 
 
@@ -266,3 +272,43 @@ def test_the_raw_food_is_cooked_before_it_is_used(base, name, text):
         assert any(k.startswith(name + "|") for k in cooked.ingredient_keys)
         later = [s for s in recipe.design.steps if cooked.id in s.depends_on]
         assert later and all(recipe.design.steps.index(s) > recipe.design.steps.index(cooked) for s in later)
+
+
+SUBSTITUTES = {"bittergurka": "zucchini", "mungbönsstärkelse": "potatismjöl", "sattu": "kikärtsmjöl", "fjälster": None,
+               "mangold": "grönkål", "rökt makrill": "hel varmrökt makrill"}
+
+
+def test_the_six_substitutes_are_written_out_and_never_silent():
+    """The owner accepted these six on 2027-01-01; the texts and names must say what is used."""
+    from app.services.meal_library_content import identity, load_entries, manifest_entries
+    from app.services.recipe_library import current_recipes
+
+    manifest = manifest_entries()
+    issued = {identity(r): r for r in load_entries([*manifest["current"], *manifest["history"]])}
+    active = {identity(r): r for r in current_recipes()}
+    rows = json.loads((ROOT / "docs/reviews/unsold-substitutes-20270101/recipe-review.json").read_bytes())["corrected"]
+    assert len(rows) == 20
+    for row in rows:
+        old, new = issued[row["previous_id"]], active[row["runtime_id"]]
+        assert row["previous_id"] not in active
+        assert (old.design.content_sha256, new.design.content_sha256) == (row["previous_content_sha256"], row["content_sha256"])
+        before, after = ({i.canonical_name for i in r.ingredients} for r in (old, new))
+        gone = before - after
+        assert len(gone) == 1 and after - before == {SUBSTITUTES[next(iter(gone))]} - {None}
+        text = " ".join([new.name, *new.instructions, *(c.name for c in new.design.components)]).casefold()
+        assert not any(word in text for word in ("bittergurk", "mungb", "sattu", "fjälst", "mangold", "glasnudlar med"))
+        assert new.design.provenance.cooking_test == "not_cooked"
+    assert not {i.canonical_name for r in active.values() for i in r.ingredients} & set(SUBSTITUTES)
+
+
+def test_a_whole_smoked_mackerel_is_fish_and_claims_no_edible_share():
+    from app.services.diet_policy import FINFISH_INGREDIENTS, ingredient_is_excluded, recipe_contains_fish
+    from app.services.intake_product_links import gross_purchase_input
+    from app.services.recipe_library import current_recipes
+
+    assert "hel varmrökt makrill" in FINFISH_INGREDIENTS
+    recipes = [r for r in current_recipes() if any(i.canonical_name == "hel varmrökt makrill" for i in r.ingredients)]
+    assert recipes
+    for recipe in recipes:
+        assert gross_purchase_input(recipe, "hel varmrökt makrill")
+        assert recipe_contains_fish(recipe) and ingredient_is_excluded("hel varmrökt makrill", ["fisk"])

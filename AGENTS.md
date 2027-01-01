@@ -258,8 +258,11 @@
   Santa Maria's and Garant's "Tortilla Original" are wheat tortillas without a
   declaration (never for allergy choices); dry pulses without a declaration
   need a bag of at least 450 g. Foods the stores only sell raw or dry are
-  cooked in the recipe, as a new version. Substitutes for foods that are not
-  sold are only proposed. See docs/reviews/blocked-ingredients-20270101.
+  cooked in the recipe, as a new version. Six substitutes for foods that are not
+  sold were accepted the same day (zucchini, potato starch, roasted chickpea
+  flour, chopped kale, whole smoked mackerel, sausage without casing), written
+  out in new versions of seven dishes; any other substitute is only proposed.
+  See docs/reviews/blocked-ingredients-20270101 and unsold-substitutes-20270101.
 - PriceUniverse is shared and source-driven, and `USER_SPECIFIC` offers must
   never enter the shared artifact. Owner decision 2026-11-24: items and store
   prices learned from members' receipts (`member_rewards.py`) may be planned.

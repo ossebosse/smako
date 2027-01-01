@@ -1285,6 +1285,11 @@ Genomgången, källorna och det som inte är löst står i
   Original". Det säger inget om allergener: ett val av allergi kräver förteckningen som förut.
 - **Åtta rätter har nya versioner** som själva kokar ägg, mungbönor och linser, brygger kaffe
   eller använder en hel apelsin.
+- **Sju rätter använder en ersättare** för något som inte säljs (ägarens svar samma dag):
+  zucchini, potatismjöl, rostat kikärtsmjöl, grönkål, hel varmrökt makrill och korv utan
+  skinn. Namn och steg säger vad som används. Det är nya receptversioner, aldrig alias, se
+  [granskningen](reviews/unsold-substitutes-20270101/README.md). Hel varmrökt makrill vägs med
+  skinn och ben, så dess näring räknas inte (`gross_inedible_mass`).
 
 ## Ordinarie pris från ICA-butikers kampanjer (ägarbeslut 2026-12-17)
 

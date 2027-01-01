@@ -442,6 +442,10 @@ PACKAGE_WEIGHT_IDENTITIES = {
         r"(?:[\w&!.'’ -]+ )?bryggkaffe(?: [\w&!.'’ -]+)?",
         r"kaffe|skafferi", r"koffeinfri|hela bönor|kapsel|kapslar|snabb|cold|koncentrat|arom|vanilj|hasselnöt|choklad|karamell",
         r"arom|socker|mjölk|cikoria"),
+    # The whole fish with skin and bones; the recipe cleans it. Seasoned fillets are another food.
+    ("hel varmrökt makrill", "as_sold"): (
+        r"(?:hel )?varmrökt makrill(?: hel)?", r"fisk|makrill|rökt", r"filé|konserv|tomat|pastej",
+        r"socker|peppar|vitlök|dill|paprika|olja|tomat"),
 }
 # Ready-cooked pulses are sold under the same plain name in cartons of 380–400 g.
 # A dry row therefore needs a declaration, or a bag too large to be one of them.
@@ -449,7 +453,7 @@ DRY_PULSES = {("gröna mungbönor", "dry"), ("svarta linser", "dry")}
 UNDECLARED_DRY_PULSE_GRAMS = 450.0
 # These are also sold by approximate weight ("ca 350 g"). The estimate is the
 # store's own; it is planned only where the person's list allows estimates.
-APPROXIMATE_PACKAGES = {("musslor", "as_sold"), ("fläsklever", "raw_edible")}
+APPROXIMATE_PACKAGES = {("musslor", "as_sold"), ("fläsklever", "raw_edible"), ("hel varmrökt makrill", "as_sold")}
 
 
 # Dry goods, plain foods and cured mixtures are matched by the same label,

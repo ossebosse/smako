@@ -23,7 +23,9 @@ Villkor och läsning: [LINK-IMPORT.md](recipes/LINK-IMPORT.md).
 - 39 av 130 stoppade varianter går nu att handla i den låsta Malmöreferensen. Regler för
   hirs, färska musslor och grislever gäller varor som bara finns på betan.
 - 21 varianter i åtta rätter har nya versioner. De gamla finns kvar i historiken.
-- Kvar för ägaren: svar på förslagen för det som inte säljs (tabellen "Inte löst").
+- Ägaren godkände sex ersättare samma dag: 20 varianter i sju rätter, se
+  [granskningen](reviews/unsold-substitutes-20270101/README.md). 46 varianter är kvar utan
+  lösning (tabellen "Inte löst").
 
 # 2026-12-31: Rättens storlekar har namn och pris (på beta)
 
