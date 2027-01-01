@@ -90,7 +90,9 @@ registreras de med `--collected-by queue`:
 - När en kommuns kampanjer är hämtade lägger arbetaren en färdig kopia i `ready` i köns mapp.
 - Den vanliga uppdateringen tar in kopian och nya sortiment under sitt lås, bygger listan
   och publicerar den. Den frågar ingen butik. Lund och Malmö går alltid först, och ett pass
-  börjar inga nya listor efter 30 minuter eller under Lunds och Malmös nätter.
+  börjar inga nya listor efter 30 minuter eller under Lunds och Malmös nätter. Finns det
+  listor kvar börjar nästa pass efter 20 sekunder, med låset fritt emellan. (1 januari 2027
+  väntade det på nästa kvart, och 13–14 minuter gick bort efter varje halvtimme.)
 - Listan väntar högst 3 timmar på morgonens övriga kedjor. Ett sortiment som inte klarar
   spärrarna lämnas utanför och provas igen efter 6 timmar.
 - En kommun utan något helt sortiment (bara erbjudanden) får ingen lista. Spärren kräver en
