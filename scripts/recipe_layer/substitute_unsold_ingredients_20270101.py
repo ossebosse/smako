@@ -14,6 +14,7 @@ import argparse
 import copy
 import hashlib
 import json
+import re
 
 from amend_blocked_ingredients_20270101 import finish, key, replace_ingredient, rewrite, step_with
 from app.services.meal_library_content import (
@@ -32,6 +33,8 @@ NAME = "unsold-substitutes-20270101"
 REPORT = ROOT.parents[3] / "docs/reviews" / NAME
 WORK = ROOT.parents[3] / ".local" / NAME
 REVIEWED = "2027-01-01"
+# The same rule as recipe_authoring uses for a new recipe.
+WATER = re.compile(r"(?<![\d,.])(\d+(?:[,.]\d+)?) ml (?:dricksvatten|vatten)")
 
 ZUCCHINI = ("zucchini", "raw_edible", "g", [], "Zucchini, rå ätlig vikt")
 STARCH = ("potatismjöl", "dry", "g", ["pack:intake_all_3afd0244c1bd"], "Potatismjöl, torr vikt")
@@ -50,6 +53,16 @@ def everywhere(row, before, after):
         part[field] = part[field].replace(before, after)
     if not found:
         raise ValueError((row["design"]["base_id"], row["design"]["variant_id"], before))
+
+
+def register_water(before, step):
+    """A step whose text changed lists its water again, so that it follows the number of portions."""
+    if step["text"] == before.get(step["id"]):
+        return
+    step.pop("scalable_amounts", None)
+    water = list(dict.fromkeys(WATER.findall(step["text"])))
+    if water:
+        step["scalable_amounts"] = [[f"{amount} ml", float(amount.replace(",", "."))] for amount in water]
 
 
 def equipment(row, *, add=(), remove=()):
@@ -202,8 +215,11 @@ def amend(original):
     row.pop("preparation", None)
     change, reason = DISHES[row["design"]["base_id"]]
     row["design"]["steps"] = [dict(s, depends_on=list(s["depends_on"])) for s in row["design"]["steps"]]
+    texts = {s["id"]: s["text"] for s in row["design"]["steps"]}
     change(row)
     design = row["design"]
+    for step in design["steps"]:
+        register_water(texts, step)
     design["ingredient_count"] = len({i["canonical_name"] for i in row["ingredients"]} - set(COUNT_EXEMPT))
     row["instructions"] = [s["text"] for s in design["steps"]]
     visible = " ".join([row["name"], *row["instructions"], *(c["name"] for c in design["components"])]).casefold()
@@ -232,6 +248,9 @@ def check_pair(old, new):
         assert getattr(a, name) == getattr(b, name), (identity(old), name)
     assert [(s.id, s.depends_on) for s in a.steps] == [(s.id, s.depends_on) for s in b.steps]
     assert b.total_minutes == b.active_minutes + b.waiting_minutes
+    for step in b.steps:
+        listed = {token for token, _ in step.scalable_amounts or ()}
+        assert {f"{amount} ml" for amount in WATER.findall(step.text)} == listed, (identity(new), step.id)
 
 
 def written_targets():

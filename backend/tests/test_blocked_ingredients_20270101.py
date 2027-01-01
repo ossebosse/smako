@@ -5,6 +5,7 @@ and City Gross). A rule may only accept the food itself; the look-alikes that
 stand on the same shelves stay out.
 """
 import json
+import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -22,6 +23,7 @@ from app.services.intake_product_links import (
 )
 
 ROOT = Path(__file__).resolve().parents[2]
+WATER = re.compile(r"(?<![\d,.])(\d+(?:,\d+)?) ml vatten")
 
 
 class Item(SimpleNamespace):
@@ -316,3 +318,23 @@ def test_a_whole_smoked_mackerel_is_fish_and_claims_no_edible_share():
     for recipe in recipes:
         assert gross_purchase_input(recipe, "hel varmrökt makrill")
         assert recipe_contains_fish(recipe) and ingredient_is_excluded("hel varmrökt makrill", ["fisk"])
+
+
+def test_the_water_in_the_new_versions_follows_the_portions():
+    """CI 2027-01-01: nine versions kept the earlier recipe's water amounts, so the text never scaled."""
+    from app.services.meal_library_content import identity
+    from app.services.recipe_library import _scaled, current_recipes, supports_servings
+
+    active = {identity(r): r for r in current_recipes()}
+    ids = [row["runtime_id"] for name in ("blocked-ingredients-20270101", "unsold-substitutes-20270101")
+           for row in json.loads((ROOT / f"docs/reviews/{name}/recipe-review.json").read_bytes())["corrected"]]
+    checked = 0
+    for recipe in (active[i] for i in ids):
+        doubled = recipe.servings * 2
+        assert supports_servings(recipe, doubled)
+        scaled = _scaled(recipe, doubled)
+        for step, larger in zip(recipe.design.steps, scaled.design.steps, strict=True):
+            water = [float(n.replace(",", ".")) for n in WATER.findall(step.text)]
+            assert [float(n.replace(",", ".")) for n in WATER.findall(larger.text)] == [2 * n for n in water], (recipe.name, step.id)
+            checked += len(water)
+    assert checked > 60

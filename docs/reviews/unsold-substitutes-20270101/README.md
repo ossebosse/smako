@@ -22,6 +22,13 @@ priser från 2026-10-23, uppskattade mängder). De två makrillrecepten gör det
 inte finns där. På betan säljs den 1 januari bara i Coop Daglivs i Stockholm, så de recepten
 hjälper nästan ingen förrän fler butiker har den.
 
+Tillsammans med de blockerade ingredienserna går 3 460 av 3 533 varianter att handla i referensen,
+mot 3 403 på `main` (täckningsmätningen i CI, körning 53187701367). Inget recept är förlorat och
+inget pris är ändrat.
+
+Vattnet i stegen räknas om med portionerna (`scalable_amounts`). När ett steg får ny text
+registrerar skriptet dess vatten på nytt med samma regel som för ett nytt recept.
+
 ## Källor och osäkerhet
 
 - **Inte provlagat.** Mängder och tider är uppskattningar (`cooking_test: not_cooked`).
