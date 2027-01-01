@@ -4,7 +4,9 @@ The public storefront's offline beam calls /search/campaigns/offline with q equa
 to its route store ID. No online session, default store, image identity or catalog
 price is reused. Explicit productCodes bind either a resolved package or an open
 campaign choice. Supported count, membership and cap facts use PurchaseTerms;
-all unsupported conditions remain review evidence.
+all unsupported conditions remain review evidence. A campaign whose price and
+conditions are clear but whose exact variant or package is not stated is kept as an
+open choice: it is shown, never planned with (`_what_is_sold`).
 """
 import re
 from datetime import UTC, date, datetime, timedelta
@@ -83,6 +85,97 @@ async def fetch(client, store):
     raise ValueError('Hemkop bounded campaign page budget exceeded')
 
 
+NUMBER = r'\d+(?:[,.]\d+)?'
+SIZE = re.compile(rf'(?:\d+\s*x\s*)?{NUMBER}\s*(?:g|kg|ml|cl|dl|l|st)')
+DRAINED = re.compile(rf'{NUMBER}/({NUMBER}\s*(?:g|kg|ml|cl|dl|l))')  # 350/200g: 200 g without the liquid.
+ABOUT = re.compile(rf'ca:?\s*({NUMBER})\s*(?:[-–]\s*({NUMBER})\s*)?(kg|g)')
+RATE = re.compile(r'(\d[\d \u00a0]*(?:,\d+)?)\s*(?:kr)?/(kg|l|st)(\s*\+\s*pant)?')
+# Words that tell which variants a campaign has, as opposed to what a purchase requires.
+VARIANTS = re.compile(r'flera (?:sorter|färger|smaker|varianter)|av sorterna|valfri|gäller', re.IGNORECASE)
+NOT_A_CONDITION = re.compile(r'fetthalt\s+max\s+\d+(?:[,.]\d+)?\s*%|\bstl\.?\s*\d+/\d+', re.IGNORECASE)
+CONDITION = re.compile(
+    r'pant|endast|vid köp|handla|kupong|aktiver|personlig|medlem|hushåll|samtidigt|\bkund|\bbutik|\blagret\b|\bkort(?:et)?\b'
+    r'|\bmax(?:imalt|\.)?\s*(?:\d|ett?\b|två|tre\b|fyra|fem\b|per\b|antal)|\bper (?:köp|person)|\bkl\b|\bt\.?\s?o\.?\s?m\b|\bfr\.?\s?o\.?\s?m\b'
+    r'|\b(?:[0-2]?\d|3[01])/(?:0?[1-9]|1[0-2])(?!\d)|måndag|tisdag|onsdag|torsdag|fredag|lördag|söndag|\bhelg(?:en|er|erna)?\b'
+    # "gäller" followed by variants is no condition; by a number or nothing it is not understood.
+    r'|gäller(?:\s+(?:ej|även|inte))?\s*(?:\d|[,.•]|$)', re.IGNORECASE)
+
+
+def _number(text):
+    return Decimal(re.sub(r'[ \u00a0]', '', text).replace(',', '.'))
+
+
+def _weight_rate(row, p):
+    """The campaign's price per kilo, when its three statements of it agree; ``None`` for a price per piece."""
+    if row.get('priceUnit') != 'kr/kg' or p.get('promotionType') != 'SubtotalOrderPromotion':
+        return None
+    stated = {re.sub(r'\s*kr/', '/', str(p.get(k) or '')) for k in ('comparePrice', 'cartLabel', 'rewardLabel')}
+    rates = {(_number(m[1]), m[2]) for text in stated if (m := RATE.fullmatch(text))}
+    if (any(not RATE.fullmatch(text) for text in stated) or len(rates) != 1 or (rate := rates.pop())[1] != 'kg' or not rate[0]
+            or (row.get('productBasketType') or {}).get('code') != 'VIKT'
+            or not str(p.get('mainProductCode') or '').endswith('_KG')
+            or p.get('price') is not None or p.get('qualifyingCount') is not None or p.get('productCodes')
+            or p.get('realMixAndMatch') or p.get('redeemLimit') is not None):
+        raise ValueError('weight_price_conflict')
+    return rate[0]
+
+
+def _confirmed(p, price, count, quantity, unit):
+    """Whether the campaign's own comparison price is this price for this package."""
+    stated = RATE.fullmatch(str(p.get('comparePrice') or ''))
+    if not stated or {'kg': 'g', 'l': 'ml', 'st': 'st'}[stated[2]] != unit:
+        return False
+    rate = price / count / quantity * (1 if unit == 'st' else 1000)
+    return abs(rate - _number(stated[1])) <= max(Decimal('0.01'), rate / 200)
+
+
+def _what_is_sold(row, p, ids, count, price, weighed):
+    """(one certain product?, its package, purchase terms) from what the campaign states.
+
+    Hemköp leaves out productCodes for many foods. The campaign then still names its main
+    product, so a campaign without any word about variants is that product, if the package it
+    states also gives the comparison price it states. Otherwise it is an open choice.
+    """
+    size, stated = row.get('displayVolume'), p.get('weightVolume')
+    description = p.get('description') or ''
+    words = f"{row['name']} {description}"
+    # A main product outside the listed ones shows only that the campaign has several.
+    several = len(ids) > 1 or bool(ids) and p['mainProductCode'] not in ids or (not ids and bool(VARIANTS.search(description) or re.search(r',|/|\balt\b|\beller\b', row['name'])))
+    if weighed:
+        # Without a stated package the food is weighed in the shop.
+        about = ABOUT.fullmatch(stated) if stated else None
+        if stated and not about:
+            raise ValueError('weight_package_not_proven')
+        terms = {'purchase_form': 'variable_package' if about else 'loose_weight', 'quantity_basis': 'requirement'}
+        if about:
+            grams = [float(_number(n) * (1000 if about[3] == 'kg' else 1)) for n in about.groups()[:2] if n]
+            terms = {**terms, **({'minimum_package_g': grams[0], 'maximum_package_g': grams[1], 'quantity_basis': 'source_interval'}
+                                 if len(grams) == 2 else {'approximate_package_g': grams[0], 'quantity_basis': 'source_approximation'})}
+        # Kinds of one food at one price per kilo ("av sorterna Aroma, Ingrid Marie") may be planned as that food.
+        one_food = several and not re.search(r',|/|\balt\b|\beller\b', row['name']) and 'av sorterna' in words
+        return not several, (None, None), {**terms, **({'uniform_weight_rate': True} if one_food else {})}
+    package = None
+    text = size.strip() if isinstance(size, str) else ''
+    if not several:
+        if pieces := re.fullmatch(r'(\d+)\s*(?:p|pack|-pack)', text):
+            package = Decimal(pieces[1]), 'st'
+        elif SIZE.fullmatch(text):
+            package = parse_package_text(text)[:2]
+        elif drained := DRAINED.fullmatch(text):
+            package = parse_package_text(drained[1])[:2]
+            package = package if _confirmed(p, price, count, *package) else None
+        # Sold by the piece: the campaign itself states no package, at most the shop's usual weight.
+        if stated is None and count == 1 and (not ids or not text or text.startswith('ca')):
+            package = Decimal(1), 'st'
+        elif package and not ids and (stated != size or not _confirmed(p, price, count, *package)):
+            package = None
+        if str(p.get('comparePrice') or '').endswith('pant'):
+            package = None  # The deposit comes on top and its amount is not stated.
+    if not package:
+        return False, (None, None), {'purchase_form': 'fixed_package', 'quantity_basis': 'unknown'}
+    return True, package, {'purchase_form': 'piece' if package == (1, 'st') else 'fixed_package', 'quantity_basis': 'source_exact'}
+
+
 def parse(raw, references, store):
     products, failures, seen = [], [], set()
     for doc, reference in zip(raw.documents, references, strict=True):
@@ -99,29 +192,30 @@ def parse(raw, references, store):
                 if row.get('inactivePotentialPromotions'):
                     raise ValueError('inactive_personal_campaigns_require_review')
                 identity = p.get('mainProductCode')
-                ids = p.get('productCodes')
-                if (not identity or not isinstance(ids, list) or not ids or identity not in ids
+                ids = p.get('productCodes') or []
+                if (not identity or not isinstance(identity, str) or not isinstance(ids, list)
                         or any(not isinstance(i, str) or not i for i in ids) or len(set(ids)) != len(ids)):
                     raise ValueError('explicit_campaign_variant_membership_missing')
-                count = p.get('qualifyingCount')
+                rate = _weight_rate(row, p)
+                weighed = rate is not None
+                count = 1 if weighed else p.get('qualifyingCount')
+                mixing = p.get('realMixAndMatch')
                 if (type(count) is not int or not 1 <= count <= 100
-                        or not isinstance(p.get('realMixAndMatch'), bool)
-                        or (count == 1 and p['realMixAndMatch'])
-                        or (count > 1 and len(ids) > 1 and not p['realMixAndMatch'])
+                        or not isinstance(mixing, bool) and not (weighed and mixing is None)
+                        or (count == 1 and mixing)
+                        or (count > 1 and len(ids) > 1 and not mixing)
                         or p.get('campaignType') not in {'GENERAL', 'LOYALTY'}
-                        or p.get('promotionType') != 'MixMatchPricePromotion'
-                        or row.get('priceUnit') != 'kr/st'
+                        or not weighed and (p.get('promotionType') != 'MixMatchPricePromotion' or row.get('priceUnit') != 'kr/st')
                         or any(p.get(k) not in (None, '', 0) for k in ['promotionPercentage',
                             'threshold', 'discountPrice', 'textLabelManual', 'offerStatus'])):
                     raise ValueError('purchase_conditions_require_review')
-                if (p.get('conditionLabel', '') != (f'{count} för' if count > 1 else '')
+                if ((p.get('conditionLabel') or '') != (f'{count} för' if count > 1 else '')
                         or any(p.get(k) not in (None, '', 'Klubbpris' if p['campaignType']=='LOYALTY' else '',
                                                'Välj och blanda' if count > 1 else '')
                                for k in ['textLabel', 'textLabelGenerated'])):
                     raise ValueError('purchase_label_requires_review')
                 description = p.get('description') or ''
-                condition_text = re.sub(r'fetthalt\s+max\s+\d+(?:[,.]\d+)?\s*%', '', description, flags=re.IGNORECASE)
-                if re.search(r'pant|gäller|endast|vid köp|handla|max\b|kupong|aktiver|personlig|\d{1,2}/\d{1,2}|måndag|tisdag|onsdag|torsdag|fredag|lördag|söndag', condition_text, re.IGNORECASE):
+                if CONDITION.search(NOT_A_CONDITION.sub('', description)):
                     raise ValueError('additional_purchase_or_deposit_condition_requires_review')
                 cap = p.get('redeemLimit')
                 if cap is not None:
@@ -133,48 +227,49 @@ def parse(raw, references, store):
                 size = row.get('displayVolume')
                 if p.get('weightVolume') not in (None, size):
                     raise ValueError('campaign_package_conflict')
-                # A range belongs to the open campaign, never to its main image/product.
-                open_group = len(ids) > 1
-                if open_group:
-                    quantity, unit = None, None
-                elif isinstance(size, str) and re.fullmatch(r'\d+(?:[,.]\d+)?\s*(?:g|kg|ml|cl|dl|l|st)', size):
-                    quantity, unit, _ = parse_package_text(size)
-                elif isinstance(size, str) and (pieces := re.fullmatch(r'(\d+)\s*(?:p|pack|-pack)', size)):
-                    quantity, unit = Decimal(pieces[1]), 'st'
-                else:
-                    raise ValueError('fixed_package_not_proven')
                 start, end = campaign_dates(p)
                 if (start is None or end is None or start > end
                         or datetime.fromtimestamp(p['validUntil'] / 1000, tz=UTC).date() != end
-                        or not p.get('code') or not isinstance(p.get('price'), (int, float))):
+                        or not p.get('code') or not (weighed or isinstance(p.get('price'), (int, float)))):
                     raise ValueError('campaign_price_or_dates_conflict')
+                price = rate if weighed else Decimal(str(p['price']))
+                # A range belongs to the open campaign, never to its main image/product.
+                resolved, (quantity, unit), sold = _what_is_sold(row, p, ids, count, price, weighed)
+                open_group = not resolved
+                mixed = bool(mixing and ids)
                 key = f"{p['code']}:group" if open_group else f"{p['code']}:{identity}"
                 if key in seen:
                     raise RuntimeError('duplicate campaign/product identity')
                 seen.add(key)
-                terms = PurchaseTerms(source_reference=ref, purchase_form='fixed_package' if open_group else 'piece' if unit=='st' and quantity==1 else 'fixed_package',
+                excluded = re.search(r'gäller (?:ej|inte)\s+([^•]+)', description, re.IGNORECASE)
+                terms = PurchaseTerms(source_reference=ref, **sold,
                     identity_scope='campaign_group' if open_group else 'product',
                     variant_selection='required' if open_group else 'resolved',
-                    eligible_variant_ids=tuple(ids), complete_group_size=count,
-                    mixing_allowed=p['realMixAndMatch'],
-                    campaign_group_id=f"hemkop:campaign:{p['code']}:{start}:{end}" if p['realMixAndMatch'] else None,
-                    quantity_basis='unknown' if open_group else 'source_exact',
-                    limit_scope='household_campaign' if cap else 'offer').model_dump(mode='json')
+                    eligible_variant_ids=tuple(ids or [identity]), complete_group_size=count,
+                    mixing_allowed=mixed, exclusions=(excluded[1].strip(),) if excluded else (),
+                    campaign_group_id=f"hemkop:campaign:{p['code']}:{start}:{end}" if mixed else None,
+                    limit_scope='household_campaign' if cap else 'offer')
+                about = terms.approximate_package_g or terms.minimum_package_g
+                terms = terms.model_dump(mode='json')
                 offer = SourceOffer(external_id=str(p['code']), type='multibuy' if count>1 else 'member_price' if p['campaignType']=='LOYALTY' else 'sale_price',
-                    valid_from=start, valid_to=end, price=Decimal(str(p['price'])), quantity=count, max_quantity=cap,
+                    valid_from=start, valid_to=end, price=price, quantity=count, max_quantity=cap,
                     description=description or None, member_only=p['campaignType']=='LOYALTY',
                     source_payload={'hemkop_physical_campaign': p, 'purchase_terms': terms,
                         'price_contract_id': f"hemkop:campaign:{p['code']}:{start}:{end}",
-                        'source_row': row})
+                        **({'price_basis_unit': 'kg'} if weighed else {}), 'source_row': row})
                 products.append(SourceProduct(chain=Chain.HEMKOP, store_external_id=store.external_id,
                     external_product_id=key, name=row['name'], brand=row.get('manufacturer'),
                     package_text=size, package_quantity=quantity, package_unit=unit,
-                    sale_unit='st', basket_type='ST', offers=(offer,), raw_reference=ref, fetched_at=doc.fetched_at,
+                    sale_unit='kg' if weighed else 'st', basket_type='VIKT' if weighed and not about else 'ST',
+                    average_weight_kg=about / 1000 if about else None,
+                    offers=(offer,), raw_reference=ref, fetched_at=doc.fetched_at,
                     source_fields={'verified_store_scope': True, 'hemkop_physical_policy': POLICY,
-                        'variant_count': len(ids), 'source_variant_id': identity if not open_group else None,
+                        'variant_count': 1 if resolved else len(ids), 'source_variant_id': identity if resolved else None,
+                        # Without productCodes only the campaign's main product is known to belong to it.
+                        **({} if ids else {'variant_membership': 'main_product_only'}),
                         'purchase_terms': terms, 'source_sha256': doc.payload_hash,
                         'source_query': doc.query, 'purchase_blockers': []}))
-            except (ValueError, KeyError, TypeError) as exc:
+            except (ValueError, KeyError, TypeError, ArithmeticError) as exc:
                 failures.append(ParseFailure(raw_record_reference=ref, error_code='unsupported_physical_offer',
                     error_message='Hemkop physical row requires review:' + str(exc), parser_version=PARSER,
                     sample={'name': row.get('name')}))
