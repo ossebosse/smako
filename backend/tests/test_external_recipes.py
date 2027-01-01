@@ -1,0 +1,186 @@
+"""Recipes on other sites that are read ahead of time (docs/STORE-MAP.md)."""
+
+from __future__ import annotations
+
+import json
+import runpy
+from datetime import date
+from pathlib import Path
+
+import pytest
+from app.models.recipe import Recipe
+from app.services import external_recipe_facts, external_recipes, store_map
+
+READER = runpy.run_path(str(Path(__file__).parents[2] / "scripts/read_external_recipes.py"))
+ARLA = """Sitemap:  https://www.arla.se/sitemap.index.xml
+User-agent: *
+Disallow: /recept/samling/*/*/
+Disallow: /sok/?
+Disallow: /recept/?
+"""
+
+
+def test_robots_rules_are_read_as_the_standard_says():
+    rules = READER["Robots"](ARLA)
+    assert rules.allows("https://www.arla.se/recept/kycklingpaj/")  # Python's own parser says no.
+    assert not rules.allows("https://www.arla.se/recept/?page=2")
+    assert not rules.allows("https://www.arla.se/recept/samling/soppa/nyar/") and rules.allows("https://www.arla.se/recept/samling/soppa/")
+    assert READER["Robots"]("").allows("https://www.zeta.nu/recept/pasta/")
+    own = READER["Robots"]("User-agent: *\nAllow: /\n\nUser-agent: other\nUser-agent: Smako\nDisallow: /\nAllow: /recept/$\n")
+    assert not own.allows("https://x.se/recept/a") and own.allows("https://x.se/recept/")
+
+
+def page(name, *lines):
+    node = {"@type": "Recipe", "name": name, "recipeYield": "4 portioner", "totalTime": "PT30M", "recipeIngredient": list(lines),
+            "image": "https://www.arla.se/bild.jpg", "recipeInstructions": [{"@type": "HowToStep", "text": "Hemlig metod."}]}
+    return f'<script type="application/ld+json">{json.dumps(node)}</script>'
+
+
+def test_only_facts_are_kept_and_a_page_that_is_gone_is_dropped(tmp_path):
+    from app.services.recipe_link_import import LinkImportError
+
+    def fetch(url):
+        if "borta" in url:
+            raise LinkImportError("Receptsidan finns inte längre. Kontrollera länken.")
+        return url, page("Pannkakor", "6 dl mjölk", "3 ägg")
+
+    file = READER["File"](tmp_path / "facts.json")
+    addresses = [f"https://www.arla.se/recept/{name}/" for name in ("pannkakor", "borta", "samling/a/b")]
+    file.recipes[addresses[1]] = {"read_on": "2026-01-01"}
+    site, count = READER["read_site"]("Arla", addresses, file, pause=0, fetch=fetch, rules=READER["Robots"](ARLA), today=date(2027, 1, 1))
+    file.save()
+    assert (site, count) == ("Arla", {"read": 1, "not read": 1, "robots": 1})
+    saved = external_recipe_facts.read(tmp_path / "facts.json")
+    assert saved == {addresses[0]: {"url": addresses[0], "site": "Arla", "name": "Pannkakor", "servings": 4, "total_minutes": 30,
+                                    "lines": ["6 dl mjölk", "3 ägg"], "read_on": "2027-01-01"}}
+
+
+def test_a_site_that_keeps_failing_is_left_alone(tmp_path):
+    from app.services.recipe_link_import import LinkImportError
+
+    asked = []
+
+    def fetch(url):
+        asked.append(url)
+        raise LinkImportError("Vi kunde inte hämta receptsidan. Försök igen om en stund.")
+
+    file = READER["File"](tmp_path / "facts.json")
+    _, count = READER["read_site"]("Zeta", [f"https://www.zeta.nu/recept/{n}/" for n in range(20)], file, pause=0, fetch=fetch, rules=READER["Robots"](""))
+    assert len(asked) == READER["GIVE_UP_AFTER"] and count["stopped"]
+
+
+@pytest.fixture
+def facts(tmp_path, monkeypatch):
+    """Writes the file the server reads."""
+    path = tmp_path / "external-recipes.json"
+    monkeypatch.setenv("SMAKO_EXTERNAL_RECIPES", str(path))
+
+    def write(*rows):
+        recipes = {url: {"url": url, "site": site, "name": name, "servings": 4, "total_minutes": 30, "lines": lines, "read_on": "2027-01-01"}
+                   for site, name, url, lines in rows}
+        path.write_text(json.dumps({"schema": external_recipe_facts.SCHEMA, "recipes": recipes}), encoding="utf-8")
+        return path
+
+    return write
+
+
+def test_saved_recipes_of_a_site_that_has_not_agreed_are_never_used(facts, caplog):
+    assert external_recipe_facts.saved() == {}  # No file: a page is read when a person asks.
+    path = facts(("Arla", "Pannkakor", "https://www.arla.se/recept/a/", ["6 dl mjölk"]),
+                 ("Tasteline", "Pannkakor", "https://www.tasteline.com/recept/a/", ["6 dl mjölk"]))
+    assert list(external_recipe_facts.saved()) == ["https://www.arla.se/recept/a/"]
+    assert external_recipe_facts.draft("https://www.tasteline.com/recept/a/") is None
+    assert external_recipe_facts.draft("https://www.arla.se/recept/a/")["source"]["retrieved_at"] == "2027-01-01"
+    path.write_text("{", encoding="utf-8")
+    assert external_recipe_facts.saved() == {} and "external_recipes_unreadable" in caplog.text
+
+
+def line(text, name="", quantity=None, unit=None, status="matched", **extra):
+    return {"text": text, "name": name, "quantity": quantity, "unit": unit, "status": status, "note": "", **extra}
+
+
+def a_draft(*lines, servings=4):
+    return {"name": "Pannkakor", "servings": servings, "instructions": ["Tillagningen finns i originalreceptet på Arla."],
+            "source": {"url": "https://www.arla.se/recept/pannkakor/", "site": "Arla", "retrieved_at": "2027-01-01"}, "ingredients": list(lines)}
+
+
+def test_the_card_has_rows_for_the_persons_portions_and_the_recipe_to_add():
+    from app.services.linked_recipe_costs import shown
+
+    card = shown(a_draft(line("Smeten", status="heading"), line("6 dl mjölk", "mjölk", 600, "ml"), line("3 dl mjöl", "vetemjöl", 180, "g", "converted"),
+                         line("1 krm salt", "salt", status="pantry"), line("1 burk sylt", "sylt", status="needs_amount")), 2)
+    assert card["rows"] == [{"part": "Smeten"}, {"name": "mjölk", "quantity": 300, "unit": "ml"},
+                            {"name": "vetemjöl", "quantity": 90, "unit": "g", "text": "3 dl mjöl"}, {"text": "1 krm salt"}, {"text": "1 burk sylt"}]
+    assert (card["count"], card["servings"], card["from_servings"], card["ask"]) == (4, 2, 4, None)
+    assert card["recipe"]["servings"] == 2 and card["recipe"]["unpriced"] == [{"name": "sylt", "text": "1 burk sylt"}]
+    Recipe.model_validate(card["recipe"])
+
+
+@pytest.mark.parametrize(("lines", "servings", "ask"), [
+    ([line("6 dl mjölk", "mjölk", 600, "ml")], None, "servings"),
+    ([line("2 dl mjölk eller havredryck", "mjölk", 200, "ml", choices=[{"name": "mjölk"}, {"name": "havredryck"}])], 4, "choice"),
+    ([line("1 burk sylt", "sylt", status="needs_amount")], 4, "ingredients"),
+])
+def test_the_form_opens_when_something_has_to_be_asked(lines, servings, ask):
+    from app.services.linked_recipe_costs import shown
+
+    card = shown(a_draft(*lines, servings=servings), 2)
+    assert (card["ask"], card["recipe"]) == (ask, None)
+
+
+@pytest.fixture
+def milk(monkeypatch, tmp_path):
+    """A shop with a campaign on milk, and four recipes whose names fit it."""
+    from app.services import personal_planner
+
+    from backend.tests.test_personal_planning_v2 import NOW, Settings, prepared, product
+    from backend.tests.test_store_map import deal
+
+    area = prepared(product("mjölk 3 %", 1000, "ml", 15, identity="m", store="ica", offers=[deal(20, 2)]),
+                    product("vetemjöl", 1000, "g", 20, identity="v", store="ica"))
+    planner = personal_planner.PersonalPlanner
+    monkeypatch.setattr(personal_planner, "PersonalPlanner", lambda *a, **kw: planner(*a, facts={}, now=NOW, **kw))
+    site = "https://www.arla.se/recept/"
+    monkeypatch.setattr(external_recipes, "_data", lambda: {"ingredients": {"mjölk": [0, 1, 2, 3, 4]}, "recipes": [
+        ["Arla", "Utan vara", site + "utan/"], ["Arla", "Dyr", site + "dyr/"], ["Tasteline", "Oläst", "https://www.tasteline.com/recept/o/"],
+        ["Arla", "Billig", site + "billig/"], ["Arla", "Plättar", site + "agg/"]]})
+    settings = Settings(price_provider="mock", complete_recipes_enabled=True, plan_store_path=tmp_path / "plans.sqlite3")
+
+    def ask(choices=None, sort="fit"):
+        item = next(p for p in area.universe.products if p.product_id.endswith("m") or "mjölk 3" in p.name)
+        return external_recipes.with_prices(area, settings, item, item.offers[0], ["mjölk"], choices or store_map.MapChoices(), 2,
+                                            store_map.Shopping(), sort=sort, on_date=date(2027, 1, 1))
+
+    return ask, site
+
+
+def test_recipes_that_are_read_come_first_in_order_and_with_a_price(facts, milk):
+    ask, site = milk
+    facts(("Arla", "Utan vara", site + "utan/", ["200 g vetemjöl"]), ("Arla", "Dyr", site + "dyr/", ["12 dl mjölk", "400 g vetemjöl"]),
+          ("Arla", "Billig", site + "billig/", ["4 dl mjölk"]), ("Arla", "Plättar", site + "agg/", ["4 dl mjölk", "3 ägg"]))
+    found = ask()
+    assert [r["name"] for r in found["recipes"]] == ["Dyr", "Billig", "Plättar", "Utan vara", "Oläst"]
+    assert (found["total"], found["hidden"]) == (4, 0) and "read" not in found["recipes"][-1]
+    prices = {r["name"]: r["read"]["price"] for r in found["recipes"][:-1]}
+    assert prices["Dyr"]["uses_item"] and not prices["Utan vara"]["uses_item"] and prices["Plättar"]["missing"]
+    assert [r["name"] for r in ask(sort="price")["recipes"]][:2] == ["Billig", "Dyr"]
+
+
+def test_a_recipe_with_something_the_person_avoids_is_hidden_and_counted(facts, milk):
+    ask, site = milk
+    facts(("Arla", "Billig", site + "billig/", ["4 dl mjölk"]), ("Arla", "Plättar", site + "agg/", ["4 dl mjölk", "3 ägg"]))
+    found = ask(store_map.MapChoices(exclusions=["ägg"]))
+    assert found["hidden"] == 1 and "Plättar" not in [r["name"] for r in found["recipes"]]
+    assert all(r["check"] == ["ägg"] for r in found["recipes"])
+
+
+def test_without_the_file_the_names_are_shown_as_before(facts, milk):
+    found = milk[0]()
+    assert (found["total"], len(found["recipes"])) == (0, 5) and not any("read" in r for r in found["recipes"])
+
+
+def test_only_so_many_recipes_are_counted_for_one_item(facts, milk, monkeypatch):
+    ask, site = milk
+    monkeypatch.setattr(external_recipes, "COMPARED", 2)
+    facts(*(("Arla", name, site + f"{name}/", ["4 dl mjölk"]) for name in ("utan", "dyr", "billig", "agg")))
+    assert [r["name"] for r in ask()["recipes"]] == ["utan", "dyr"]

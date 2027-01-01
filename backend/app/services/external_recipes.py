@@ -1,10 +1,15 @@
-"""Recipes on other sites for a campaign item: their name and address, nothing more.
+"""Recipes on other sites for a campaign item.
+
+The list in Git has their name and address, nothing more. Those that have been read
+ahead of time (external_recipe_facts.py, owner decision 2027-01-01) are shown with
+ingredients, time and price, like Smako's own, and can be put in order of price.
 
 Owner decision 2026-12-15: they are shown also to a person with allergies, marked
 "Kontrollera själv", because Smako has not read their ingredients. A recipe whose
 name shows something the person avoids is never shown. When the person opens one,
 the ordinary link reader (recipe_link_import.py) reads the page and
-``check_draft`` says what Smako found.
+``check_draft`` says what Smako found. One that is read already, and has something
+the person avoids in its ingredients, is hidden and counted.
 """
 
 from __future__ import annotations
@@ -18,6 +23,7 @@ from app.services.ingredient_normalizer import canonicalize_ingredient_name
 from app.services.personal_policy import is_composite, mentions_avoided
 
 SHOWN = 8
+COMPARED = 24  # Recipes counted for one item: about a tenth of a second each (measured 2027-01-01).
 DIETS = {"pescetarian": "kött", "vegetarian": "kött och fisk", "vegan": "animaliskt"}
 # Words in a dish's name that show meat, fish or other animal food.
 _MEAT = ("kött", "köttfärs", "köttbullar", "färs", "färsbiffar", "biff", "biffar", "kyckling", "kalkon", "anka", "kotlett", "kotletter",
@@ -74,20 +80,80 @@ def unchecked_terms(choices):
     return [*profile.allergies, *profile.exclusions, *([diet] if diet else [])]
 
 
-def links_for(ingredients, choices, *, on_date, limit=SHOWN):
+def _candidates(ingredients, choices, on_date):
+    """[(site, name, url)] whose name fits the item and the person; other ones first every week."""
     data, found, seen = _data(), [], set()
     day = on_date.toordinal() // 7
     for ingredient in ingredients:
         numbers = [n for n in data["ingredients"].get(ingredient, ()) if n not in seen]
         rows = [n for n in numbers if not _against_diet(data["recipes"][n][1], choices.diet)
                 and not any(mentions_avoided(term, data["recipes"][n][1]) for term in choices.avoided)]
-        # Other recipes every week, in the same order for everybody.
-        start = day * limit % len(rows) if len(rows) > limit else 0
+        # In the same order for everybody.
+        start = day * SHOWN % len(rows) if len(rows) > SHOWN else 0
         found += rows[start:] + rows[:start]
         seen.update(numbers)
+    return [data["recipes"][n] for n in found]
+
+
+def links_for(ingredients, choices, *, on_date, limit=SHOWN):
     check = unchecked_terms(choices)
     return [{"site": site, "name": name, "url": url, "check": check}
-            for site, name, url in (data["recipes"][n] for n in found[:limit])]
+            for site, name, url in _candidates(ingredients, choices, on_date)[:limit]]
+
+
+def read_card(draft, price, servings):
+    """What the card of a recipe that has been read shows; see linked_recipe_costs.shown."""
+    from app.services.linked_recipe_costs import shown
+
+    return {"draft": draft, "price": price, **shown(draft, servings)}
+
+
+def with_prices(prepared, settings, product, offer, ingredients, choices, servings, shopping, *, at_home=(), sort="fit",
+                on_date, limit=SHOWN):
+    """{"recipes": [...], "total", "hidden"}: the recipes read ahead of time with ingredients and price, then names.
+
+    A dish where the campaign item is bought comes first, then one where every ingredient
+    has a price: a sum that lacks something is never put before one that is whole. At most
+    COMPARED recipes are counted, other ones every week.
+    """
+    from app.services import external_recipe_facts
+    from app.services.linked_recipe_costs import Pricer
+
+    check, names, read, hidden, pricer = unchecked_terms(choices), [], [], 0, None
+    for site, name, url in _candidates(ingredients, choices, on_date):
+        row = {"site": site, "name": name, "url": url, "check": check}
+        if len(read) == COMPARED:
+            break
+        draft = external_recipe_facts.draft(url)
+        if draft is None:
+            names.append(row)
+            continue
+        draft = _for_area(prepared, draft)
+        draft["checks"] = check_draft(draft, choices)
+        if draft["checks"]["contains"]:
+            hidden += 1
+            continue
+        pricer = pricer or Pricer(prepared, settings, choices)
+        price = pricer.price(draft, product, offer, servings, shopping, at_home=at_home)
+        read.append({**row, "name": draft["name"], "read": read_card(draft, price, servings)})
+
+    def order(row):
+        price = row["read"]["price"]
+        worth = (not price["uses_item"], price["total"] is None, bool(price["missing"]))
+        return (*worth, price["portion"] or float("inf")) if sort == "price" else worth
+
+    read.sort(key=order)
+    return {"recipes": [*read, *names][:limit], "total": len(read), "hidden": hidden}
+
+
+def _for_area(prepared, draft):
+    """A copy whose "1 burk" is counted from the packages sold in the area."""
+    from copy import deepcopy
+
+    from app.services.generic_items import one_package
+    from app.services.recipe_link_import import fill_packs
+
+    return fill_packs(deepcopy(draft), lambda name, smallest: one_package(prepared, name, smallest=smallest))
 
 
 def check_draft(draft, choices):

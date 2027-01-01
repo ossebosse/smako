@@ -216,6 +216,27 @@ async def campaign_prices_for_list(payload: ListRequest, request: Request, respo
         extras=payload.extras, picks=payload.picks, store_ids=payload.store_ids, choices=payload.choices)
 
 
+@router.post("/external-recipes")
+async def recipes_on_other_sites(payload: OfferRequest, response: Response):
+    """The recipes from other sites for an item, with ingredients and price where they are read ahead of time."""
+    _private(response)
+    prepared = await _prepared_near(payload.postal_code)
+
+    def work():
+        product = store_map.campaign_product(prepared, payload.store_id, payload.product_id)
+        if product is None:
+            return None
+        return external_recipes.with_prices(
+            prepared, get_settings(), product, store_map._best_offer(product, store_map.today()),
+            store_map.foods_of(prepared, product, payload.choices), payload.choices, payload.servings,
+            payload.shopping, at_home=payload.at_home, sort=payload.sort, on_date=store_map.today())
+
+    found = await asyncio.to_thread(work)
+    if found is None:
+        raise HTTPException(404, "Kampanjen gäller inte längre. Ladda om butiken.")
+    return found
+
+
 class LinkedRequest(OfferRequest):
     url: str = Field(min_length=12, max_length=2000)
 
@@ -241,7 +262,7 @@ async def linked_recipe(payload: LinkedRequest, request: Request, response: Resp
             payload.choices, payload.servings, payload.shopping, at_home=payload.at_home)
         if price is not None:
             missing_prices.count(get_settings(), draft, price["missing"])
-        return {"draft": draft, "price": price}
+        return external_recipes.read_card(draft, price, payload.servings)
 
     return await asyncio.to_thread(read)
 

@@ -737,6 +737,34 @@ def test_every_postcode_of_the_area_opens_the_shops_and_the_items(api):
     assert api.post("/api/store-map/store", json={"postal_code": "11122", "store_id": "ica"}).status_code == 404
 
 
+def test_recipes_from_other_sites_are_answered_with_ingredients_and_price(api, monkeypatch, tmp_path):
+    """Owner decision 2027-01-01: read ahead of time, so nothing is fetched here."""
+    from app.api import store_map as map_api
+    from app.services import external_recipe_facts, personal_planner
+
+    from backend.tests.test_personal_planning_v2 import NOW, Settings
+
+    settings = Settings(price_provider="mock", complete_recipes_enabled=True, plan_store_path=tmp_path / "plans.sqlite3")
+    monkeypatch.setattr(map_api, "get_settings", lambda: settings)
+    planner = personal_planner.PersonalPlanner
+    monkeypatch.setattr(personal_planner, "PersonalPlanner", lambda *a, **kw: planner(*a, facts={}, now=NOW, **kw))
+
+    url = "https://www.arla.se/recept/mjolkdryck/"
+    (tmp_path / "facts.json").write_text(json.dumps({"schema": external_recipe_facts.SCHEMA, "recipes": {
+        url: {"url": url, "site": "Arla", "name": "Mjölkdryck", "servings": 4, "total_minutes": 5, "lines": ["6 dl mjölk"], "read_on": "2027-01-01"}}}), encoding="utf-8")
+    monkeypatch.setenv("SMAKO_EXTERNAL_RECIPES", str(tmp_path / "facts.json"))
+    monkeypatch.setattr(external_recipes, "_data", lambda: {"ingredients": {"mjölk": [0]}, "recipes": [["Arla", "Mjölkdryck", url]]})
+    monkeypatch.setattr(store_map, "foods_of", lambda *args: ["mjölk"])
+    asked = {"postal_code": "22350", "store_id": "ica", "servings": 2, "sort": "price",
+             "product_id": api.post("/api/store-map/store", json={"postal_code": "22350", "store_id": "ica"}).json()["others"][0]["product_id"]}
+    found = api.post("/api/store-map/external-recipes", json=asked)
+    assert found.status_code == 200 and found.headers["cache-control"] == "private, no-store", found.text
+    [dish] = found.json()["recipes"]
+    assert dish["read"]["rows"] == [{"name": "mjölk", "quantity": 300, "unit": "ml"}]
+    assert dish["read"]["ask"] is None and dish["read"]["price"]["portion"] and dish["read"]["draft"]["source"]["total_minutes"] == 5
+    assert api.post("/api/store-map/external-recipes", json={**asked, "product_id": "finns inte"}).status_code == 404
+
+
 def test_a_recipe_from_the_map_is_added_to_the_plan_and_bought_in_the_tapped_shop(api):
     saved = api.post("/api/plans", json=milk_dinner().model_dump(mode="json")).json()
     pantry = api.get("/api/personal/state").json()

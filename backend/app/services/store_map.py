@@ -478,6 +478,13 @@ def campaign_product(prepared, store_id, product_id):
     return prepared.universe.products[position] if position in current else None
 
 
+def foods_of(prepared, product, choices):
+    """The ingredients of Smako's recipes that the item can be bought for; none when it goes against the choices."""
+    links = campaign_recipes.current(prepared)
+    needs = links.products.get((product.store_id, product.product_id), ()) if links is not None else ()
+    return list(dict.fromkeys(links.needs[n].ingredient for n in needs)) if needs and _checker(prepared, choices)(product) else []
+
+
 def recipes_for(prepared, store_id, product_id, choices, servings, shopping=ANYWHERE, *, at_home=(), sort="fit"):
     """Smako's dishes for one campaign item: where it matters most first, or the cheapest per portion.
 
