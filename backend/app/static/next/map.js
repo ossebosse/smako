@@ -74,6 +74,9 @@
     box.append(el("strong", offer.packages > 1 ? `${offer.packages} för ${money(offer.price)}` : `${money(offer.price)}${per}`));
     if (offer.regular_price) box.append(el("small", `ord. ${money(offer.regular_price)}${per}${offer.packages > 1 ? "/st" : ""}`));
     if (offer.member) box.append(el("small", "Medlemspris", "member"));
+    if (offer.deposit) box.append(el("small", "+ pant"));
+    const most = offer.max_weight_g ? `${number(offer.max_weight_g / 1000)} kg` : offer.max_quantity ? `${offer.max_quantity} ${offer.packages > 1 ? "köp" : "st"}` : "";
+    if (most) box.append(el("small", `högst ${most}`));
     return box;
   }
   const sheets = new Set();

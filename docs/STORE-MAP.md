@@ -189,6 +189,47 @@ därför inte få recept. Willys fyra stora Malmöbutiker får sina kampanjer me
 sortimentet från reläet; när det inte har hämtats faller de bort på sitt
 slutdatum (sortimentet var från 2026-11-05).
 
+## Alla matpriser läses (ägarens beställning 2027-01-01)
+
+Butikernas kampanjer hämtades, men en del lästes inte: annonsen hade ett villkor
+eller en form som Smako inte kände till. Då saknades varan på kartan. Nu skiljs
+två frågor åt:
+
+- **Är priset tydligt?** Då visas varan (`PurchaseTerms.price_is_clear`).
+- **Går det att räkna på?** Bara då används den i en plan (`usage` är `exact`
+  eller `estimated`). Välj mellan sorter, pant av okänd storlek och kilovaror
+  utan uppgift om hur de är förpackade visas men väljs aldrig till ett recept.
+
+Motsäger annonsen sig själv, kräver den en kupong eller har den ett villkor som
+inte är läst, hålls den kvar som förut. Inget gissas.
+
+| Kedja | Före | Nu | Underlag |
+| --- | --- | --- | --- |
+| Willys reklamblad | 84 | 161 av 165 annonser | nyårsbladen |
+| ICA | 28 185 | 30 663 av 33 593 | 522 butiker, 1 januari |
+| Coop | 46 300 | 56 024 av 56 416 | 317 butiker, 1 januari |
+| Lidl | 57 | 124 matvaror | rikslistan, 1 januari |
+| X:-tra | 15 | 36 av 36 matvaror | bladet för vecka 53 |
+
+Hemköp: 69 av 69 annonser i en butik den 1 januari. Siffrorna är rader eller
+annonser i sparat underlag, och ingen rad som lästes före ändringen har tappats.
+
+Det som fortfarande inte visas: rabatt i procent och "köp 3 betala för 2" utan
+pris, ICA:s hushållsvaror, blommor, djurmat, husgeråd i X:-tras blad och Lidls
+priser som kräver en aktiverad kupong.
+
+Kartan säger "+ pant" när butiken gör det, "högst 3 kg" eller "högst 2 st", och
+"ca 1,8 kg" för en bit med egen vikt. Säger en dryck ingenting om pant visas den
+utan de orden och används inte i planen (`deposit_status` är `not_stated`).
+
+- **Lidl:** reklambladet kan hålla tillbaka rikslistans pris bara när det säger
+  något annat: förpackning, jämförpris eller villkor (`contradicts` i
+  `document_qualification.py`). Att en bildtext inte gick att para ihop med ett
+  pris räcker inte.
+- **X:-tra:** priset kontrolleras mot jämförpriset eller det ordinarie priset i
+  annonsen (`_purchase` i `xtra_pdf.py`). Butikerna har samma blad, så "max 2 per
+  hushåll" räknas ihop över butikerna.
+
 ## Så fungerar det
 
 | Del | Fil |
