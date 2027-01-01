@@ -60,13 +60,14 @@ def due(*, now=None):
 
 
 def run_due_locked(*, now=None):
-    """Caller already owns the production operation lease; no second timer."""
+    """Caller already owns the production operation lease; no second timer.
+
+    A backup tidies first. Otherwise the caller tidies when its own work is done.
+    """
     now = now or datetime.now(UTC)
     from deploy.scripts.backup_sqlite import _create_backup_locked
     try:
         if not due(now=now):
-            from deploy.scripts.storage_maintenance import run_due_locked as maintain
-            maintain(now=now)
             return None
         bundle = _create_backup_locked(now=now)
     except Exception as exc:  # noqa: BLE001 - do not block healthy source work
