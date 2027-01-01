@@ -9,8 +9,11 @@ Villkor och läsning: [LINK-IMPORT.md](recipes/LINK-IMPORT.md).
 - Steg 2: `scripts/read_external_recipes.py` och `POST
   /api/store-map/external-recipes`. Kräver filen `external-recipes.json` på
   servern. Utan den visas namnen som förut.
-- Kvar för ägaren: godkänna den fulla läsningen (2 371 sidor från Arla, Zeta och
-  Recepten.se) och aktivera beta. Bara 73 recept är lästa, som prov.
+- Hela läsningen är gjord 2027-01-01, godkänd av ägaren: 2 369 av 2 371 recept
+  (Arla 1 615, Zeta 590, Recepten.se 164). Filen ligger på arbetsdatorn i
+  `.local/external-recipes/external-recipes.json` och är inte på servern. Av 593
+  provade recept går 525 att lägga till utan frågor.
+- Kvar för ägaren: lägga filen på servern och aktivera beta.
 
 # 2026-12-31: Rättens storlekar har namn och pris (på beta)
 
