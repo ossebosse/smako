@@ -68,7 +68,7 @@ sattu, fjälster, mangold och rökt makrill. De är gjorda som egna receptversio
 | fjälster | 3 | Coop säljer 5 m utan vikt | **gjort**: korvarna formas utan skinn |
 | mangold | 3 | frö och salladsmix | **gjort**: fryst hackad grönkål i smeten |
 | risflingor | 2 | inget | inget |
-| rökt makrill | 2 | hel varmrökt makrill hos Coop | **gjort**: receptet rensar en hel makrill |
+| rökt makrill | 2 | hel varmrökt makrill hos Coop | **gjort**: receptet rensar en hel makrill, som i dag bara finns i Coop Daglivs |
 | kastanjer | 2 | färska i skal hos Coop, säsongsvara | receptet kokar och skalar dem när de säljs |
 | pektin | 2 | pektinpulver utan uppgift om typ | vänta tills typen är känd |
 

@@ -302,7 +302,11 @@ def test_the_six_substitutes_are_written_out_and_never_silent():
 
 
 def test_a_whole_smoked_mackerel_is_fish_and_claims_no_edible_share():
-    from app.services.diet_policy import FINFISH_INGREDIENTS, ingredient_is_excluded, recipe_contains_fish
+    from app.services.diet_policy import (
+        FINFISH_INGREDIENTS,
+        ingredient_is_excluded,
+        recipe_contains_fish,
+    )
     from app.services.intake_product_links import gross_purchase_input
     from app.services.recipe_library import current_recipes
 

@@ -15,6 +15,13 @@ De gamla versionerna finns kvar i historiken.
 | mangold | fryst hackad grönkål, 450 g mot 550 g | "Ångade kikärtsrullar med grönkål och vita bönor", förut Patra-rullar (3) | kålen blandas i smeten, eftersom hackad kål inte går att rulla |
 | rensad rökt makrill | hel varmrökt makrill, 90 g mot 70 g | Havrerisotto med rökt makrill och ärtor (2) | receptet rensar fisken |
 
+## Resultat
+
+18 av de 20 varianterna får en hel, prissatt inköpslista i den låsta täckningsreferensen (Malmös
+priser från 2026-10-23, uppskattade mängder). De två makrillrecepten gör det inte, eftersom fisken
+inte finns där. På betan säljs den 1 januari bara i Coop Daglivs i Stockholm, så de recepten
+hjälper nästan ingen förrän fler butiker har den.
+
 ## Källor och osäkerhet
 
 - **Inte provlagat.** Mängder och tider är uppskattningar (`cooking_test: not_cooked`).
@@ -27,7 +34,7 @@ De gamla versionerna finns kvar i historiken.
 - Makrill: ätlig andel för rökt makrill är 80 % i Matvaretabellen (04.024), så 90 g hel fisk ger
   ungefär 70 g. Talet styr bara mängden i receptet. Näringen räknas inte, eftersom fisken vägs med
   skinn och ben. Bara Coop säljer den (Håveruds, cirka 400 g, makrill och salt), efter ungefärlig
-  vikt. Kryddade filéer räknas inte. Varan finns inte i den låsta referensen.
+  vikt. Kryddade filéer räknas inte.
 
 ## Filer
 
