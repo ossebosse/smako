@@ -572,17 +572,30 @@
   }
   function recipeDetails(recipe, open) {
     const ingredients = el("ul", null, "ingredients"); for (const i of recipe.ingredients || []) ingredients.append(el("li", `${number(i.quantity)} ${i.unit} ${i.name}`));
-    const steps = el("ol", null, "steps"); for (const step of recipe.instructions || []) steps.append(el("li", FORMS.reduce((text, [from, to]) => text.replace(from, to), plainStep(step, recipe))));
-    if (open) return [el("h4", "Ingredienser"), ingredients, el("h4", "Gör så här"), steps];
-    const more = el("details", null, "recipe-more"); more.append(el("summary", "Visa receptet"), el("h4", "Ingredienser"), ingredients, el("h4", "Gör så här"), steps);
+    for (const u of recipe.unpriced || []) ingredients.append(el("li", u.text || u.name));
+    const parts = [el("h4", "Ingredienser"), ingredients, el("h4", "Gör så här"), howTo(recipe)];
+    if (open) return parts;
+    const more = el("details", null, "recipe-more"); more.append(el("summary", "Visa receptet"), ...parts);
     return [more];
   }
+  // A recipe from another site is cooked from its own page (owner decision 2027-01-01: a clear button
+  // where Smako's recipes have their steps). What the person has written themselves is still shown.
+  const SITE_METHOD = /^(Tillagningen finns i originalreceptet på|Gör som på) /;
+  function howTo(recipe) {
+    const own = (recipe.instructions || []).filter(step => !recipe.source || !SITE_METHOD.test(step));
+    const steps = el("ol", null, "steps"); for (const step of own) steps.append(el("li", FORMS.reduce((text, [from, to]) => text.replace(from, to), plainStep(step, recipe))));
+    if (!recipe.source) return steps;
+    const box = el("div", null, "method"); if (own.length) box.append(steps);
+    if (/^https:\/\//.test(recipe.source.url)) box.append(el("a", `Laga efter receptet hos ${recipe.source.site}`, "btn small", { href: recipe.source.url, target: "_blank", rel: "noopener noreferrer" }));
+    return box;
+  }
+  const minutesOf = recipe => recipe?.design?.active_minutes ?? recipe?.design?.time?.active_minutes ?? recipe?.source?.total_minutes;
   function withoutDialog(like) {
     const one = onCard(like), rows = like.without.recipes, label = one ? "Billigare recept" : `Veckan utan ${like.term}`;
     const dialog = el("dialog", null, "sheet cheaper"); dialog.setAttribute("aria-label", label);
     dialog.append(el("p", label, "eyebrow"));
     for (const row of rows) {
-      const recipe = row.recipe || { name: row.name }, minutes = recipe.design?.active_minutes ?? recipe.design?.time?.active_minutes;
+      const recipe = row.recipe || { name: row.name }, minutes = minutesOf(recipe);
       dialog.append(el("h2", recipe.name), el("p", [row.instead_of ? `i stället för ${row.instead_of.toLowerCase()}` : null,
         recipe.servings ? plural(recipe.servings, "portion", "portioner") : null, minutes ? `${minutes} min` : null].filter(Boolean).join(" · "), "meta"),
         ...(row.recipe ? recipeDetails(row.recipe, one) : []));
@@ -1149,23 +1162,15 @@
     const card = el("article", null, "recipe"), recipe = slot.recipe;
     card.append(el("p", `Dag ${slot.day} · ${MEALS[slot.meal_type] || "Måltid"}`, "eyebrow"), el("h3", recipe?.name || "Tom måltid"));
     if (!recipe) { if (actions) card.append(...(another ? [button("Föreslå ett recept", another, "btn")] : []), button("Recept från en länk", () => linkRecipe(slot.id), "btn quiet")); return card; }
-    const minutes = recipe.design?.active_minutes ?? recipe.design?.time?.active_minutes;
-    card.append(el("p", [sizeName(recipe), plural(recipe.servings, "portion", "portioner"), plural(recipe.ingredients.length, "ingrediens", "ingredienser"), minutes ? `${minutes} min` : null].filter(Boolean).join(" · "), "meta"));
+    const minutes = minutesOf(recipe), many = recipe.ingredients.length + (recipe.unpriced?.length || 0);
+    card.append(el("p", [sizeName(recipe), plural(recipe.servings, "portion", "portioner"), plural(many, "ingrediens", "ingredienser"), minutes ? `${minutes} min` : null, recipe.source ? `Från ${recipe.source.site}` : null].filter(Boolean).join(" · "), "meta"));
     const facts = nutritionText(slot.id); if (facts) card.append(el("p", facts, "meta nutrition-facts"));
-    if (recipe.source) {
-      const a = el("a", `Så lagar du rätten: ${recipe.source.site}`, "recipe-source-link");
-      if (/^https:\/\//.test(recipe.source.url)) { a.href = recipe.source.url; a.target = "_blank"; a.rel = "noopener noreferrer"; }
-      card.append(a);
-    }
     if (recipe.unpriced?.length) { const one = recipe.unpriced.length === 1;
       card.append(el("p", `Okänt pris: ${recipe.unpriced.map(u => u.text || u.name).join(", ")}. Smako hittar ingen vara eller mängd för ${one ? "den" : "dem"}. ${one ? "Den" : "De"} står sist i inköpslistan, och totalen räknas utan ${one ? "den" : "dem"}.`, "hint warn")); }
     const rated = ratingRow(recipe); if (rated) card.append(rated);
     if (actions) { const like = likeLine(slot); if (like) card.append(like); }
     const added = extra?.(slot); if (added) card.append(added);
-    const more = el("details", null, "recipe-more"); more.append(el("summary", "Visa receptet"));
-    const ingredients = el("ul", null, "ingredients"); for (const i of recipe.ingredients) ingredients.append(el("li", `${number(i.quantity)} ${i.unit} ${i.name}`));
-    const steps = el("ol", null, "steps"); for (const step of recipe.instructions || []) steps.append(el("li", FORMS.reduce((text, [from, to]) => text.replace(from, to), plainStep(step, recipe))));
-    more.append(el("h4", "Ingredienser"), ingredients, el("h4", "Gör så här"), steps); card.append(more);
+    card.append(...recipeDetails(recipe, false));
     if (actions) { const row = el("div", null, "recipe-actions"); row.append(...(another ? [button("Byt recept", another, "btn")] : []), button("Recept från en länk", () => linkRecipe(slot.id), "btn quiet"), button("Ta bort", () => removeRecipe(slot.id), "btn quiet")); card.append(row); }
     return card;
   }

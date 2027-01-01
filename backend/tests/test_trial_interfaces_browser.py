@@ -57,8 +57,25 @@ LINK_DRAFT = {"name": "Köttbullar med potatismos", "servings": 4, "lines": 5,
                   {"text": "1 flaska rödvin", "name": "rödvin", "quantity": None, "unit": None, "status": "not_bought", "note": "Köps på Systembolaget."}]}
 
 
+# One that is read ahead of time (external_recipe_facts.py), with nothing to ask the person.
+READ_AHEAD = {"name": "Laxpasta", "servings": 4, "lines": 4, "instructions": ["Tillagningen finns i originalreceptet på Arla."],
+              "source": {"url": "https://www.arla.se/recept/laxpasta/", "site": "Arla", "retrieved_at": "2027-01-01", "total_minutes": 30},
+              "ingredients": [
+                  {"text": "Såsen", "name": "", "quantity": None, "unit": None, "status": "heading"},
+                  {"text": "600 g laxfilé", "name": "lax", "quantity": 600, "unit": "g", "status": "matched"},
+                  {"text": "3 dl pasta", "name": "pasta", "quantity": 120, "unit": "g", "status": "converted"},
+                  {"text": "1 krm salt", "name": "salt", "quantity": None, "unit": None, "status": "pantry"},
+                  {"text": "1 burk sylt", "name": "sylt", "quantity": None, "unit": None, "status": "needs_amount", "recipe_unit": "g"}]}
+
+
 class Fake:
     """One browser's server side: a guest owner and an account owner, as the real API keeps them."""
+
+    @staticmethod
+    def read(draft, servings, price):
+        from app.services.external_recipes import read_card
+
+        return read_card({**draft, "checks": {"contains": [], "unclear": [], "check": []}}, price, servings)
 
     def __init__(self):
         self.owner = "guest"
@@ -193,8 +210,17 @@ class Fake:
                 for n in range(1, 12) if f"ratt-{n}" not in taken][:body.get("count", 3)]}
         if path == "store-map/linked-recipe":
             source = {**LINK_DRAFT["source"], "total_minutes": 45}
-            return 200, {"draft": {**LINK_DRAFT, "source": source, "checks": {"contains": [], "unclear": [], "check": []}},
-                         "price": {"portion": 23.6, "total": 140.4, "servings": 2, "packages": None, "missing": ["lingonsylt", "mjölk"], "uses_item": False}}
+            return 200, self.read({**LINK_DRAFT, "source": source}, body["servings"],
+                                  {"portion": 23.6, "total": 140.4, "servings": 2, "packages": None, "missing": ["lingonsylt", "mjölk"], "uses_item": False})
+        if path == "store-map/external-recipes":
+            names = [{"site": "Köket", "name": "Lax med senap", "url": "https://www.koket.se/lax", "check": body["choices"]["allergies"]}]
+            if not getattr(self, "read_ahead", False):
+                return 200, {"recipes": names, "total": 0, "hidden": 0}
+            ready = [{"site": "Arla", "name": name, "url": url, "check": [], "read": self.read(
+                {**READ_AHEAD, "name": name, "source": {**READ_AHEAD["source"], "url": url}}, body["servings"],
+                {"portion": portion, "total": 61.0, "servings": 2, "packages": None, "missing": ["sylt"], "uses_item": True})}
+                for name, url, portion in (("Laxpasta", "https://www.arla.se/recept/laxpasta/", 29.4), ("Laxgryta", "https://www.arla.se/recept/laxgryta/", 24.1))]
+            return 200, {"recipes": [*(ready[::-1] if body["sort"] == "price" else ready), *names], "total": 2, "hidden": 1}
         if path == "personal/recipe-from-link":
             if "koket.se" not in body["url"]:
                 return 422, {"detail": "Länken går inte till en receptsida som Smako kan läsa."}
@@ -1292,22 +1318,61 @@ def test_a_recipe_from_another_site_is_read_before_it_is_chosen_on_the_map(ui, r
     if read_first:  # Then the page is not read again when the recipe is added.
         assert not [1 for _, path, _ in fake.calls if path == "store-map/linked-recipe"]
         page.get_by_role("button", name="Visa ingredienser och pris för Lax med senap").click()
-        expect(card).to_contain_text("5 ingredienser · 45 min")
+        expect(card).to_contain_text("5 ingredienser · 45 min · Från Köket")
         expect(card).to_contain_text("Minst ca 24 kr per portion")
         expect(card).to_contain_text("Att handla för 2 portioner: minst ca 140 kr")
         expect(card).to_contain_text("2 ingredienser saknar pris: lingonsylt, mjölk.")
         expect(card).to_contain_text("Smako hittar inte kampanjvaran bland ingredienserna")
-        expect(card.get_by_text("500 g blandfärs")).to_be_visible()
+        expect(card.get_by_text("250 g blandfärs")).to_be_visible()  # Two portions of a recipe for four.
+        expect(card.get_by_role("link", name="Laga efter receptet hos Köket")).to_have_attribute("href", "https://www.koket.se/lax")
         card.scroll_into_view_if_needed()
         shot("map-linked")
-        asked = next(body for _, path, body in fake.calls if path == "store-map/linked-recipe")
-        assert asked["url"] == "https://www.koket.se/lax" and asked["servings"] == 2
     page.get_by_role("button", name="Lägg till Lax med senap").click()
     expect(page.get_by_role("heading", name=re.compile("^Ingredienser \\("))).to_be_visible()
-    links = [body["url"] for _, path, body in fake.calls if path == "personal/recipe-from-link"]
-    assert links == ([] if read_first else ["https://www.koket.se/lax"])
+    asked = [body for _, path, body in fake.calls if path == "store-map/linked-recipe"]
+    assert [(body["url"], body["servings"]) for body in asked] == [("https://www.koket.se/lax", 2)]  # Read once, whichever button came first.
     page.get_by_role("button", name="mjölk", exact=True).click()
     page.get_by_role("button", name="Välj receptet").click()
     expect(page.get_by_text("1 recept valt")).to_be_visible()
     page.get_by_role("button", name="Visa matplan").click()
     expect(page.get_by_text("Köttbullar med potatismos")).to_be_visible()
+
+
+def test_recipes_from_other_sites_look_like_smakos_own_when_they_are_read_ahead_of_time(ui):
+    """Owner decision 2027-01-01."""
+    name, page, fake, shot = ui
+    if name == "b":
+        pytest.skip(LIST_ONLY)
+    fake.read_ahead = True
+    open_map(page)
+    page.locator(".map-list").get_by_role("button", name=re.compile("Testbutiken Lund")).click()
+    page.get_by_role("button", name=re.compile("Laxfilé")).click()
+    card = page.locator(".map-recipe", has=page.get_by_role("heading", name="Laxpasta"))
+    expect(card).to_contain_text("4 ingredienser · 30 min · Från Arla")
+    expect(card).to_contain_text("Minst ca 29 kr per portion")
+    expect(page.get_by_role("dialog", name="Laxfilé")).to_contain_text("3 recept visas inte eftersom de inte passar dina matval.")
+    card.get_by_text("Visa ingredienserna").click()
+    expect(card.locator(".ingredients li")).to_have_text(
+        ["Såsen", "300 g lax", re.compile("^60 g pasta.*I receptet: 3 dl pasta \\(4 portioner\\)"), re.compile("^1 krm salt.*Gäller 4 portioner"), re.compile("^1 burk sylt.*Gäller 4 portioner")])
+    card.scroll_into_view_if_needed()
+    shot("map-read-ahead")
+    # The sort button puts them in order of price too.
+    names = page.locator(".offer-recipes .offer-recipes h4")
+    expect(names).to_have_text(["Laxpasta", "Laxgryta", "Lax med senap"])
+    page.get_by_role("button", name=re.compile("^Sortera")).click()
+    page.get_by_role("menuitemradio", name="Billigast per portion").click()
+    expect(names).to_have_text(["Laxgryta", "Laxpasta", "Lax med senap"])
+    # One press, no form, and no page is read.
+    page.get_by_role("button", name="Lägg till Laxpasta").click()
+    expect(page.get_by_role("button", name="Ta bort Laxpasta")).to_be_visible()
+    expect(page.get_by_role("heading", name=re.compile("^Ingredienser \\("))).to_have_count(0)
+    assert not [1 for _, path, _ in fake.calls if path in {"store-map/linked-recipe", "personal/recipe-from-link"}]
+    # It can still be changed, and stays one recipe.
+    card.get_by_text("Visa ingredienserna").click()
+    page.get_by_role("button", name="Ändra ingredienserna i Laxpasta").click()
+    form = page.get_by_role("dialog", name="Recept från en länk")
+    form.get_by_label("Receptnamn").fill("Vår laxpasta")
+    form.get_by_role("button", name="Välj receptet").click()
+    expect(page.get_by_text("1 recept valt")).to_be_visible()
+    page.get_by_role("button", name="Visa matplan").click()
+    expect(page.get_by_text("Vår laxpasta").first).to_be_visible()

@@ -259,7 +259,11 @@ def test_a_pasted_link_fills_the_slot(d):
     expect(page.locator("article.slot h3")).to_have_text(["Köttbullar med potatismos"])
     expect(page.locator(".slot-empty")).to_have_count(1)
     work_out(page)
-    expect(page.locator("article.slot")).to_contain_text("Så lagar du rätten: Köket")
+    slot = page.locator("article.slot")
+    expect(slot).to_contain_text("Från Köket")
+    slot.get_by_text("Visa receptet").click()
+    expect(slot.get_by_role("link", name="Laga efter receptet hos Köket")).to_have_attribute("href", "https://www.koket.se/kottbullar")
+    expect(slot).not_to_contain_text("Tillagningen finns i originalreceptet")
 
 
 def test_shops_are_chosen_on_the_map_and_nowhere_else(d):
