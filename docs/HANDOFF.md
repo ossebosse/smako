@@ -1,9 +1,10 @@
-# 2026-12-31: Rättens storlekar har namn och pris (inte aktiverat)
+# 2026-12-31: Rättens storlekar har namn och pris (på beta)
 
 Ägarens rapport och beslut. Kartan tog den mellersta varianten som gick att köpa,
 så fler affärer kunde ge en dyrare rätt med samma namn. Nu väljer personen mellan
 Enkel, Lagom och Med allt. Se [STORE-MAP.md](STORE-MAP.md), "Rättens storlekar
-väljs av personen". Grenen heter `recipe-sizes`. Inga nya data eller priser.
+väljs av personen". Inslaget i `main` (#243) och
+aktiverat 1 januari, se [journalen](releases/main-20270101/ACTIVATED.md). Inga nya data eller priser.
 
 # 2026-12-31: Affärer väljs på kartan i Alternativ D (på beta)
 
