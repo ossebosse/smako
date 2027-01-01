@@ -243,6 +243,12 @@ accepterar endast belagd explicit false, bevarar saknat fält och stoppar true,
 null eller fel typ. Kampanjkonflikten är källevidens, inte ett trasigt
 medlemspris-ID. Två stabilt återgivna skilda erbjudanden tillåts redan.
 
+Hemköp byter kampanjer någon gång natten till måndag. Den 28 december 2026 lästes
+Lunds två nätbutiker 03:17–03:43 och fick förra veckans kampanjer, som redan var slut;
+Malmös lästes från 04:11 och fick de nya. Ett sortiment som lästs före klockan sex och
+där mer än en tiondel av kampanjerna med slutdatum redan var slut läses därför om, tidigast
+en timme senare (`read_again_for_the_new_week`).
+
 Hemköps `hemkop-parser-v1.4-delegated-context` bevarar från 2026-10-18 de
 ursprungliga butikskontextdokumenten även när en katalogsida delegeras till
 den gemensamma Axfood-parsern. Komplett hämtning följd av noll parsade produkter

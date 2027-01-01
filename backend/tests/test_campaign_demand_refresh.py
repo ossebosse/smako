@@ -94,7 +94,8 @@ def test_municipal_catalogs_missing_from_first_artifact_remain_scheduled(tmp_pat
     database = tmp_path / 'base.sqlite'
     with sqlite3.connect(database) as db:
         db.executescript('CREATE TABLE catalog_snapshots(id,state,is_active,coverage,promoted_at); '
-                         'CREATE TABLE source_products(catalog_snapshot_id,chain,store_external_id,fetched_at);')
+                         'CREATE TABLE source_products(catalog_snapshot_id,chain,store_external_id,fetched_at); '
+                         'CREATE TABLE promotions(catalog_snapshot_id,valid_to);')
         db.execute("INSERT INTO catalog_snapshots VALUES ('coop-1','promoted',1,'full_catalog',?)", (now.isoformat(),))
         db.execute("INSERT INTO source_products VALUES ('coop-1','coop','730400',?)", (now.isoformat(),))
     env = {'MUNICIPAL_COLLECTION_SCOPE_PATH': str(tmp_path / 'registry.json'),

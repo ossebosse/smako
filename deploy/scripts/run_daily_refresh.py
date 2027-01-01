@@ -499,6 +499,7 @@ def demand_refresh_plan(*, now: datetime, environment=None) -> dict:
 
     from grocery_data.app.services.campaign_refresh_policy import (
         base_fetch_due,
+        read_again_for_the_new_week,
         scheduled_source_times,
         twice_weekly,
     )
@@ -590,6 +591,11 @@ def demand_refresh_plan(*, now: datetime, environment=None) -> dict:
                 item.setdefault('contexts', {})[prov['provider_store_id']] = {
                     'snapshots': [row[0]] if row and row[1] else [],
                     'observed_at': row[1] if row and row[1] else None}
+                if row and row[1]:
+                    again = read_again_for_the_new_week(datetime.fromisoformat(row[1]), [end for (end,) in db.execute(
+                        'SELECT valid_to FROM promotions WHERE catalog_snapshot_id=? AND valid_to IS NOT NULL', (row[0],))])
+                    if again:
+                        item['contexts'][prov['provider_store_id']]['read_again_at'] = again.isoformat()
             if row and row[1]:
                 item['observations'].append(row[1]); item['snapshots'].append(row[0])
             else:
@@ -628,6 +634,8 @@ def demand_refresh_plan(*, now: datetime, environment=None) -> dict:
                 context_due = base_fetch_due(datetime.fromisoformat(stamp), now=now,
                     campaign_at=campaign_at, environment=env, catch_up=True) if stamp else base_fetch_due(
                         None, now=now, environment=env, catch_up=True)
+                if context.get('read_again_at'):
+                    context_due = min(context_due, max(now, datetime.fromisoformat(context['read_again_at'])))
                 context_retry = state.get('source_context_retries', {}).get(key, {}).get(identity)
                 if context_retry and context_retry['snapshots'] == context['snapshots']:
                     context_due = max(context_due, datetime.fromisoformat(context_retry['retry_at']))
