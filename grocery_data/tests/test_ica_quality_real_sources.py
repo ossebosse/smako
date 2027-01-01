@@ -5,24 +5,29 @@ import pytest
 
 from grocery_data.app.connectors.ica.parser import IcaParser
 from grocery_data.app.domain import RawBatch, SourceStore
+from grocery_data.app.domain.purchase_terms import PurchaseTerms
 from grocery_data.app.services.ica_area_offers import offer_store_proposal
 
 
-@pytest.mark.parametrize('account,bms,parsed,rejected', [
-    ('1004598', '15172', 56, {'5004133713', '5004224693', '5004224713'}),
-    ('1004339', '2774', 45, {'5004125026', '2005238259', '2005464327', '5004125029'}),
+@pytest.mark.parametrize('account,bms,parsed,drinks', [
+    ('1004598', '15172', 59, {'5004133713', '5004224693', '5004224713'}),
+    ('1004339', '2774', 49, {'5004125026', '2005238259', '2005464327', '5004125029'}),
 ])
-def test_real_deposit_unknown_remains_quarantined_without_changing_denominator(account, bms, parsed, rejected):
+def test_real_drinks_with_a_deposit_are_shown_and_never_planned_without_their_exact_kind(account, bms, parsed, drinks):
     raw = RawBatch.model_validate_json((Path(__file__).parent / 'fixtures/ica/area-20260916' / f'{account}.json').read_bytes())
     store = SourceStore(chain='ica', external_id=account, name='Fixture source store', city='Lund',
                         raw_reference='fixture', coverage='offers_only', source_fields={'store_id': bms})
     result = IcaParser().parse_catalog(raw, ['saved-public-response'], store)
     assert len(result.products) == parsed
-    assert {f.sample['id'] for f in result.failures} == rejected
-    assert all(f.error_message.startswith('deposit_amount_unverified:') for f in result.failures)
-    assert parsed / (parsed + len(rejected)) < .95
+    assert not result.failures
+    shown = {p.external_product_id: p.offers[0].source_payload for p in result.products if p.external_product_id in drinks}
+    assert set(shown) == drinks
+    for payload in shown.values():
+        terms = PurchaseTerms.model_validate(payload['purchase_terms'])
+        assert terms.variant_selection == 'required' and terms.usage not in {'exact', 'estimated'}
+        # No amount is said without a basis: either the estimate with its assumption, or unknown.
+        assert bool(payload.get('deposit_unknown')) != bool(payload.get('estimatedDeposit'))
     assert all(p.fetched_at == raw.documents[0].fetched_at for p in result.products)
-    assert not rejected & {p.external_product_id for p in result.products}
 
 
 def test_store_proposal_requires_complete_verified_inventory_and_keeps_failed_stores():
