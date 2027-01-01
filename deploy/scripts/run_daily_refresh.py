@@ -1283,6 +1283,19 @@ def main() -> int:
     return code
 
 
+def _tidy() -> None:
+    """Remove and pack what nobody needs, when it is time. It may hold the lock for over ten minutes.
+
+    On 2027-01-01 it began at 09:32 and eighteen municipalities waited for it with the day's lists.
+    """
+    from deploy.scripts.storage_maintenance import run_due_locked
+
+    try:
+        run_due_locked()
+    except Exception as exc:  # noqa: BLE001 - it is tried again at the next pass
+        print(json.dumps({'storage_maintenance': 'failed', 'error_type': type(exc).__name__}), flush=True)
+
+
 def _one_pass(*, follows: bool = False) -> tuple[int | None, bool]:
     """Take the lock, do what is due and give it back. Returns the exit code and whether lists are left.
 
@@ -1323,10 +1336,11 @@ def _refresh_under_lock(left: list[dict[str, Any]], *, follows: bool) -> int | N
             }
         )
         return 2
+    demand = os.getenv('DEMAND_REFRESH_ENABLED', 'false').casefold() == 'true'
     try:
         # A lock collision at the daily backup time must not lose a whole day.
         # The existing worker retries under this same lease before source work.
-        if os.getenv('DEMAND_REFRESH_ENABLED', 'false').casefold() == 'true':
+        if demand:
             from deploy.scripts.backup_schedule import run_due_locked
             backup = run_due_locked(now=started_at)
             if backup is not None:
@@ -1404,7 +1418,11 @@ def _refresh_under_lock(left: list[dict[str, Any]], *, follows: bool) -> int | N
             return _run_demand_locked(operations_lock, started_at=started_at)
         return _run_locked(operations_lock, started_at=started_at)
     finally:
-        operations_lock.release()
+        try:
+            if demand and not left:
+                _tidy()
+        finally:
+            operations_lock.release()
 
 
 if __name__ == "__main__":

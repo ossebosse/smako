@@ -47,6 +47,8 @@ befintligt driftlås och körs vid schedulerstart, före backupens utrymmeskontr
 efter backup för rotation, samt högst var sjätte timme via ordinarie
 refresh-arbetare. Ingen ytterligare timer behövs. Aktiveringsstatus dokumenteras
 separat; att filerna finns i Git ändrar inte en redan körande scheduler.
+Sedan 1 januari 2027 körs den sist i ordinarie uppdatering, och först när inga prislistor
+väntar: packningen håller låset i över tio minuter och arton kommuner fick vänta på den.
 
 | Innehåll | Policy |
 | --- | --- |

@@ -334,11 +334,13 @@ def test_the_next_pass_follows_at_once_while_lists_are_left(root, scope, monkeyp
     monkeypatch.setattr(runner, "_run_demand_locked", lambda lock, *, started_at: events.append(os.environ["REFRESH_CITY"]) or 0)
     monkeypatch.setattr(runner, "_refresh_queue_served", lambda lock, scopes: next(passes))
     monkeypatch.setattr(runner, "_write_status", lambda value: events.append(value["status"]))
+    monkeypatch.setattr("deploy.scripts.storage_maintenance.run_due_locked", lambda: events.append("tidy") or 1 / 0)
 
     # Every pass begins with the backup and Malmö, and the lock is free in between. The failure is what is answered.
+    # Tidying waits until no list is left, and what goes wrong there stops nothing.
     each = ["lock", "backup", "Malmö"]
     assert runner.main() == 1
-    assert events == [*each, "complete", "free", 20, *each, "failed", "free", 20, *each, "complete", "free"]
+    assert events == [*each, "complete", "free", 20, *each, "failed", "free", 20, *each, "complete", "tidy", "free"]
 
     # Somebody took the lock in between: nothing is written over what it does, and it is not waited for.
     events.clear()
