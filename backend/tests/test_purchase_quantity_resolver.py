@@ -216,6 +216,18 @@ def test_sold_by_weight_prorates_rate_instead_of_buying_one_kilo() -> None:
     assert pepper.package_quantity is None
 
 
+def test_a_weight_limit_per_household_is_never_exceeded() -> None:
+    """Willys, 26 December 2026: "Max 3 kg/hushåll" on honungsmelon for 19.90 a kilo."""
+    product = semantics(
+        sale_model=SaleModel.SOLD_BY_WEIGHT,
+        sale_price=19.9,
+        sale_unit="kg",
+        purchase_terms={"source_reference": "ad", "purchase_form": "loose_weight", "maximum_purchase_g": 3000},
+    )
+    assert PurchaseQuantityResolver().resolve(product, required_quantity=3, required_unit="kg").total_price == Decimal("59.70")
+    assert not PurchaseQuantityResolver().resolve(product, required_quantity=Decimal("3.1"), required_unit="kg").resolved
+
+
 def test_explicit_sale_rate_takes_precedence_over_comparison_rate() -> None:
     product = semantics(
         sale_model=SaleModel.SOLD_BY_WEIGHT,

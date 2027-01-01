@@ -31,6 +31,8 @@ class PurchaseTerms(BaseModel):
     approximate_package_g: float | None = Field(default=None, gt=0)
     minimum_package_g: float | None = Field(default=None, gt=0)
     maximum_package_g: float | None = Field(default=None, gt=0)
+    # "Max 3 kg/hushåll" for food weighed in the shop.
+    maximum_purchase_g: float | None = Field(default=None, gt=0, exclude_if=lambda v: v is None)
     quantity_basis: Literal[
         "source_approximation", "source_interval", "source_exact", "requirement", "unknown"
     ] = "unknown"
@@ -67,6 +69,8 @@ class PurchaseTerms(BaseModel):
             self.minimum_package_g is None or self.maximum_package_g < self.minimum_package_g
         ):
             raise ValueError("invalid documented package interval")
+        if self.maximum_purchase_g is not None and self.purchase_form != "loose_weight":
+            raise ValueError("a weight cap applies to food sold by weight")
         if self.identity_scope == "campaign_group" and self.variant_selection != "required":
             raise ValueError("an open campaign group is not a resolved product")
         return self

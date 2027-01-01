@@ -122,6 +122,8 @@ class WillysFlyerConnector(WillysConnector):
                     identity = f"flyer:{self.review['pdf_sha256'][:16]}:{ad['page']}:{hashlib.sha256(ad['text'].encode()).hexdigest()[:16]}:{vi}"
                 if (ad.get('purchase_terms') or {}).get('identity_scope') == 'campaign_group':
                     identity += ':group'
+                if ad.get('tier'):
+                    identity += f":{ad['tier']}for"
                 offer = SourceOffer(external_id=identity,
                     type='multibuy' if ad['required_packages'] > 1 else 'member_price' if ad['member_only'] else 'sale_price',
                     price=ad['price'], quantity=ad['required_packages'], member_only=ad['member_only'],
@@ -206,8 +208,10 @@ class AutomaticWillysFlyerConnector(WillysFlyerConnector):
                 legacy = None
             if legacy:
                 for old in legacy['ads']:
-                    same = next((a for a in review['ads'] if a['page'] == old['page'] and a['bbox'] == old['bbox']
-                                 and flat(a['text']) == flat(old['text'])), None)
+                    # A block that held a price label as well as the caption is now read as two.
+                    same = next((a for a in review['ads'] if a['page'] == old['page'] and (
+                        a['bbox'] == old['bbox'] and flat(a['text']) == flat(old['text'])
+                        or a['bbox'] != old['bbox'] and flat(a['text']) in flat(old['text']))), None)
                     open_same = bool(same and (same.get('purchase_terms') or {}).get('variant_selection') == 'required')
                     if same and same['status'] == 'qualified' and not open_same:
                         continue
