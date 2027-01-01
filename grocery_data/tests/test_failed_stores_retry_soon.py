@@ -14,6 +14,7 @@ from grocery_data.app.services.campaign_refresh_policy import (
     base_fetch_due,
     daily_offer_times,
     failure_retry_at,
+    read_again_for_the_new_week,
 )
 
 MON = {"PRICE_COLLECTION_CADENCE": "mon_thu", "PRICE_BASE_COLLECTION_DAYS": "Mon"}
@@ -65,6 +66,7 @@ def demand(monkeypatch, tmp_path):
     with sqlite3.connect(db) as c:
         c.executescript("CREATE TABLE catalog_snapshots(id,state,is_active,coverage,promoted_at);"
                         "CREATE TABLE source_products(catalog_snapshot_id,chain,store_external_id,fetched_at);"
+                        "CREATE TABLE promotions(catalog_snapshot_id,valid_to);"
                         "CREATE TABLE collector_runs(chain,started_at,error_summary,scope);")
         for store, at in (("4224", local(2026, 12, 21, 4, 0)), ("4123", local(2026, 12, 17, 3, 20))):
             c.execute("INSERT INTO catalog_snapshots VALUES (?,'promoted',1,'full_catalog',?)", (store, at.isoformat()))
@@ -100,6 +102,41 @@ def test_only_the_failed_store_is_fetched_again_after_its_wait(demand):
     state.write_text(json.dumps(saved))
     assert not runner.demand_refresh_plan(now=noon + timedelta(minutes=10), environment=env)["due_sources"]
     assert runner.demand_refresh_plan(now=noon + timedelta(minutes=16), environment=env)["due_sources"] == ["hemkop"]
+
+
+def test_a_range_read_before_the_shop_changed_campaigns_is_read_again(demand):
+    """2026-12-28: Lund's two Hemköp were read before the new week's campaigns were shown, and had none all week."""
+    env, db, state = demand
+    friday = local(2026, 12, 25, 15, 0)
+    with sqlite3.connect(db) as c:
+        c.execute("UPDATE catalog_snapshots SET promoted_at=?", (local(2026, 12, 21, 3, 32).isoformat(),))
+        c.execute("UPDATE source_products SET fetched_at=?", (local(2026, 12, 21, 3, 17).isoformat(),))
+        c.executemany("INSERT INTO promotions VALUES (?,?)", [
+            *[("4123", "2026-12-20")] * 176, *[("4123", "2027-01-17")] * 84, *[("4123", None)] * 785,
+            *[("4224", "2026-12-27")] * 158, *[("4224", "2027-01-17")] * 110])
+    early = runner.demand_refresh_plan(now=local(2026, 12, 21, 4, 0), environment=env)
+    assert not early["due_sources"]  # Not at once: the shop needs time to change.
+    plan = runner.demand_refresh_plan(now=friday, environment=env)
+    assert plan["sources"]["hemkop"]["due_store_ids"] == ["4123"] and plan["due_sources"] == ["hemkop"]
+
+    # A failed try waits as every other, and a new reading ends it, whatever it shows.
+    saved = plan["state"]
+    runner._record_context_retries(saved, "hemkop", plan["sources"]["hemkop"], plan["sources"]["hemkop"], friday, since=friday)
+    state.write_text(json.dumps(saved))
+    assert not runner.demand_refresh_plan(now=friday + timedelta(minutes=10), environment=env)["due_sources"]
+    with sqlite3.connect(db) as c:
+        c.execute("UPDATE source_products SET fetched_at=? WHERE store_external_id='4123'", (friday.isoformat(),))
+    assert not runner.demand_refresh_plan(now=friday + timedelta(hours=2), environment=env)["due_sources"]
+
+
+def test_only_a_reading_in_the_night_with_campaigns_already_over_is_done_again():
+    night = local(2026, 12, 28, 3, 17)
+    old, new = ["2026-12-27"] * 176 + ["2027-01-17"] * 84, ["2026-12-31"] * 15 + ["2027-01-03"] * 158
+    assert read_again_for_the_new_week(night, old) == night + timedelta(hours=1)
+    assert read_again_for_the_new_week(night, new) is None
+    assert read_again_for_the_new_week(night, [*new, *["2026-12-27"] * 17]) is None  # A few left behind are no old week.
+    assert read_again_for_the_new_week(night, []) is None
+    assert read_again_for_the_new_week(local(2026, 12, 28, 6, 30), old) is None
 
 
 def test_a_store_that_refused_us_waits_for_the_night(demand):

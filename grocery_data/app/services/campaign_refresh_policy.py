@@ -140,6 +140,26 @@ def scheduled_source_times(rows, *, state, now, environment=None):
     return scheduled_fetch_due(datetime.fromisoformat(checked) if checked else None, now=now)
 
 
+NEW_WEEK_SHOWN = time(6)
+
+
+def read_again_for_the_new_week(observed_at: datetime, ends: list[str]) -> datetime | None:
+    """When a whole range that was read too early in the night is read again, else None.
+
+    Hemköp changes its campaigns some time in the night to Monday. On 2026-12-28 Lund's two shops
+    were read 03:17-03:43 and got last week's 339 campaigns, all over the day before; Malmö's were
+    read from 04:11 and got the new ones. Lund then had no ordinary campaigns all week.
+
+    ``ends`` is the last day of every campaign that has one. A range read after six in the morning
+    is never read again for this: then what the shop shows is what there is.
+    """
+    read = observed_at.astimezone(STOCKHOLM)
+    over = sum(date.fromisoformat(end[:10]) < read.date() for end in ends)
+    if over * 10 <= len(ends) or read.time() >= NEW_WEEK_SHOWN:
+        return None
+    return observed_at + timedelta(hours=1)
+
+
 def campaign_schedule(windows: list[dict], *, now: datetime, failed_attempts: int = 0) -> dict:
     if now.tzinfo is None:
         raise ValueError('aware clock required')
