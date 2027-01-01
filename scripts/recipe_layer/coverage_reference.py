@@ -34,6 +34,7 @@ VARIATION_BASES_REVIEW = Path('docs/reviews/variation-bases-20261121/library-tra
 FLEX_REVIEW = Path('docs/reviews/flex-dinners-20261125/library-transition.json')
 PROTEIN_REVIEW = Path('docs/reviews/protein-dinners-20261125/library-transition.json')
 VARIED_REVIEW = Path('docs/reviews/varied-proteins-20261126/library-transition.json')
+BLOCKED_REVIEW = Path('docs/reviews/blocked-ingredients-20270101/recipe-review.json')
 
 
 def checked_successor_bytes(review):
@@ -145,7 +146,7 @@ def reviewed_recipe_transition(scope, compared_scope, variants):
     if digest(before) != scope['recipe_ids_sha256'] or len(set(before)) != len(before):
         raise ValueError('Changed coverage comparison scope: unreviewed recipe transition')
     paths = (MINT_REVIEW, EGG_REVIEW, MINT_LEAF_REVIEW, CORN_REVIEW, TOP_FIVE_REVIEW, EXPANSION_REVIEW, ROUND2_REVIEW, ROUND3_REVIEW, ROUND4_REVIEW, LANGUAGE_REVIEW, LANGUAGE_FOLLOWUP_REVIEW, MALMO_REVIEW, CHEAP_BASES_REVIEW, NAMES_REVIEW, CORE_NAMES_REVIEW, VARIATION_BASES_REVIEW,
-             FLEX_REVIEW, PROTEIN_REVIEW, VARIED_REVIEW)
+             FLEX_REVIEW, PROTEIN_REVIEW, VARIED_REVIEW, BLOCKED_REVIEW)
     reviews = [(path, json.loads(path.read_bytes())) for path in paths if path.exists()]
     pending = [(scope['manifest_sha256'], before)]
     visited = set()
@@ -170,7 +171,7 @@ def reviewed_recipe_transition(scope, compared_scope, variants):
             if path == LANGUAGE_FOLLOWUP_REVIEW:
                 from rewrite_recipe_language_followup import checked_transition
                 checked_transition(review)
-            if path == MALMO_REVIEW:
+            if path in {MALMO_REVIEW, BLOCKED_REVIEW}:
                 checked_successor_bytes(review)
             if path == NAMES_REVIEW:
                 from rename_dinners_20261120 import checked_transition as names_transition
@@ -187,7 +188,8 @@ def reviewed_recipe_transition(scope, compared_scope, variants):
             # transition is checked above; the original 2,200-ID scope stays fixed.
             # The Malmö review also replaced one variant outside the imported
             # scope; its exact successor bytes are checked above.
-            if (path not in {LANGUAGE_REVIEW, LANGUAGE_FOLLOWUP_REVIEW, MALMO_REVIEW, NAMES_REVIEW, CORE_NAMES_REVIEW, FLEX_REVIEW} and not set(replacements) <= set(ids)) or len(set(after)) != len(after):
+            if (path not in {LANGUAGE_REVIEW, LANGUAGE_FOLLOWUP_REVIEW, MALMO_REVIEW, NAMES_REVIEW, CORE_NAMES_REVIEW, FLEX_REVIEW,
+                         BLOCKED_REVIEW} and not set(replacements) <= set(ids)) or len(set(after)) != len(after):
                 raise ValueError('Changed coverage comparison scope: unreviewed recipe transition')
             pending.append((review['after_manifest_file_sha256'], after))
     raise ValueError('Changed coverage comparison scope: unreviewed manifest transition')
@@ -252,7 +254,8 @@ def imported_recipes():
                       ('malmo-unavailable-20261107/recipe-review.json', 'corrected'),
                       ('recipe-names-20261120/library-transition.json', 'corrected'),
                       ('recipe-names-core-20261121/library-transition.json', 'corrected'),
-                      ('flex-dinners-20261125/library-transition.json', 'corrected')]:
+                      ('flex-dinners-20261125/library-transition.json', 'corrected'),
+                      ('blocked-ingredients-20270101/recipe-review.json', 'corrected')]:
         for row in json.loads((Path('docs/reviews') / file).read_bytes())[key]:
             replacements[row['previous_id']] = row['runtime_id']
     active = {identity(r): r for r in current_recipes()}

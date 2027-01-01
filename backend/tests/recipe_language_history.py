@@ -32,7 +32,19 @@ def language_successors():
     core = json.loads((ROOT.parents[3] / "docs/reviews/recipe-names-core-20261121/library-transition.json").read_bytes())
     # The flex versions (2026-11-25) only add reviewed scaling ranges.
     flex = json.loads((ROOT.parents[3] / "docs/reviews/flex-dinners-20261125/library-transition.json").read_bytes())
-    return {r["previous_id"]: r for review in (language_review(), followup, malmo, names, core, flex) for r in review["corrected"]}
+    return {r["previous_id"]: r for review in (language_review(), followup, malmo, names, core, flex, blocked_review())
+            for r in review["corrected"]}
+
+
+@lru_cache(maxsize=1)
+def blocked_review():
+    """Dishes that now cook what the stores only sell raw or dry (2027-01-01)."""
+    return json.loads((ROOT.parents[3] / "docs/reviews/blocked-ingredients-20270101/recipe-review.json").read_bytes())
+
+
+def before_blocked_id(recipe_id):
+    """The version just before the blocked-ingredient review (2027-01-01)."""
+    return {r["runtime_id"]: r["previous_id"] for r in blocked_review()["corrected"]}.get(recipe_id, recipe_id)
 
 
 @lru_cache(maxsize=1)
@@ -43,6 +55,7 @@ def _flex_previous():
 
 def before_flex_id(recipe_id):
     """The version just before the reviewed scaling ranges (2026-11-25)."""
+    recipe_id = before_blocked_id(recipe_id)
     return _flex_previous().get(recipe_id, recipe_id)
 
 
