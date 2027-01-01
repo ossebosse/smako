@@ -11,6 +11,7 @@ import pytest
 from grocery_data.app.connectors.coop import CoopParser
 from grocery_data.app.connectors.coop.structured_offers import sanitized_response
 from grocery_data.app.domain import RawBatch, SourceStore
+from grocery_data.app.domain.purchase_terms import PurchaseTerms
 from grocery_data.app.normalization import ProductNormalizer
 from grocery_data.app.services.offer_rows import qualify_rows
 
@@ -35,7 +36,7 @@ def parse(account="3839", mutate=None):
     return parsed, approved, evidence
 
 
-@pytest.mark.parametrize("account,total,accepted", [("3839",135,93),("3815",356,246)])
+@pytest.mark.parametrize("account,total,accepted", [("3839",135,133),("3815",356,280)])
 def test_actual_full_denominator_row_approval_and_observation(account,total,accepted):
     original, approved, evidence = parse(account)
     assert not original.failures
@@ -69,7 +70,16 @@ def test_actual_member_variants_exclusions_pack_and_public_multibuy():
     assert flour.offers[0].valid_from == date(2026,9,21)
     assert flour.offers[0].valid_to == date(2026,9,27)
     soda = [p for p in original.products if p.offers[0].source_payload["deposit_text"]]
-    assert soda and not any(p.external_product_id in {q.external_product_id for q in approved.products} for p in soda)
+    # Shown with "+ pant". The size of the deposit is not said, so nothing is planned with the price.
+    assert soda and {p.external_product_id for p in soda} <= {p.external_product_id for p in approved.products}
+    assert {PurchaseTerms.model_validate(p.source_fields["purchase_terms"]).usage for p in soda} == {"blocked"}
+    # "99 kr/kg" for 900 g with 110 kr/kg as the comparison price: the two contradict each other.
+    held = [p for p in original.products if "comparison_price_conflict" in p.source_fields["purchase_blockers"]]
+    assert {p.name for p in held} == {"Kycklingbröstfilé", "Kycklinglårfilé"}
+    # A kilo price that does not say how the food is packed is shown, and never planned with.
+    cabbage = next(p for p in approved.products if p.name == "Vitkål")
+    terms = PurchaseTerms.model_validate(cabbage.source_fields["purchase_terms"])
+    assert (cabbage.sale_unit, cabbage.package_quantity, terms.purchase_form, terms.usage) == ("kg", None, "unresolved", "blocked")
 
 
 def test_actual_percentage_and_printed_regular_never_become_ordinary_purchase():
@@ -117,7 +127,7 @@ def one_ad_mutation(change):
     (lambda r:r.update(campaignEndDate="2026-09-21T12:00:00"),"subday_campaign_time_requires_review"),
     (lambda r:r["content"].update(description="Personligt erbjudande"),"additional_eligibility_requires_review"),
     (lambda r:r["content"].update(description="Gäller endast fredag"),"additional_eligibility_requires_review"),
-    (lambda r:r["content"].update(recyclingInformationText="Pant tillkommer."),"deposit_amount_unverified"),
+    (lambda r:r["content"].update(recyclingInformationText="Pant 1 kr per burk, gäller ej glas."),"deposit_amount_unverified"),
     (lambda r:r["content"].update(dealOfferLimitText="Max 2 per kund och dag"),"purchase_limit_unrecognized"),
     (lambda r:r["content"].update(description="Gäller ej ekologisk",onlineProductName="Ekologisk nötfärs"),"variant_excluded_by_campaign"),
 ])

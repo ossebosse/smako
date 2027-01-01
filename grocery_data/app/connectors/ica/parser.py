@@ -26,6 +26,7 @@ from grocery_data.app.domain import (
     SourceProduct,
     SourceStore,
 )
+from grocery_data.app.domain.identifiers import normalize_gtin
 from grocery_data.app.domain.purchase_terms import PurchaseTerms
 
 _NUMBER = re.compile(r"\d+(?:[.,]\d+)?")
@@ -33,7 +34,14 @@ _EXACT_AMOUNT = re.compile(
     r"^\s*(?:ca\s*)?(?P<amount>\d+(?:[.,]\d+)?)\s*(?P<unit>kg|g|ml|cl|dl|liter|l|st)\s*$",
     re.IGNORECASE,
 )
-_PACK = re.compile(r"^\s*(?P<count>\d+)\s*[- ]?pack\s*$", re.IGNORECASE)
+_PACK = re.compile(r"^\s*(?P<count>\d+)\s*[- ]?p(?:ack)?\s*$", re.IGNORECASE)
+# "2x80 g" is one package; "500 Gra" and "130 gr" are grams as some shops type them.
+_MULTIPLE = re.compile(r"^\s*(?P<count>\d+)\s*[x×]\s*(?P<one>\d.*)$", re.IGNORECASE)
+_TYPED_GRAMS = re.compile(r"(?<=\d)\s*gra?\s*$", re.IGNORECASE)
+# A day and a month. "70/90" shrimps to the kilo cannot be one.
+_DAY_MONTH = r"\b(?:0?[1-9]|[12]\d|3[01])/(?:0?[1-9]|1[0-2])\b"
+_COUNTER = re.compile(r"\blösvikt\b|\bfrån\s+(?:vår\s+)?(?:delikatess|fisk|kött|chark|ost|manuell)\w*", re.IGNORECASE)
+_HOUSEHOLD_ONLY = {"hem & fritid", "hälsa & skönhet"}
 _EXACT_COMPARISON = re.compile(
     r"^\s*(?P<price>\d+(?:[.,:]\d{1,2})?)\s*(?:kr|:-)?\s*/\s*"
     r"(?P<unit>kg|l|liter|st)\s*$",
@@ -78,7 +86,10 @@ def _normalise_amount(amount: Decimal, unit: str) -> tuple[Decimal, str]:
 
 
 def parse_package(value: object) -> tuple[Decimal | None, str | None]:
-    text = str(value or "").strip()
+    text = _TYPED_GRAMS.sub(" g", str(value or "").strip())
+    if several := _MULTIPLE.fullmatch(text):
+        amount, unit = parse_package(several["one"])
+        return (amount * int(several["count"]), unit) if amount and unit != "st" else (None, None)
     # A range or slash-separated gross/drained shorthand is not one exact package fact.
     if "-" in text and not _PACK.fullmatch(text) or "/" in text:
         return None, None
@@ -213,18 +224,26 @@ def _promotion(row: dict[str, Any]) -> SourceOffer:
         parsed_deposit = DepositContract.model_validate(deposit)
         if parsed_deposit.confidence != 'exact' or _exact_gtin(row.get('eans')) != parsed_deposit.gtin:
             raise IcaSchemaError('deposit_amount_unverified: exact deposit product variant mismatch')
-    estimated_deposit = None
+    estimated_deposit, deposit_unknown = None, False
     if re.search(r"pant", deposit_text, re.IGNORECASE) and deposit is None:
         estimated_deposit = estimate_swedish_deposit(details, deposit_text)
-        if estimated_deposit is None:
-            raise IcaSchemaError("deposit_amount_unverified: source advertises pant; "
-                                 "no usable package evidence for deposit estimate")
+        # Without evidence of the container the price is shown "+ pant" and never planned with.
+        deposit_unknown = estimated_deposit is None
     if re.search(r"personlig|kupong|aktivera|måndag|tisdag|onsdag|torsdag|fredag|"
-                 r"lördag|söndag|helg|\d{1,2}/\d{1,2}", safety_text, re.IGNORECASE):
+                 rf"lördag|söndag|helg|{_DAY_MONTH}", safety_text, re.IGNORECASE):
         raise IcaSchemaError("ICA offer requires review of date, audience or deposit condition")
-    cap = re.fullmatch(r"Max\s+(\d+)\s+(köp|förp\.?|st)\s*/\s*(hushåll|kund)\.?",
-                       restriction, re.IGNORECASE) if restriction else None
-    if restriction and cap is None:
+    limit = r"Max\s*(\d+(?:[.,]\d+)?)\s*(köp|förp\.?|st|kg)\s*(?:/|per)\s*(hushåll|kund)\b\.?"
+    # Some shops write the limit among the product information.
+    noted = re.search(limit, additional, re.IGNORECASE)
+    cap = re.fullmatch(limit, restriction, re.IGNORECASE) if restriction else noted
+    if restriction and cap is None or re.search(
+            r"\bmax\s*\d+\s*(?![%\d]).*\b(?:köp|hushåll|kund|person)\b", additional, re.IGNORECASE) and (
+            noted is None or noted.group(1, 2) != cap.group(1, 2)):
+        raise IcaSchemaError("ICA unrecognized purchase restriction")
+    weight_cap = None
+    if cap and cap.group(2).casefold() == "kg":
+        weight_cap, cap = float(_decimal(cap.group(1)) * 1000), None
+    elif cap and not cap.group(1).isdigit():
         raise IcaSchemaError("ICA unrecognized purchase restriction")
     if condition:
         raise IcaSchemaError("ICA additional eligibility condition requires review")
@@ -248,6 +267,8 @@ def _promotion(row: dict[str, Any]) -> SourceOffer:
         or None,
         source_payload={"benefit_type": kind, "unit_sign": mechanics.get("unitSign"),
                         "restriction": restriction, "condition": condition,
+                        **({"maximum_purchase_g": weight_cap} if weight_cap else {}),
+                        **({"deposit_unknown": True} if deposit_unknown else {}),
                         **({'reviewedDeposit': parsed_deposit.model_dump(mode='json')} if deposit is not None else {}),
                         **({'estimatedDeposit': estimated_deposit.model_dump(mode='json')} if estimated_deposit else {})},
     )
@@ -551,20 +572,31 @@ class IcaParser:
             row.get("comparisonPrice") or price_row.get("referencePriceText")
         )
         package_text = str(details.get("packageInformation") or "").strip() or None
-        package_quantity, package_unit = parse_package(package_text)
+        # A unit alone ("kg", "st") states no package.
+        stated = re.sub(r'^(?:kg|vikt|lv|lösvikt|st|[-,.])$', '', package_text or '', flags=re.IGNORECASE)
+        stated = re.sub(r'^ca\s*:\s*', 'ca ', stated, flags=re.IGNORECASE)
+        package_quantity, package_unit = parse_package(stated)
         category = _first_dict(row.get("category"))
         offer = _promotion(row)
         mechanics = _first_dict(row.get("parsedMechanics"))
         price_suffix = str(mechanics.get("value4") or "").strip().casefold()
         sold_by_weight = price_suffix in {"/kg", "kr/kg"}
         gtin = _exact_gtin(row.get('eans'))
+        try:
+            if gtin:
+                normalize_gtin(gtin)
+        except ValueError:
+            gtin = None  # A mistyped code names no item; the price itself is still clear.
         variant_ids = [str(e.get('id') or '') for e in row.get('eans', []) if isinstance(e, dict)]
         multiple_variants = len(variant_ids) > 1 and len(set(variant_ids)) == len(variant_ids)
         open_group = multiple_variants and not sold_by_weight
-        approximate = bool(package_text and re.match(r'^ca\s*\d', package_text, re.IGNORECASE))
+        approximate = bool(re.match(r'^ca\s*\d', stated, re.IGNORECASE))
         terms = None
-        interval = re.fullmatch(r'ca\s*(\d+(?:[,.]\d+)?)\s*[-–]\s*(\d+(?:[,.]\d+)?)\s*(kg|g)', package_text or '', re.IGNORECASE)
-        if sold_by_weight and approximate and interval:
+        group = category.get('articleGroupName', '').casefold()
+        interval = re.fullmatch(r'(?:ca\s*)?(\d+(?:[,.]\d+)?)\s*[-–]\s*(\d+(?:[,.]\d+)?)\s*(kg|g|ml|cl|dl|l)', stated, re.IGNORECASE)
+        spoken = ' '.join(str(details.get(k) or '') for k in ['name', 'packageInformation', 'customerInformation', 'disclaimer'])
+        proven = bool(gtin or multiple_variants)
+        if proven and sold_by_weight and interval and interval[3].casefold() in {'kg', 'g'}:
             minimum, _ = _normalise_amount(_decimal(interval[1]), interval[3])
             maximum, _ = _normalise_amount(_decimal(interval[2]), interval[3])
             terms = PurchaseTerms(source_reference=reference, purchase_form='variable_package',
@@ -574,19 +606,42 @@ class IcaParser:
                 identity_scope='campaign_group', variant_selection='required',
                 eligible_variant_ids=tuple(variant_ids), complete_group_size=offer.quantity or 1)
             package_quantity, package_unit, gtin = None, None, None
-        elif (gtin or multiple_variants) and sold_by_weight and approximate and package_quantity and package_unit == 'g':
+        elif proven and sold_by_weight and package_quantity and package_unit == 'g':
+            # Sold per kilo, so a stated weight is what one usually weighs, with or without "ca".
             terms = PurchaseTerms(source_reference=reference, purchase_form='variable_package',
                 approximate_package_g=float(package_quantity), quantity_basis='source_approximation')
-        elif (gtin and sold_by_weight and not package_text and not offer.max_quantity
-              and (category.get('articleGroupName', '').casefold() == 'frukt & grönt'
-                   or re.search(r'\blösvikt\b', ' '.join(str(details.get(k) or '') for k in
-                       ['name', 'packageInformation', 'customerInformation', 'disclaimer']), re.IGNORECASE))):
-            terms = PurchaseTerms(source_reference=reference, purchase_form='loose_weight', quantity_basis='requirement')
+        elif (proven and sold_by_weight and not stated and not offer.max_quantity
+              # Kinds of one food ("Svenska äpplen"), never two foods under one price.
+              and (gtin or not re.search(r',|/|&|\beller\b|\balt\b|\boch\b', name))
+              and (group == 'frukt & grönt' or _COUNTER.search(spoken))):
+            terms = PurchaseTerms(source_reference=reference, purchase_form='loose_weight', quantity_basis='requirement',
+                maximum_purchase_g=offer.source_payload.get('maximum_purchase_g'))
         elif gtin and not sold_by_weight and package_quantity and not approximate:
             terms = PurchaseTerms(source_reference=reference,
                 purchase_form='piece' if package_unit=='st' and package_quantity==1 else 'fixed_package',
                 quantity_basis='source_exact', complete_group_size=offer.quantity or 1)
-        if terms and sold_by_weight and multiple_variants:
+        elif (gtin and not sold_by_weight and group == 'frukt & grönt'
+              and (not stated or interval and interval[3].casefold() == 'g')):
+            # One fruit at a price per piece; "140-175 g" is what one weighs.
+            package_quantity, package_unit = Decimal(1), 'st'
+            terms = PurchaseTerms(source_reference=reference, purchase_form='piece',
+                quantity_basis='source_exact', complete_group_size=offer.quantity or 1)
+        if terms and offer.source_payload.get('maximum_purchase_g') and terms.purchase_form != 'loose_weight':
+            terms = None  # A limit in kilos on something sold in packages.
+        shown_only = False
+        if not terms and offer.price and group not in _HOUSEHOLD_ONLY and (
+                sold_by_weight or offer.source_payload.get('deposit_unknown')
+                or offer.source_payload.get('maximum_purchase_g') or not (gtin and package_quantity)):
+            # The price is clear, but not how the food is packed or exactly which item it is.
+            shown_only = True
+            sizes = sorted(_normalise_amount(_decimal(interval[i]), interval[3]) for i in (1, 2)) if interval else None
+            terms = PurchaseTerms(source_reference=reference, purchase_form='unresolved' if sold_by_weight else 'fixed_package',
+                identity_scope='campaign_group', variant_selection='required',
+                eligible_variant_ids=tuple(variant_ids) if multiple_variants else (), complete_group_size=offer.quantity or 1,
+                **({'variant_package_minimum': float(sizes[0][0]), 'variant_package_maximum': float(sizes[1][0]),
+                    'variant_package_unit': sizes[0][1], 'quantity_basis': 'source_interval'} if sizes and not sold_by_weight else {}))
+            package_quantity, package_unit, gtin = None, None, None
+        if terms and sold_by_weight and multiple_variants and not shown_only:
             terms = terms.model_copy(update={'identity_scope': 'campaign_group', 'variant_selection': 'required',
                 'eligible_variant_ids': tuple(variant_ids), 'uniform_weight_rate': True})
             gtin = None
@@ -595,6 +650,8 @@ class IcaParser:
         if terms and (offer.source_payload.get('estimatedDeposit') or offer.source_payload.get('reviewedDeposit')):
             terms = terms.model_copy(update={'deposit_status': 'estimated_separately'
                 if offer.source_payload.get('estimatedDeposit') else 'verified_separately'})
+        if terms and offer.source_payload.get('deposit_unknown'):
+            terms = terms.model_copy(update={'deposit_status': 'unknown'})
         terms_data = terms.model_dump(mode='json') if terms else None
         if terms:
             offer = offer.model_copy(update={'source_payload':{**offer.source_payload,
@@ -629,7 +686,7 @@ class IcaParser:
             package_unit=package_unit,
             # An explicit fixed package is a sales unit even when only the
             # conditional price is observed; no ordinary price is implied.
-            sale_unit="kg" if sold_by_weight else "st" if open_group or regular_price or package_quantity else None,
+            sale_unit="kg" if sold_by_weight else "st" if terms or regular_price or package_quantity else None,
             offers=(offer,),
             availability=None,
             basket_type="ST" if terms and terms.purchase_form=='variable_package' else "VIKT" if sold_by_weight else None,

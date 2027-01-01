@@ -31,8 +31,8 @@ class ReplayClock(datetime):
         return value.astimezone(tz) if tz else value.replace(tzinfo=None)
 
 
-@pytest.mark.parametrize("account,accepted", [("3839",93),("3815",246)], ids=["3839-44", "3815-77"])
-async def test_real_own_universe_checkout_and_audit(tmp_path,monkeypatch,account,accepted):
+@pytest.mark.parametrize("account,accepted,health", [("3839",133,'healthy'),("3815",280,'degraded')], ids=["3839", "3815"])
+async def test_real_own_universe_checkout_and_audit(tmp_path,monkeypatch,account,accepted,health):
     for name in ["grocery_data.app.api.common", "grocery_data.app.api.catalog", "grocery_data.app.services.freshness",
                  "app.providers.own", "app.models.product", "grocery_data.app.domain.promotion_pricing",
                  "grocery_data.app.services.fixed_checkout_price"]:
@@ -46,7 +46,7 @@ async def test_real_own_universe_checkout_and_audit(tmp_path,monkeypatch,account
     result=await collector.collect_area(connector,GeographicArea(city=store.city),
                                        scope_key=f"{store.city.casefold()}:coop:{account}:offer-rows")
     assert result.promoted and result.metrics.products_parsed==accepted
-    assert result.status.value=='broken'  # full snapshot health remains visible
+    assert result.status.value==health  # full snapshot health remains visible
     assert connector.row_acceptance['complete'] is False
     app=FastAPI();app.state.session_factory=factory;app.include_router(catalog_router)
     async with httpx.AsyncClient(base_url='http://isolated.test',transport=httpx.ASGITransport(app=app)) as client:

@@ -120,7 +120,7 @@ def row_blockers(product) -> list[str]:
         if not bound and product.package_unit == "st" and product.package_quantity == 1:
             reasons.append("piece_purchase_contract_not_supported")
         if (fields.get("coop_physical_policy") not in COOP_POLICIES
-                or (not open_group and fields.get("variant_count") != 1) or not fields.get("source_variant_id")
+                or (not open_group and (fields.get("variant_count") != 1 or not fields.get("source_variant_id")))
                 or not product.external_product_id):
             reasons.append("exact_source_variant_unverified")
     elif open_group:

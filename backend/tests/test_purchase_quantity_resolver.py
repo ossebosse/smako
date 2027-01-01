@@ -228,6 +228,20 @@ def test_a_weight_limit_per_household_is_never_exceeded() -> None:
     assert not PurchaseQuantityResolver().resolve(product, required_quantity=Decimal("3.1"), required_unit="kg").resolved
 
 
+def test_a_weight_limit_counts_the_heaviest_pieces_the_shop_may_have() -> None:
+    """Coop, 1 January 2027: fillet of beef, about 1600-2000 g, at most 4 kg per household."""
+    product = semantics(
+        sale_model=SaleModel.VARIABLE_WEIGHT_PACKAGE,
+        sale_price=369,
+        sale_unit="kg",
+        purchase_terms={"source_reference": "ad", "purchase_form": "variable_package", "quantity_basis": "source_interval",
+                        "minimum_package_g": 1600, "maximum_package_g": 2000, "maximum_purchase_g": 4000},
+    )
+    bought = PurchaseQuantityResolver().resolve(product, required_quantity=3, required_unit="kg")
+    assert bought.packages_needed == 2 and bought.total_price == Decimal("1180.80")
+    assert not PurchaseQuantityResolver().resolve(product, required_quantity=Decimal("3.3"), required_unit="kg").resolved
+
+
 def test_explicit_sale_rate_takes_precedence_over_comparison_rate() -> None:
     product = semantics(
         sale_model=SaleModel.SOLD_BY_WEIGHT,

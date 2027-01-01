@@ -131,7 +131,9 @@ class IcaEstimateTests(unittest.TestCase):
     def test_no_loose_meat_inference_or_wrong_store(self):
         row = copy.deepcopy(ROWS['Purjolök'])
         row['category']['articleGroupName'] = 'Färskvaror'
-        self.assertIn('weight_purchase_form_unproven', row_blockers(parse(row)))
+        # The price per kilo is shown, but nothing is planned with it.
+        terms = PurchaseTerms.model_validate(parse(row).source_fields['purchase_terms'])
+        self.assertEqual((terms.purchase_form, terms.usage), ('unresolved', 'variant_selection_required'))
         row['stores'] = [{'BMSStoreId': 'wrong', 'storeInd': True}]
         with self.assertRaises(ValueError):
             parse(row)

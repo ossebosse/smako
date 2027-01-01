@@ -69,11 +69,19 @@ class PurchaseTerms(BaseModel):
             self.minimum_package_g is None or self.maximum_package_g < self.minimum_package_g
         ):
             raise ValueError("invalid documented package interval")
-        if self.maximum_purchase_g is not None and self.purchase_form != "loose_weight":
+        if self.maximum_purchase_g is not None and self.purchase_form not in {"loose_weight", "variable_package", "unresolved"}:
             raise ValueError("a weight cap applies to food sold by weight")
         if self.identity_scope == "campaign_group" and self.variant_selection != "required":
             raise ValueError("an open campaign group is not a resolved product")
         return self
+
+    @property
+    def price_is_clear(self) -> bool:
+        """The shop's price and conditions are known, so the campaign can be shown.
+
+        The size of a deposit, or how a food sold by weight is packed, may still be unstated. Then
+        ``usage`` is blocked and nothing is planned or bought with it."""
+        return not self.critical_blockers
 
     @property
     def usage(self) -> str:

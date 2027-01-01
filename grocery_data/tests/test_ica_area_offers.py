@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 import httpx
 import pytest
 
+from grocery_data.app.connectors.base import ConnectorFetchError
 from grocery_data.app.connectors.ica.client import IcaClient
 from grocery_data.app.connectors.ica.models import sanitized_initial_data_payload
 from grocery_data.app.connectors.ica.parser import IcaParser
@@ -159,11 +160,13 @@ def test_repeated_campaign_keeps_evidence_and_conflicts_are_quarantined(conflict
 def test_deposit_in_mechanic_suffix_is_not_silently_lost():
     row = offer()
     row["parsedMechanics"]["value4"] = "+ pant"
-    assert parse(row).failures
+    product, = parse(row).products
+    terms = product.source_fields["purchase_terms"]
+    # The price is shown with its deposit and is never planned with.
+    assert terms["deposit_status"] == "unknown" and product.offers[0].source_payload["deposit_unknown"] is True
 
 
 async def test_failed_discovery_retains_prior_stores_in_denominator(tmp_path):
-    from grocery_data.app.connectors.base import ConnectorFetchError
     from grocery_data.app.services.ica_area_offers import collect_area_offers, offer_store_proposal
     class Failed:
         async def fetch_physical_stores(self, area):
@@ -219,6 +222,41 @@ async def test_retained_store_page_offer_link_does_not_refetch_undue_prices(tmp_
     assert row['collection_status']=='not_due_retained' and row['row_approved_own']==7
     assert row['store']['source_fields']['offers_url']==previous['stores'][0]['offers_url']
     assert row['last_success_at']=='2026-09-28T09:00:00Z'
+
+@pytest.mark.parametrize('found', [True, False])
+async def test_a_shop_with_its_own_site_is_read_from_icas_offer_page(tmp_path, found):
+    """ICA Kvantum Liljeholmen, 1 January 2027: 69 offers, and the locator only links to icaliljeholmen.se."""
+    from grocery_data.app.services.ica_area_offers import collect_area_offers
+    official = store().model_copy(update={'name': 'ICA Kvantum Lilla Ön', 'source_fields': {'store_id': '15172',
+        'official_store_url': 'https://icalillaon.se/', 'offers_url': None}})
+    def page(kind, url, payload, status=200):
+        return RawFetch(chain='ica', kind=kind, method='GET', url=url, http_status=status, content_type='application/json',
+                        connector_version='fixture', payload=payload, fetched_at=datetime(2026, 9, 28, 10, tzinfo=UTC))
+    asked = []
+    class Parser(IcaParser):
+        def parse_physical_stores(self, *args, **kwargs):
+            return [official]
+    class Connector:
+        parser = Parser()
+        def parse_catalog(self, raw, references, shop):
+            return self.parser.parse_catalog(raw, references, shop)
+        async def fetch_physical_stores(self, area):
+            return RawBatch(chain='ica', documents=(page('physical_stores', 'https://www.ica.se/butiker/lund/', b'{}'),))
+        async def fetch_catalog(self, shop):
+            asked.append(shop.source_fields['offers_url'])
+            if not found:
+                raise ConnectorFetchError('ICA offers fetch failed', partial_batch=RawBatch(
+                    chain='ica', documents=(page('offers_page', asked[0], b'', 404),)))
+            return RawBatch(chain='ica', documents=(page('offers_page', asked[0], json.dumps({'offers': {'weeklyOffers': [offer()]}}).encode()),))
+        async def aclose(self):
+            pass
+    report = await collect_area_offers(GeographicArea(city='Lund'), tmp_path/'attempt', connector=Connector(),
+                                       collect_flyers=False, discover_flyers=False)
+    row = report['stores'][0]
+    assert asked == ['https://www.ica.se/erbjudanden/ica-kvantum-lilla-on-1004598/']
+    assert (row['collection_status'], row['offers_url'], row['parsed']) == (
+        ('success', asked[0], 1) if found else ('missing_integration', None, None))
+
 
 @pytest.mark.parametrize('identity', ['1003660', '1004598', 'future-municipality-store'])
 def test_same_official_offer_page_with_product_details_is_one_integration(identity):
@@ -320,6 +358,12 @@ async def test_a_shop_placed_since_the_last_time_is_read_even_when_only_others_a
             return RawBatch(chain="ica", documents=(RawFetch(chain="ica", kind="physical_stores", method="GET",
                 url="https://www.ica.se/butiker/stockholm/", http_status=200, content_type="application/json",
                 connector_version="fixture", payload=b"{}", fetched_at=datetime(2026, 12, 29, 9, tzinfo=UTC)),))
+
+        async def fetch_catalog(self, shop):  # ICA has no offer page for the shop with its own site.
+            raise ConnectorFetchError("no page", partial_batch=RawBatch(chain="ica", documents=(RawFetch(
+                chain="ica", kind="offers_page", method="GET", url=shop.source_fields["offers_url"], http_status=404,
+                content_type="text/html", connector_version="fixture", payload=b"",
+                fetched_at=datetime(2026, 12, 29, 9, tzinfo=UTC)),)))
 
         async def aclose(self):
             pass

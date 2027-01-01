@@ -403,6 +403,10 @@ class PurchaseQuantityResolver:
             )
 
         package_count = _ceil(required_base[0] / usable[0])
+        terms = product.purchase_terms
+        if terms and terms.maximum_purchase_g is not None and package_count * max(
+                package[0], _decimal(terms.maximum_package_g or package[0])) > _decimal(terms.maximum_purchase_g):
+            return self._unresolved(product, required, required_unit, "more than the campaign allows one household")
         purchased = package[0] * package_count
         purchased_usable = usable[0] * package_count
         rate = self._rate(product)
