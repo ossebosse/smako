@@ -311,6 +311,41 @@ def test_the_ordinary_refresh_takes_its_own_municipalities_before_the_queues(roo
     assert runner.main() == 0 and order == ["Malmö", ["Lund"]]
 
 
+def test_the_next_pass_follows_at_once_while_lists_are_left(root, scope, monkeypatch):
+    """2027-01-01: every half hour of lists was followed by a quarter of an hour of nothing."""
+    events, held = [], []
+
+    class Lease:
+        def acquire(self):
+            if held and held.pop(0):
+                raise runner.RefreshAlreadyRunningError("held")
+            events.append("lock")
+
+        def release(self):
+            events.append("free")
+
+    left = {"municipality_code": CODE, "city": "Lund", "exit_code": 0, "status": "next_pass"}
+    passes = iter([[left], [{**left, "status": "built", "exit_code": 1}, left], []])
+    monkeypatch.setenv("DEMAND_REFRESH_ENABLED", "true")
+    monkeypatch.setattr(runner, "_operations_lock", Lease)
+    monkeypatch.setattr(runner, "sleep", lambda seconds: events.append(seconds))
+    monkeypatch.setattr("deploy.scripts.backup_schedule.run_due_locked", lambda *, now: events.append("backup"))
+    monkeypatch.setattr(runner, "demand_refresh_plan", lambda *, now: {"work_due": True, "sources": {}})
+    monkeypatch.setattr(runner, "_run_demand_locked", lambda lock, *, started_at: events.append(os.environ["REFRESH_CITY"]) or 0)
+    monkeypatch.setattr(runner, "_refresh_queue_served", lambda lock, scopes: next(passes))
+    monkeypatch.setattr(runner, "_write_status", lambda value: events.append(value["status"]))
+
+    # Every pass begins with the backup and Malmö, and the lock is free in between. The failure is what is answered.
+    each = ["lock", "backup", "Malmö"]
+    assert runner.main() == 1
+    assert events == [*each, "complete", "free", 20, *each, "failed", "free", 20, *each, "complete", "free"]
+
+    # Somebody took the lock in between: nothing is written over what it does, and it is not waited for.
+    events.clear()
+    passes, held[:] = iter([[left]]), [False, True]
+    assert runner.main() == 0 and events == [*each, "complete", "free", 20]
+
+
 async def test_a_municipality_with_campaigns_only_waits_for_a_catalogue_without_trying_again(root, scope, monkeypatch):
     await collect_hemkop(root)
     asked(root, datetime.now(UTC))

@@ -19,7 +19,7 @@ import urllib.request
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from time import monotonic
+from time import monotonic, sleep
 from typing import Any
 from uuid import uuid4
 
@@ -1136,9 +1136,12 @@ def _loaded_beside(built, answer) -> int:
     return code
 
 
-# The operation lock is given back between passes (every quarter of an hour), so a new try for
-# Lund or Malmö, a delivery or the backup never waits for every municipality in the queue.
+# The operation lock is given back between passes, so a new try for Lund or Malmö, a delivery
+# or the backup never waits for every municipality in the queue.
 QUEUE_SERVED_PASS_SECONDS = 1_800
+# When lists are left the next pass follows at once. On 2027-01-01 it waited for cron's next
+# quarter, which had often just gone by: 13-14 minutes of nothing after every half hour.
+BETWEEN_PASSES_SECONDS = 20
 # The app's process may need 4.5 GB (lists_on_disk.NEEDED_BYTES) and a build beside it 0.5-1 GB.
 ROOM_FOR_BOTH_KB = 6 << 20
 
@@ -1263,6 +1266,27 @@ def _record_context_retries(state, chain, before, after, ended, *, since=None):
 
 
 def main() -> int:
+    code, more = _one_pass()
+    while more:
+        sleep(BETWEEN_PASSES_SECONDS)  # Whoever else wants the lock takes it here.
+        following, more = _one_pass(follows=True)
+        if following is not None:
+            code = following if code != 1 else code  # A failure is not forgotten.
+    return code
+
+
+def _one_pass(*, follows: bool = False) -> tuple[int | None, bool]:
+    """Take the lock, do what is due and give it back. Returns the exit code and whether lists are left.
+
+    A pass that ``follows`` another and finds the lock taken has nothing to say: whoever has it, or
+    the next quarter, goes on.
+    """
+    left: list[dict[str, Any]] = []
+    code = _refresh_under_lock(left, follows=follows)
+    return code, bool(left)
+
+
+def _refresh_under_lock(left: list[dict[str, Any]], *, follows: bool) -> int | None:
     if os.getenv("SMAKO_RECOVERY_READ_ONLY", "").lower() == "true":
         print(json.dumps({"status": "unavailable", "code": "recovery_read_only"}))
         return 3
@@ -1272,6 +1296,8 @@ def main() -> int:
     try:
         operations_lock.acquire()
     except RefreshAlreadyRunningError:
+        if follows:
+            return None
         completed_at = datetime.now(UTC)
         _write_status(
             {
@@ -1358,6 +1384,7 @@ def main() -> int:
                         seconds=monotonic() - began, result=outcomes[-1]['exit_code'])
                 save_state(schedule_path, schedule)
             outcomes += _refresh_queue_served(operations_lock, served)
+            left += [row for row in outcomes if row.get('status') == 'next_pass']
             failed = any(row["exit_code"] not in {0, 2} for row in outcomes)
             code = 1 if failed else 2 if any(row["exit_code"] == 2 for row in outcomes) else 0
             _write_status({"schema_version": "production-refresh-runner-v1",
