@@ -1,3 +1,8 @@
+# 2027-01-01: rättens storlekar, Ekerö och snabbare morgnar
+
+App `app-098dbcb1477e-45898fef`, schemaläggare **source-ops-098dbcb1477e**,
+aktiverad 10:35 UTC. [Aktiveringsjournal](releases/main-20270101/ACTIVATED.md).
+
 # 2026-12-31 på kvällen: affärer väljs på kartan
 
 App `app-b36a0ffb2927-e61fe285`, aktiverad omkring 18:20 UTC. Schemaläggare
