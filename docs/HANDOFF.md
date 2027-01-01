@@ -15,6 +15,16 @@ Villkor och läsning: [LINK-IMPORT.md](recipes/LINK-IMPORT.md).
   provade recept går 525 att lägga till utan frågor.
 - Kvar för ägaren: lägga filen på servern och aktivera beta.
 
+# 2027-01-01: Blockerade ingredienser i de egna recepten (inte aktiverat)
+
+Ägarens beställning, på samma gren före aktiveringen. Se
+[granskningen](reviews/blocked-ingredients-20270101/README.md).
+
+- 39 av 130 stoppade varianter går nu att handla i den låsta Malmöreferensen. Regler för
+  hirs, färska musslor och grislever gäller varor som bara finns på betan.
+- 21 varianter i åtta rätter har nya versioner. De gamla finns kvar i historiken.
+- Kvar för ägaren: svar på förslagen för det som inte säljs (tabellen "Inte löst").
+
 # 2026-12-31: Rättens storlekar har namn och pris (på beta)
 
 Ägarens rapport och beslut. Kartan tog den mellersta varianten som gick att köpa,

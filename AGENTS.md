@@ -252,6 +252,14 @@
   text or pictures, and the file stays outside Git. Tasteline's terms allow
   private use only, so it is read one recipe at a time when a person asks. A
   full read is live collection. See docs/STORE-MAP.md.
+- Owner request 2027-01-01 (blocked ingredients): watermelon and plantain count
+  at their edible weight (46 and 65 %), coconut oil and plain filmjölk convert
+  between ml and g with Matvaretabellen's weight per dl, always estimated;
+  Santa Maria's and Garant's "Tortilla Original" are wheat tortillas without a
+  declaration (never for allergy choices); dry pulses without a declaration
+  need a bag of at least 450 g. Foods the stores only sell raw or dry are
+  cooked in the recipe, as a new version. Substitutes for foods that are not
+  sold are only proposed. See docs/reviews/blocked-ingredients-20270101.
 - PriceUniverse is shared and source-driven, and `USER_SPECIFIC` offers must
   never enter the shared artifact. Owner decision 2026-11-24: items and store
   prices learned from members' receipts (`member_rewards.py`) may be planned.
