@@ -39,8 +39,8 @@ def row_blockers(product) -> list[str]:
     reasons = []
     fields = product.source_fields
     from grocery_data.app.services.source_purchase_terms import bound_purchase_terms
-    bound = bound_purchase_terms(product) if product.chain.value in {'ica', 'coop', 'hemkop'} else None
-    if product.chain.value in {'ica', 'coop', 'hemkop'} and (fields.get('purchase_terms')
+    bound = bound_purchase_terms(product) if product.chain.value in {'ica', 'coop', 'hemkop', 'lidl'} else None
+    if product.chain.value in {'ica', 'coop', 'hemkop', 'lidl'} and (fields.get('purchase_terms')
             or any(o.source_payload.get('purchase_terms') for o in product.offers)) and not bound:
         reasons.append('purchase_terms_source_mismatch')
     if product.chain.value == 'ica':
@@ -120,7 +120,7 @@ def row_blockers(product) -> list[str]:
         if not bound and product.package_unit == "st" and product.package_quantity == 1:
             reasons.append("piece_purchase_contract_not_supported")
         if (fields.get("coop_physical_policy") not in COOP_POLICIES
-                or (not open_group and fields.get("variant_count") != 1) or not fields.get("source_variant_id")
+                or (not open_group and (fields.get("variant_count") != 1 or not fields.get("source_variant_id")))
                 or not product.external_product_id):
             reasons.append("exact_source_variant_unverified")
     elif open_group:

@@ -236,14 +236,26 @@ def _shelf(product):
     return 0 if any(word in category for word in _COOKING) else 1
 
 
+def _measure(q, unit):
+    large, small = ("kg", "g") if unit == "g" else ("l", "ml")
+    return (f"{q / 1000:g} {large}" if q >= 1000 else f"{q:g} {small}").replace(".", ",")
+
+
 def _amount(product):
+    terms = product.purchase_terms
+    if terms and terms.purchase_form == "variable_package":  # Each piece has its own weight.
+        if terms.minimum_package_g and terms.maximum_package_g:
+            low, high = _measure(terms.minimum_package_g, "g"), _measure(terms.maximum_package_g, "g")
+            return f"{low.split()[0] if low.split()[1] == high.split()[1] else low}–{high}"
+        if terms.approximate_package_g:
+            return f"ca {_measure(terms.approximate_package_g, 'g')}"
     q, unit = product.package_quantity, product.package_unit
     if not q or unit not in {"g", "ml", "st"}:
         return None
-    if unit == "st":
-        return f"{q:g} st".replace(".", ",")
-    large, small = ("kg", "g") if unit == "g" else ("l", "ml")
-    return (f"{q / 1000:g} {large}" if q >= 1000 else f"{q:g} {small}").replace(".", ",")
+    return f"{q:g} st".replace(".", ",") if unit == "st" else _measure(q, unit)
+
+
+_WITH_DEPOSIT = {"verified_separately", "estimated_separately", "unknown"}
 
 
 def _offer_row(product, offer, key, *, picture):
@@ -254,13 +266,17 @@ def _offer_row(product, offer, key, *, picture):
         and (product.sale_unit or "").casefold() == "kg")
     price = round(offer.price, 2)
     regular = product.price if product.price and product.price * offer.required_packages > price else None
+    terms = offer.purchase_terms or product.purchase_terms
     return {
         "store_id": product.store_id, "product_id": product.product_id, "product_key": key,
         "name": product.name, "brand": product.brand, "amount": _amount(product), "price": price,
         "packages": offer.required_packages, "unit": "kg" if weighed else "st",
         "regular_price": round(regular, 2) if regular else None,
         "member": str(getattr(offer.eligibility, "value", offer.eligibility) or "") == "member",
-        "max_quantity": offer.max_quantity, "valid_to": offer.valid_to.isoformat() if offer.valid_to else None,
+        "max_quantity": offer.max_quantity, "max_weight_g": terms.maximum_purchase_g if terms else None,
+        # "+ pant": the shop says so. A drink whose shop says nothing about a deposit gets no words of ours.
+        "deposit": offer.deposit is not None or bool(terms and terms.deposit_status in _WITH_DEPOSIT),
+        "valid_to": offer.valid_to.isoformat() if offer.valid_to else None,
         "picture": picture,
     }
 

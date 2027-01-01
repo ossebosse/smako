@@ -247,6 +247,9 @@ class PurchaseQuantityResolver:
         assert required_base is not None
         if required_base[1] not in {"g", "ml"}:
             return self._incompatible(product, required, required_unit, "weight/volume")
+        cap = product.purchase_terms.maximum_purchase_g if product.purchase_terms else None
+        if cap is not None and required_base[0] > _decimal(cap):
+            return self._unresolved(product, required, required_unit, "more than the campaign allows one household")
 
         rate = self._rate(product)
         if rate is None:
@@ -400,6 +403,10 @@ class PurchaseQuantityResolver:
             )
 
         package_count = _ceil(required_base[0] / usable[0])
+        terms = product.purchase_terms
+        if terms and terms.maximum_purchase_g is not None and package_count * max(
+                package[0], _decimal(terms.maximum_package_g or package[0])) > _decimal(terms.maximum_purchase_g):
+            return self._unresolved(product, required, required_unit, "more than the campaign allows one household")
         purchased = package[0] * package_count
         purchased_usable = usable[0] * package_count
         rate = self._rate(product)

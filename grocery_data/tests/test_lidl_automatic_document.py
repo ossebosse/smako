@@ -30,7 +30,7 @@ EXPECTED.update({'11217807':('49.9','1,1 kg'), '11219129':('27.9','500 g'),
 def documented(result):
     """Products bound to the PDF caption; structured-row fallbacks are separate."""
     return [p for p in result.products if p.source_fields['document_product_binding'].get('identity_method')
-            != 'lidl-structured-national-offer-v1']
+            != 'lidl-structured-national-offer-v2']
 
 
 def parse(mutate=None, pdf=None):
@@ -64,7 +64,8 @@ def test_all_independently_verified_foods_qualify_without_manual_registry(monkey
         assert p.offers[0].valid_to.isoformat() == '2026-09-27'
         assert p.regular_price is p.sale_price is p.member_price is None
         assert p.gtin != p.external_product_id
-    assert c.row_acceptance['full_parse']['parsed'] == 378
+    # 379: a salami in two sizes with one price and a comparison price "153,08–199,00 kr/kg" is read too.
+    assert c.row_acceptance['full_parse']['parsed'] == 379
 
 
 @pytest.mark.parametrize('mutate', [
@@ -89,7 +90,7 @@ def test_wrong_price_variant_package_membership_limit_expiry_or_scope_isolated(m
     for p in result.products:
         if p.external_product_id == '11209202':
             binding = p.source_fields['document_product_binding']
-            assert binding['identity_method'] == 'lidl-structured-national-offer-v1'
+            assert binding['identity_method'] == 'lidl-structured-national-offer-v2'
             assert binding['full_title'].replace(' ', '') == ((p.brand or '') + p.name).replace(' ', '')
             assert str(p.offers[0].price) == '99.0'
 

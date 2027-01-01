@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 
 import httpx
 import pytest
+from app.models.ingredient import NormalizedIngredient
 from app.models.personal import FoodChoices, MealSettings, MealSlot, StorePick
 from app.models.product import OfferMetadata
 from app.models.recipe import RecipeIngredient
@@ -22,8 +23,10 @@ from app.services import (
 )
 from app.services.personal_store import PersonalConflict, PersonalStore
 from app.services.plan_store import PlanStore
+from app.services.product_matcher import ProductMatcher
 
 from backend.tests.test_personal_planning_v2 import key_for, prepared, product, recipe, request, run
+from grocery_data.app.domain.purchase_terms import PurchaseTerms
 
 DATA = Path(store_map.__file__).parents[1] / "data/store_map"
 
@@ -111,6 +114,31 @@ def test_shops_are_shown_before_the_recipes_are_ready(area):
     row = store_map.shops(area, [{"context_id": "ica"}], store_map.MapChoices())[0]
     assert (row["campaigns"], row["with_recipes"]) == (2, 0)
     assert store_map.recipes_for(area, "ica", "m", store_map.MapChoices(), 2)["ready"] is False
+
+
+@pytest.mark.parametrize(("terms", "said"), [
+    ({"purchase_form": "fixed_package", "deposit_status": "unknown"}, {"deposit": True, "amount": "500 g"}),
+    # The shop says nothing about a deposit, and neither does the map.
+    ({"purchase_form": "fixed_package", "deposit_status": "not_stated"}, {"deposit": False}),
+    ({"purchase_form": "loose_weight", "maximum_purchase_g": 3000}, {"max_weight_g": 3000, "deposit": False}),
+    ({"purchase_form": "variable_package", "approximate_package_g": 1800, "quantity_basis": "source_approximation"}, {"amount": "ca 1,8 kg"}),
+    ({"purchase_form": "variable_package", "minimum_package_g": 667, "maximum_package_g": 1100}, {"amount": "667 g–1,1 kg"}),
+    ({"purchase_form": "variable_package", "minimum_package_g": 667, "maximum_package_g": 700}, {"amount": "667–700 g"}),
+])
+def test_what_the_shop_says_about_a_campaign_is_shown(terms, said):
+    terms = PurchaseTerms(source_reference="leaflet", **terms)
+    item = product("Ost", 500, "g", 50, identity="o", store="ica", offers=[deal(30)]).model_copy(update={"purchase_terms": terms})
+    row = store_map._offer_row(item, item.offers[0].model_copy(update={"purchase_terms": terms}), None, picture=False)
+    assert {k: row[k] for k in said} == said
+
+
+@pytest.mark.parametrize("status", ["unknown", "not_stated"])
+def test_a_drink_whose_deposit_is_not_known_is_never_chosen_for_a_recipe(status):
+    juice = product("Mjölk 3 %", 1000, "ml", 15, identity="m", store="ica", offers=[deal(10)])
+    need = NormalizedIngredient(canonical_name="mjölk", required_quantity=200, unit="ml")
+    assert ProductMatcher().match(need, [juice])
+    terms = PurchaseTerms(source_reference="leaflet", purchase_form="fixed_package", deposit_status=status)
+    assert not ProductMatcher().match(need, [juice.model_copy(update={"purchase_terms": terms})])
 
 
 def test_an_ended_campaign_is_not_shown():

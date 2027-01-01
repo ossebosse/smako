@@ -38,10 +38,16 @@ stoppar berörda rader. Framtida och utgångna priser får inte användas nu.
 
 Grupper prissätts endast där befintlig checkout stöder hela erbjudandegruppen.
 Restmängd utan belagt ordinarie pris och blandning mellan varianter utan ett
-stödd kontrakt avvisas. Okänd pant, procent utan prisgrund, osäker förpackning,
-personliga/aktiveringskrävande villkor och oförstådda källmarkeringar ligger kvar
-i granskningsunderlaget. Den observerade `isPil`-flaggan bevaras men dess annonser
-är tills vidare köpblockerade; flaggans innebörd har inte antagits.
+stödd kontrakt avvisas. Procent utan prisgrund, personliga/aktiveringskrävande
+villkor och oförstådda källmarkeringar ligger kvar i granskningsunderlaget.
+
+Sedan 2 januari 2027 visas ett tydligt pris även när något annat är osagt: pantens
+storlek, hur en kilovara är förpackad eller vilken sort det gäller. Det pris som
+inte går att räkna på används aldrig i en plan (`PurchaseTerms.price_is_clear`
+respektive `usage`, se STORE-MAP.md, "Alla matpriser läses"). `isPil`-annonser
+godkänns när kortet självt trycker priset som vanligt pris utan "Erbjudande"
+(1 405 av 1 405 kort den 1 januari). Säger kilopriset emot kortets jämförpris
+stoppas raden (`comparison_price_conflict`).
 
 ## Kvalitet, ålder och drift
 

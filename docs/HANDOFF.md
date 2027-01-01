@@ -1,3 +1,11 @@
+# 2027-01-02: Alla matpriser i kampanjerna läses (inte aktiverat)
+
+Ägarens beställning 1 januari: rätta läsningen av Hemköp, Willys, ICA, Coop, Lidl
+och X:-tra tills alla priser läses. Vad som visas, vad som får planeras och vad
+som fortfarande saknas: [STORE-MAP.md](STORE-MAP.md), "Alla matpriser läses".
+ICA-butiker med egen webbplats (ICA Kvantum Liljeholmen) läses från ICA:s egen
+erbjudandesida för butiken. Inga nya källor och inga sänkta krav.
+
 # 2027-01-01: Recept från andra sidor visas som våra (inte aktiverat)
 
 Ägarens beställning "gör steg 1 o 2". Grenen `linked-recipes-like-ours`. Hur det
@@ -11,9 +19,9 @@ Villkor och läsning: [LINK-IMPORT.md](recipes/LINK-IMPORT.md).
   servern. Utan den visas namnen som förut.
 - Hela läsningen är gjord 2027-01-01, godkänd av ägaren: 2 369 av 2 371 recept
   (Arla 1 615, Zeta 590, Recepten.se 164). Filen ligger på arbetsdatorn i
-  `.local/external-recipes/external-recipes.json` och är inte på servern. Av 593
-  provade recept går 525 att lägga till utan frågor.
-- Kvar för ägaren: lägga filen på servern och aktivera beta.
+  `.local/external-recipes/external-recipes.json` och sedan 1 januari på servern, bredvid
+  plandatabasen. Av 593 provade recept går 525 att lägga till utan frågor.
+- Ägaren godkände sammanslagning och aktivering 1 januari. Arla och Zeta är inte tillfrågade.
 
 # 2027-01-01: Blockerade ingredienser i de egna recepten (inte aktiverat)
 

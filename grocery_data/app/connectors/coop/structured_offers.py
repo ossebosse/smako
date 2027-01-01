@@ -270,12 +270,13 @@ def parse_structured(envelope, *, store, document, reference):
                         price.get("termStyle"), price.get("isPercentageDiscount", False))
             if terms(p) != terms(parent_price):
                 blockers.append("variant_price_conditions_conflict")
-            if row.get("channelCodes") != parent.get("channelCodes") or "DR" not in row.get("channelCodes", []):
+            if row.get("channelCodes") != parent.get("channelCodes") or not (
+                    "DR" in row.get("channelCodes", []) or new_service and row.get("regional")):
                 blockers.append("physical_campaign_channel_unverified")
             if p.get("termStyle") not in {"Discount Price", "Regular Price", None} or p.get("dealType") not in {"styckpris", "pris"}:
                 blockers.append("purchase_price_role_unverified")
-            # Retain the newly observed flag, but do not guess its purchase meaning.
-            if parent.get("isPil") or row.get("isPil"):
+            # The flag's meaning is read from the shop's printed card, never guessed.
+            if (parent.get("isPil") or row.get("isPil")) and not (new_service and parent.get("printedAsPrice")):
                 blockers.append("source_is_pil_requires_review")
             # Older retained versions omit the flag. A true flag must never
             # turn a percentage into a monetary purchase price.
@@ -305,7 +306,8 @@ def parse_structured(envelope, *, store, document, reference):
             if c.get("limitations") != ["0"] or parent["content"].get("limitations") != ["0"]:
                 blockers.append("unrecognized_source_limitations")
             limit = re.fullmatch(r"Max (\d+) (st|köp)/hushåll\.", limit_text)
-            if limit_text and not limit:
+            weight_limit = re.fullmatch(r"Max (\d+) kg/hushåll\.?", limit_text) if p.get("unit") == "kg" else None
+            if limit_text and not (limit or weight_limit):
                 blockers.append("purchase_limit_unrecognized")
             if quantity is not None and quantity > 1 and limit and limit[2] == "st":
                 blockers.append("package_limit_on_multibuy_requires_review")
@@ -315,7 +317,9 @@ def parse_structured(envelope, *, store, document, reference):
                 blockers.append("variant_excluded_by_campaign")
             if re.search(r"gäller ej laktosfri", description, re.IGNORECASE) and re.search(r"laktosfri", title or "", re.IGNORECASE):
                 blockers.append("variant_excluded_by_campaign")
-            if deposit_text:
+            # "Pant tillkommer." without an amount: the price is shown with its deposit, and never planned with.
+            deposit_unknown = deposit_text.strip() == "Pant tillkommer."
+            if deposit_text and not deposit_unknown:
                 blockers.append("deposit_amount_unverified")
             pack_text = str(c.get("weightVolume") or "") + " " + str(c.get("netContentUnit") or "")
             pack, unit, approximate = _display_quantity(pack_text)
@@ -323,21 +327,35 @@ def parse_structured(envelope, *, store, document, reference):
             if unit is None and c.get("netContentUnit") == "Kilogram":
                 pack, unit, approximate = _display_quantity(str(c.get("weightVolume")) + " kg")
             title = c.get("onlineProductName") or c.get("title")
-            if not title or not row.get("externalId"):
+            # Loose sweets without an article number, or a bread named only by the card's heading.
+            unnumbered = new_service and not row.get("externalId")
+            if not title or not (row.get("externalId") or unnumbered):
                 blockers.append("exact_variant_unverified")
             approximate_text = str(c.get('amountInformation') or '')
+            if unnumbered and pack is None:
+                pack, unit, approximate = _display_quantity(approximate_text)
             approx_match = re.fullmatch(r'\s*(?:ca\.?|cirka)\s*(\d+(?:[.,]\d+)?)\s*(g|kg)\.?\s*', approximate_text, re.IGNORECASE)
             approx_g = (Decimal(approx_match[1].replace(',', '.')) * (1000 if approx_match[2].lower()=='kg' else 1)) if approx_match else None
-            variable = p.get('unit')=='kg' and approx_g is not None and quantity==1
+            # "Ca 1100-2110 g." for one piece of meat: the interval is kept, never a weight in the middle.
+            between = re.fullmatch(r'\s*(?:ca\.?|cirka)\s*(\d+(?:[.,]\d+)?)\s*[-–]\s*(\d+(?:[.,]\d+)?)\s*(g|kg)\.?\s*', approximate_text, re.IGNORECASE)
+            weights = [Decimal(between[n].replace(',', '.')) * (1000 if between[3].lower()=='kg' else 1) for n in (1, 2)] if between else None
+            variable = p.get('unit')=='kg' and bool(approx_g or weights and weights[0] <= weights[1]) and quantity==1 and not unnumbered
             loose = (p.get('unit')=='kg' and not approximate_text.strip() and quantity==1 and not limit
                      and bool(re.search(r'\blösvikt\b', description, re.IGNORECASE)))
-            if p.get('unit')=='kg' and not (variable or loose):
-                blockers.append('weight_purchase_form_unproven')
-            if not (variable or loose) and (p.get("unit") != "st" or pack is None or approximate):
+            per_kilo = re.search(r"(\d+(?:,\d+)?)\s*(?:kr)?\s*/\s*kg", str(c.get("comparativePriceText") or ""))
+            if (p.get("unit") == "kg" and quantity == 1 and per_kilo
+                    and abs(Decimal(per_kilo[1].replace(",", ".")) - amount) > amount * Decimal("0.02")):
+                blockers.append("comparison_price_conflict")  # "99 kr/kg" for 900 g at 110 kr/kg is a price per package.
+            if p.get("unit") not in {"st", "kg"}:
                 blockers.append("fixed_purchase_package_unverified")
-            # Never multiply a per-kg campaign by a guessed average package.
-            if not variable and re.search(r"\bca\b|cirka|ungefär", approximate_text, re.IGNORECASE):
-                blockers.append("approximate_package")
+            # How the food is packed is not said. The price is shown, and nothing is planned with it:
+            # never multiply a per-kg campaign by a guessed average package.
+            by_the_piece = p.get("unit") == "st" and unit == "st" and pack == 1
+            shown_only = not (variable or loose) and (p.get("unit") == "kg" or pack is None or approximate
+                or not by_the_piece and bool(re.search(r"\bca\b|cirka|ungefär", approximate_text, re.IGNORECASE)))
+            if weights or shown_only and p.get("unit") == "kg":
+                pack = unit = None
+                pack_text = approximate_text or pack_text
             start, end = _date(row.get("campaignStartDate")), _date(row.get("campaignEndDate"))
             for field, expected in (("campaignStartDate", "00:00:00"), ("campaignEndDate", "23:59:59")):
                 if row.get(field):
@@ -388,13 +406,20 @@ def parse_structured(envelope, *, store, document, reference):
                 eligible = tuple(sorted(f"{v['id']}:{v['externalId']}" for v in parent.get('clusterInteriorOffers', []))) if mixing else ()
                 purchase_terms = PurchaseTerms(
                     source_reference=f'{reference}#group={parent["id"]}' if mixing else ref,
-                    purchase_form='variable_package' if variable else 'loose_weight' if loose else 'piece' if unit=='st' and pack==1 else 'fixed_package',
-                    quantity_basis='source_approximation' if variable else 'requirement' if loose else 'source_exact',
-                    approximate_package_g=float(approx_g) if variable else None,
+                    purchase_form='variable_package' if variable else 'loose_weight' if loose else 'unresolved' if shown_only else 'piece' if by_the_piece else 'fixed_package',
+                    quantity_basis='source_interval' if variable and weights else 'source_approximation' if variable else 'requirement' if loose else 'unknown' if shown_only else 'source_exact',
+                    approximate_package_g=float(approx_g) if variable and approx_g else None,
+                    minimum_package_g=float(weights[0]) if variable and weights else None,
+                    maximum_package_g=float(weights[1]) if variable and weights else None,
+                    maximum_purchase_g=float(weight_limit[1]) * 1000 if weight_limit else None,
+                    deposit_status='unknown' if deposit_unknown else 'not_applicable',
+                    identity_scope='campaign_group' if unnumbered else 'product',
+                    variant_selection='required' if unnumbered else 'resolved',
                     complete_group_size=quantity or 1, mixing_allowed=mixing,
                     eligible_variant_ids=eligible, campaign_group_id=contract if mixing else None,
                     limit_scope='household_campaign' if limit else 'offer').model_dump(mode='json')
-                payload.update(purchase_terms=purchase_terms, price_basis_unit='kg' if variable or loose else 'package')
+                payload.update(purchase_terms=purchase_terms, price_basis_unit='kg' if p.get('unit')=='kg' else 'package',
+                               **({'deposit_unknown': True} if deposit_unknown else {}))
             offer = SourceOffer(external_id=row["id"], type="other" if stepped else "percent_discount" if p.get("termStyle") == "Percentage Off" or p.get("isPercentageDiscount") else "multibuy" if quantity is not None and quantity > 1 else
                                 "member_price" if member else "sale_price", price=amount if role_supported else None,
                                 quantity=quantity if quantity is not None and quantity > 1 else None, member_only=member is True,
@@ -409,7 +434,7 @@ def parse_structured(envelope, *, store, document, reference):
                 package_text=pack_text.strip(), package_quantity=pack, package_unit=unit,
                 sale_price=None, regular_price=None, member_price=None, sale_unit=p.get("unit"),
                 offers=(offer,), raw_reference=ref, fetched_at=document.fetched_at, basket_type="VIKT" if loose else "ST",
-                average_weight_kg=approx_g/1000 if variable else None,
+                average_weight_kg=(approx_g or weights[0])/1000 if variable else None,
                 source_fields={"coop_physical_policy": POLICY, "verified_store_scope": True,
                     "regular_price_current_verified": False, "source_variant_id": row["externalId"],
                     **({"source_variant_namespace": viingx_offers.ITEM_NAMESPACE} if new_service else {}),

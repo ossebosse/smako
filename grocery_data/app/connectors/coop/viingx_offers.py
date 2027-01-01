@@ -10,6 +10,7 @@ variant rule in structured_offers.py applies unchanged.
 """
 from __future__ import annotations
 
+import re
 from copy import copy
 from urllib.parse import urlsplit
 
@@ -22,11 +23,17 @@ _OFFER_KEYS = frozenset({
     "dealRole", "description", "descriptionMedium", "discountType", "isPil", "leadingCategory", "mediaCode",
     "offerHeading", "offerLimitationText", "productArea", "productGroup", "productType", "recyclingInfo",
     "siteId", "priceTerm", "termStyle", "validityEnd", "validityStart", "weeks", "ageRestriction", "otherLogos",
-    "offerRulesText", "nutritionCode"})
+    "offerRulesText", "nutritionCode", "environmentalCode"})
 # The Keyhole label. On 2026-12-22 one of Stora Coop Lund's 84 offers had it (Coop's
 # walnuts) and the page drew one "Nyckelhål" mark. Not a purchase condition. The service
 # sends it as a list of codes. Any other value is unreviewed and holds back its own offer.
 _NUTRITION_CODES = ("1", ["1"])
+# The FSC label: on 2027-01-01 the baking chocolate in 128 shops had code 6, and the page printed
+# "Märkt med FSC" on exactly those cards. Not a purchase condition.
+_ENVIRONMENT_CODES = ("6", ["6"])
+# A regional offer. It has no mediaCode, as it is in no leaflet, but the shop's own page prints it
+# (nine shops, 27 offers on 2027-01-01).
+_REGIONAL_ROLE = "REG"
 _ARTICLE_KEYS = frozenset({"brand", "materialId", "onlineName", "unitOfMeasurement", "valueOfMeasurement"})
 # Every reviewed offer has had these. One that lacks a field is held back, never guessed: a cheese
 # without mediaCode (2026-12-26) and loose sweets without materialId (2026-12-28) each hid every
@@ -105,15 +112,18 @@ def sanitized_response(payload):
         code = row.get("nutritionCode")
         if code not in (None, [], *_NUTRITION_CODES):
             unreviewed.append({"field": "offer.nutritionCode", "value": shape(row.pop("nutritionCode"))})
+        code = row.get("environmentalCode")
+        if code not in (None, [], *_ENVIRONMENT_CODES):
+            unreviewed.append({"field": "offer.environmentalCode", "value": shape(row.pop("environmentalCode"))})
         for field, empty in _USUAL_OFFER.items():
             if field not in row:
                 row[field] = copy(empty)
-                unreviewed.append({"field": f"offer.{field}", "value": "missing"})
+                if field != "mediaCode" or _REGIONAL_ROLE not in (row.get("dealRole") or []):
+                    unreviewed.append({"field": f"offer.{field}", "value": "missing"})
+        # Goods without an article number, and a campaign that names no goods, are shown by their
+        # printed name and never bound to a product (2026-12-26 and 2026-12-28, settled 2027-01-01).
         unreviewed.extend({"field": f"article.{field}", "value": "missing"}
-                          for field in _USUAL_ARTICLE if any(field not in a for a in row["articles"]))
-        # 2026-12-26: a coffee campaign that names no goods.
-        if row["articles"] == []:
-            unreviewed.append({"field": "offer.articles", "value": "empty"})
+                          for field in _USUAL_ARTICLE if field != "materialId" and any(field not in a for a in row["articles"]))
         for field in ("dealRole", "mediaCode"):
             if not isinstance(row[field], list) or not all(isinstance(v, str) for v in row[field]):
                 raise ValueError(f"offer.{field} requires schema review")
@@ -159,6 +169,15 @@ def _member(offer, card):
     return member if member == ("medlemspris" in label.casefold()) else None
 
 
+def _printed_as_price(offer, card):
+    """The card of a "PIL" offer prints the price and no word of an offer or membership.
+
+    1,405 of 1,405 in 317 shops on 2027-01-01 did, and no other offer: it is a price the shop
+    advertises without a discount, with no condition left unsaid."""
+    label = " ".join(str((card or {}).get("aria_label") or "").split()).casefold()
+    return bool(re.search(r"\d kronor", label)) and not re.search(r"erbjudande|medlem|kupong|aktivera", label)
+
+
 def _price(term, member):
     style = _STYLES.get(term.get("termStyle"))
     price = {"isMemberPrice": member, "termStyle": style, "unit": term.get("unitOfMeasure"),
@@ -185,6 +204,8 @@ def _row(offer, card, ledger):
         "campaignStartDate": offer["validityStart"], "campaignEndDate": offer["validityEnd"],
         "storeLedgerAccountNumber": ledger, "channelCodes": offer["mediaCode"],
         "roleDescriptions": offer["dealRole"], "eagId": offer["offerId"], "isPil": offer["isPil"],
+        **({"printedAsPrice": True} if offer["isPil"] and _printed_as_price(offer, card) else {}),
+        **({"regional": True} if not offer["mediaCode"] and _REGIONAL_ROLE in offer["dealRole"] else {}),
         **({"ageRestriction": offer["ageRestriction"]} if "ageRestriction" in offer else {}),
         **({"unreviewedFields": offer["unreviewedFields"]} if offer.get("unreviewedFields") else {}),
         "priceInformation": _price(offer["priceTerm"], _member(offer, card))}

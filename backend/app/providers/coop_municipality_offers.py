@@ -137,7 +137,7 @@ class CoopMunicipalityOfferProvider(IcaAreaOfferProvider):
                     ev = self.evidence.get(product.product_id, {})
                     fields = json.loads(ev.get("source_fields") or "{}")
                     terms = product.purchase_terms
-                    bound = bool(terms and terms.model_dump(mode='json') == fields.get('purchase_terms') and terms.usage != 'blocked')
+                    bound = bool(terms and terms.model_dump(mode='json') == fields.get('purchase_terms') and terms.price_is_clear)
                     if (
                         ev.get("parser_version") not in ({"xtra-pdf-text-v1", "xtra-pdf-text-v2"} if official["source_fields"]["concept"] == "X:-tra" else {"coop-parser-v3", "coop-parser-v4", "coop-parser-v5", "coop-parser-v6", "coop-parser-v7", "coop-parser-v8", "coop-parser-v9"})
                         or not ev.get("scope_key", "").endswith(":offer-rows")

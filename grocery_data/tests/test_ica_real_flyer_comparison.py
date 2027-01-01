@@ -19,12 +19,16 @@ def test_all_94_priority_ad_boxes_keep_exact_source_ids_and_blockers():
         account = ad['evidence']['official_store_ids'][0]
         row = source[account].get(ad['source_offer_id'])
         result = compare_advertisement(ad, row)
-        assert result == ad['comparison']
+        if ad['comparison']['reason'].startswith('deposit_amount_unverified'):
+            # The review is from when an unknown deposit hid the price. The advertisement and the source agree.
+            assert (result['status'], result['differences']) == ('already_covered', {})
+        else:
+            assert result == ad['comparison']
         assert result['price_import'] is False
         assert review_blockers(ad['evidence'], {}, account_id=account)
         counts[result['status']] += 1
     assert len(ads) == 94
-    assert counts == {'already_covered': 89, 'blocked': 4, 'needs_review': 1}
+    assert counts == {'already_covered': 93, 'needs_review': 1}
 
 
 def test_same_campaign_id_cannot_hide_different_terms():

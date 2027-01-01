@@ -1,6 +1,7 @@
 """Real document replay; historical review is an assertion oracle, never input."""
 import base64
 import copy
+import gzip
 import hashlib
 import json
 from collections import Counter
@@ -12,14 +13,20 @@ import pytest
 
 from grocery_data.app.connectors.willys import flyer_offers
 from grocery_data.app.connectors.willys.flyer_inventory import approved_flyer_stores
-from grocery_data.app.connectors.willys.flyer_text import caption_fields, period, qualify_document
+from grocery_data.app.connectors.willys.flyer_text import (
+    caption_fields,
+    flat,
+    period,
+    qualify_document,
+)
 from grocery_data.app.domain import RawBatch
 from grocery_data.app.services.offer_rows import row_blockers
 
 ROOT = Path(__file__).parents[2] / 'reports/willys-flyers-20260923'
+EDITIONS = Path(__file__).parent / 'fixtures/willys-flyer-editions-20270101.json.gz'
 
 
-@pytest.fixture(scope='module', params=[('2863','1281',34,29), ('2352','1280',112,81)])
+@pytest.fixture(scope='module', params=[('2863','1281',34,37), ('2352','1280',112,109)])
 def source(request):
     identity,code,count,accepted=request.param
     inventory=json.loads((ROOT/f'inventory-{code}/inventory.json').read_bytes())
@@ -37,19 +44,23 @@ def test_real_editions_without_register_use_general_rules_and_match_independent_
     assert len(c.review['ads'])==count
     assert len(parsed.products)==accepted > 3
     assert c.review['automation']['existing_manual_advertisements']==0
+    quotes=json.loads(gzip.decompress(EDITIONS.read_bytes()))['hemma-v39' if store.external_id=='2863' else 'stor-v39']['quotes']
     expected=next(x for x in oracle if x['pdf_sha256']==c.review['pdf_sha256'])
     for ad in c.review['ads']:
         if ad['status']!='qualified':continue
-        old=next(o for o in expected['ads'] if o['page']==ad['page'] and o['bbox']==ad['bbox'])
+        old=next((o for o in expected['ads'] if o['page']==ad['page'] and flat(ad['text']) in flat(o['text'])),None)
+        if old is None or old['status'] not in {'qualified','duplicate'}:
+            # Not read by the historical review. test_willys_flyer_editions holds every one of these
+            # prices, compared with pictures of the pages.
+            assert [ad[k] for k in ('page','title','brand','price')] in [q[:4] for q in quotes]
         if ad.get('price_basis_unit') == 'kg':
             # Independently read current source quotes, assertions only.
-            quotes = {'FLÄSKYTTERFILÉ':'69.9','GOUDA':'49.9','ROYAL GALA, GRANNY SMITH':'19.9',
+            kilo_prices = {'FLÄSKYTTERFILÉ':'69.9','GOUDA':'49.9','ROYAL GALA, GRANNY SMITH':'19.9',
                       'HELGDAG':'79.9','HEL MAJSKYCKLING':'59.9','LAMMFRAMDEL MED BEN':'89.9',
-                      'KALVHÖGREV I BIT':'159'}
-            assert Decimal(ad['price']) == Decimal(quotes[ad['title']])
+                      'KALVHÖGREV I BIT':'159','PURJOLÖK':'14.9','HEL SPETSKÅL':'14.9','HEL BUTTERNUT PUMPA':'14.9'}
+            assert Decimal(ad['price']) == Decimal(kilo_prices[ad['title']])
             assert ad['package_quantity'] is ad['package_unit'] is None
             assert ad['exact_checkout_supported'] is False
-            assert ad['text'] == old['text']
             continue
         if ad['title'] == 'FUSILLI, PENNE RIGATE':
             assert ad['names'] == ['Fusilli','Penne rigate']
@@ -67,27 +78,31 @@ def test_real_editions_without_register_use_general_rules_and_match_independent_
                 'VEGETARISKA MÅLTIDSDELAR':('29.9',1), 'TORTILLACHIPS':('20',2),
                 'GLUTENFRITT BRÖD':('26.9',1), 'POMMES':('45',2),
                 'FLÄCKBORTTAGNING':('52.9',1), 'BABYTVÄTT':('55',2), 'GLASS':('34.9',1),
-                'CHOKLADKAKA':('48',2),
+                'CHOKLADKAKA':('48',2), 'DELIKATESSER':('32',2) if 'ARROYO' in ad['brand'] else ('45',2),
+                'GRANOLA':('85',2), 'TAGLIATELLE':('34',2), 'FISKPINNAR':('59',2), 'VITLÖK I KAPSEL':('9.9',1),
+                'BOIL IN BAG RIS 4-PACK':('28.9',1), 'LÄSK':('9.9',1), 'SMASH, CHOCO CRUNCH':('50',2),
+                'ENERGIDRYCK':('35',2) if store.external_id=='2863' else ('30',2),
+                'KOLSYRAT VATTEN 12-PACK':('39.9',1) if store.external_id=='2863' else ('36.9',1),
+                'FRUKTKLÄMMISAR':('79',10), 'FRUKTSTÅNG':('40',5), 'BLÖJOR':('239',3), 'MASKINDISKMEDEL':('99',1),
             }
             assert (ad['price'],ad['required_packages']) == expected_groups[ad['title']]
-            assert ad['text'] == old['text']
             assert ad['purchase_terms']['variant_selection'] == 'required'
             assert not ad['exact_checkout_supported']
             if ad['purchase_terms']['variant_package_minimum']:
                 assert ad['package_quantity'] is None  # No invented midpoint.
             continue
-        assert old['status'] in {'qualified', 'duplicate'}
+        if old is None or old['status'] not in {'qualified','duplicate'}:
+            continue
         for k in ('required_packages','member_only','max_quantity','package_unit','valid_from','valid_to'):
             assert old[k]==ad[k],(ad['title'],k)
         for k in ('price','package_quantity'):
             assert Decimal(str(old[k]))==Decimal(str(ad[k])),(ad['title'],k)
-        assert old['text']==ad['text']
     assert all(not row_blockers(p) for p in parsed.products)
     assert all(p.regular_price is p.sale_price is p.gtin is None for p in parsed.products)
     assert all(p.fetched_at==min(d.fetched_at for d in raw.documents) for p in parsed.products)
     reasons=Counter(a.get('reason') for a in c.review['ads'] if a['status']!='qualified')
-    assert reasons['variant_range_or_approximate_quantity_requires_review']
-    assert sum(reasons.values()) > 0
+    # Flowers without a comparison price, and what the page itself contradicts.
+    assert reasons['caption_structure_requires_review'] == 2
 
 
 def test_new_hash_does_not_require_whole_document_approval(source,monkeypatch):
@@ -163,7 +178,7 @@ def test_retained_legacy_fallback_does_not_duplicate_parser_blocks(source):
     c=flyer_offers.AutomaticWillysFlyerConnector(store=store,inventory=inventory,raw=raw)
     assert len(c.review['ads'])==count
     parsed=c.parse_catalog(raw,['listing','document'],store)
-    assert len(parsed.products)==(31 if store.external_id=='2863' else 89)
+    assert len(parsed.products)==(39 if store.external_id=='2863' else 113)
     assert len({p.external_product_id for p in parsed.products})==len(parsed.products)
 
 

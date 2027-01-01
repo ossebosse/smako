@@ -11,8 +11,9 @@ class HemkopMunicipalityOfferProvider(IcaAreaOfferProvider):
     def exact_variant(self, product, fields, account):
         return (fields.get('hemkop_physical_policy') == 'hemkop-physical-singleton-offers-v1'
                 and fields.get('verified_store_scope') is True
+                # An open choice, or one price per kilo for every kind of one food, names no variant.
                 and (fields.get('source_variant_id') or product.purchase_terms
-                     and product.purchase_terms.usage == 'variant_selection_required')
+                     and product.purchase_terms.identity_scope == 'campaign_group')
                 and fields.get('source_query', {}).get('q') == account
                 and not fields.get('purchase_blockers'))
 

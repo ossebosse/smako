@@ -56,7 +56,7 @@ def test_wrong_store_or_source_is_a_shared_failure(change):
     with pytest.raises(ValueError): page_rows(doc.model_copy(update=change), store.external_id)
 
 
-@pytest.mark.parametrize('change', [{'productCodes':None}, {'productCodes':['one','two']},
+@pytest.mark.parametrize('change', [{'mainProductCode':None}, {'productCodes':['one','one']},
     {'realMixAndMatch':True}, {'qualifyingCount':2}, {'campaignType':'PERSONAL_SEGMENTED'},
     {'conditionLabel':'Handla andra varor för 200 kr'}, {'redeemLimitLabel':'Max 2 köp'},
     {'weightVolume':'600g'}])
@@ -94,16 +94,18 @@ def test_actual_saved_dalby_edition_is_replayed_without_image_identity_or_ordina
     fixture = json.loads(gzip.decompress((Path(__file__).parent/'fixtures/hemkop-physical-20260928.json.gz').read_bytes()))
     raw = RawBatch.model_validate(fixture['batch']); store = SourceStore.model_validate(fixture['store'])
     parsed = parse(raw, [f'real-page-{i}' for i in range(len(raw.documents))], store)
-    assert len(parsed.products) == 48 and len(parsed.failures) == 25
-    assert sum(p.source_fields['purchase_terms']['variant_selection']=='resolved' for p in parsed.products)==22
+    # 48 until 2027-01-01, when "gäller ej ekologiskt", prices per kilo and rows without productCodes were read.
+    assert len(parsed.products) == 73 and not parsed.failures
+    assert sum(p.source_fields['purchase_terms']['variant_selection']=='resolved' for p in parsed.products)==32
     for product in parsed.products:
         assert product.gtin is None and product.regular_price is None and product.sale_price is None
         p = product.offers[0].source_payload['hemkop_physical_campaign']
         terms = product.source_fields['purchase_terms']
+        codes = p.get('productCodes') or [p['mainProductCode']]
         if terms['variant_selection']=='resolved':
-            assert p['productCodes'] == [product.source_fields['source_variant_id']]
+            assert codes == [product.source_fields['source_variant_id']]
         else:
-            assert tuple(p['productCodes']) == tuple(terms['eligible_variant_ids'])
+            assert tuple(codes) == tuple(terms['eligible_variant_ids'])
             assert product.source_fields['source_variant_id'] is None and product.package_quantity is None
         assert product.fetched_at in {d.fetched_at for d in raw.documents}
 
@@ -156,3 +158,92 @@ def test_the_year_of_the_new_year_week_is_read_as_the_calendar_year(start, end, 
 def test_other_date_conflicts_are_still_refused(start, end, until):
     parsed = _dated(start, end, until)
     assert not parsed.products and 'campaign_price_or_dates_conflict' in parsed.failures[0].error_message
+
+
+def _real_rows():
+    """Rows as Hemköp sent them 2026-12-27 to 2027-01-01; most were held back until then."""
+    import gzip
+    from pathlib import Path
+    saved = json.loads(gzip.decompress((Path(__file__).parent/'fixtures/hemkop-physical-rows-20270101.json.gz').read_bytes()))
+    return saved['rows']
+
+
+def _approved(rows):
+    doc, store = source()
+    payload = {'results': rows, 'pagination': {'currentPage': 0, 'pageSize': 100,
+        'numberOfPages': 1, 'totalNumberOfResults': len(rows)}}
+    doc = doc.model_copy(update={'payload': json.dumps(payload).encode(), 'query': {**doc.query, 'size': '100'},
+        'fetched_at': datetime(2026, 12, 30, 9, tzinfo=UTC)})
+    return qualify_rows(parse(RawBatch(chain='hemkop', documents=(doc,)), ['fixture'], store), store=store, observed_at=doc.fetched_at)
+
+
+def test_every_campaign_of_the_week_is_read_with_its_own_conditions():
+    rows = _real_rows()
+    approved, evidence = _approved(rows)
+    assert len(approved.products) == len(rows) == 31 and not approved.failures and not evidence['shared_blockers']
+    found = {(p.name, p.package_text): p for p in approved.products}
+
+    def terms(name, size):
+        product = found[name, size]
+        return product, product.offers[0], product.source_fields['purchase_terms']
+
+    # A price per kilo for a piece of about 900 g, for members.
+    product, offer, t = terms('Svensk fläskytterfilé', 'ca 900g')
+    assert (str(offer.price), product.sale_unit, offer.source_payload['price_basis_unit'], offer.member_only) == ('59.95', 'kg', 'kg', True)
+    assert (t['purchase_form'], t['approximate_package_g'], t['variant_selection']) == ('variable_package', 900, 'resolved')
+    assert product.package_quantity is None and float(product.average_weight_kg) == .9
+    _, _, t = terms('Svensk oxfilé', 'ca 1-2,1kg')
+    assert (t['minimum_package_g'], t['maximum_package_g'], t['quantity_basis']) == (1000, 2100, 'source_interval')
+    # Weighed in the shop: no package is stated.
+    for name, size in [('Gruyère', None), ('Prosciutto Crudo', 'ca: 100g'), ('Clementiner', 'ca: 115g')]:
+        product, _, t = terms(name, size)
+        assert (t['purchase_form'], t['variant_selection'], product.sale_unit) == ('loose_weight', 'resolved', 'kg')
+    # Four kinds of apple at one price per kilo are still apples; two cuts of meat are two foods.
+    assert terms('Svenska äpplen', 'ca: 160g')[2]['uniform_weight_rate'] is True
+    assert 'uniform_weight_rate' not in terms('Sirloin steak, Top blade', 'ca 265-300g')[2]
+    # By the piece, never by the shop's usual weight of one.
+    for name, size in [('Mango', 'ca333g'), ('Ekologisk basilika', 'ca192g')]:
+        product, _, t = terms(name, size)
+        assert (t['purchase_form'], product.package_quantity, product.package_unit) == ('piece', 1, 'st')
+    # 450/200g is 200 g of shrimps in 250 g of liquid, as the comparison price shows.
+    for name, size, grams in [('Handskalade räkor', '450/200g', 200), ('Burrata', '275/100g', 100), ('Vitlöksbaguette 2-pack', '2x175g', 350)]:
+        assert terms(name, size)[0].package_quantity == grams
+    # What the campaign does not cover, and how many times it may be used, are kept.
+    product, offer, t = terms('Svenskt smör', '500g')
+    assert (product.package_quantity, offer.max_quantity, t['limit_scope'], t['exclusions']) == (500, 2, 'household_campaign', ['ekologiskt, extrasaltat'])
+    assert terms('Kaffe', '450g')[2]['variant_selection'] == 'required'
+    # The price is certain but not exactly which variant or package: shown, never planned with.
+    for name, size in [('Rostbröd', '1kg'), ('Tortilla Original 8-pack', '200-320g'), ('Kokt hummer', '380g'),
+                       ('Grillade kycklingklubbor 2-pack', 'råvikt ca 560g'), ('Potatisgratäng', '700-800g'), ('Läsk', '1,5l')]:
+        product, _, t = terms(name, size)
+        assert t['variant_selection'] == 'required' and product.package_quantity is None and product.source_fields['source_variant_id'] is None
+
+
+@pytest.mark.parametrize('name,change,reason', [
+    ('Svensk fläskytterfilé', {'cartLabel': '69,95 kr/kg'}, 'weight_price_conflict'),
+    ('Svensk fläskytterfilé', {'comparePrice': None}, 'weight_price_conflict'),
+    ('Svensk fläskytterfilé', {'redeemLimit': 2, 'promotionRedeemLimit': 2, 'redeemLimitLabel': 'Max 2 köp'}, 'weight_price_conflict'),
+    ('Svensk fläskytterfilé', {'threshold': 200}, 'purchase_conditions'),
+    ('Svenskt smör', {'description': 'gäller vid köp av bröd'}, 'additional_purchase'),
+    ('Svenskt smör', {'description': 'gäller endast fredag'}, 'additional_purchase'),
+    ('Svenskt smör', {'description': 'gäller t.o.m. lördag'}, 'additional_purchase'),
+    ('Svenskt smör', {'description': 'gäller 2/1'}, 'additional_purchase'),
+    ('Svenskt smör', {'description': 'max 2 per hushåll'}, 'additional_purchase'),
+    ('Svenskt smör', {'description': 'gäller'}, 'additional_purchase')])
+def test_conditions_that_are_not_understood_are_still_held_back(name, change, reason):
+    row = next(r for r in _real_rows() if r['name'] == name)
+    row['potentialPromotions'][0].update(change)
+    approved, _ = _approved([row])
+    assert not approved.products and reason in approved.failures[0].error_message
+
+
+@pytest.mark.parametrize('name,change', [
+    ('Torkad mango', {'comparePrice': '170,00/kg'}),  # Not this price for this package.
+    ('Torkad mango', {'weightVolume': None, 'comparePrice': '140,00/kg +pant'}),
+    ('Torkad mango', {'description': 'flera sorter'}),
+    ('Burrata', {'comparePrice': '80,00/kg'})])
+def test_a_product_that_the_campaign_does_not_prove_stays_an_open_choice(name, change):
+    row = next(r for r in _real_rows() if r['name'] == name)
+    row['potentialPromotions'][0].update(change)
+    product, = _approved([row])[0].products
+    assert product.source_fields['purchase_terms']['variant_selection'] == 'required' and product.package_quantity is None

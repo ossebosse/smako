@@ -122,7 +122,7 @@ class IcaAreaOfferProvider(GroceryPriceProvider):
                             continue
                         terms = product.purchase_terms
                         bound = bool(terms and terms.model_dump(mode='json') == fields.get('purchase_terms')
-                                     and terms.usage != 'blocked')
+                                     and terms.price_is_clear)
                         open_group = bound and terms.identity_scope == 'campaign_group'
                         if (terms or fields.get('purchase_terms')) and not bound:
                             reasons['purchase_terms_source_mismatch'] += 1

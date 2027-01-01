@@ -16,6 +16,7 @@ from grocery_data.app.connectors.coop.structured_offers import (
     confirmed_empty_response,
 )
 from grocery_data.app.domain import RawBatch, RawFetch, SourceStore
+from grocery_data.app.domain.purchase_terms import PurchaseTerms
 from grocery_data.app.services.offer_rows import qualify_rows
 
 FIXTURE = json.loads(gzip.decompress(
@@ -100,9 +101,11 @@ async def test_percent_ladder_and_deposit_offers_never_become_a_price():
     assert percent and all(p.offers[0].price is None and p.external_product_id not in approved_ids for p in percent)
     parsed, approved, _ = await read("2696")
     approved_ids = {p.external_product_id for p in approved.products}
-    held = [p for p in parsed.products if {"tiered_price_steps_requires_review", "deposit_amount_unverified"}
-            & set(p.source_fields["purchase_blockers"])]
+    held = [p for p in parsed.products if "tiered_price_steps_requires_review" in p.source_fields["purchase_blockers"]]
     assert held and not approved_ids & {p.external_product_id for p in held}
+    # A deposit of unknown size is shown beside the price, and nothing is planned with it.
+    drinks = [p for p in approved.products if p.offers[0].source_payload["deposit_text"]]
+    assert drinks and {PurchaseTerms.model_validate(p.source_fields["purchase_terms"]).usage for p in drinks} == {"blocked"}
 
 
 @pytest.mark.asyncio
@@ -245,7 +248,7 @@ async def test_an_offer_without_its_media_code_holds_back_only_itself():
     assert held and all(f"-{number}-" in i for i in held)
 
 
-async def test_an_offer_that_names_no_goods_holds_back_only_itself():
+async def test_an_offer_that_names_no_goods_is_shown_by_its_printed_name():
     """2026-12-26: one coffee campaign without articles hid 86 others in each of the same three shops."""
     data = copy.deepcopy(FIXTURE["2696"]["offers_response"]["data"])
     _, approved, _ = await read("2696")
@@ -253,19 +256,17 @@ async def test_an_offer_that_names_no_goods_holds_back_only_itself():
     for offer in (o for c in data["categories"] for o in c["offers"] if str(o["offerId"]) == number):
         offer["articles"] = []
     parsed, left, _ = await read("2696", offers=data)
-    held = {p.external_product_id for p in approved.products} - {p.external_product_id for p in left.products}
-    assert not parsed.failures and left.products
-    assert held and all(f"-{number}-" in i for i in held)
-    empty = [p for p in parsed.products if p.source_fields["source_variant_id"] is None]
-    assert len(empty) == 1 and {"exact_variant_unverified", "unreviewed_public_offer_field"} <= set(
-        empty[0].source_fields["purchase_blockers"])
+    replaced = {p.external_product_id for p in approved.products} - {p.external_product_id for p in left.products}
+    assert not parsed.failures and replaced and all(f"-{number}-" in i for i in replaced)
+    only, = [p for p in left.products if p.source_fields["source_variant_id"] is None]
+    terms = PurchaseTerms.model_validate(only.source_fields["purchase_terms"])
+    assert terms.identity_scope == "campaign_group" and terms.usage == "variant_selection_required"  # Never an exact product.
 
 
 @pytest.mark.parametrize("part,field", [
-    ("article", "materialId"), ("article", "onlineName"), ("article", "unitOfMeasurement"),
+    ("article", "onlineName"), ("article", "unitOfMeasurement"),
     ("article", "valueOfMeasurement"), ("offer", "dealRole"), ("offer", "isPil"), ("offer", "offerHeading")])
-@pytest.mark.parametrize("copies", [1, 2])
-async def test_an_offer_without_a_usual_field_holds_back_only_itself(part, field, copies):
+async def test_an_offer_without_a_usual_field_holds_back_only_itself(part, field):
     """2026-12-28: loose sweets without an article number hid every campaign in three Stora Coop shops."""
     data = copy.deepcopy(FIXTURE["2696"]["offers_response"]["data"])
     _, approved, _ = await read("2696")
@@ -277,8 +278,6 @@ async def test_an_offer_without_a_usual_field_holds_back_only_itself(part, field
             del offer[field]
         else:
             del offer["articles"][0][field]
-            # Two unnumbered goods in one campaign are two goods, not the same one twice.
-            offer["articles"] = [dict(offer["articles"][0]) for _ in range(copies if field == "materialId" else 1)]
     parsed, left, _ = await read("2696", offers=data)
     assert not parsed.failures
     held = {p.external_product_id for p in approved.products} - {p.external_product_id for p in left.products}
@@ -286,8 +285,82 @@ async def test_an_offer_without_a_usual_field_holds_back_only_itself(part, field
     assert {p.external_product_id for p in left.products} < {p.external_product_id for p in approved.products}
     records = [o.source_payload["source_record"] for p in parsed.products for o in p.offers
                if o.source_payload["source_record"].get("unreviewedFields")]
-    assert len(records) == (copies if field == "materialId" else 1)
+    assert len(records) == 1
     assert records[0]["unreviewedFields"] == [{"field": f"{part}.{field}", "value": "missing"}]
+
+
+CAMPAIGNS = json.loads(gzip.decompress((Path(__file__).parent / "fixtures/coop-campaign-rows-20270101.json.gz").read_bytes()))
+
+
+def read_campaigns(account, change=None):
+    """Real offers and cards from 1 January 2027, as the service answered."""
+    row = copy.deepcopy(CAMPAIGNS[account])
+    envelope, store = row["envelope"], SourceStore.model_validate(row["store"])
+    for offer, card in zip(envelope["structured_offers"]["data"]["categories"][0]["offers"], envelope["cards"], strict=True):
+        if change:
+            change(offer, card)
+    envelope["structured_offers"]["data"] = viingx_offers.sanitized_response(envelope["structured_offers"]["data"])
+    document = RawFetch.model_validate({**{k: v for k, v in row["document"].items() if k != "payload_hash"},
+                                        "payload": json.dumps(envelope).encode()})
+    parsed = CoopParser().parse_catalog(RawBatch(chain="coop", documents=(document,)), ["raw"], store)
+    approved, evidence = qualify_rows(parsed, store=store, observed_at=document.fetched_at)
+    assert not parsed.failures and not evidence["shared_blockers"]
+    return parsed, {p.name: p for p in approved.products}
+
+
+def test_every_offer_on_the_page_is_read():
+    for account in CAMPAIGNS:
+        parsed, approved = read_campaigns(account)
+        assert {p.name for p in parsed.products} == set(approved)
+
+
+def test_a_price_without_a_discount_is_read_only_when_the_card_prints_it_so():
+    _, approved = read_campaigns("3755")
+    seeds = approved["Chiafrö Eko"]
+    assert seeds.offers[0].price == 30 and seeds.source_fields["purchase_terms"]["purchase_form"] == "fixed_package"
+
+    def coupon(offer, card):
+        card["aria_label"] = card["aria_label"].replace("Pris 30", "Med kupong, Pris 30")
+    parsed, approved = read_campaigns("3755", coupon)
+    held = next(p for p in parsed.products if p.name == "Chiafrö Eko")
+    assert "Chiafrö Eko" not in approved and held.source_fields["purchase_blockers"] == ["source_is_pil_requires_review"]
+
+
+def test_the_fsc_label_is_no_condition_but_another_code_is_unreviewed():
+    _, approved = read_campaigns("3755")
+    assert (approved["Bakchoklad Ljus"].offers[0].price, approved["Bakchoklad Ljus"].offers[0].quantity) == (55, 2)
+
+    def another(offer, card):
+        if "environmentalCode" in offer:
+            offer["environmentalCode"] = ["99"]
+    assert "Bakchoklad Ljus" not in read_campaigns("3755", another)[1]
+
+
+def test_a_regional_offer_is_in_no_leaflet_but_on_the_shops_own_page():
+    _, approved = read_campaigns("3460")
+    assert approved["Västerbottenpaj"].offers[0].price == 119
+
+    def not_regional(offer, card):
+        offer["dealRole"] = [r for r in offer["dealRole"] if r != "REG"]
+    assert "Västerbottenpaj" not in read_campaigns("3460", not_regional)[1]
+
+
+def test_goods_without_a_number_are_shown_and_never_an_exact_product():
+    _, approved = read_campaigns("3460")
+    sweets, bread = approved["Lösviktsgodis"], approved["Rostegott"]
+    terms = PurchaseTerms.model_validate(sweets.source_fields["purchase_terms"])
+    assert (sweets.sale_unit, str(sweets.offers[0].price), sweets.offers[0].member_only) == ("kg", "69.9", True)
+    assert (terms.maximum_purchase_g, terms.usage) == (5000, "variant_selection_required")
+    assert (bread.package_quantity, bread.offers[0].price, bread.offers[0].quantity) == (600, 29, 2)
+    assert bread.gtin is None and bread.source_fields["source_variant_id"] is None
+
+
+def test_a_piece_of_meat_keeps_its_weight_interval_and_household_limit():
+    _, approved = read_campaigns("2814")
+    terms = PurchaseTerms.model_validate(approved["Oxfilé"].source_fields["purchase_terms"])
+    assert (terms.purchase_form, terms.minimum_package_g, terms.maximum_package_g, terms.maximum_purchase_g) == (
+        "variable_package", 1600, 2000, 4000)
+    assert approved["Oxfilé"].package_quantity is None and terms.usage == "estimated"
 
 
 async def test_an_offer_without_dates_or_price_still_stops_the_shop():
