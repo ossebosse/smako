@@ -37,7 +37,7 @@ def test_actual_terms_survive_source_contract_and_observation_roundtrip(chain):
         assert p.regular_price is None
         terms=p.offers[0].source_payload.get('purchase_terms')
         if terms:
-            assert PurchaseTerms.model_validate(terms).usage!='blocked'
+            assert PurchaseTerms.model_validate(terms).price_is_clear
             assert terms==p.source_fields['purchase_terms']
             assert not row_blockers(type(p).model_validate_json(p.model_dump_json()))
             stripped = p.model_copy(update={'source_fields': {k: v for k, v in p.source_fields.items() if k != 'purchase_terms'}})

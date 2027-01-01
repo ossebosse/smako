@@ -39,10 +39,11 @@ _COMPARISON = re.compile(
     re.IGNORECASE,
 )
 _SIMPLE_PACKAGE = re.compile(
-    r"(?P<quantity>\d+(?:[.,]\d+)?)\s*(?P<unit>kg|g|l|ml|st(?:yck)?)"
+    r"(?P<quantity>\d+(?:[.,]\d+)?)\s*(?P<unit>kg|g|l|dl|ml|st(?:yck)?)"
     r"(?:\s*/\s*f[öo]rp\.?)?",
     re.IGNORECASE,
 )
+_PIECES = re.compile(r"(?P<count>[1-9]\d?)\s*-\s*pack", re.IGNORECASE)
 _MULTIPACK_PACKAGE = re.compile(
     r"(?P<count>\d+)\s*[x×]\s*(?P<quantity>\d+(?:[.,]\d+)?)\s*"
     r"(?P<unit>kg|g|l|ml|st(?:yck)?)",
@@ -53,6 +54,7 @@ _APPROX_WEIGHT = re.compile(
     r"(?P<quantity>\d+(?:[.,]\d+)?)\s*(?P<unit>kg|g|l|ml)\s*\)",
     re.IGNORECASE,
 )
+_COMPARISON_RANGE = re.compile(r"\d+,\d\d\s*[-–]\s*\d+,\d\d\s*kr\s*/\s*(?:kg|l)", re.IGNORECASE)
 _MULTIBUY = re.compile(r"(?P<count>\d+)\s*f[öo]r\s*:?")
 _SWEDEN = ZoneInfo("Europe/Stockholm")
 
@@ -102,7 +104,12 @@ def _package(value: str | None) -> tuple[Decimal | None, str | None, int | None]
         quantity = _decimal(simple.group("quantity"))
         if quantity is None:
             raise LidlSchemaError("Lidl package quantity must be positive")
+        if simple.group("unit").casefold() == "dl":
+            return quantity * 100, "ml", None
         return quantity, _unit(simple.group("unit")), None
+    pieces = _PIECES.fullmatch(text)
+    if pieces:
+        return Decimal(pieces.group("count")), "st", None
     return None, None, None
 
 
@@ -235,7 +242,7 @@ def _validated_price(value: Any) -> dict[str, Any]:
         "showFrom",
         "showPercentage",
         "showUpTo",
-    }:
+    } - ({"suffix"} if discount.get("suffix") == "" else set()):
         raise LidlSchemaError("Lidl discount contains an unreviewed condition")
     for flag in (
         "bargainHintEnabled",
@@ -519,7 +526,9 @@ class LidlParser:
         multi = multibuy_count is not None
         package_text = _text(_object(price_model.get("packaging")).get("text"))
         base_price_text = _text(_object(price_model.get("basePrice")).get("text"))
-        comparison_price, comparison_unit = _comparison(base_price_text)
+        # "105,00–140,00 kr/kg": several sizes at one price, so the row names a choice.
+        comparison_range = bool(_COMPARISON_RANGE.fullmatch(base_price_text or ""))
+        comparison_price, comparison_unit = (None, None) if comparison_range else _comparison(base_price_text)
         package_quantity, package_unit, package_count = _package(package_text)
 
         sale_unit = "st"
@@ -709,6 +718,7 @@ class LidlParser:
                 "raw_gtin": str(raw_ean).strip() if raw_ean is not None else None,
                 "raw_gtin_valid": gtin is not None,
                 "gtin_evidence": "explicit_gridbox_meta_ean" if gtin is not None else None,
+                **({"comparison_range": True} if comparison_range else {}),
                 "canonical_path": row.get("canonicalPath"),
                 "product_type": row.get("productType"),
                 "analytics_category": _object(row.get("keyfacts")).get("analyticsCategory"),

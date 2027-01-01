@@ -7,6 +7,7 @@ Source price identity is an opaque document/ad ID, never a claimed retailer GTIN
 
 from __future__ import annotations
 
+import hashlib
 import re
 from datetime import date
 from decimal import Decimal
@@ -16,6 +17,7 @@ import pymupdf
 
 from grocery_data.app.connectors.coop.connector import CoopRowApprovedOfferConnector
 from grocery_data.app.domain import ParseFailure, ProductParseResult, SourceOffer, SourceProduct
+from grocery_data.app.domain.purchase_terms import PurchaseTerms
 
 POLICY = "coop-xtra-pdf-text-v1"
 PARSER = "xtra-pdf-text-v2"
@@ -206,7 +208,7 @@ def page_ads(page, start, end):
                     for s in spans
                     if s["font"] == head["font"]
                     and (re.fullmatch(r"\d{2}", s["text"].strip()) or s["text"].strip() == ":-")
-                    and 0.3 < head["size"] ** -1 * s["size"] < 0.7
+                    and 0.3 < head["size"] ** -1 * s["size"] < 0.72
                     and abs(s["bbox"][0] - head["bbox"][2]) < 5
                     and 0.1 * head["size"] < s["bbox"][1] - head["bbox"][1] < 0.5 * head["size"]
                 ]
@@ -240,6 +242,14 @@ def page_ads(page, start, end):
                     for s in nearby
                     if re.fullmatch(r"/(st|kg|nät)", s["text"].strip()) and s["size"] > 6
                 }
+                # "/" and "kg" may be printed as two pieces of text, side by side.
+                for word in nearby:
+                    slash = next((s for s in nearby if s["text"].strip() == "/" and s["size"] > 6
+                                  and abs(s["bbox"][2] - word["bbox"][0]) < 3
+                                  and abs(s["bbox"][1] - word["bbox"][1]) < 5), None)
+                    if slash and word["text"].strip() in {"st", "kg", "nät"}:
+                        units.add(word["text"].strip())
+                        price_spans += [slash, word]
                 if len(groupset) > 1 or len(units) > 1 or (groupset and units):
                     blockers.append("purchase_unit_or_group_ambiguous")
                 elif groupset:
@@ -303,6 +313,121 @@ def page_ads(page, start, end):
     }
 
 
+_NUMBER = r"\d+(?:[.,]\d+)?"
+_MASS = {"kg": ("g", 1000), "g": ("g", 1), "ml": ("ml", 1), "cl": ("ml", 10), "liter": ("ml", 1000)}
+_AMOUNT = re.compile(rf"(?<![\d,.–-])(?:(ca)\s+)?(?:(\d+)\s*[x×]\s*)?({_NUMBER})(?:\s*[-–]\s*({_NUMBER}))?\s*(kg|g|ml|cl|liter)\b",
+                     re.IGNORECASE)
+_COMPARISON = re.compile(r"Jfr-pris\s+(\d+(?:[,:.]\d+)?(?::-)?)(?:\s*[-–]\s*(\d+(?:[,:.]\d+)?(?::-)?))?\s*/(kg|liter|st)\b")
+_ORDINARY = re.compile(r"(?:Ord\. pris|Tidigare lägsta priss?)\s+(?:från\s+)?(\d+(?:[,:.]\d+)?(?::-)?)/(st|kg)\b")
+# "Gäller ej laktosfri." names kinds of the food. A day, a shop or a card is another matter.
+_ONLY = re.compile(r"Gäller (ej|endast) ([A-Za-zÅÄÖåäö ,-]+?)\.")
+_OTHER_CONDITION = re.compile(r"dag\b|helg|butik|kort|medlem|köp|kund|online|förköp|så länge", re.IGNORECASE)
+# Foods in ml that are never sold as drinks in a container with a deposit.
+_NO_DRINK = re.compile(r"sås\b|glass\b|visp|grädd|majonnäs|dressing|olja\b|vinäger|yoghurt|\bfil\b|filmjölk|soppa|buljong|fond\b|soja\b",
+                       re.IGNORECASE)
+
+
+def _purchase(ad):
+    """(package, unit, purchase terms, price basis) for one advertisement; adds to ``ad["blockers"]``.
+
+    What the advertisement leaves open stays open in the terms: a choice between kinds, a deposit,
+    or how a food sold by weight is packed. Such a price is shown and never planned with."""
+    text, title, blockers, sale = ad["body"], ad["title"], ad["blockers"], ad["sale_unit"]
+    price = Decimal(ad["purchase_price"]) if ad["purchase_price"] else None
+    required = ad["required_packages"]
+    only = _ONLY.search(text)
+    if only and _OTHER_CONDITION.search(only[2]):
+        only = None
+    conditions = text.replace(only[0], "") if only else text
+    if re.search(r"Gäller|endast|aktiver|personlig|kupong", conditions, re.IGNORECASE):
+        blockers.append("additional_condition_requires_review")
+    ad["name"] = f"{title} ({only[1]} {only[2].strip()})" if only else title
+    open_choice = bool(only or re.search(r"Välj mellan|olika sorter|Ord\. pris från \d", text, re.IGNORECASE) or "/" in title)
+    ad["resolved_variant"] = not open_choice
+    produce = bool(re.search(r"\bKlass \d\b", text))
+
+    amounts = list(_AMOUNT.finditer(_COMPARISON.sub("", text)))
+    found = amounts[0] if amounts else None
+    ad["package_text"] = found[0] if found else None
+    low = high = unit = None
+    if found:
+        unit, factor = _MASS[found[5].lower()]
+        low, high = (Decimal(found[n].replace(",", ".")) * factor if found[n] else None for n in (3, 4))
+    exact = bool(found and not (found[1] or found[2] or high) and len({m[0] for m in amounts}) == 1)
+    drained = bool(re.search(r"utan (?:spad|lag)\b", text))
+
+    limit = re.search(r"Max\s+(\d+)\s+(st|köp)/hushåll", text, re.IGNORECASE)
+    count = int(limit[1]) if limit else None
+    if "Max" in text and not limit:
+        blockers.append("purchase_limit_unparsed")
+    elif limit and required > 1 and limit[2].lower() == "st":
+        if count % required:
+            blockers.append("purchase_limit_unparsed")
+        count //= required  # The limit of an offer "3 för" counts how many times it is given.
+    ad["purchase_limit"] = count
+
+    # The printed comparison price shows that the price stands beside its own product.
+    comparison = _COMPARISON.search(text)
+    checked = False
+    if comparison and price and sale == "kg":
+        checked = comparison[3] == "kg" and _money(comparison[1]) == price
+        if not checked:
+            blockers.append("printed_weight_rate_conflict")
+    elif comparison and price and not drained and not (found and found[2]):
+        if comparison[3] == "st":
+            pieces = re.search(r"\b(\d+)-pack\b", title) or re.search(r"\b(\d+)(?:\s*[-–]\s*(\d+))?\s*stycken\b", text)
+            sizes = [Decimal(n) for n in pieces.groups() if n] if pieces else []
+        else:
+            sizes = [n / 1000 for n in (low, high) if n]
+        printed = [_money(comparison[n]) for n in (1, 2) if comparison[n]]
+        computed = sorted(price / required / size for size in sizes)
+        if len(computed) == len(printed):
+            checked = all(abs(a - b) <= Decimal(".02") for a, b in zip(computed, sorted(printed), strict=True))
+            if not checked:
+                blockers.append("printed_comparison_conflicts_with_purchase")
+    ordinary = _ORDINARY.search(text)
+    if ordinary and price and ordinary[2] == (sale if sale == "kg" else "st"):
+        if _money(ordinary[1]) < price / required:
+            blockers.append("printed_ordinary_price_below_campaign")
+        elif found:
+            checked = True
+    if not checked and not (sale == "kg" or produce or drained and comparison or comparison and found and found[2]):
+        blockers.append("independent_price_package_check_unavailable")
+
+    if "pant" in text.lower():
+        deposit = "unknown"
+    elif unit == "ml" and not _NO_DRINK.search(title):
+        deposit = "not_stated"
+    else:
+        deposit = "not_applicable"
+    terms = {"identity_scope": "campaign_group" if open_choice else "product",
+             "variant_selection": "required" if open_choice else "resolved", "complete_group_size": required,
+             "exclusions": (only[2].strip(),) if only and only[1].lower() == "ej" else (),
+             "deposit_status": deposit, "limit_scope": "household_campaign" if limit else "offer"}
+    if sale == "kg":
+        if found and unit == "g" and (found[1] or high):
+            weights = ({"minimum_package_g": float(low), "maximum_package_g": float(high)} if high
+                       else {"approximate_package_g": float(low)})
+            return None, None, {**terms, **weights, "purchase_form": "variable_package",
+                                "quantity_basis": "source_interval" if high else "source_approximation"}, "kg"
+        if re.search(r"\blösvikt\b", text, re.IGNORECASE) or produce:
+            return None, None, {**terms, "purchase_form": "loose_weight", "quantity_basis": "requirement"}, "kg"
+        return None, None, {**terms, "purchase_form": "unresolved", "quantity_basis": "unknown"}, "kg"
+    if sale not in {"st", "nät"}:
+        blockers.append("weight_price_not_supported_for_concrete_purchase")
+        return None, None, None, "package"
+    if exact and not drained:
+        return low, unit, {**terms, "purchase_form": "fixed_package",
+                           "quantity_basis": "unknown" if open_choice else "source_exact"}, "package"
+    if produce and (not found or found[1]):
+        return Decimal(1), "st", {**terms, "purchase_form": "piece", "quantity_basis": "source_exact"}, "package"
+    if not found and not re.search(r"\bstycken\b", text):
+        blockers.append("fixed_package_unverified")
+    if open_choice and not drained:
+        return None, None, {**terms, "purchase_form": "fixed_package", "quantity_basis": "unknown"}, "package"
+    return None, None, {**terms, "purchase_form": "unresolved", "quantity_basis": "unknown"}, "package"
+
+
 def parse_pdf(document, store, reference):
     metadata, pages = read_layout(document.payload)
     try:
@@ -347,97 +472,23 @@ def parse_pdf(document, store, reference):
             text = ad["body"]
             title = ad["title"]
             blockers = ad["blockers"]
-            pack = re.search(
-                r"(?<![\d,–-])(\d+(?:[.,]\d+)?)\s*(kg|g|ml|liter)\b", text, re.IGNORECASE
-            )
-            package = Decimal(pack[1].replace(",", ".")) if pack else None
-            unit = pack[2].lower() if pack else None
-            if unit in {"kg", "liter"}:
-                package *= 1000
-                unit = "g" if unit == "kg" else "ml"
-            if not pack or re.search(
-                r"\bca\b|\d+(?:[.,]\d+)?\s*[-–x]\s*\d+(?:[.,]\d+)?\s*(?:g|kg|ml|liter)",
-                text,
-                re.IGNORECASE,
-            ):
-                blockers.append("fixed_package_unverified")
-                package, unit = None, None
-            if (
-                re.search(r"Välj mellan|olika sorter|Ord\. pris från \d", text, re.IGNORECASE)
-                or "/" in title
-            ):
-                blockers.append("exact_advertised_variant_unverified")
-            if re.search(r"pant", text, re.IGNORECASE):
-                blockers.append("deposit_amount_unverified")
-            if unit == "ml":
-                blockers.append("container_deposit_applicability_unverified")
-            if re.search(r"Gäller|endast|aktiver|personlig|kupong", text, re.IGNORECASE):
-                blockers.append("additional_condition_requires_review")
-            limit = re.search(r"Max\s+(\d+)\s+(st|köp)/hushåll", text, re.IGNORECASE)
-            if "Max" in text and not limit:
-                blockers.append("purchase_limit_unparsed")
-            if limit and ad["member_only"]:
-                # The footer makes these limits global across X:-tra stores.
-                # A store-specific PDF hash cannot identify that shared campaign.
-                blockers.append("shared_household_campaign_identity_unverified")
-            if ad["sale_unit"] not in {"st", "nät"}:
-                blockers.append("weight_price_not_supported_for_concrete_purchase")
-            comparison = re.search(r"Jfr-pris\s+(\d+(?:[,:.]\d+)?|\d+:-)/(kg|liter)\b", text)
-            # Independent consistency check of the assigned price and package.
-            if (
-                comparison
-                and package
-                and ad["purchase_price"]
-                and (
-                    (unit == "g" and comparison[2] == "kg")
-                    or (unit == "ml" and comparison[2] == "liter")
-                )
-            ):
-                actual = Decimal(ad["purchase_price"]) / ad["required_packages"] / (package / 1000)
-                if abs(actual - _money(comparison[1])) > Decimal(".02"):
-                    blockers.append("printed_comparison_conflicts_with_purchase")
-            elif not comparison:
-                blockers.append("independent_price_package_check_unavailable")
-            elif package and ad["purchase_price"]:
-                blockers.append("comparison_unit_basis_unverified")
+            package, unit, terms, basis = _purchase(ad)
             ad["reference_prices"] = re.findall(
                 r"(?:Ord\. pris|Tidigare lägsta pris)[^.]*?(?:/st\.|/kg\.|/liter\.)", text
             )
             ad["comparison_text"] = re.findall(r"Jfr-pris[^.]*\.", text)
             ad["package_quantity"] = str(package) if package else None
             ad["package_unit"] = unit
-            ad["purchase_limit"] = int(limit[1]) if limit else None
-            ad["deposit_status"] = (
-                "unknown"
-                if "pant" in text.lower() or unit == "ml"
-                else "not_indicated_nonbeverage_solid"
-            )
-            from grocery_data.app.domain.purchase_terms import PurchaseTerms
             terms_data = None
-            open_group = ('exact_advertised_variant_unverified' in blockers
-                          and ad['sale_unit'] in {'st', 'nät'})
-            approximate = re.search(r'\bca\s+(\d+(?:[.,]\d+)?)\s*(g|kg)\b', text, re.IGNORECASE)
-            variable = bool(ad['sale_unit']=='kg' and approximate and not open_group)
-            loose = bool(ad['sale_unit']=='kg' and re.search(r'\blösvikt\b', text, re.IGNORECASE))
-            if (variable or loose) and comparison and (comparison[2]!='kg' or _money(comparison[1]) != Decimal(ad['purchase_price'])):
-                blockers.append('printed_weight_rate_conflict')
-            removable = set()
-            if open_group:
-                removable |= {'exact_advertised_variant_unverified', 'fixed_package_unverified'}
-            if variable or loose:
-                removable |= {'fixed_package_unverified', 'weight_price_not_supported_for_concrete_purchase'}
-            remaining = [b for b in blockers if b not in removable]
-            if not remaining:
-                approximate_g = float(Decimal(approximate[1].replace(',', '.')) * (1000 if approximate[2].lower()=='kg' else 1)) if variable else None
-                terms_data = PurchaseTerms(source_reference=f"{reference}#page={ad['page']}&ad={ad['ad']}",
-                    purchase_form='fixed_package' if open_group else 'variable_package' if variable else 'loose_weight' if loose else 'piece' if unit=='st' and package==1 else 'fixed_package',
-                    identity_scope='campaign_group' if open_group else 'product',
-                    variant_selection='required' if open_group else 'resolved',
-                    complete_group_size=ad['required_packages'],
-                    approximate_package_g=approximate_g,
-                    quantity_basis='unknown' if open_group else 'source_approximation' if variable else 'requirement' if loose else 'source_exact',
-                    limit_scope='household_campaign' if limit else 'offer').model_dump(mode='json')
-                blockers[:] = remaining
+            if not blockers:
+                terms_data = PurchaseTerms(
+                    source_reference=f"{reference}#page={ad['page']}&ad={ad['ad']}", **terms).model_dump(mode="json")
+            deposit = (terms or {}).get("deposit_status", "not_applicable")
+            ad["deposit_status"] = ("unknown" if deposit != "not_applicable" else "not_indicated_nonbeverage_solid")
+            # The shops share one leaflet and one limit per household, so the same advertisement
+            # is the same campaign whichever shop's copy it was read from.
+            campaign = hashlib.sha256("|".join(str(v) for v in (title, text, *(ad[k] for k in (
+                "purchase_price", "required_packages", "member_only", "valid_from", "valid_to")))).encode()).hexdigest()
             ad["blockers"] = sorted(set(blockers))
             identity = f"pdf:{document.payload_hash}:p{ad['page']}:ad{ad['ad']}"
             ad["source_product_id"] = identity
@@ -452,8 +503,9 @@ def parse_pdf(document, store, reference):
                 "price_role": "member_purchase" if ad["member_only"] else "campaign_purchase",
                 "advertisement": ad,
                 "shared_text": shared_text,
-                "price_contract_id": f"coop:household:xtra:{document.payload_hash}:p{ad['page']}:ad{ad['ad']}",
-                **({'purchase_terms':terms_data, 'price_basis_unit':'kg' if variable or loose else 'package'} if terms_data else {}),
+                "price_contract_id": f"coop:household:xtra:{campaign}",
+                **({"purchase_terms": terms_data, "price_basis_unit": basis} if terms_data else {}),
+                **({"deposit_unknown": True} if terms_data and deposit == "unknown" else {}),
             }
             offers = (
                 ()
@@ -482,24 +534,23 @@ def parse_pdf(document, store, reference):
                     chain="coop",
                     store_external_id=store.external_id,
                     external_product_id=identity,
-                    name=title,
+                    name=ad["name"],
                     brand=text.split(".")[0] if text else None,
-                    package_text=pack[0] if pack else None,
+                    package_text=ad["package_text"],
                     package_quantity=package,
                     package_unit=unit,
                     sale_unit="st" if ad["sale_unit"] == "nät" else ad["sale_unit"],
                     offers=offers,
                     raw_reference=f"{reference}#page={ad['page']}&ad={ad['ad']}",
                     fetched_at=document.fetched_at,
-                    basket_type="VIKT" if loose else "ST",
-                    average_weight_kg=Decimal(str(approximate_g))/1000 if variable and terms_data else None,
+                    basket_type="VIKT" if terms_data and terms["purchase_form"] == "loose_weight" else "ST",
+                    average_weight_kg=(Decimal(str(terms.get("approximate_package_g") or terms["minimum_package_g"])) / 1000
+                                       if terms_data and terms["purchase_form"] == "variable_package" else None),
                     source_fields={
                         "coop_physical_policy": POLICY,
                         "verified_store_scope": True,
                         **({'purchase_terms':terms_data} if terms_data else {}),
-                        "variant_count": 1
-                        if "exact_advertised_variant_unverified" not in blockers
-                        else None,
+                        "variant_count": 1 if ad["resolved_variant"] else None,
                         "source_variant_id": identity,
                         "purchase_blockers": ad["blockers"],
                         "pdf_text_evidence": {
@@ -531,7 +582,7 @@ def row_evidence_matches(product, store):
             == store.source_fields["pdf_observed_at"]
             and product.external_product_id == f"pdf:{digest}:p{ad['page']}:ad{ad['ad']}"
             and offer.external_id == product.external_product_id
-            and product.name == ad["title"]
+            and product.name == ad.get("name", ad["title"])
             and bool(ad["text_spans"])
             and bool(ad["price_spans"])
             and not ad["blockers"]

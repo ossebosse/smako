@@ -263,7 +263,7 @@ class BasketItem(BaseModel):
     @computed_field
     @property
     def deposit_total(self) -> float | None:
-        if self.purchase_terms and self.purchase_terms.deposit_status == 'unknown':
+        if self.purchase_terms and self.purchase_terms.deposit_status in {'unknown', 'not_stated'}:
             return None
         deposit = self.applied_offer.deposit if self.applied_offer else None
         return float(_money(deposit.per_container * deposit.containers_per_package * self.packages_needed)) if deposit else 0.0

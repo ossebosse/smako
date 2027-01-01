@@ -12,6 +12,8 @@ Detta är `offers_only` för fysiska butiker. Ingen full baspriskatalog, ingen a
 
 Publikationer upptäcks från den aktuella officiella listningen. Nya dokument får prövas med samma slutna textregler utan en manuell produktlista. Osäkra produktbindningar, okända villkor, pant, variantgrupper och tvetydiga prisrutor kräver fortsatt granskning. Tidigare manuella godkännanden gäller endast samma dokumenthash och kontrollerade text. Varken regionala flöden eller gamla granskningar ärver nationell giltighet. Inga bilder analyseras.
 
+Rikslistans egen rad (`structured_offer_proof`, v2) används när bildtexten i reklambladet inte gick att binda till priset. Sedan 2 januari 2027 håller bladet tillbaka raden bara när det säger emot den eller sätter ett villkor (`contradicts`): annan förpackning, annat jämförpris, kupong eller lokal giltighet. Lösvikt, ungefärlig vikt, styckpris, "2 för" och kilogräns blir köpvillkor. Val mellan sorter och pant av okänd storlek visas men planeras aldrig. Blommor och djurmat ingår inte.
+
 Policyn `lidl-national-qualified-document-text-v2` bevarar läsning av tidigare v1-snapshots. Oprövade prislegendfält har uttryckligt textstöd och deras butiksundantag behålls; de ger inte automatiskt butiksgiltighet.
 
 Ordinarie köppris är null. Publikt erbjudande och allmänt Lidl Plus-pris ligger i befintliga `SourceOffer`-avtal. Köpgräns i produktbeskrivningen bevaras. Gemensam `lidl:household:<publication>:<product>`-identitet gör att befintlig gruppcheckout räknar samma hushållsgräns över recept och butiker. Kortare hela dagar behålls; intradagsvillkor som befintligt köpavtal inte uttrycker säkert går till karantän. Pant gissas inte.

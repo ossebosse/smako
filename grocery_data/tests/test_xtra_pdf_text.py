@@ -12,6 +12,7 @@ import pytest
 
 from grocery_data.app.connectors.coop import xtra_pdf
 from grocery_data.app.domain import ProductParseResult, RawFetch, SourceStore
+from grocery_data.app.domain.purchase_terms import PurchaseTerms
 from grocery_data.app.services.offer_rows import qualify_rows
 
 FIX = Path(__file__).parent / "fixtures/xtra-text-20260921"
@@ -62,8 +63,10 @@ def test_real_pdf_against_separate_text_layout_reference():
         assert p.fetched_at == doc.fetched_at
         assert xtra_pdf.row_evidence_matches(p, store)
     accepted, evidence = qualify_rows(rows, store=store, observed_at=doc.fetched_at)
-    assert len(accepted.products) == 18
-    assert sum(p.source_fields['purchase_terms']['variant_selection']=='resolved' for p in accepted.products)==10
+    # Every food but Bregott, whose printed price and comparison price disagree.
+    assert len(accepted.products) == 47
+    terms = [PurchaseTerms.model_validate(p.source_fields["purchase_terms"]) for p in accepted.products]
+    assert sum(t.usage in {"exact", "estimated"} for t in terms) == 17
     assert (
         evidence["full_parse"]["denominator"] == 57 and evidence["full_parse"]["threshold"] == 0.95
     )
@@ -75,7 +78,7 @@ def test_real_member_deposit_reference_and_shorter_period_are_not_flattened():
     assert ads["Bröd"]["member_only"] and ads["Bröd"]["required_packages"] == 2
     water = ads["Kolsyrat vatten 6-pack"]
     assert water["member_only"] and water["purchase_price"] == "34"
-    assert water["package_quantity"] is None and "deposit_amount_unverified" in water["blockers"]
+    assert water["package_quantity"] is None and water["deposit_status"] == "unknown" and not water["blockers"]
     assert ads["Snacktomater"]["valid_from"] == "2026-09-24"
     assert ads["Snacktomater"]["valid_to"] == "2026-09-27"
     assert ads["Couscous"]["purchase_price"] == "15"  # not 4.78 saving or 19.78 reference
@@ -226,25 +229,18 @@ class ReplayClock(datetime):
         return value.astimezone(tz) if tz else value.replace(tzinfo=None)
 
 
-def test_member_household_cap_requires_cross_store_campaign_identity(monkeypatch):
-    original = xtra_pdf.page_ads
-
-    def changed(page, start, end):
-        ads, status = original(page, start, end)
-        for ad in ads:
-            if ad["title"] == "Couscous":
-                ad["body"] += " Max 2 st/hushåll."
-                ad["member_only"] = True
-        return ads, status
-
-    monkeypatch.setattr(xtra_pdf, "page_ads", changed)
+def test_a_household_limit_is_shared_by_the_shops_that_print_the_same_advertisement():
+    """Two shops' copies differ as files, but their limit per household is one."""
     rows, _, store, doc = parsed()
-    accepted, evidence = qualify_rows(rows, store=store, observed_at=doc.fetched_at)
-    assert not any(p.name == "Couscous" for p in accepted.products)
-    assert any(
-        "shared_household_campaign_identity_unverified" in r["blockers"]
-        for r in evidence["decisions"]
-    )
+    other = doc.model_copy(update={"payload": doc.payload + b"\n"})
+    neighbour = store.model_copy(update={"source_fields": {**store.source_fields, "pdf_sha256": other.payload_hash}})
+    copies, _ = xtra_pdf.parse_pdf(other, neighbour, "another-shop")
+
+    def contracts(products):
+        return {p.name + str(p.package_quantity): p.offers[0].source_payload["price_contract_id"] for p in products if p.offers}
+
+    assert other.payload_hash != doc.payload_hash and contracts(rows.products) == contracts(copies.products)
+    assert len(set(contracts(rows.products).values())) == len(contracts(rows.products))
 
 
 @pytest.mark.asyncio
@@ -300,8 +296,8 @@ async def test_real_pdf_collector_own_pu_checkout_audit_and_future_gate(tmp_path
     )
     await runner.run(inv, meta, FIX / "source.pdf", tmp_path / "run")
     report = json.loads((tmp_path / "run/result.json").read_bytes())
-    assert report["partial_promoted"] and report["full_snapshot_status"] == "broken"
-    assert report["metrics"]["products_parsed"] == 18 and report["price_universe_count"] == 17
+    assert report["partial_promoted"] and report["full_snapshot_status"] == "degraded"
+    assert report["metrics"]["products_parsed"] == 47 and report["price_universe_count"] == 42  # five are valid from Thursday
     assert sum(p.get("audit", {}).get("passed", False) for p in report["proofs"]) == 3
     assert report["observed_at"] == doc.fetched_at.isoformat()
     products = [

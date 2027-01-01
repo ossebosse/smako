@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup
@@ -16,6 +17,15 @@ def store_offer_url(links: list[str], store_id: str) -> str | None:
                 and re.fullmatch(r'/erbjudanden/[^/]+-' + re.escape(store_id) + r'/?', parsed.path)):
             matches.add('https://www.ica.se' + parsed.path.rstrip('/') + '/')
     return next(iter(matches)) if len(matches) == 1 else None
+
+
+def named_offer_url(name: str, store_id: str) -> str:
+    """ICA's offer page for a shop whose own site (icaliljeholmen.se) is all the locator links to.
+
+    ICA names the page after the shop and its number. The number is what counts: every offer
+    on the page must still name this store before it is read."""
+    plain = unicodedata.normalize('NFKD', name.casefold()).encode('ascii', 'ignore').decode()
+    return f"https://www.ica.se/erbjudanden/{re.sub(r'[^a-z0-9]+', '-', plain).strip('-')}-{store_id}/"
 
 
 def public_links(payload: bytes, base_url: str = "https://www.ica.se") -> dict:

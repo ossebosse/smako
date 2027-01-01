@@ -456,10 +456,24 @@ async def collect_area_offers(area: GeographicArea, output: Path, *, collector=N
                         store = store.model_copy(update={"source_fields": {
                             **store.source_fields, "offers_url": offers_url}})
                     row["flyer_links"].extend(links.get("flyer_links", []))
-                if not row["offers_url"]:
+                own_site = not row["offers_url"] and (urlsplit(row["official_store_url"] or "").hostname or "www.ica.se") != "www.ica.se"
+                if own_site:
+                    from grocery_data.app.connectors.ica.public_material import (
+                        named_offer_url,
+                    )
+                    store = store.model_copy(update={"source_fields": {
+                        **store.source_fields, "offers_url": named_offer_url(store.name, store.external_id)}})
+                elif not row["offers_url"]:
                     row["collection_status"] = "missing_integration"
                     continue
-                batch = await connector.fetch_catalog(store)
+                try:
+                    batch = await connector.fetch_catalog(store)
+                except ConnectorFetchError as exc:
+                    if own_site and [d.http_status for d in exc.partial_batch.documents] == [404]:
+                        row["collection_status"] = "missing_integration"  # ICA has no offer page by that name.
+                        continue
+                    raise
+                row["offers_url"] = store.source_fields["offers_url"]
                 (output / f'offers-{store.external_id}-batch.json').write_text(
                     batch.model_dump_json(), encoding='utf8')
                 for i, doc in enumerate(batch.documents):

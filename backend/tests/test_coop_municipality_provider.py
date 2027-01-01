@@ -145,7 +145,7 @@ async def test_actual_rows_locality_inventory_caps_and_wrong_store(
                 evidence["parser_version"] = parser_version
         stores = await provider.find_stores("22350")
         assert len(stores) == 2  # Online remains separate, physical never duplicated.
-        assert provider.report()["coop_municipality_offers"]["3839"]["accepted"] == 93
+        assert provider.report()["coop_municipality_offers"]["3839"]["accepted"] == 133
         rows = [p for values in provider.products.values() for p in values]
         assert all(p.store_id != "online" for p in rows)
         if duplicate_base:
@@ -166,7 +166,7 @@ async def test_actual_rows_locality_inventory_caps_and_wrong_store(
         provider.products.clear()
         provider.stores.clear()
         await provider.find_stores("22350")
-        assert provider.diagnostics["3839"]["accepted"] == 92
+        assert provider.diagnostics["3839"]["accepted"] == 132
         assert provider.diagnostics["3839"]["rejected"]["source_purchase_identity_mismatch"] == 1
         # A future/unreviewed parser cannot inherit this document admission.
         for evidence in provider.evidence.values():
@@ -176,7 +176,7 @@ async def test_actual_rows_locality_inventory_caps_and_wrong_store(
         provider.stores.clear()
         assert await provider.find_stores("22350") == base.stores
         assert provider.diagnostics["3839"]["accepted"] == 0
-        assert provider.diagnostics["3839"]["rejected"]["row_qualification_unverified"] == 93
+        assert provider.diagnostics["3839"]["rejected"]["row_qualification_unverified"] == 133
         # Removing municipality evidence cannot turn into legacy postcode scope.
         bad = copy.deepcopy(inv)
         bad["stores"][0]["geographic_evidence"]["status"] = "unknown"

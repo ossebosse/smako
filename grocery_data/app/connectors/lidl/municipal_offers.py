@@ -9,6 +9,7 @@ import hashlib
 import html
 import json
 import re
+from collections import Counter
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -16,6 +17,8 @@ from zoneinfo import ZoneInfo
 
 from grocery_data.app.connectors.lidl.connector import LidlConnector
 from grocery_data.app.connectors.lidl.document_qualification import (
+    STRUCTURED_METHOD,
+    contradicts,
     national_metadata,
     qualify,
     structured_offer_proof,
@@ -118,11 +121,16 @@ class MunicipalLidlOfferConnector(LidlConnector):
             reviewed[proof['product_id']] = proof
         # Captions that cannot be bound exactly fall back to Lidl's own
         # structured national offer row, under closed conditions only.
-        # A product the document did bind to a caption keeps that verdict: a
-        # document conflict is never overridden by the structured row.
-        documented = {d.get("product_id") for d in self.document_decisions if d.get("product_id")}
+        # Where the leaflet contradicts the row, or sets a condition beside the
+        # product, that verdict stands: the structured row never overrides it.
+        by_id = {p.external_product_id: p for p in extracted.products}
+        contradicted = {d["product_id"] for d in self.document_decisions
+                        if d.get("product_id") in by_id and contradicts(d, by_id[d["product_id"]])}
+        identities = Counter((p.brand, p.name.strip(), p.package_text) for p in extracted.products)
         for product in extracted.products:
-            if product.external_product_id not in reviewed and product.external_product_id not in documented:
+            # Two rows with one title and size: the caption does not say which, but each row has its own price.
+            twin = identities[product.brand, product.name.strip(), product.package_text] > 1
+            if product.external_product_id not in contradicted and (product.external_product_id not in reviewed or twin):
                 proof = structured_offer_proof(product, source_rows.get(product.external_product_id, []), self.review)
                 if proof is not None:
                     reviewed[product.external_product_id] = proof
@@ -141,13 +149,13 @@ class MunicipalLidlOfferConnector(LidlConnector):
                 blockers.append("ambiguous_source_product_identity")
             else:
                 row = rows[0]
-                description = html.unescape(re.sub("<[^>]+>", " ", row.get("keyfacts", {}).get("description", "")))
+                description = html.unescape(re.sub("<[^>]+>", " ", row.get("keyfacts", {}).get("description", "") or ""))
                 if (product.gtin != proof["gtin"] or product.name.strip() != proof["source_name"].strip()
                         or product.brand != proof["brand"] or product.package_text != proof["package_text"]
                         or row.get("fullTitle") != proof["full_title"]
                         or description != proof["reviewed_source_description"]
-                        or sum(p.brand == product.brand and p.name.strip() == product.name.strip()
-                               and p.package_text == product.package_text for p in extracted.products) != 1
+                        or proof.get("identity_method") != STRUCTURED_METHOD
+                            and identities[product.brand, product.name.strip(), product.package_text] != 1
                         or any(t.casefold() not in description.casefold() for t in proof["required_source_text"])):
                     blockers.append("reviewed_exact_identity_changed")
                 offer = product.offers[0] if len(product.offers) == 1 else None
@@ -162,7 +170,7 @@ class MunicipalLidlOfferConnector(LidlConnector):
                     value = product.source_fields.get(key)
                     if not value or datetime.fromisoformat(value).astimezone(ZoneInfo("Europe/Stockholm")).strftime("%H:%M:%S") != expected:
                         blockers.append("intraday_contract_requires_review")
-                limits = re.findall(r"Max\s+(\d+)\s+förp", description, re.IGNORECASE)
+                limits = re.findall(r"Max\s+(\d+)\s+(?:förp|köp|st)\b", description, re.IGNORECASE)
                 if (limits and {int(n) for n in limits} != {proof["max_packages_per_household"]}):
                     blockers.append("purchase_limit_changed")
                 if not blockers:
@@ -183,7 +191,8 @@ class MunicipalLidlOfferConnector(LidlConnector):
             if not blockers:
                 cap = proof["max_packages_per_household"]
                 contract = f"lidl:household:{self.review['publication_id']}:{product.external_product_id}"
-                offers = (offer.model_copy(update={"type": PromotionType.MEMBER_PRICE if proof["member_only"] else PromotionType.SALE_PRICE,
+                offers = (offer.model_copy(update={"type": PromotionType.MULTIBUY if offer.quantity
+                        else PromotionType.MEMBER_PRICE if proof["member_only"] else PromotionType.SALE_PRICE,
                     "external_id": product.external_product_id, "valid_from": start, "valid_to": end,
                     "max_quantity": cap, "description": proof["text"],
                     "source_payload": {**offer.source_payload, "policy": POLICY, "price_contract_id": contract,
@@ -192,6 +201,9 @@ class MunicipalLidlOfferConnector(LidlConnector):
                         'price_basis_unit': proof.get('price_basis_unit', 'package'),
                         **({'purchase_terms': proof['purchase_terms']} if proof.get('purchase_terms') else {}),
                         "ordinary_price_current_verified": False}}),)
+                if proof.get('purchase_terms'):
+                    fields.update(purchase_terms=proof['purchase_terms'],
+                                  purchase_terms_reference=proof['purchase_terms']['source_reference'])
                 fields.update(deposit_status=proof["deposit_status"], purchase_limit_verified=True,
                               conditions_text=proof["text"], price_scope="verified_national_campaign_product")
             candidates.append(product.model_copy(update={"store_external_id": store.external_id,

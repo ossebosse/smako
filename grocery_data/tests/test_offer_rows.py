@@ -34,7 +34,7 @@ def source(account='1004598'):
     return store, raw
 
 
-@pytest.mark.parametrize('account,full_count,total', [('1004598',57,59),('1004339',48,49)])
+@pytest.mark.parametrize('account,full_count,total', [('1004598',59,59),('1004339',49,49)])
 async def test_partial_rows_keep_full_failure_denominator_and_observations(tmp_path, account, full_count, total):
     store, raw = source(account)
     engine=create_database_engine('sqlite:///'+str(tmp_path/'test.sqlite'))

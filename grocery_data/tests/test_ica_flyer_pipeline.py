@@ -9,7 +9,7 @@ from grocery_data.app.services.ica_flyer_pipeline import classify_observations, 
 ROOT = Path(__file__).parent/'fixtures/ica/area-20260916'
 
 
-def test_real_89_boxes_have_concrete_source_ids_and_lineage_not_campaign_only():
+def test_real_93_boxes_have_concrete_source_ids_and_lineage_not_campaign_only():
     ads=json.loads((ROOT/'visual-boxes.json').read_bytes())
     sources={a:RawBatch.model_validate_json((ROOT/f'{a}.json').read_bytes()).documents[0].json_payload()['offers']['weeklyOffers'] for a in ['1004598','1004339']}
     results=[]
@@ -21,8 +21,8 @@ def test_real_89_boxes_have_concrete_source_ids_and_lineage_not_campaign_only():
             assert result['stages']['raw'] is True
             assert result['checkout_qualified'] is False  # No unverified downstream claim.
         results.append(result)
-    assert sum(r['status']=='matched_structured_offer' for r in results)==89
-    assert sum(r['status']=='blocked' for r in results)==5
+    assert sum(r['status']=='matched_structured_offer' for r in results)==93
+    assert sum(r['status']=='blocked' for r in results)==1  # Only in shops that bake the bread themselves.
 
 
 def test_reference_and_comparison_and_percent_are_preserved_without_checkout_inference():
@@ -145,6 +145,6 @@ def test_actual_local_and_central_egg_campaigns_share_one_purchase_cap():
     assert eggs[0].source_fields['campaign_aliases']==['2005564335','5004125052']
     assert len(eggs[0].source_fields['source_evidence'])==2
     qualified,evidence=qualify_rows(reconciled,store=store,observed_at=observed,original_parsed=parsed)
-    assert evidence['full_parse']['denominator']==57 and evidence['full_parse']['parsed']==52
+    assert evidence['full_parse']['denominator']==57 and evidence['full_parse']['parsed']==57
     assert sum(p.gtin=='7318690032977' for p in qualified.products)==1
     assert sum(d['status']=='duplicate_campaign_alias' for d in decisions)==2

@@ -219,7 +219,7 @@ def test_offers_fixture_preserves_multibuy_member_and_identity_uncertainty() -> 
     assert not result.failures
     assert len(result.products) == 3
     tomato = result.products[0]
-    assert tomato.gtin == "7318690123456"
+    assert tomato.gtin == "7318690123453"
     assert tomato.regular_price is None
     assert tomato.source_fields["price_evidence"]["reference_regular"] == "18.80"
     assert tomato.source_fields["price_evidence"]["reference_is_current_checkout"] is False

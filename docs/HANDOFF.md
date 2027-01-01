@@ -1,3 +1,11 @@
+# 2027-01-02: Alla matpriser i kampanjerna läses (inte aktiverat)
+
+Ägarens beställning 1 januari: rätta läsningen av Hemköp, Willys, ICA, Coop, Lidl
+och X:-tra tills alla priser läses. Vad som visas, vad som får planeras och vad
+som fortfarande saknas: [STORE-MAP.md](STORE-MAP.md), "Alla matpriser läses".
+ICA-butiker med egen webbplats (ICA Kvantum Liljeholmen) läses från ICA:s egen
+erbjudandesida för butiken. Inga nya källor och inga sänkta krav.
+
 # 2026-12-31: Rättens storlekar har namn och pris (på beta)
 
 Ägarens rapport och beslut. Kartan tog den mellersta varianten som gick att köpa,

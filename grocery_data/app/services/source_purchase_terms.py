@@ -12,7 +12,7 @@ def bound_purchase_terms(product):
     if (offer.source_payload.get('purchase_terms') != terms.model_dump(mode='json')
             or terms.source_reference != product.source_fields.get('purchase_terms_reference', product.raw_reference)
             or terms.complete_group_size != (offer.quantity or 1)
-            or terms.usage == 'blocked'):
+            or not terms.price_is_clear):
         return None
     basis = offer.source_payload.get('price_basis_unit', 'package')
     if terms.purchase_form in {'loose_weight', 'variable_package'}:
@@ -20,7 +20,7 @@ def bound_purchase_terms(product):
             return None
         if terms.purchase_form == 'variable_package' and not (terms.approximate_package_g or terms.minimum_package_g):
             return None
-    elif basis != 'package':
+    elif basis != 'package' and not (terms.purchase_form == 'unresolved' and basis == product.sale_unit == 'kg'):
         return None
     if terms.usage == 'exact' and (
             product.sale_unit != 'st' or not product.package_quantity or not product.package_unit):
