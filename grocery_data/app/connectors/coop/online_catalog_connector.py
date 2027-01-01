@@ -60,10 +60,12 @@ class CoopOnlineCatalogConnector:
     # and a price on every product: Byske 3,615, Burträsk 6,281, Jörn 3,197 and
     # Lövånger 3,873 unique products.
     # Coop Träkvista (Ekerö), the same evening and with the same checks: 6,252.
+    # Coop Kristinedal (Jönköping), likewise: 7,034.
     verified_context_minimum_products: ClassVar[dict[str, int]] = {
         "015320": 5_150,
         "016041": 6_200,
         "016195": 5_625,
+        "075600": 6_330,
         "126400": 6_350,
         "235160": 3_250,
         "235380": 5_650,
