@@ -15,7 +15,13 @@ the person avoids in its ingredients, is hidden and counted.
 from __future__ import annotations
 
 import json
+import logging
+import os
 import re
+import threading
+import time
+from collections import OrderedDict
+from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
 
@@ -23,6 +29,7 @@ from app.services.diet_policy import avoided_foods, names_food, recipe_respects_
 from app.services.ingredient_normalizer import canonicalize_ingredient_name
 from app.services.personal_policy import is_composite, mentions_avoided
 
+LOGGER = logging.getLogger(__name__)
 SHOWN = 8
 COMPARED = 24  # Recipes counted for one item: about 0.02 seconds each when the area is warm (measured 2027-01-02).
 DIETS = {"pescetarian": "kött", "vegetarian": "kött och fisk", "vegan": "animaliskt"}
@@ -172,12 +179,12 @@ def read_card(draft, price, servings):
 
 
 def with_prices(prepared, settings, product, offer, ingredients, choices, servings, shopping, *, at_home=(), sort="fit",
-                on_date, limit=SHOWN):
+                on_date, limit=SHOWN, between=None):
     """{"recipes": [...], "total", "hidden"}: the recipes read ahead of time with ingredients and price, then names.
 
     A dish where the campaign item is bought comes first, then one where every ingredient
     has a price: a sum that lacks something is never put before one that is whole. At most
-    COMPARED recipes are counted, other ones every week.
+    COMPARED recipes are counted, other ones every week. ``between`` is called before each.
     """
     from app.services import external_recipe_facts
     from app.services.linked_recipe_costs import Pricer
@@ -187,6 +194,8 @@ def with_prices(prepared, settings, product, offer, ingredients, choices, servin
         row = {"site": site, "name": name, "url": url, "check": check}
         if len(read) == COMPARED:
             break
+        if between:
+            between()
         draft = external_recipe_facts.draft(url)
         if draft is None:
             names.append(row)
@@ -248,3 +257,86 @@ def check_draft(draft, choices):
                                     or is_composite(SimpleNamespace(name=name, canonical_name=item.canonical_name, category=""))):
             unclear.append(name)
     return {"contains": contains, "unclear": list(dict.fromkeys(unclear)), "check": unchecked_terms(choices)}
+
+
+def for_item(prepared, settings, store_id, product_id, choices, servings, shopping, *, at_home=(), sort="fit", between=None):
+    """with_prices() for one campaign item, or None when its campaign is over."""
+    from app.services import store_map
+
+    product = store_map.campaign_product(prepared, store_id, product_id)
+    if product is None:
+        return None
+    return with_prices(prepared, settings, product, store_map._best_offer(product, store_map.today()),
+                       store_map.foods_of(prepared, product, choices), choices, servings, shopping,
+                       at_home=at_home, sort=sort, on_date=store_map.today(), between=between)
+
+
+# ---- Counted ahead --------------------------------------------------------
+# The first question in an area after a new price list looks up every ingredient's products
+# and took 10 seconds (2027-01-02). Somebody who opens a shop soon taps one of its items.
+AHEAD = 6  # Items of an opened shop, from the top of its list.
+AHEAD_AGAIN_SECONDS = 600
+_AHEAD_PAUSE = 0.02
+_state, _one_shop = threading.Lock(), threading.Lock()
+_turn = _waiting = 0
+_counted: OrderedDict[tuple, float] = OrderedDict()
+
+
+class _AnotherShop(Exception):
+    """Somebody has opened another shop since."""
+
+
+@contextmanager
+def somebody_waits():
+    """While a person waits for an answer, nothing is counted ahead."""
+    global _waiting
+    with _state:
+        _waiting += 1
+    try:
+        yield
+    finally:
+        with _state:
+            _waiting -= 1
+
+
+def count_ahead(prepared, settings, store_id, rows, choices, shopping):
+    """Count the first items of a shop somebody has opened, in the background. Returns the thread, or None.
+
+    One shop at a time, and the latest opened goes first. What a person avoids gives look-ups
+    of their own, about 0.15 MB each, so only what everybody else shares is counted.
+    """
+    global _turn
+    if choices.avoided or not rows or os.getenv("SMAKO_STORE_MAP_PREWARM", "1") == "0":
+        return None
+    key, now = (prepared.universe.universe_id, store_id, choices.diet), time.monotonic()
+    with _state:
+        if now - _counted.get(key, -AHEAD_AGAIN_SECONDS) < AHEAD_AGAIN_SECONDS:
+            return None
+        _turn += 1
+        mine = _turn
+
+    def between():
+        time.sleep(_AHEAD_PAUSE)
+        while _waiting and mine == _turn:
+            time.sleep(_AHEAD_PAUSE)
+        if mine != _turn:
+            raise _AnotherShop
+
+    def work():
+        try:
+            with _one_shop:
+                for row in rows[:AHEAD]:
+                    between()
+                    for_item(prepared, settings, row["store_id"], row["product_id"], choices, 2, shopping, between=between)
+            with _state:
+                _counted[key] = time.monotonic()
+                while len(_counted) > 200:
+                    _counted.popitem(last=False)
+        except _AnotherShop:
+            pass
+        except Exception as exc:  # noqa: BLE001 - the person who taps the item waits for it instead.
+            LOGGER.warning("external_recipes_ahead_failed type=%s", type(exc).__name__)
+
+    thread = threading.Thread(target=work, name="smako-external-recipes-ahead", daemon=True)
+    thread.start()
+    return thread

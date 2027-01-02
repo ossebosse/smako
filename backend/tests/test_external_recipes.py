@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 import runpy
+import threading
 from datetime import date
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from app.models.recipe import Recipe
@@ -327,3 +329,75 @@ def test_only_so_many_recipes_are_counted_for_one_item(facts, milk, monkeypatch)
     monkeypatch.setattr(external_recipes, "COMPARED", 2)
     facts(*(("Arla", name, site + f"{name}/", ["4 dl mjölk"]) for name in ("utan", "dyr", "billig", "agg")))
     assert [r["name"] for r in ask()["recipes"]] == ["utan", "dyr"]
+
+
+# ---- Counted ahead --------------------------------------------------------
+@pytest.fixture
+def ahead(monkeypatch):
+    """What is counted ahead, in order; ``gate`` holds the work at an item until it is opened."""
+    counted, gates = [], {}
+
+    def for_item(_prepared, _settings, store_id, product_id, *_args, between, **_kwargs):
+        counted.append(f"{store_id} {product_id}")
+        if gate := gates.get(product_id):
+            gate["reached"].set()
+            assert gate["open"].wait(5)
+        between()
+        counted.append(f"{store_id} {product_id} done")
+
+    monkeypatch.setattr(external_recipes, "for_item", for_item)
+    monkeypatch.setattr(external_recipes, "_counted", type(external_recipes._counted)())
+    universe = SimpleNamespace(universe=SimpleNamespace(universe_id="today"))
+
+    def opened(store_id, products="abcdefgh", **choices):
+        return external_recipes.count_ahead(universe, None, store_id, [{"store_id": store_id, "product_id": p} for p in products],
+                                            store_map.MapChoices(**choices), store_map.Shopping())
+
+    def gate(product_id):
+        gates[product_id] = {"reached": threading.Event(), "open": threading.Event()}
+        return gates[product_id]
+
+    return SimpleNamespace(opened=opened, counted=counted, gate=gate)
+
+
+def test_the_first_items_of_an_opened_shop_are_counted_ahead_once(ahead):
+    ahead.opened("ica").join(5)
+    assert [row for row in ahead.counted if row.endswith("done")] == [f"ica {p} done" for p in "abcdef"]
+    assert ahead.opened("ica") is None  # Opened again within ten minutes.
+    assert ahead.opened("ica", diet="vegan") is not None  # Other recipes.
+
+
+def test_nothing_is_counted_ahead_for_what_only_one_person_shares(ahead):
+    assert ahead.opened("ica", allergies=["mjölk"]) is None
+    assert ahead.opened("ica", exclusions=["koriander"]) is None
+    assert ahead.opened("ica", products="") is None
+    assert ahead.counted == []
+
+
+def test_the_shop_opened_last_goes_first(ahead):
+    gate = ahead.gate("a")
+    first = ahead.opened("ica")
+    assert gate["reached"].wait(5)
+    second = ahead.opened("coop", products="b")
+    gate["open"].set()
+    first.join(5), second.join(5)
+    assert ahead.counted == ["ica a", "coop b", "coop b done"]
+    assert ahead.opened("ica") is not None  # It was not finished, so it may be counted again.
+
+
+def test_a_person_who_waits_goes_before_what_is_counted_ahead(ahead):
+    with external_recipes.somebody_waits():
+        thread = ahead.opened("ica", products="a")
+        thread.join(0.3)
+        assert thread.is_alive() and ahead.counted == []
+    thread.join(5)
+    assert ahead.counted == ["ica a", "ica a done"]
+
+
+def test_a_failure_while_counting_ahead_only_reaches_the_log(ahead, monkeypatch, caplog):
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("hemligt")
+
+    monkeypatch.setattr(external_recipes, "for_item", broken)
+    ahead.opened("ica").join(5)
+    assert "external_recipes_ahead_failed type=RuntimeError" in caplog.text and "hemligt" not in caplog.text

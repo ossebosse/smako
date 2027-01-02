@@ -1653,3 +1653,21 @@ def test_an_own_recipe_that_says_vispgradde_buys_whipping_cream():
         ["Grädde Laktosfri 36%", "Vispgrädde 36%"], {"own recipe: the recipe asks for whipping cream"})
     assert found("vispgrädde", "Matlagningsgrädde 10%", "Mellangrädde 27%")[0] == []
     assert found("grädde", "Matlagningsgrädde 10%", "Vispgrädde 36%")[0] == ["Matlagningsgrädde 10%", "Vispgrädde 36%"]
+
+
+def test_an_item_sold_in_several_shops_is_judged_once(monkeypatch):
+    from app.services import generic_items, product_matcher
+
+    from backend.tests.test_personal_planning_v2 import product
+
+    made = [product("Smör Normalsaltat 82%", 500, "g", 50 + n, identity=f"smör-{store}", store=store).model_copy(
+        update={"canonical_name": "smör", "category": "Mejeri > Smör"}) for n, store in enumerate(("coop", "ica"))]
+    planner, own = _own_butter_planner(*made)
+    judged, evaluate, reason = [], product_matcher.evaluate_product_semantics, generic_items.GenericItemIndex.reason
+    monkeypatch.setattr(product_matcher, "evaluate_product_semantics",
+                        lambda name, item: judged.append("food") or evaluate(name, item))
+    monkeypatch.setattr(generic_items.GenericItemIndex, "reason",
+                        lambda index, query, i: judged.append("name") or reason(index, query, i))
+    found = planner.resolve("smör", 50, "g", recipe=own, profile=planner._merged_profile(planner.meals["dinner"]))
+    assert {c.store_id for _i, c in found} == {"coop", "ica"}
+    assert len(judged) == len(set(judged)) > 0

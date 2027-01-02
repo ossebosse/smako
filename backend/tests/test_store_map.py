@@ -895,3 +895,11 @@ def test_a_shop_whose_campaigns_were_not_read_says_so(area, monkeypatch):
     assert not unread("hemkop", coverage="offers_only")
     # Solna Centrum: only the ordinary prices come from the other shop's range.
     assert not unread("hemkop", borrowed="Hemköp Sundbyberg")
+
+
+def test_opening_a_shop_on_the_map_counts_its_items_ahead(api, monkeypatch):
+    asked = []
+    monkeypatch.setattr(external_recipes, "count_ahead", lambda _p, _s, store_id, rows, choices, _shopping: asked.append(
+        (store_id, rows, choices.diet)))
+    found = api.post("/api/store-map/store", json={"postal_code": "22350", "store_id": "ica", "choices": {"diet": "vegetarian"}}).json()
+    assert asked == [("ica", found["offers"], "vegetarian")]
