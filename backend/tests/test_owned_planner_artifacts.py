@@ -20,17 +20,15 @@ def append_only_library_for_certificate_contracts():
     private-cache contracts need an append-only domain; the independent
     publication tests retain the mandatory reissue-invalidation checks.
     """
-    import json
-
     from app.services import meal_library_content
     from app.services.recipe_library import reset_library_caches
 
-    manifest = json.loads((Path(__file__).parent / "fixtures/append-only-library-before-egg-20261028.json").read_bytes())
+    pinned = (Path(__file__).parent / "fixtures/append-only-library-before-egg-20261028.json").read_bytes()
     target = (meal_library_content.ROOT / "library-manifest.json").resolve()
-    original = meal_library_content.read_json
+    original = meal_library_content._read_bytes
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(meal_library_content, "read_json",
-                      lambda path: deepcopy(manifest) if Path(path).resolve() == target else original(path))
+        patch.setattr(meal_library_content, "_read_bytes",
+                      lambda path: pinned if Path(path).resolve() == target else original(path))
         reset_library_caches()
         assert publications(), "The pinned cache-test domain must have a complete publication chain"
         yield
