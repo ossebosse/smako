@@ -9,6 +9,7 @@ about the goods at home, and nothing is matched or priced.
 
 from __future__ import annotations
 
+import os
 from collections import Counter, defaultdict
 from functools import lru_cache
 
@@ -46,9 +47,9 @@ def _generation() -> int:
     global _counted
     from app.services import meal_library_content as content
 
-    path = content.ROOT / content.MANIFEST.name
-    stat, read = path.stat(), content.manifest_entries
-    version = (str(path), stat.st_mtime_ns, stat.st_size, read)
+    path = f"{content.ROOT}/{content.MANIFEST.name}"
+    stat, read = os.stat(path), content.manifest_entries
+    version = (path, stat.st_mtime_ns, stat.st_size, read)
     if _counted[0] != version:
         _counted = (version, len(read()["current"]))
     return _counted[1]

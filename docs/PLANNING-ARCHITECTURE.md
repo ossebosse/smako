@@ -664,6 +664,9 @@ Alla butiker är kvar och svaret är detsamma.
 - Priset delas bara när det är detsamma för alla varje dag: ett paket utan kampanj,
   medlemspris eller köpvillkor. Kassapriset (`recipe_costs.Checkout`) delas på samma sätt.
 
+Mätt på alla 1 042 uppslag som minst två sparade recept har i Stockholm: 147 sekunder blev 67, och
+i Malmö (1 045 uppslag, två dagar senare) 74 blev 39. Inget pris och ingen vara skilde.
+
 ### Prislistan ligger på disk (2026-12-28)
 
 Ägaren: 40 kommuner ska få plats och en lista ska ändå gå fort. Tidigare låg varje kommuns
@@ -692,6 +695,9 @@ listan en fil, och appen läser en vara, ett sökord eller ett pris först när 
 
 - **Recepten från andra sidor** följer med i filen sedan 2027-01-02 (`linked_needs`): vad som går
   att köpa till varje ingrediens som minst två sparade recept har, i varje butik, med pris.
+  Stockholms fil tar 84 sekunder längre att skriva (298 i stället för 214 på arbetsdatorn), blir
+  1 MB större och behöver 36 MB mer minne medan den skrivs. Priserna för alla butiker ligger i
+  filen och inte i appens minne. Saknas raderna söks varorna upp som förut.
 
 `test_price_list_on_disk.py` jämför varje tabell, sökning, varufakta, recept och matplan med
 samma lista i minnet.
