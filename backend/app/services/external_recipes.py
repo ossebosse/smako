@@ -205,7 +205,7 @@ def with_prices(prepared, settings, product, offer, ingredients, choices, servin
         if draft["checks"]["contains"]:
             hidden += 1
             continue
-        pricer = pricer or Pricer(prepared, settings, choices)
+        pricer = pricer or Pricer(prepared, settings, choices, product.store_id, shopping)
         price = pricer.price(draft, product, offer, servings, shopping, at_home=at_home)
         read.append({**row, "name": draft["name"], "read": read_card(draft, price, servings)})
 
@@ -308,7 +308,7 @@ def count_ahead(prepared, settings, store_id, rows, choices, shopping):
     global _turn
     if choices.avoided or not rows or os.getenv("SMAKO_STORE_MAP_PREWARM", "1") == "0":
         return None
-    key, now = (prepared.universe.universe_id, store_id, choices.diet), time.monotonic()
+    key, now = (prepared.universe.universe_id, store_id, choices.diet, frozenset(shopping.store_ids)), time.monotonic()
     with _state:
         if now - _counted.get(key, -AHEAD_AGAIN_SECONDS) < AHEAD_AGAIN_SECONDS:
             return None

@@ -279,6 +279,26 @@ def test_the_same_question_again_uses_the_checkouts_it_has(facts, milk, monkeypa
     assert ask() == first and worked_out == []
 
 
+def test_products_are_looked_up_only_in_the_shops_the_person_buys_in():
+    """Owner question 2027-01-02: why would a recipe's price need all 198 shops in Stockholm?"""
+    from app.config import Settings
+    from app.services.linked_recipe_costs import Pricer
+
+    from backend.tests.test_personal_planning_v2 import prepared, product
+
+    area = prepared(*(product("mjölk 3 %", 1000, "ml", 10 + n, identity=f"mjölk-{s}", store=s)
+                      for n, s in enumerate(("coop", "ica", "lidl", "willys"))))
+    settings = Settings(price_provider="mock", complete_recipes_enabled=True)
+
+    def shops(tapped, **shopping):
+        return Pricer(area, settings, store_map.MapChoices(), tapped, store_map.Shopping(**shopping)).planner.store_ids
+
+    assert shops("ica", store_ids=["coop"], max_stores=2) == {"ica", "coop"}
+    assert shops("ica", store_ids=["ica"]) == {"ica"}
+    assert shops("ica", store_ids=["a shop that is gone"]) == {"ica"}
+    assert shops("ica") == {"coop", "ica", "lidl", "willys"}  # Nothing is chosen: the whole area, as before.
+
+
 def test_a_checkout_is_not_kept_for_another_price_day_or_list():
     from types import SimpleNamespace
 
@@ -349,9 +369,9 @@ def ahead(monkeypatch):
     monkeypatch.setattr(external_recipes, "_counted", type(external_recipes._counted)())
     universe = SimpleNamespace(universe=SimpleNamespace(universe_id="today"))
 
-    def opened(store_id, products="abcdefgh", **choices):
+    def opened(store_id, products="abcdefgh", shops=(), **choices):
         return external_recipes.count_ahead(universe, None, store_id, [{"store_id": store_id, "product_id": p} for p in products],
-                                            store_map.MapChoices(**choices), store_map.Shopping())
+                                            store_map.MapChoices(**choices), store_map.Shopping(store_ids=list(shops)))
 
     def gate(product_id):
         gates[product_id] = {"reached": threading.Event(), "open": threading.Event()}
@@ -365,6 +385,7 @@ def test_the_first_items_of_an_opened_shop_are_counted_ahead_once(ahead):
     assert [row for row in ahead.counted if row.endswith("done")] == [f"ica {p} done" for p in "abcdef"]
     assert ahead.opened("ica") is None  # Opened again within ten minutes.
     assert ahead.opened("ica", diet="vegan") is not None  # Other recipes.
+    assert ahead.opened("ica", shops=["coop"]) is not None  # Other prices.
 
 
 def test_nothing_is_counted_ahead_for_what_only_one_person_shares(ahead):

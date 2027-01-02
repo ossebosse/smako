@@ -274,21 +274,28 @@ def shop_at(products):
     return shops.__getitem__ if shops is not None else lambda position: products[position].store_id
 
 
+def shops_to_buy_in(prepared, tapped, shopping):
+    """The tapped shop and the person's own, each as the price contexts it has. Without a choice: every shop."""
+    from app.services.store_picks import shop_contexts
+
+    online = {s.store_id for s in prepared.stores if str(s.price_context_type or "").casefold() == "online_fulfillment"}
+    wanted = shopping.store_ids or [s.store_id for s in prepared.stores]
+    return {shop_contexts(prepared, s) - online for s in (tapped, *wanted)} - {frozenset()}
+
+
 class Prices:
     """Prices for one person and one tapped item; used for every recipe of the item."""
 
     def __init__(self, prepared, links, product, offer, shopping, *, home=(), accepted=None):
         from app.services.personal_planner import extra_store_saving
-        from app.services.store_picks import products_catalogue, shop_contexts
+        from app.services.store_picks import products_catalogue
 
         self.links, self.home = links, frozenset(home)
         self.products, self.accepted = prepared.universe.products, accepted
         self.shop_at = shop_at(self.products)
         self.identity = (product.store_id, product.product_id)
         self.at_least = offer.required_packages if offer is not None else 1
-        online = {s.store_id for s in prepared.stores if str(s.price_context_type or "").casefold() == "online_fulfillment"}
-        wanted = shopping.store_ids or [s.store_id for s in prepared.stores]
-        shops = {shop_contexts(prepared, s) - online for s in (product.store_id, *wanted)} - {frozenset()}
+        shops = shops_to_buy_in(prepared, product.store_id, shopping)
         # price context -> its column; the tapped one is the first
         self.shop = {c: n for n, c in enumerate(dict.fromkeys((product.store_id, *sorted(c for s in shops for c in s))))}
         self.shops = len(self.shop)

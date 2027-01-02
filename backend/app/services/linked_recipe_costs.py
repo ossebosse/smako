@@ -8,7 +8,7 @@ part, so what has no price is named and the sum is said to be the least the dish
 
 from __future__ import annotations
 
-from app.services.recipe_costs import Checkout, Prices, amounts, checkouts, to_buy
+from app.services.recipe_costs import Checkout, Prices, amounts, checkouts, shops_to_buy_in, to_buy
 
 _NOT_BOUGHT = {"heading", "not_bought", "pantry"}
 
@@ -89,13 +89,20 @@ def says_too_little(name, missing, count):
 
 
 class Pricer:
-    """Prices for one person; the planner and its products are shared by every recipe looked at."""
+    """Prices for one person; the planner and its products are shared by every recipe looked at.
 
-    def __init__(self, prepared, settings, choices):
+    Products are looked up only in the tapped shop and the person's own: Stockholm has 198 shops,
+    and the prices of all the others were thrown away afterwards (owner question 2027-01-02).
+    """
+
+    def __init__(self, prepared, settings, choices, tapped=None, shopping=None):
         from app.services.background_work import plain_request
         from app.services.personal_planner import PersonalPlanner
 
         request = plain_request(prepared).model_copy(update={"membership_price_policy": "all_advertised"})
+        if tapped and shopping and shopping.store_ids:
+            own = {tapped}.union(*shops_to_buy_in(prepared, tapped, shopping)).intersection(request.allowed_store_ids)
+            request = request.model_copy(update={"allowed_store_ids": sorted(own) or request.allowed_store_ids})
         self.prepared, self.profile = prepared, choices.profile()
         self.planner = PersonalPlanner(request, settings, prepared, {
             "id": "store-map", "revision": 0, "profile": None, "items": [], "reservations": {}, "events": {}},
@@ -148,4 +155,4 @@ class Pricer:
 
 def price(prepared, settings, draft, product, offer, choices, servings, shopping, *, at_home=()):
     """One recipe's price, see ``Pricer.price``."""
-    return Pricer(prepared, settings, choices).price(draft, product, offer, servings, shopping, at_home=at_home)
+    return Pricer(prepared, settings, choices, product.store_id, shopping).price(draft, product, offer, servings, shopping, at_home=at_home)
