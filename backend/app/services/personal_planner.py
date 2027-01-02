@@ -1204,6 +1204,7 @@ class PersonalPlanner:
         candidates = []
         conflicts = []
         weight_consent_missing = False
+        verdicts: dict = {}  # The same item is judged once, not once per shop that sells it.
         for i in sorted(positions if purchase_units else self._in_chosen_shops(positions)):
             product = self.prepared.universe.products[i]
             if purchase_units:
@@ -1332,7 +1333,7 @@ class PersonalPlanner:
                     from app.services.declaration_semantics import project_declared_class
                     semantic_product = project_declared_class(product, self.declared_classes[i])
                 matched = self.service.matcher.match(
-                    requirement, [semantic_product], store_ids=list(self.store_ids)
+                    requirement, [semantic_product], store_ids=self.store_ids, verdicts=verdicts
                 )
                 if matched:
                     candidate = matched[0]
@@ -1548,9 +1549,10 @@ class PersonalPlanner:
                 verdict[i] = "own recipe: the library uses this food dried"
             else:
                 verdict[i] = None
+        names: dict = {}
         for i, reason in list(verdict.items()):
             if not generic and i not in reviewed and i not in goods and (
-                    why := self._not_the_goods(row, canonical, form, i, self.prepared.universe.products[i])):
+                    why := self._not_the_goods(row, canonical, form, i, self.prepared.universe.products[i], names)):
                 verdict[i] = reason or why
                 goods[i] = False
         for i, reason in verdict.items():
@@ -1565,7 +1567,7 @@ class PersonalPlanner:
                 note(i, "recipe_match", "stopped", reason)
         return [(i, candidate) for i, candidate in candidates if not verdict[i]]
 
-    def _not_the_goods(self, row, canonical, form, i, product):
+    def _not_the_goods(self, row, canonical, form, i, product, names):
         """Why a product is not the food an own recipe's row names, or None.
 
         The shopping list's rule (generic_items): the row's word is the
@@ -1573,6 +1575,7 @@ class PersonalPlanner:
         ingefära", "Sojasås & ingefära"), and the store's category agrees. The
         written name or Smako's name for the food may pass; so may the
         library's own reviewed identity for the food ("Gouda Riven" for ost).
+        ``names`` keeps what the shopping list's rule said, for the other shops with the item.
         """
         from app.services.complete_recipes import _whole_food_identity
         from app.services.generic_items import _category_names, _goods_words, generic_item_index
@@ -1580,7 +1583,10 @@ class PersonalPlanner:
         index = generic_item_index(self.prepared)
         reasons = []
         for query in dict.fromkeys((row.name, canonical)):
-            reason = index.reason(query, i)
+            item = (query, product.gtin, product.brand, product.name, product.product_role)
+            if item not in names:
+                names[item] = index.reason(query, i)
+            reason = names[item]
             words = _goods_words(query)
             if (reason == "the words are not in the product name" and words
                     and _category_names(words[-1], product.category or "")):

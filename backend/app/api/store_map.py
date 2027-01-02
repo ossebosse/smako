@@ -162,6 +162,7 @@ async def store_offers(payload: StoreRequest, response: Response):
     if store is None:
         raise HTTPException(404, "Butiken finns inte i listan längre. Ladda om kartan.")
     with_recipes, others = await asyncio.to_thread(store_map.offers_in, prepared, store.store_id, payload.choices, payload.shopping)
+    external_recipes.count_ahead(prepared, get_settings(), store.store_id, with_recipes, payload.choices, payload.shopping)
     return {"store_id": store.store_id, "name": store.name, "logo": store_map.logo_of(store),
             "offers": with_recipes, "others": others[:store_map.MAX_OTHER_OFFERS], "others_total": len(others),
             "recipes_ready": campaign_recipes.current(prepared) is not None}
@@ -223,13 +224,10 @@ async def recipes_on_other_sites(payload: OfferRequest, response: Response):
     prepared = await _prepared_near(payload.postal_code)
 
     def work():
-        product = store_map.campaign_product(prepared, payload.store_id, payload.product_id)
-        if product is None:
-            return None
-        return external_recipes.with_prices(
-            prepared, get_settings(), product, store_map._best_offer(product, store_map.today()),
-            store_map.foods_of(prepared, product, payload.choices), payload.choices, payload.servings,
-            payload.shopping, at_home=payload.at_home, sort=payload.sort, on_date=store_map.today())
+        with external_recipes.somebody_waits():
+            return external_recipes.for_item(
+                prepared, get_settings(), payload.store_id, payload.product_id, payload.choices, payload.servings,
+                payload.shopping, at_home=payload.at_home, sort=payload.sort)
 
     found = await asyncio.to_thread(work)
     if found is None:

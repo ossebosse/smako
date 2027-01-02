@@ -300,8 +300,14 @@ utan de orden och används inte i planen (`deposit_status` är `not_stated`).
     Tre fjärdedelar var samma kassapriser och förpackningsstorlekar en gång till. De
     sparas nu per prislista och dag (`recipe_costs.checkouts`, högst åtta listor):
     24 recept för Malmö gick från 1,0–1,6 till 0,25–0,4 sekunder, med samma svar.
-  - Den första frågan i ett område efter en ny prislista är inte snabbare. Den tog
-    9,8 sekunder i Uppsala, för då söks varorna till varje ingrediens upp (`resolve`).
+  - Den första frågan i ett område efter en ny prislista tog 9,8 sekunder i Uppsala, för då
+    söks varorna till varje ingrediens upp (`resolve`). När någon öppnar en butik räknas
+    därför recepten till dess sex första varor i bakgrunden (`external_recipes.count_ahead`).
+    Fem sekunder senare tog första varan 0,3–0,6 sekunder i stället för 4–6, och den tredje
+    2,5–4 i stället för 5–6 (Malmö, lokalt). En butik räknas åt gången, den senast öppnade
+    först, och arbetet väntar medan någon väntar på ett svar. Den som har allergier eller
+    Ät inte får inget räknat i förväg: de uppslagen delas inte av andra och tar minne.
+    `SMAKO_STORE_MAP_PREWARM=0` stänger av det.
 - **Ett recept som inte är läst** (ägarbeslut 2026-12-16,
   `services/linked_recipe_costs.py`): knappen **Visa ingredienser och pris** läser
   just den sidan, då och för den personen (`POST /api/store-map/linked-recipe`).
