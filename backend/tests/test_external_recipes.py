@@ -261,6 +261,54 @@ def test_recipes_that_are_read_come_first_in_order_and_with_a_price(facts, milk)
     assert [r["name"] for r in ask(sort="price")["recipes"]][:2] == ["Billig", "Dyr"]
 
 
+def test_the_same_question_again_uses_the_checkouts_it_has(facts, milk, monkeypatch):
+    """Measured 2027-01-02: three quarters of every answer was the same checkouts and package sizes once more."""
+    from app.services import generic_items, recipe_costs
+
+    ask, site = milk
+    facts(("Arla", "Billig", site + "billig/", ["4 dl mjölk", "1 paket vetemjöl"]), ("Arla", "Dyr", site + "dyr/", ["12 dl mjölk"]))
+    recipe_costs._checkouts.clear()
+    worked_out, total, one_package = [], recipe_costs.Checkout._total, generic_items.one_package
+    monkeypatch.setattr(recipe_costs.Checkout, "_total", lambda self, *a: worked_out.append("checkout") or total(self, *a))
+    monkeypatch.setattr(generic_items, "one_package", lambda *a, **kw: worked_out.append("package") or one_package(*a, **kw))
+    first = ask()
+    assert set(worked_out) == {"checkout", "package"}
+    worked_out.clear()
+    assert ask() == first and worked_out == []
+
+
+def test_a_checkout_is_not_kept_for_another_price_day_or_list():
+    from types import SimpleNamespace
+
+    from app.services import recipe_costs
+
+    class List:
+        pass
+
+    def planner(prepared, day=date(2027, 1, 2), member="nobody"):
+        return SimpleNamespace(prepared=prepared, pricing_date=day, user=SimpleNamespace(cache_identity=member),
+                               request=SimpleNamespace(membership_price_policy="all_advertised", purchase_planning_mode="estimated"))
+
+    one, other = List(), List()
+    kept = recipe_costs.checkouts(planner(one))
+    assert recipe_costs.checkouts(planner(one)) is kept
+    for different in (planner(other), planner(one, date(2027, 1, 3)), planner(one, member="coop")):
+        assert recipe_costs.checkouts(different) is not kept
+
+    found = []
+    checkout = recipe_costs.Checkout.__new__(recipe_costs.Checkout)
+    checkout._known, checkout._total = kept, lambda _n, _u, _a, candidate: found.append(candidate.price) or candidate.price
+    checkout._resolver = SimpleNamespace(resolve=lambda *_a, **_kw: SimpleNamespace(
+        resolved=True, purchased_usable_quantity=1000, packages_needed=1, waste_quantity=0))
+
+    def item(price):
+        return SimpleNamespace(store_id="ica", product_id="m", usable_quantity=1000, usable_unit="ml", price=price, effective_price=price,
+                               member_price=None, selected_price_contract_id=None, offers=())
+
+    assert [checkout.terms("mjölk", "ml", item(p), 500)[1] for p in (15, 15, 18)] == [(15,), (15,), (18,)]
+    assert found == [15, 18]  # A receipt gave the item another price during the day.
+
+
 def test_a_recipe_with_something_the_person_avoids_is_hidden_and_counted(facts, milk):
     ask, site = milk
     facts(("Arla", "Billig", site + "billig/", ["4 dl mjölk"]), ("Arla", "Plättar", site + "agg/", ["4 dl mjölk", "3 ägg"]))

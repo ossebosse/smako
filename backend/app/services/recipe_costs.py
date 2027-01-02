@@ -13,6 +13,9 @@ universe together with campaign_recipes.py; looking at an item only adds up.
 
 from __future__ import annotations
 
+import threading
+import weakref
+from collections import OrderedDict
 from functools import lru_cache
 from math import ceil
 from operator import le
@@ -29,12 +32,13 @@ class Checkout:
     A purchase is one package, or the whole group (``packages``) when it is only sold as "2 för".
     """
 
-    def __init__(self, planner):
+    def __init__(self, planner, known=None):
+        """``known``: what ``terms`` has found before for the same price list, day and person, see ``checkouts``."""
         from app.services.purchase_quantity_resolver import PurchaseQuantityResolver
 
         self._quotes = planner.optimizer._candidate_quotes
         self._resolver = PurchaseQuantityResolver()
-        self._known = {}
+        self._known = {} if known is None else known
 
     def _total(self, name, unit, amount, candidate):
         from app.models.ingredient import NormalizedIngredient
@@ -45,9 +49,12 @@ class Checkout:
 
     def terms(self, name, unit, candidate, largest):
         """None when the product cannot be bought by itself. ``largest`` is the largest amount a recipe needs."""
-        key = (candidate.store_id, candidate.product_id, unit, candidate.usable_quantity, candidate.usable_unit)
-        if key in self._known and len(self._known[key][1]) >= self._count(self._known[key][0], largest, candidate):
-            return self._known[key]
+        # With the price: an item known from receipts can get another one during the day.
+        key = (candidate.store_id, candidate.product_id, unit, candidate.usable_quantity, candidate.usable_unit,
+               candidate.price, candidate.effective_price, candidate.member_price, candidate.selected_price_contract_id)
+        known = self._known.get(key)
+        if known is not None and len(known[1]) >= self._count(known[0], largest, candidate):
+            return known
         found = self._resolver.resolve(candidate, required_quantity=1, required_unit=unit)
         if not found.resolved or not found.purchased_usable_quantity:
             return None
@@ -70,6 +77,35 @@ class Checkout:
             return 1
         campaign = max((o.required_packages for o in candidate.offers), default=1)
         return min(MOST_PACKAGES, max(packages(largest, size), campaign))
+
+
+KEPT_LISTS = 8  # Pairs of (price list, day) whose checkouts are kept.
+KEPT_CHECKOUTS = 60_000  # Products for one list; the recipes of an item need a few thousand.
+_checkouts: OrderedDict[tuple, tuple] = OrderedDict()
+_checkouts_lock = threading.Lock()
+
+
+def checkouts(planner):
+    """What ``Checkout.terms`` has found for the planner's price list, kept for the next request.
+
+    Half of the time for the recipes from other sites went to the same checkouts at every
+    request (measured 2027-01-02). Only for planners made for everybody alike: what a person
+    pays is part of the key, and everything else ``terms`` reads is in the list or in its own key.
+    """
+    prepared = planner.prepared
+    key = (id(prepared), planner.pricing_date, planner.user.cache_identity, planner.request.membership_price_policy,
+           planner.request.purchase_planning_mode)
+    with _checkouts_lock:
+        kept = _checkouts.get(key)
+        if kept is None or kept[0]() is not prepared:
+            # Never what keeps a replaced list in memory.
+            kept = _checkouts[key] = (weakref.ref(prepared), {})
+            while len(_checkouts) > KEPT_LISTS:
+                _checkouts.popitem(last=False)
+        _checkouts.move_to_end(key)
+    if len(kept[1]) > KEPT_CHECKOUTS:
+        kept[1].clear()
+    return kept[1]
 
 
 def packages(amount, size):

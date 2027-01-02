@@ -296,6 +296,12 @@ utan de orden och används inte i planen (`deposit_status` är `not_stated`).
     för 24. Våra recept väntar inte på det. Av 35 provade recept fick 12 pris
     på allt, 17 en summa med "Minst ca" och 6 ingen summa. 33 gick att lägga
     till utan frågor.
+  - På betan 2027-01-02 tog en upprepad fråga 1–2 sekunder i Lund och 3–5 i Stockholm.
+    Tre fjärdedelar var samma kassapriser och förpackningsstorlekar en gång till. De
+    sparas nu per prislista och dag (`recipe_costs.checkouts`, högst åtta listor):
+    24 recept för Malmö gick från 1,0–1,6 till 0,25–0,4 sekunder, med samma svar.
+  - Den första frågan i ett område efter en ny prislista är inte snabbare. Den tog
+    9,8 sekunder i Uppsala, för då söks varorna till varje ingrediens upp (`resolve`).
 - **Ett recept som inte är läst** (ägarbeslut 2026-12-16,
   `services/linked_recipe_costs.py`): knappen **Visa ingredienser och pris** läser
   just den sidan, då och för den personen (`POST /api/store-map/linked-recipe`).
