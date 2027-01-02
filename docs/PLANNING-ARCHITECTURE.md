@@ -1265,6 +1265,32 @@ torkad), klibbigt rismjöl, tapiokapärlor, kefir och gelatinblad
 (säljs i gram respektive styck, recepten vill ha ml respektive gram), nötkött till gryta
 (se 2026-12-15), råa vannameiräkor hos Willys, och varor som butikerna inte säljer.
 
+## Blockerade ingredienser i de egna recepten (ägarens beställning 2027-01-01)
+
+Genomgången, källorna och det som inte är löst står i
+[granskningen](reviews/blocked-ingredients-20270101/README.md). Det som är nytt i planeringen:
+
+- **Vikt per deciliter** (`volume_mass_usable`, `volume-mass-20270101.json`): kokosolja som
+  säljs i ml räknas i gram och filmjölk som säljs i gram räknas i ml, med livsmedlets egen
+  vikt i Matvaretabellen. Alltid uppskattat. Kokosfett och smaksatt fil är andra varor.
+  Inköpslistan visar "räknat som ungefär …".
+- **Ätbar vikt** gäller också vattenmelon (46 %) och matbanan (65 %). Butikerna kallar den
+  kokbanan. Mogenheten syns i butiken, inte i prislistan, så grön matbanan är samma vara.
+  "Manchamanteles" väger frukten med skal ("kokbanan med skal"), så skalet räknas bara bort
+  för rader som heter matbanan (`_EDIBLE_ONLY_FOR`; planeraren skickar med radens namn).
+- **Ungefärlig vikt** godtas för musslor och grislever (`APPROXIMATE_PACKAGES`), bara när
+  personen tillåter uppskattade mängder.
+- **Torra baljväxter utan förteckning** godtas bara från 450 g (`DRY_PULSES`).
+- **Vetetortillas utan förteckning** godtas bara för Santa Marias och Garants "Tortilla
+  Original". Det säger inget om allergener: ett val av allergi kräver förteckningen som förut.
+- **Åtta rätter har nya versioner** som själva kokar ägg, mungbönor och linser, brygger kaffe
+  eller använder en hel apelsin.
+- **Sju rätter använder en ersättare** för något som inte säljs (ägarens svar samma dag):
+  zucchini, potatismjöl, rostat kikärtsmjöl, grönkål, hel varmrökt makrill och korv utan
+  skinn. Namn och steg säger vad som används. Det är nya receptversioner, aldrig alias, se
+  [granskningen](reviews/unsold-substitutes-20270101/README.md). Hel varmrökt makrill vägs med
+  skinn och ben, så dess näring räknas inte (`gross_inedible_mass`).
+
 ## Ordinarie pris från ICA-butikers kampanjer (ägarbeslut 2026-12-17)
 
 De flesta ICA-butiker finns i Smako bara genom sina kampanjer. Kampanjen visar

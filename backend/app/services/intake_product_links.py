@@ -20,6 +20,7 @@ def entries():
     rows.extend(json.loads(PATH.with_name("expansion-20261101.json").read_bytes())["ingredients"])
     rows.extend(json.loads(PATH.with_name("expansion-round2-20261101.json").read_bytes())["ingredients"])
     rows.extend(json.loads(PATH.with_name("expansion-round4-20261102.json").read_bytes())["ingredients"])
+    rows.extend(json.loads(PATH.with_name("blocked-20270101.json").read_bytes())["ingredients"])
     return {row["requirements"][0].removeprefix("pack:"): row for row in rows}
 
 
@@ -118,6 +119,9 @@ def creme_fraiche_grams(product):
     label = " ".join(re.sub(r"\b\d+(?:[,.]\d+)?\s*(?:ml|cl|dl|l)\b", "", product.name.casefold()).split())
     return float(product.package_quantity) if CREME_FRAICHE_LABEL.fullmatch(label) else None
 
+
+PLAIN_FILMJOLK = (r"(?:naturell )?(?:filmjölk|fil)(?: (?:naturell|original|laktosfri|eko|ekologisk|mild|"
+                  r"\d+(?:[,.]\d+)? ?%))*")
 
 # Owner decision 2026-11-07: where an authored identity has no supplier
 # declaration of edible/drained mass, Smako may plan with the exact published
@@ -404,7 +408,52 @@ PACKAGE_WEIGHT_IDENTITIES = {
          r"|apelsinskal (?:kanderade?|kanderat)(?: (?:hackade?|eko))*|apelsinskal dr\.? ?oetker"),
         r"bak|mjöl|skafferi|tårt", r"rivet|riven|torkat|malet|mald|choklad|doppade|krydd|suckat|cedrat",
         r"choklad|kakao|cedrat"),
+    # Owner request 2027-01-01 (blocked ingredients before the release). The
+    # names, shelves and declarations were read in every Coop, Willys and Hemköp
+    # catalogue on the beta; see docs/reviews/blocked-ingredients-20270101.
+    # Whole Padrón peppers; only the stalk is left, so the package weight is used.
+    ("padrónpaprika", "raw_edible"): (
+        r"(?:padr[oó]n ?paprika|(?:paprika|peppar) padr[oó]n)(?: (?:eko|ekologisk|grön|gröna|klass [12]))*",
+        r"frukt|grönt|paprika|färska örter", r"fryst|inlagd|konserv|krydd|chips|snack|grillad|olja",
+        r"\b(?:salt|olja|ättika|vinäger)\b"),
+    # Hulled millet grains ("Ekologisk hirs, skalad"); not flakes or flour.
+    ("hirs", "dry"): (
+        r"(?:glutenfri )?hirs(?:gryn)?(?: (?:hel|skalad|eko|ekologisk|krav|glutenfri))*",
+        r"gryn|matvete|couscous|skafferi|mjöl", r"fågel|husdjur|barn", r"flingor|mjöl|salt|socker"),
+    # Plain cultured milk sold by the litre; packs in grams are estimated below.
+    ("filmjölk", "as_sold"): (
+        PLAIN_FILMJOLK, r"fil|mejeri", r"frukt|dryck", r"socker|frukt|bär|arom|sylt|honung|vanilj"),
+    # Fresh blue mussels in their shells. Frozen ones are cooked already.
+    ("musslor", "as_sold"): (
+        r"(?:färska |levande )?blåmusslor(?: (?:färska|levande|i nät|med skal))*",
+        r"fisk|skaldjur", r"fryst|konserv|färdig|sås|kokt", r"utan skal|kokt|rökt|salt|olja|vatten|sås"),
+    ("fläsklever", "raw_edible"): (
+        r"(?:gris|fläsk)lever(?: (?:i bit|bit|i skivor|skivad|färsk|sverige|svensk))*",
+        r"kött|fläsk|inälv", r"pastej|korv|husdjur|hund|katt", r"salt|krydd|lök|pastej"),
+    # Dry foods for the recipes that used to ask for them ready-cooked.
+    ("gröna mungbönor", "dry"): (
+        r"(?:gröna |torkade )*mungbönor(?: (?:gröna|torkade|hela|eko|ekologisk|ekologiska))*",
+        r"linser|bönor|baljväxt|skafferi", r"grodd|fryst|konserv|kokt|krossa|delade|burgare", r"vatten|salt|kokt"),
+    ("svarta linser", "dry"): (
+        (r"(?=.*(?:beluga|svarta))(?:(?:svarta|torkade) )*(?:beluga ?)?linser"
+         r"(?: (?:svarta|beluga|torkade|eko|ekologisk|ekologiska))*"),
+        r"linser|bönor|baljväxt|skafferi", r"fryst|konserv|kokt|färdig|röda|gröna|sallad|soppa", r"vatten|salt|kokt"),
+    ("kaffe", "dry"): (
+        r"(?:[\w&!.'’ -]+ )?bryggkaffe(?: [\w&!.'’ -]+)?",
+        r"kaffe|skafferi", r"koffeinfri|hela bönor|kapsel|kapslar|snabb|cold|koncentrat|arom|vanilj|hasselnöt|choklad|karamell",
+        r"arom|socker|mjölk|cikoria"),
+    # The whole fish with skin and bones; the recipe cleans it. Seasoned fillets are another food.
+    ("hel varmrökt makrill", "as_sold"): (
+        r"(?:hel )?varmrökt makrill(?: hel)?", r"fisk|makrill|rökt", r"filé|konserv|tomat|pastej",
+        r"socker|peppar|vitlök|dill|paprika|olja|tomat"),
 }
+# Ready-cooked pulses are sold under the same plain name in cartons of 380–400 g.
+# A dry row therefore needs a declaration, or a bag too large to be one of them.
+DRY_PULSES = {("gröna mungbönor", "dry"), ("svarta linser", "dry")}
+UNDECLARED_DRY_PULSE_GRAMS = 450.0
+# These are also sold by approximate weight ("ca 350 g"). The estimate is the
+# store's own; it is planned only where the person's list allows estimates.
+APPROXIMATE_PACKAGES = {("musslor", "as_sold"), ("fläsklever", "raw_edible"), ("hel varmrökt makrill", "as_sold")}
 
 
 # Dry goods, plain foods and cured mixtures are matched by the same label,
@@ -431,16 +480,21 @@ def package_weight_alternative(row, product, fact=None):
     composition = " ".join(fact.ingredients).casefold().split("kan innehålla")[0] if fact else ""
     if re.search(composition_excluded, composition):
         return False
+    if ((row["name"], row["form"]) in DRY_PULSES and not composition.strip()
+            and (product.package_quantity or 0) < UNDECLARED_DRY_PULSE_GRAMS):
+        return False
     if fact is not None:
         from app.services.complete_recipes import identity_conflicts
         from app.services.official_product_facts import _mass_blocking
 
         if _mass_blocking(fact.conflicts) or identity_conflicts(fact):
             return False
-    return (getattr(product, "sale_model", None) == "fixed_package" and product.purchase_terms is None
-            and product.package_unit == product.usable_unit == row["unit"]
-            and product.usable_quantity == product.package_quantity and product.usable_quantity > 0
-            and getattr(product, "quantity_confidence", None) == QuantityConfidence.EXACT)
+    sold_as = (getattr(product, "sale_model", None), getattr(product, "quantity_confidence", None))
+    return (product.purchase_terms is None and product.package_unit == product.usable_unit == row["unit"]
+            and bool(product.usable_quantity) and product.usable_quantity == product.package_quantity
+            and (sold_as == ("fixed_package", QuantityConfidence.EXACT)
+                 or (sold_as == ("variable_weight_package", QuantityConfidence.ESTIMATED)
+                     and (row["name"], row["form"]) in APPROXIMATE_PACKAGES)))
 
 
 def _chain(store_id):
@@ -499,12 +553,22 @@ FRESH_PRODUCE_LABELS = {"purjolök": r"purjolök", "salladslök": r"salladslök"
                         # A named variety is still an apple (owner decision 2026-12-12, "liknande").
                         "äpple": r"äpple(?:n)?(?: (?:granny smith|golden delicious|golden|pink lady|royal gala|gala|"
                                  r"jonagold|aroma|ingrid marie|red delicious|elstar|kanzi|fuji|braeburn|"
-                                 r"cripps pink|cosmic crisp|jazz|cox orange|olika sorter|svenska|röda|gröna|gula|stora|små))*"}
+                                 r"cripps pink|cosmic crisp|jazz|cox orange|olika sorter|svenska|röda|gröna|gula|stora|små))*",
+                        # Owner request 2027-01-01. The peel is counted away; how ripe a
+                        # plantain is, is seen in the shop and never in the price list.
+                        "vattenmelon": r"(?:vattenmelon|melon vatten)(?: (?:mini|kärnfri|röd|hel|delad))*",
+                        "matbanan": r"(?:mat|kok)banan(?:er)?(?: gröna?)?"}
+# One product, two authored names: the recipe says how ripe it should be.
+_SAME_PRODUCE = {"grön matbanan": "matbanan"}
+# Another recipe weighs the whole plantain with its peel ("kokbanan med skal"),
+# so its edible weight is only used for a row that asks for the peeled fruit.
+_EDIBLE_ONLY_FOR = {"matbanan": {"matbanan", "grön matbanan"}}
 _FRESH_PRODUCE_WORDS = (r"(?: (?:st|ca|eko|ekologisk|ekologiska|krav|klass [12]|knippe|bunt|i bunt|svensk|svenska|sverige|"
                         r"import|ica(?: i(?: love(?: eco)?)?)?))*")
 # Coop names the produce shelf itself; the other chains nest it under fruit and vegetables.
 _FRESH_PRODUCE_SHELF = re.compile(
-    r"^frukt (?:&|och) grönt\b|^(?:lök|kål|övriga rotfrukter|övriga grönsaker|färska örter & smaksättare)$")
+    r"^frukt (?:&|och) grönt\b|^(?:lök|kål|övriga rotfrukter|övriga grönsaker|färska örter & smaksättare|"
+    r"melon|banan|övrig exotisk frukt)$")
 # The picked-leaf recipe input has its own measured preparation.
 _LEAF_ONLY_KEYS = {"intake_all_3f61df003596"}
 
@@ -606,7 +670,60 @@ def fresh_produce_alternative(row, product, fact=None):
             or row["requirements"][0].removeprefix("pack:") in _LEAF_ONLY_KEYS):
         return False
     return (product.usable_unit == "g" and product.quantity_confidence == QuantityConfidence.ESTIMATED
-            and fresh_produce_usable(product, fact) == (row["name"], product.usable_quantity))
+            and fresh_produce_usable(product, fact) == (_SAME_PRODUCE.get(row["name"], row["name"]),
+                                                        product.usable_quantity))
+
+
+# Owner request 2027-01-01: coconut oil is sold by the millilitre and weighed in
+# the recipe; cultured milk mostly the other way round. The food's own weight per
+# decilitre in Matvaretabellen joins them, always as an estimate. Hardened
+# coconut fat ("Kokosfett") is another product and never counts as the oil.
+VOLUME_MASS_PATH = Path(__file__).parents[1] / "data/nutrition/volume-mass-20270101.json"
+VOLUME_MASS_RULES = {
+    "kokosolja": ((r"(?:(?:virgin|neutral|kallpressad|ekologisk|eko) )*kokosolja"
+                   r"(?: (?:virgin|neutral|kallpressad|ekologisk|eko|smak- & doftfri|doftfri))*"),
+                  r"olja|skafferi|matfett", r"hår|hud|kropp|hälsa|kost", r"härdat|raps|solros|palm|arom|mct"),
+    "filmjölk": (PLAIN_FILMJOLK, r"fil|mejeri", r"frukt|dryck", r"socker|frukt|bär|arom|sylt|honung|vanilj")}
+
+
+@lru_cache(maxsize=1)
+def volume_mass_foods():
+    return json.loads(VOLUME_MASS_PATH.read_bytes())["foods"]
+
+
+def volume_mass_usable(product, fact=None):
+    """(food, estimated quantity, unit) of a plain food sold in the other unit, else None."""
+    if (getattr(product, "sale_model", None) != "fixed_package" or getattr(product, "purchase_terms", None) is not None
+            or not getattr(product, "package_quantity", None) or getattr(product, "source_provenance", None) is None):
+        return None
+    if fact is not None and (fact.source_product_id != product.product_id
+                             or fact.source_snapshot_id != product.source_provenance.source_snapshot_id):
+        return None
+    label, category = _package_label(product), (getattr(product, "category", None) or "").casefold()
+    for name, (pattern, shelf, other_shelf, composition_excluded) in VOLUME_MASS_RULES.items():
+        food = volume_mass_foods()[name]
+        if (product.package_unit != food["sold_in"] or not re.fullmatch(pattern, label)
+                or not re.search(shelf, category) or re.search(other_shelf, category)):
+            continue
+        if fact is not None:
+            from app.services.complete_recipes import identity_conflicts
+            from app.services.official_product_facts import _mass_blocking
+
+            composition = " ".join(fact.ingredients).casefold().split("kan innehålla")[0]
+            if (_mass_blocking(fact.conflicts) or identity_conflicts(fact)
+                    or re.search(composition_excluded, composition)):
+                return None
+        grams_per_ml = food["g_per_dl"] / 100
+        quantity = product.package_quantity * (grams_per_ml if food["used_in"] == "g" else 1 / grams_per_ml)
+        return name, round(quantity, 8), food["used_in"]
+    return None
+
+
+def volume_mass_alternative(row, product, fact=None):
+    return (row["form"] == "as_sold" and row["kind"] == "definition_only"
+            and getattr(product, "quantity_confidence", None) == QuantityConfidence.ESTIMATED
+            and product.usable_unit == row["unit"]
+            and volume_mass_usable(product, fact) == (row["name"], product.usable_quantity, row["unit"]))
 
 
 def compatible(key, product, fact=None):
@@ -614,7 +731,7 @@ def compatible(key, product, fact=None):
     if row is None:
         return False
     if (fresh_herb_alternative(row, product, fact) or package_weight_alternative(row, product, fact)
-            or fresh_produce_alternative(row, product, fact)):
+            or fresh_produce_alternative(row, product, fact) or volume_mass_alternative(row, product, fact)):
         return True
     if (row["name"] == "grönsaksfond" and row["form"] == "as_sold" and row["unit"] == "ml"
             and product.usable_unit == "ml" and product.usable_quantity == product.package_quantity):
@@ -881,22 +998,28 @@ def _quantity_reviews():
     return result
 
 
-def project_reviewed_quantity(product, fact, *, allow_estimates=False, required_unit=None):
+def project_reviewed_quantity(product, fact, *, allow_estimates=False, required_unit=None, ingredient=None):
     """Project reviewed usable quantity; retain gross package and source time.
 
     Declared drained contents are exact; population edible yields need consent.
     Every review retains the exact source product, context and gross package.
+    ``ingredient`` is the recipe row's own name, where the row decides the form.
     """
     if allow_estimates and required_unit == "ml":
         juice = fresh_citrus_juice(product, fact)
         if juice:
             return product.model_copy(update={"usable_quantity": juice[1], "usable_unit": "ml",
                                               "quantity_confidence": QuantityConfidence.ESTIMATED})
+    if allow_estimates and required_unit in {"g", "ml"}:
+        converted = volume_mass_usable(product, fact)
+        if converted and converted[2] == required_unit:
+            return product.model_copy(update={"usable_quantity": converted[1], "usable_unit": required_unit,
+                                              "quantity_confidence": QuantityConfidence.ESTIMATED})
     if required_unit not in {"g", "st"}:
         return product
     if allow_estimates and required_unit == "g":
         produce = fresh_produce_usable(product, fact)
-        if produce:
+        if produce and ingredient in _EDIBLE_ONLY_FOR.get(produce[0], {ingredient}):
             return product.model_copy(update={"usable_quantity": produce[1], "usable_unit": "g",
                                               "quantity_confidence": QuantityConfidence.ESTIMATED})
         grams = creme_fraiche_grams(product)
@@ -1105,6 +1228,11 @@ def search_positions(prepared, facts=None):
         labelled = [(name, re.compile(entry[0])) for (name, _form), entry in PACKAGE_WEIGHT_IDENTITIES.items()]
         # "Jalapeño Grön" does not say chili.
         labelled.append(("grön chili", re.compile(FRESH_PRODUCE_LABELS.get("grön chili", r"(?!)") + _FRESH_PRODUCE_WORDS)))
+        # "Melon Vatten Mini" and "Kokbanan" are not spelled like the recipes either.
+        for name in ("vattenmelon", "matbanan", "grön matbanan"):
+            pattern = FRESH_PRODUCE_LABELS.get(_SAME_PRODUCE.get(name, name), r"(?!)")
+            labelled.append((name, re.compile(pattern + _FRESH_PRODUCE_WORDS)))
+        labelled += [(name, re.compile(rule[0])) for name, rule in VOLUME_MASS_RULES.items()]
         for n, product in enumerate(products):
             provenance = product.source_provenance
             key = (product.store_id, product.product_id, provenance.source_snapshot_id if provenance else None)

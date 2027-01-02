@@ -562,7 +562,7 @@
     const sayWhy = error => { told.textContent = error.message; };
     box.append(button("Byt mot ett recept i veckan", () => {
       if (!choose.hidden) { choose.hidden = true; return; }
-      choose.replaceChildren(el("p", "Vilket recept ska bytas ut?", "hint"), ...picks().filter(p => p.meal_type === type).map((p, i) => button(`Dag ${i + 1}: ${p.name}`, () => external ? N.linkRecipe(null, { url: row.url, draft: row.read?.draft || null, onPick: recipe => void take(p, recipe).catch(sayWhy) }) : void take(p).catch(sayWhy), "btn small quiet swap-one")));
+      choose.replaceChildren(el("p", "Vilket recept ska bytas ut?", "hint"), ...picks().filter(p => p.meal_type === type).map((p, i) => button(`Dag ${i + 1}: ${p.name}`, () => void (external ? external(recipe => take(p, recipe)) : take(p)).catch(sayWhy), "btn small quiet swap-one")));
       choose.hidden = false; choose.querySelector("button")?.focus();
     }, "btn small", { "aria-label": `Byt ett recept i veckan mot ${row.name}` }), choose);
     return box;

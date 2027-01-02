@@ -88,14 +88,14 @@ def _public_host(host: str) -> None:
         raise LinkImportError("Vi når inte receptsidan just nu. Försök igen om en stund.")
 
 
-def fetch_page(url: str) -> tuple[str, str]:
+def fetch_page(url: str, *, user_agent: str = USER_AGENT) -> tuple[str, str]:
     """Fetch one allowed page; redirects must stay on allowed recipe sites."""
 
     import httpx
 
     current, _site = checked_url(url)
     timeout = httpx.Timeout(10.0, connect=5.0)
-    headers = {"User-Agent": USER_AGENT, "Accept": "text/html,application/xhtml+xml"}
+    headers = {"User-Agent": user_agent, "Accept": "text/html,application/xhtml+xml"}
     with httpx.Client(timeout=timeout, follow_redirects=False, headers=headers) as client:
         for _ in range(MAX_REDIRECTS + 1):
             _public_host(urlsplit(current).hostname or "")
@@ -1189,16 +1189,35 @@ def total_minutes(node: dict) -> int | None:
     return total
 
 
-def draft_from_page(page: str, url: str, *, today: str | None = None, library_use=None) -> dict:
-    """A reviewable recipe draft: name, portions, lines and the source link."""
+def facts_from_page(page: str, url: str) -> dict:
+    """What Smako takes from a page: name, portions, time and the ingredient lines as written."""
 
     final_url, site = checked_url(url)
     node = recipe_data(page)
-    raw_lines = node.get("recipeIngredient") or node.get("ingredients")
-    raw_lines = [raw_lines] if isinstance(raw_lines, str) else raw_lines
-    lines = [parse_line(line, library_use=library_use) for line in raw_lines[:MAX_LINES] if isinstance(line, str)]
+    lines = node.get("recipeIngredient") or node.get("ingredients")
+    lines = [lines] if isinstance(lines, str) else lines
+    return {
+        "url": final_url,
+        "site": site,
+        "name": _text(node.get("name"))[:150] or "Recept från " + site,
+        "servings": servings_from(node.get("recipeYield")),
+        "total_minutes": total_minutes(node),
+        "lines": [line for line in lines[:MAX_LINES] if isinstance(line, str)],
+    }
+
+
+def draft_from_page(page: str, url: str, *, today: str | None = None, library_use=None) -> dict:
+    """A reviewable recipe draft: name, portions, lines and the source link."""
+
+    return draft_from_facts(facts_from_page(page, url), today=today, library_use=library_use)
+
+
+def draft_from_facts(facts: dict, *, today: str | None = None, library_use=None) -> dict:
+    """The draft of a page that has been read; the lines are always read with today's rules."""
+
+    site, name = facts["site"], facts["name"]
+    lines = [parse_line(line, library_use=library_use) for line in facts["lines"]]
     lines = [line for line in lines if line.status != "heading" or line.text]
-    name = _text(node.get("name"))[:150] or "Recept från " + site
     for line in lines:
         # A part's own name ("Annas saftiga lussebullar" in "… med kesella") heads its lines.
         words = line.text.casefold().split()
@@ -1215,14 +1234,14 @@ def draft_from_page(page: str, url: str, *, today: str | None = None, library_us
     digest = hashlib.sha256("\n".join(line.text for line in ingredient_lines).encode()).hexdigest()
     draft = {
         "name": name,
-        "servings": servings_from(node.get("recipeYield")),
+        "servings": facts["servings"],
         "ingredients": [asdict(line) for line in lines],
         "instructions": [f"Tillagningen finns i originalreceptet på {site}."],
         "source": {
-            "url": final_url,
+            "url": facts["url"],
             "site": site,
             "retrieved_at": today or datetime.now(UTC).date().isoformat(),
-            **({"total_minutes": minutes} if (minutes := total_minutes(node)) else {}),
+            **({"total_minutes": facts["total_minutes"]} if facts["total_minutes"] else {}),
         },
         "ingredients_sha256": digest,
     }

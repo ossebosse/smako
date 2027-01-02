@@ -246,6 +246,23 @@
   ordinary prices win, Sundbyberg's campaigns never come along, and the person
   sees "ca" and whose price it is. Another pair needs its own measurement and
   its own owner decision.
+- Owner decision 2027-01-01: recipes from other sites are shown on the map like
+  Smako's own, with ingredients, time and price. Facts are read ahead of time
+  only from the sites in `READ_AHEAD` (`external_recipe_facts.py`); never method
+  text or pictures, and the file stays outside Git. Tasteline's terms allow
+  private use only, so it is read one recipe at a time when a person asks. A
+  full read is live collection. See docs/STORE-MAP.md.
+- Owner request 2027-01-01 (blocked ingredients): watermelon and plantain count
+  at their edible weight (46 and 65 %), coconut oil and plain filmjölk convert
+  between ml and g with Matvaretabellen's weight per dl, always estimated;
+  Santa Maria's and Garant's "Tortilla Original" are wheat tortillas without a
+  declaration (never for allergy choices); dry pulses without a declaration
+  need a bag of at least 450 g. Foods the stores only sell raw or dry are
+  cooked in the recipe, as a new version. Six substitutes for foods that are not
+  sold were accepted the same day (zucchini, potato starch, roasted chickpea
+  flour, chopped kale, whole smoked mackerel, sausage without casing), written
+  out in new versions of seven dishes; any other substitute is only proposed.
+  See docs/reviews/blocked-ingredients-20270101 and unsold-substitutes-20270101.
 - PriceUniverse is shared and source-driven, and `USER_SPECIFIC` offers must
   never enter the shared artifact. Owner decision 2026-11-24: items and store
   prices learned from members' receipts (`member_rewards.py`) may be planned.

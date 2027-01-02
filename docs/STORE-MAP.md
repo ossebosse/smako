@@ -234,12 +234,12 @@ utan de orden och används inte i planen (`deposit_status` är `not_stated`).
 
 | Del | Fil |
 |---|---|
-| API (`/api/store-map`, `/store`, `/recipes`, `/image`) | `api/store_map.py` |
+| API (`/api/store-map`, `/store`, `/recipes`, `/external-recipes`, `/image`) | `api/store_map.py` |
 | Butiker, kampanjer, urval efter matval och butiker | `services/store_map.py` |
 | Vilka recept varje kampanjvara passar till | `services/campaign_recipes.py` |
 | Köp i butiken man tryckte på | `services/store_picks.py`, `PersonalPlanner._narrow_to_pick` |
 | Bilder | `services/campaign_images.py`, `campaign_image_index.py` |
-| Recept på andra sidor | `services/external_recipes.py`, `data/store_map/external-recipe-links.json` |
+| Recept på andra sidor | `services/external_recipes.py`, `services/external_recipe_facts.py`, `data/store_map/external-recipe-links.json`, `scripts/read_external_recipes.py` |
 | Gränssnitt | `static/next/map.js`, `a.js`, `c.js` (Alternativ C), `d.js` (Alternativ D), `core.js` (Mina matval) |
 
 - **Priser och kampanjer** kommer ur samma aktiva prisunderlag som planeraren.
@@ -265,7 +265,30 @@ utan de orden och används inte i planen (`deposit_status` är `not_stated`).
   med, utom vid allergier då planen köper det. Skafferiet räknas inte av.
   Saknas pris på en ingrediens visas inget pris. Recepten kan ordnas efter billigast per portion
   med knappen Sortera.
-- **Recept från andra sidor** (ägarbeslut 2026-12-16,
+- **Recept från andra sidor visas som våra** (ägarbeslut 2027-01-01): samma kort
+  med antal ingredienser, tid, pris per portion, ingredienser för personens
+  portioner och **Lägg till**. Receptets egna ord står mindre under en rad som
+  räknats om. Formuläret öppnas bara när portionerna saknas, när personen måste
+  välja mellan två varor eller när något annat måste frågas, och med **Ändra
+  ingredienserna**. Tillagningen läses på receptets egen sida med knappen
+  **Laga efter receptet hos …**. Metod och bilder kopieras aldrig.
+  - `POST /api/store-map/external-recipes` svarar med recepten som är lästa i
+    förväg, först de där kampanjvaran köps, sedan de där alla ingredienser har
+    pris. Sortera gäller även dem. Högst 24 recept jämförs per vara
+    (`COMPARED`), andra varje vecka, och högst 8 visas. Recept med något som
+    personen valt bort döljs och räknas i raden längst ner.
+  - Recepten ligger i `external-recipes.json` bredvid plandatabasen
+    (`SMAKO_EXTERNAL_RECIPES` pekar ut en annan fil): namn, portioner, tid och
+    ingrediensrader. Filen hör inte hemma i Git. Utan den visas namnen som förut.
+  - Bara Arla, Recepten.se och Zeta läses i förväg (`READ_AHEAD`). Tasteline
+    tillåter bara privat bruk i sina villkor och läses därför ett recept i
+    taget när någon trycker. Se [LINK-IMPORT.md](recipes/LINK-IMPORT.md).
+  - Uppmätt på arbetsdatorn 2027-01-01 mot prisunderlaget för Malmö: 0,06–0,13
+    sekunder per recept när servern är varm, alltså upp till cirka 3 sekunder
+    för 24. Våra recept väntar inte på det. Av 35 provade recept fick 12 pris
+    på allt, 17 en summa med "Minst ca" och 6 ingen summa. 33 gick att lägga
+    till utan frågor.
+- **Ett recept som inte är läst** (ägarbeslut 2026-12-16,
   `services/linked_recipe_costs.py`): knappen **Visa ingredienser och pris** läser
   just den sidan, då och för den personen (`POST /api/store-map/linked-recipe`).
   Bara recept i listan läses, gränsen på 20 läsningar per 10 minuter gäller och
@@ -293,8 +316,8 @@ utan de orden och används inte i planen (`deposit_status` är `not_stated`).
 ## Begränsningar
 
 - Butikernas reklamblad (Willys Hemma, X:-tra) saknar bilder.
-- Från andra sidor finns bara namn och länk tills personen trycker. De kan
-  därför inte ordnas efter pris. Listan byggs om med `scripts/build_external_recipe_links.py`.
+- Recept från andra sidor som inte är lästa i förväg har bara namn och länk tills
+  personen trycker. De kan inte ordnas efter pris. Listan byggs om med `scripts/build_external_recipe_links.py`.
 - Känner Smako bara till "2 för 20" och receptet behöver ett paket, finns inget
   pris för ett. Då köps en annan vara och planen säger det.
 - Ett nytt område kräver en ny kartfil. Fem ICA-butiker utan läge i källan har
@@ -302,6 +325,6 @@ utan de orden och används inte i planen (`deposit_status` är `not_stated`).
 
 ## Tester
 
-`backend/tests/test_store_map.py`, `test_campaign_prices.py`, kartproven i
+`backend/tests/test_store_map.py`, `test_external_recipes.py`, `test_campaign_prices.py`, kartproven i
 `backend/tests/test_trial_interfaces_browser.py` och
 `test_alternative_d_browser.py`, och `test_ui_language.py`.

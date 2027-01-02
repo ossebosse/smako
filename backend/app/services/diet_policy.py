@@ -62,6 +62,7 @@ _MEAT_OR_FISH = frozenset(
         "bläckfisk",
         "makrill",
         "rökt makrill",
+        "hel varmrökt makrill",
         "sardiner",
         "matjessill",
         "stenbitsrom",
@@ -81,7 +82,7 @@ _MEAT_OR_FISH_FAMILIES = frozenset(
 )
 # Culinary categories for request filtering, never aliases or product matches.
 FINFISH_INGREDIENTS = frozenset({"fisk", "lax", "torsk", "tonfisk", "makrill", "rökt makrill",
-    "sardiner", "matjessill", "stenbitsrom", "rökt lax", "varmrökt lax", "svensk ansjovis",
+    "hel varmrökt makrill", "sardiner", "matjessill", "stenbitsrom", "rökt lax", "varmrökt lax", "svensk ansjovis",
     "svensk ansjovis med spad", "ätklar inläggningssill"})
 FISH_FLAVOURINGS = frozenset({"sardeller", "fisksås", "ostronsås", "worcestershiresås"})
 FISH_SEASONINGS = FISH_FLAVOURINGS | frozenset({"räkpasta", "torkade räkor"})

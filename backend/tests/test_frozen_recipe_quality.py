@@ -105,6 +105,10 @@ def test_all_amended_versions_keep_history_and_original_library_and_source_bytes
         names = json.loads((ROOT.parents[3] / f"docs/reviews/{file}/library-transition.json").read_bytes())
         latest = {r["previous_id"]: r["runtime_id"] for r in names["corrected"]}
         successors = {k: latest.get(v, v) for k, v in successors.items()} | latest
+    for file in ("blocked-ingredients-20270101", "unsold-substitutes-20270101"):
+        blocked = json.loads((ROOT.parents[3] / f"docs/reviews/{file}/recipe-review.json").read_bytes())
+        latest = {r["previous_id"]: r["runtime_id"] for r in blocked["corrected"]}
+        successors = {k: latest.get(v, v) for k, v in successors.items()} | latest
     assert report["affected_variants"] == 337
     assert len(current) == WRITTEN_RECIPES
     for row in report["recipes"]:

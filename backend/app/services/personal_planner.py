@@ -871,7 +871,8 @@ class PersonalPlanner:
             return None
         fact = self.source_facts(product)
         from app.services.official_product_facts import project_usable_quantity
-        product = project_usable_quantity(product, fact, allow_estimates=self.request.purchase_planning_mode == 'estimated', required_unit=unit)
+        product = project_usable_quantity(product, fact, allow_estimates=self.request.purchase_planning_mode == 'estimated', required_unit=unit,
+                                          ingredient=canonicalize_ingredient_name(name))
         from app.services.ingredient_preparations import method_for, nutrition, source_qualified
         method = method_for(recipe, name)
         if method:
@@ -1214,7 +1215,8 @@ class PersonalPlanner:
                 except ValueError:
                     continue
             from app.services.official_product_facts import project_usable_quantity
-            product = product if purchase_units else project_usable_quantity(product, self.source_facts(product), allow_estimates=self.request.purchase_planning_mode == 'estimated', required_unit=unit)
+            product = product if purchase_units else project_usable_quantity(product, self.source_facts(product), allow_estimates=self.request.purchase_planning_mode == 'estimated', required_unit=unit,
+                                                                                          ingredient=canonical)
             if self.complete and recipe is not None and self.request.purchase_planning_mode == 'estimated':
                 from app.services.owner_product_approvals import (
                     project_quantity as approved_quantity,

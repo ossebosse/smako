@@ -132,17 +132,17 @@
   function status(text) { undoBar?.remove(); undoBar = el("div", null, "snack", { role: "status" }); undoBar.append(el("span", text), button("Stäng", () => undoBar.remove(), "snack-go")); document.body.append(undoBar); setTimeout(() => undoBar?.remove(), 6000); }
   window.addEventListener("hashchange", () => { if (!undo) { undoBar?.remove(); undoBar = null; } });
   // Beside the map's own "Lägg till", which collects recipes until the purchases are worked out in Matplan.
-  function adder(row, { offer, shop, external }) {
+  function adder(row, { offer, shop, external, status: told }) {
     const type = row.meal_type || "dinner", same = sameArea() ? slots().filter(s => s.meal_type === type) : [];
     if (!same.length) return null;
     const box = el("div", null, "add-week");
     const take = async slot => {
       if (!external) return intoWeek(N.storeMap.pickOf(row, offer, shop), slot);
-      N.linkRecipe(null, { url: row.url, draft: row.read?.draft || null, onPick: recipe => void intoWeek(N.storeMap.pickOf({ ...row, name: recipe.name }, offer, shop, recipe), slot) });
+      await external(recipe => intoWeek(N.storeMap.pickOf({ ...row, name: recipe.name }, offer, shop, recipe), slot));
     };
     const swap = button("Byt mot ett recept i veckan", () => {
       if (choose.hidden === false) { choose.hidden = true; return; }
-      choose.replaceChildren(el("p", "Vilket recept ska bytas ut?", "hint"), ...same.map(s => button(`Dag ${s.day}: ${s.recipe.name}`, () => void take(s), "btn small quiet swap-one")));
+      choose.replaceChildren(el("p", "Vilket recept ska bytas ut?", "hint"), ...same.map(s => button(`Dag ${s.day}: ${s.recipe.name}`, () => void take(s).catch(error => { told.textContent = error.message; }), "btn small quiet swap-one")));
       choose.hidden = false; choose.querySelector("button")?.focus();
     }, "btn small", { "aria-label": `Byt ett recept i veckan mot ${row.name}` });
     const choose = el("div", null, "swap-list"); choose.hidden = true; box.append(swap, choose);

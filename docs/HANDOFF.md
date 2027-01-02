@@ -6,6 +6,35 @@ som fortfarande saknas: [STORE-MAP.md](STORE-MAP.md), "Alla matpriser läses".
 ICA-butiker med egen webbplats (ICA Kvantum Liljeholmen) läses från ICA:s egen
 erbjudandesida för butiken. Inga nya källor och inga sänkta krav.
 
+# 2027-01-01: Recept från andra sidor visas som våra (inte aktiverat)
+
+Ägarens beställning "gör steg 1 o 2". Grenen `linked-recipes-like-ours`. Hur det
+fungerar: [STORE-MAP.md](STORE-MAP.md), "Recept från andra sidor visas som våra".
+Villkor och läsning: [LINK-IMPORT.md](recipes/LINK-IMPORT.md).
+
+- Steg 1: samma kort, direkt **Lägg till**, tid och knappen **Laga efter
+  receptet hos …** i veckan. Fungerar utan någon ny fil.
+- Steg 2: `scripts/read_external_recipes.py` och `POST
+  /api/store-map/external-recipes`. Kräver filen `external-recipes.json` på
+  servern. Utan den visas namnen som förut.
+- Hela läsningen är gjord 2027-01-01, godkänd av ägaren: 2 369 av 2 371 recept
+  (Arla 1 615, Zeta 590, Recepten.se 164). Filen ligger på arbetsdatorn i
+  `.local/external-recipes/external-recipes.json` och sedan 1 januari på servern, bredvid
+  plandatabasen. Av 593 provade recept går 525 att lägga till utan frågor.
+- Ägaren godkände sammanslagning och aktivering 1 januari. Arla och Zeta är inte tillfrågade.
+
+# 2027-01-01: Blockerade ingredienser i de egna recepten (inte aktiverat)
+
+Ägarens beställning, på samma gren före aktiveringen. Se
+[granskningen](reviews/blocked-ingredients-20270101/README.md).
+
+- 39 av 130 stoppade varianter går nu att handla i den låsta Malmöreferensen. Regler för
+  hirs, färska musslor och grislever gäller varor som bara finns på betan.
+- 21 varianter i åtta rätter har nya versioner. De gamla finns kvar i historiken.
+- Ägaren godkände sex ersättare samma dag: 20 varianter i sju rätter, se
+  [granskningen](reviews/unsold-substitutes-20270101/README.md). 46 varianter är kvar utan
+  lösning (tabellen "Inte löst").
+
 # 2026-12-31: Rättens storlekar har namn och pris (på beta)
 
 Ägarens rapport och beslut. Kartan tog den mellersta varianten som gick att köpa,
