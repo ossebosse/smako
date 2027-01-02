@@ -1066,6 +1066,9 @@ def test_names_of_the_seventh_reviewed_batch():
     ("1 dl Parmigianno Reggiano, 22 mån, riven", "parmesan", "converted"),
     ("3 dl basmatisris", "basmatiris", "converted"),
     ("1 dl Zeta matlangningsvin, vitt", "vitt matlagningsvin", "matched"),
+    # 2027-01-02: Felix and Abba write their own brand first.
+    ("2 msk Felix tomatpuré", "tomatpuré", "converted"),
+    ("1 burk Abba Ansjovis", "ansjovis", "needs_amount"),
     ("150 g Haricot Verts", "haricots verts", "matched"),
     ("200 g Mörk Blockchoklad", "mörk choklad", "matched"),
     ("500 g Kulpotatis", "potatis kul", "matched"),

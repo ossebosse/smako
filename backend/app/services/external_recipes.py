@@ -15,6 +15,7 @@ the person avoids in its ingredients, is hidden and counted.
 from __future__ import annotations
 
 import json
+import re
 from functools import lru_cache
 from pathlib import Path
 
@@ -39,6 +40,47 @@ _OTHER = ("ost", "ägg", "grädde", "mjölk", "smör", "yoghurt", "fil", "kvarg"
 _STARTS = ("kött", "kyckling", "fläsk", "lamm", "korv", "skink", "bacon", "kalkon", "biff", "kassler", "köttfärs")
 _FISH_STARTS = ("fisk", "lax", "torsk", "räk", "sill", "tonfisk", "strömming", "skaldjur", "mussel")
 _OTHER_STARTS = ("ost", "ägg", "grädd", "mjölk", "smör", "yoghurt", "kvarg", "keso", "halloumi", "feta")
+
+
+# A line on another site names foods Smako's library does not ("Mästarmatjes", "kalvfond", "brieost").
+# Foods as in "Ät inte", the first part of a stock or a soup, and what some pages write
+# together with the next word ("pancettatärnad").
+_MEAT_GROUPS, _FISH_GROUPS = ("kött", "fågel", "kyckling"), ("fisk", "skaldjur")
+_MEAT_LINE = re.compile(r"\b(?:kyckling|höns|kalkon|kalv|ox|kött|fläsk|lamm|vilt|skink|bacon|gulasch)\w*|schnitzel"
+                        r"|pancetta|prosciutto|bresaola|salami|chorizo|salsiccia")
+_FISH_LINE = re.compile(r"\b(?:fisk|hummer|skaldjurs|räk|krabb|kräft|mussel|ansjovis|sill|lax|tonfisk|forell)\w*|sardell")
+_DAIRY_LINE = re.compile(
+    r"\b\w*(?:ost|ostar|grädde|mjölk|smör|yoghurt|kvarg|glass|cheese|gräddfil)\b|\b(?:ägg|maräng)\w*"
+    r"|\b(?:cr[eèé]me fra[iî]che|honung|majonnäs|aioli|bearnaise|caesar|vaniljsås|smetana|keso|kefir|ädel|svecia|pesto)\w*"
+    r"|burrata|mozzarella|parme|parmig|ricotta|halloumi|feta|grana padano|pecorino|cheddar|stracciatella|gorgonzola|scamorza|mascarpone|paneer")
+# "kokosmjölk", "jordnötssmör", "salladsskott" and "ostronskivling" are none of it, nor is
+# anything on a line that says "vegetariska köttbullar".
+_PLANT_LINE = re.compile(r"\b(?:veg(?:o|an|etarisk)|växtbasera|plantbasera)")
+_PLANT_WORD = re.compile(r"\b(?:quorn|soja|tofu|tång|kokos|havre|mandel|ris|cashew|jordnöt|nöt|kakao|ärt|ostronskiv|solros|pasta|oxalis)\w*"
+                         r"|\b\w*skott\b")
+_FISH_SITES = frozenset({"Abba"})  # A brand of fish; its pages often give only the product's name.
+
+
+def _animal_food(name, diet):
+    """Whether a line's own words name meat, fish or, for a vegan, other animal food."""
+    from app.services.personal_policy import mentions_avoided
+
+    text = name.casefold()
+    if diet not in DIETS or _PLANT_LINE.search(text):
+        return False
+    text = _PLANT_WORD.sub(" ", text)
+    meat = _FISH_LINE.sub(" ", text)  # "laxpastej" is no pastej of meat.
+    if _MEAT_LINE.search(meat) or any(mentions_avoided(group, meat) for group in _MEAT_GROUPS):
+        return True
+    if diet == "pescetarian":
+        return False
+    return (bool(_FISH_LINE.search(text)) or any(mentions_avoided(group, text) for group in _FISH_GROUPS)
+            or (diet == "vegan" and bool(_DAIRY_LINE.search(text))))
+
+
+def _sells_what_is_avoided(site, name, choices):
+    return (site in _FISH_SITES and not _PLANT_LINE.search(name.casefold())
+            and (choices.diet in {"vegetarian", "vegan"} or "fisk" in {term.casefold() for term in choices.avoided}))
 
 
 @lru_cache(maxsize=1)
@@ -87,6 +129,7 @@ def _candidates(ingredients, choices, on_date):
     for ingredient in ingredients:
         numbers = [n for n in data["ingredients"].get(ingredient, ()) if n not in seen]
         rows = [n for n in numbers if not _against_diet(data["recipes"][n][1], choices.diet)
+                and not _sells_what_is_avoided(*data["recipes"][n][:2], choices)
                 and not any(mentions_avoided(term, data["recipes"][n][1]) for term in choices.avoided)]
         # In the same order for everybody.
         start = day * SHOWN % len(rows) if len(rows) > SHOWN else 0
@@ -169,8 +212,8 @@ def check_draft(draft, choices):
         hits = [term for term in choices.avoided if mentions_avoided(term, name) or mentions_avoided(term, text)]
         item = SimpleNamespace(name=name, canonical_name=canonicalize_ingredient_name(name))
         single = SimpleNamespace(ingredients=[item], design=None, name=name)
-        if not hits and not recipe_respects_diet(single, preference=choices.diet if choices.diet != "meat" else "mixed",
-                                                 avoid_ingredients=list(choices.avoided)):
+        if not hits and (_animal_food(name, choices.diet) or not recipe_respects_diet(
+                single, preference=choices.diet if choices.diet != "meat" else "mixed", avoid_ingredients=list(choices.avoided))):
             hits = [DIETS.get(choices.diet) or ", ".join(choices.avoided)]
         if hits:
             contains.append({"term": ", ".join(dict.fromkeys(hits)), "line": text})

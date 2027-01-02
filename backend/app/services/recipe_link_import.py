@@ -158,6 +158,12 @@ def _text(value) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+def shown_name(name: str) -> str:
+    """A dish's name as Smako writes it: "JANSSONS FRESTELSE" on the page is "Janssons frestelse"."""
+    name = re.sub(r"\s+", " ", name).strip()
+    return name.capitalize() if name.isupper() and len(name) > 4 else name
+
+
 def recipe_data(page: str) -> dict:
     """The first schema.org Recipe with ingredient lines on the page."""
 
@@ -284,8 +290,9 @@ def _not_bought(name: str) -> str | None:
 
 
 # Brand words in ingredient lines ("Arla Ko® Gräddfil", "Smör från Arla®").
-# Zeta and Casa di Luca are the Zeta site's own brands on its lines ("Zeta fetaost").
-_BRAND = re.compile(r"\s*\bfrån\s+\S*[®™]\S*|\S*[®™]\S*|\bArla(?:\s+Ko)?\b|^\s*zeta\b|\bcasa di luca\b|\bkikkoman\b|\bclassico\b",
+# Zeta and Casa di Luca are the Zeta site's own brands on its lines ("Zeta fetaost"),
+# and Felix and Abba name their own ("2 msk Felix tomatpuré").
+_BRAND = re.compile(r"\s*\bfrån\s+\S*[®™]\S*|\S*[®™]\S*|\bArla(?:\s+Ko)?\b|^\s*(?:zeta|felix|abba)\b|\bcasa di luca\b|\bkikkoman\b|\bclassico\b",
                     re.IGNORECASE)
 _LINE = re.compile(
     rf"^(?:ca\.?\s+|cirka\s+|ungefär\s+)?(?P<q>{_NUMBER})"
@@ -1215,7 +1222,7 @@ def draft_from_page(page: str, url: str, *, today: str | None = None, library_us
 def draft_from_facts(facts: dict, *, today: str | None = None, library_use=None) -> dict:
     """The draft of a page that has been read; the lines are always read with today's rules."""
 
-    site, name = facts["site"], facts["name"]
+    site, name = facts["site"], shown_name(facts["name"])
     lines = [parse_line(line, library_use=library_use) for line in facts["lines"]]
     lines = [line for line in lines if line.status != "heading" or line.text]
     for line in lines:

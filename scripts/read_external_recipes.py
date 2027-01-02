@@ -1,6 +1,6 @@
 """Read the recipes "Från andra sidor" ahead of time (docs/STORE-MAP.md).
 
-    python -X utf8 scripts/read_external_recipes.py --output FILE [--limit N] [--sites Arla ...]
+    python -X utf8 scripts/read_external_recipes.py --output FILE [--limit N] [--sites Arla ...] [--addresses FILE]
 
 Reads the addresses in external-recipe-links.json with the reader that a person's
 own link gets, and keeps what ``facts_from_page`` returns: name, portions, time and
@@ -8,7 +8,9 @@ ingredient lines. Only the sites in READ_AHEAD, one page at a time per site with
 pause, and only what the site's robots.txt allows. Run it again to go on where it
 stopped and to read what is older than --refresh-days. A site that answers with an
 error many times in a row is left alone for that run. This is live collection: run
-the whole list only when the owner has said so.
+the whole list only when the owner has said so. A new site is read with
+--addresses, a file with one address per line, before build_external_recipe_links.py
+--add puts its recipes in the list.
 """
 
 from __future__ import annotations
@@ -151,10 +153,17 @@ def main():
     parser.add_argument("--limit", type=int, help="at most this many pages per site")
     parser.add_argument("--pause", type=float, default=1.0, help="seconds between two pages of a site")
     parser.add_argument("--refresh-days", type=int, default=180)
+    parser.add_argument("--addresses", type=Path, help="read these addresses, one per line, instead of the list")
     args = parser.parse_args()
     if args.pause < 0.5:
         parser.error("--pause must be at least 0.5")
-    listed = json.loads((ROOT / "backend/app/data/store_map/external-recipe-links.json").read_text(encoding="utf-8"))["recipes"]
+    if args.addresses:
+        from app.models.recipe import linked_recipe_site
+
+        listed = [(linked_recipe_site(urlsplit(url).hostname), None, url)
+                  for url in args.addresses.read_text(encoding="utf-8").split()]
+    else:
+        listed = json.loads((ROOT / "backend/app/data/store_map/external-recipe-links.json").read_text(encoding="utf-8"))["recipes"]
     file = File(args.output)
     old = (datetime.now(UTC).date() - timedelta(days=args.refresh_days)).isoformat()
     wanted = {site: [url for s, _, url in listed if s == site and file.recipes.get(url, {"read_on": ""})["read_on"] <= old][:args.limit]

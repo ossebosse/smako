@@ -109,7 +109,7 @@ _PORK_FOODS = ("blodpudding", "blodkorv", "bacon", "skinka", "korv", "isterband"
 _BEEF = ("nöt", "nötkött", "oxe", "oxkött")
 _BEEF_FOODS = ("oxfilé", "högrev", "entrecôte", "entrecote", "blandfärs", "corned beef", "kalv", "kalvkött",
                "kalvfärs", "oxbringa", "bringa", "rostbiff", "fransyska", "innanlår", "nötstek", "oxsvans",
-               "oxtunga", "ungnöt", "nötblod", "biff", "bresaola", "pastrami")
+               "oxtunga", "ungnöt", "nötblod", "biff", "bresaola", "pastrami", "högrevsfärs")
 # QA 2026-12-27: "Ät inte svamp" gave champinjoner and "Ät inte skaldjur" gave räkor. A word for a
 # whole group of foods also avoids the foods in it, which do not name the group.
 _SHELLFISH_FOODS = ("räka", "räkor", "räkpasta", "krabba", "krabbor", "krabbkött", "kräfta", "kräftor", "hummer",
@@ -118,7 +118,9 @@ _MOLLUSC_FOODS = ("mussla", "musslor", "blåmusselkött", "ostron", "ostronsås"
 _FISH_FOODS = ("lax", "torsk", "sej", "kolja", "sill", "strömming", "böckling", "makrill", "sardin", "sardiner",
                "sardell", "sardeller", "ansjovis", "tonfisk", "röding", "öring", "abborre", "gös", "gädda", "flundra",
                "hälleflundra", "rödspätta", "hoki", "pangasius", "tilapia", "kummel", "kapkummel", "alaska pollock",
-               "löjrom", "stenbitsrom", "kaviar", "bottarga", "worcestershiresås", "ostronsås")
+               "löjrom", "stenbitsrom", "kaviar", "bottarga", "worcestershiresås", "ostronsås",
+               # 2027-01-02: as Abba's and other sites' recipes write them.
+               "matjes", "matjesfilé", "matjesfiléer", "caviar", "finkornig rom", "worcestersås")
 _RED_MEAT = ("nötfärs", "köttfärs", "köttbullar", "lamm", "lammfärs", "lammstek", "lammkotlett", "lammlever", "vilt",
              "vildsvin", "älgfärs", "renskav", "machaca", "komage")
 IMPLIED_BY_EXCLUSION = {
