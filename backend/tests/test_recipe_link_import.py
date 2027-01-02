@@ -1453,6 +1453,22 @@ def test_an_own_recipe_does_not_buy_a_blend_substitute_or_ready_meal():
         "own recipe: a flavoured oil is not this oil"}
 
 
+def test_what_somebody_else_wrote_never_decides_the_product(monkeypatch):
+    # 2027-01-02: products were remembered by the name "grädde" alone, so a recipe
+    # with vispgrädde got cooking cream when one with matlagningsgrädde came first.
+    from backend.tests.test_personal_planning_v2 import product
+
+    cream = product("Vispgrädde 36%", 500, "ml", 20).model_copy(update={"canonical_name": "grädde", "category": "Mejeri > Grädde"})
+    planners = {row: _own_butter_planner(cream, row=row, quantity=300) for row in ("matlagningsgrädde", "vispgrädde")}
+    planner, judged = planners["vispgrädde"][0], []  # One planner for both: what it remembers is shared like this.
+    monkeypatch.setattr(planner, "_library_whole_identity",
+                        lambda recipe, _c, _l, candidates, _n: judged.append(recipe.ingredients[0].name) or candidates)
+    for _again in range(2):
+        for _planner, own in planners.values():
+            planner.resolve("grädde", 300, "ml", recipe=own, profile=planner._merged_profile(planner.meals["dinner"]))
+    assert judged == ["matlagningsgrädde", "vispgrädde"]
+
+
 def test_an_own_recipes_chicken_fillet_is_the_librarys_chicken_breast():
     from types import SimpleNamespace
 

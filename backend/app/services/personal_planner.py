@@ -345,6 +345,24 @@ def _named_first(words, product):
             and (i + 1 == len(tokens) or tokens[i + 1] not in _LIST_AFTER))
 
 
+def _own_row(recipe, canonical):
+    """The row of a person's own recipe that leaves the choice of product to its written name, or None."""
+    if recipe is None or getattr(recipe, "design", None) is not None:
+        return None
+    row = next((i for i in recipe.ingredients if canonicalize_ingredient_name(i.name) == canonical), None)
+    return None if row is None or row.form or row.product_requirements or row.product_keys else row
+
+
+def _written_name(recipe, canonical):
+    """What tells two rows with the same canonical name apart when their products are remembered.
+
+    "vispgrädde" and "matlagningsgrädde" are both grädde, "kycklinglårfilé" and "kycklingfilé"
+    both kyckling. Until 2027-01-02 whichever recipe came first decided what both could buy.
+    """
+    row = _own_row(recipe, canonical)
+    return row.name.casefold() if row else None
+
+
 def _library_identity(recipe, canonical):
     """Owner decision 2026-12-08: an own recipe's row finds the library's reviewed products.
 
@@ -354,10 +372,8 @@ def _library_identity(recipe, canonical):
     name have (pantry_usage.library_identity). The recipe row itself is not
     changed, so nutrition and quantity rules for own recipes stay as they were.
     """
-    if recipe is None or getattr(recipe, "design", None) is not None:
-        return None
-    row = next((i for i in recipe.ingredients if canonicalize_ingredient_name(i.name) == canonical), None)
-    if row is None or row.form or row.product_requirements or row.product_keys:
+    row = _own_row(recipe, canonical)
+    if row is None:
         return None
     # Owner request 2026-12-10: "4 kycklingfiléer" was bought as the ready meal
     # "Kyckling Jacob Fryst/1 Port". A written fillet or breast is the library's
@@ -1107,6 +1123,7 @@ class PersonalPlanner:
             # which products qualify; an own recipe has them too (2026-12-08).
             self.recipe_computations.forms_for(recipe, canonicalize_ingredient_name(name))
             if self.complete and recipe else None,
+            _written_name(recipe, canonicalize_ingredient_name(name)) if self.complete else None,
         )
         scope = None
         if cache_key not in self.lookup_cache and cache_key not in self.lookup_failures:
