@@ -1,15 +1,19 @@
-# 2027-01-02: Felix och Abba bland recepten från andra sidor (inte aktiverat)
+# 2027-01-02: Felix och Abba bland recepten från andra sidor (på beta)
+
+Aktiverat 2 januari, se [journalen](releases/main-20270102/ACTIVATED.md).
 
 Ägarens beslut samma dag. 426 recept är lästa, 262 ligger i kartans lista. Villkor och
 fler sidor: [LINK-IMPORT.md](recipes/LINK-IMPORT.md), "Fler webbplatser". Kosten prövas nu
 på sidornas egna ord; före det visades rätter med bacon och kalvfond vid Vegetariskt.
 
 - Den nya receptfilen (2 795 recept) ligger på arbetsdatorn i
-  `.local/external-recipes/external-recipes-20270102.json`. Den ska till servern när appen
-  med den här ändringen är aktiverad. Dagens fil på servern fungerar tills dess.
+  `.local/external-recipes/external-recipes-20270102.json` och sedan 2 januari på servern.
+- Kända fel i kost- och allergikontrollen av de här recepten, och långsamma svar, står i journalen.
 - Kvar för ägaren: fråga Arla, Zeta, Valio, Scan, Kungsörnen, Kronfågel och Köket.
 
-# 2027-01-02: Alla matpriser i kampanjerna läses (inte aktiverat)
+# 2027-01-02: Alla matpriser i kampanjerna läses (på beta)
+
+Aktiverat 2 januari, se [journalen](releases/main-20270102/ACTIVATED.md).
 
 Ägarens beställning 1 januari: rätta läsningen av Hemköp, Willys, ICA, Coop, Lidl
 och X:-tra tills alla priser läses. Vad som visas, vad som får planeras och vad
@@ -17,7 +21,9 @@ som fortfarande saknas: [STORE-MAP.md](STORE-MAP.md), "Alla matpriser läses".
 ICA-butiker med egen webbplats (ICA Kvantum Liljeholmen) läses från ICA:s egen
 erbjudandesida för butiken. Inga nya källor och inga sänkta krav.
 
-# 2027-01-01: Recept från andra sidor visas som våra (inte aktiverat)
+# 2027-01-01: Recept från andra sidor visas som våra (på beta)
+
+Aktiverat 2 januari, se [journalen](releases/main-20270102/ACTIVATED.md).
 
 Ägarens beställning "gör steg 1 o 2". Grenen `linked-recipes-like-ours`. Hur det
 fungerar: [STORE-MAP.md](STORE-MAP.md), "Recept från andra sidor visas som våra".
@@ -34,7 +40,9 @@ Villkor och läsning: [LINK-IMPORT.md](recipes/LINK-IMPORT.md).
   plandatabasen. Av 593 provade recept går 525 att lägga till utan frågor.
 - Ägaren godkände sammanslagning och aktivering 1 januari. Arla och Zeta är inte tillfrågade.
 
-# 2027-01-01: Blockerade ingredienser i de egna recepten (inte aktiverat)
+# 2027-01-01: Blockerade ingredienser i de egna recepten (på beta)
+
+Aktiverat 2 januari, se [journalen](releases/main-20270102/ACTIVATED.md).
 
 Ägarens beställning, på samma gren före aktiveringen. Se
 [granskningen](reviews/blocked-ingredients-20270101/README.md).
