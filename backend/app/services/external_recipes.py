@@ -245,6 +245,8 @@ def check_draft(draft, choices):
         if line["status"] in {"heading", "not_bought"}:
             continue
         name, text = line["name"] or line["text"], line["text"]
+        if not any(c.isalpha() for c in name):
+            name = text  # "1, 1/2 l kycklingbuljong" was read as the food "1".
         hits = [term for term in choices.avoided if _names_avoided(term, name) or _names_avoided(term, text)]
         item = SimpleNamespace(name=name, canonical_name=canonicalize_ingredient_name(name))
         single = SimpleNamespace(ingredients=[item], design=None, name=name)
