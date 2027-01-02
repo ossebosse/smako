@@ -1040,6 +1040,14 @@ class PersonalPlanner:
             )
         return sorted(candidates.items())
 
+    def on_receipts(self):
+        """The rows whose barcode members' receipts show that a chosen shop sells too."""
+        from app.services.receipt_prices import sold_in
+
+        # A receipt's barcode has lost its leading zeros; a product's has 8 to 14 digits.
+        return {i for key in sold_in(self.store_ids) for digits in range(max(8, len(key)), 15)
+                for i in self.prepared.universe.indexes.positions("gtin", key.zfill(digits))}
+
     def _in_chosen_shops(self, positions):
         """The rows a chosen shop can sell. A county has hundreds of thousands of rows and most
         people choose a few shops, so the others are left out before their products are read.
@@ -1047,17 +1055,67 @@ class PersonalPlanner:
         A row from another shop stays when members' receipts say that a chosen shop sells it too,
         or when the decision trace follows it: ``resolve`` then notes why it was left out.
         """
-        from app.services.receipt_prices import sold_in
         from app.services.recipe_costs import shop_at
 
         if self._followed_positions is None:
             self._followed_positions = {self.by_identity.get(key) for key in self.product_trace.products}
-        # A receipt's barcode has lost its leading zeros; a product's has 8 to 14 digits.
-        on_receipts = {i for key in sold_in(self.store_ids) for digits in range(max(8, len(key)), 15)
-                       for i in self.prepared.universe.indexes.positions("gtin", key.zfill(digits))}
+        on_receipts = self.on_receipts()
         shop_of = shop_at(self.prepared.universe.products)
         return [i for i in positions
                 if shop_of(i) in self.store_ids or i in on_receipts or i in self._followed_positions]
+
+    def lookup_key(self, name, unit, *, product_key=None, generic_row=False, properties=(), profile=None,
+                   organic_animals=False, food=True, campaign_choice=False, purchase_units=False, recipe=None,
+                   _reviewed_source_key=None):
+        """What decides which products ``resolve`` finds, besides the planner itself."""
+        return (
+            name,
+            unit,
+            product_key,
+            "generic-item" if generic_row else None,
+            tuple(properties),
+            self._model_json(profile),
+            organic_animals,
+            food,
+            campaign_choice,
+            purchase_units,
+            _reviewed_source_key,
+            # The recipe's form and reviewed requirements for this name decide
+            # which products qualify; an own recipe has them too (2026-12-08).
+            self.recipe_computations.forms_for(recipe, canonicalize_ingredient_name(name))
+            if self.complete and recipe else None,
+            _written_name(recipe, canonicalize_ingredient_name(name)) if self.complete else None,
+        )
+
+    def every_days_products(self, name, quantity, unit, *, profile, recipe):
+        """(products with today's price, positions without one today, whether shops may be left out).
+
+        For linked_needs.py, which keeps the answer for days with other campaigns. None when
+        the campaigns of the day decide which products are the food, and not only their price,
+        and when the food is made from another one.
+        Shops may be left out when nothing was dropped because something better is sold.
+        """
+        from app.services import same_item
+        from app.services.ingredient_preparations import method_for
+
+        if method_for(recipe, name):  # Egg yolk is bought as eggs, by rules of its own.
+            return None
+        unpriced = []
+        found = self.resolve(name, quantity, unit, profile=profile, recipe=recipe, unpriced=unpriced)
+        canonical, products = canonicalize_ingredient_name(name), self.prepared.universe.products
+        lent = _library_identity(recipe, canonical) if self.complete else None
+
+        def the_food(rows):
+            return self._library_whole_identity(recipe, canonical, lent, rows, lambda *_: None) if rows else rows
+
+        every = sorted([*found, *unpriced], key=lambda row: row[0])
+        kept = the_food(every)
+        today, chosen = {id(candidate) for _, candidate in found}, {id(candidate) for _, candidate in kept}
+        # Dropped though it would do alone: something better is sold, today or on another day.
+        settled = not any(the_food([row]) for row in every if id(row[1]) not in chosen)
+        if not settled and not any(same_item.every_day(products[i]) for i, c in kept if id(c) in today):
+            return None
+        return [row for row in kept if id(row[1]) in today], {i for i, c in kept if id(c) not in today}, settled
 
     def resolve(
         self,
@@ -1073,8 +1131,14 @@ class PersonalPlanner:
         campaign_choice=False,
         purchase_units=False,
         recipe=None,
+        only=None,
+        unpriced=None,
         _reviewed_source_key=None,
     ):
+        """The products for one need, with their prices.
+
+        ``only`` (positions) and ``unpriced`` (a list to fill) are for every_days_products.
+        """
         from app.services.ingredient_preparations import (
             input_quantity,
             method_for,
@@ -1107,24 +1171,11 @@ class PersonalPlanner:
         # and category; a recipe ingredient of the same name is not.
         generic_row = (recipe is None and not product_key and not campaign_choice
                        and not purchase_units and _reviewed_source_key is None)
-        cache_key = (
-            name,
-            unit,
-            product_key,
-            "generic-item" if generic_row else None,
-            tuple(properties),
-            self._model_json(profile),
-            organic_animals,
-            food,
-            campaign_choice,
-            purchase_units,
-            _reviewed_source_key,
-            # The recipe's form and reviewed requirements for this name decide
-            # which products qualify; an own recipe has them too (2026-12-08).
-            self.recipe_computations.forms_for(recipe, canonicalize_ingredient_name(name))
-            if self.complete and recipe else None,
-            _written_name(recipe, canonicalize_ingredient_name(name)) if self.complete else None,
-        )
+        cache_key = (*self.lookup_key(
+            name, unit, product_key=product_key, generic_row=generic_row, properties=properties, profile=profile,
+            organic_animals=organic_animals, food=food, campaign_choice=campaign_choice,
+            purchase_units=purchase_units, recipe=recipe, _reviewed_source_key=_reviewed_source_key),
+            only, unpriced is not None)
         scope = None
         if cache_key not in self.lookup_cache and cache_key not in self.lookup_failures:
             # Same scope and key: the identical result an earlier request computed.
@@ -1178,7 +1229,9 @@ class PersonalPlanner:
         if generic_row:
             from app.services.generic_items import generic_item_index
             generic_items = generic_item_index(self.prepared)
-        if product_key:
+        if only is not None:
+            positions = set(only)
+        elif product_key:
             positions = self.index.groups.get(product_key, ())
         else:
             positions = set(self.declared_positions.get(canonical, ()))
@@ -1222,6 +1275,10 @@ class PersonalPlanner:
         conflicts = []
         weight_consent_missing = False
         verdicts: dict = {}  # The same item is judged once, not once per shop that sells it.
+        from app.services import receipt_prices, same_item
+        alike: dict = {}  # (the item, how it was accepted) -> same_item.Kept, or why it is not one.
+        known_from_receipts = receipt_prices.has_items()
+        shared_prices = not receipt_prices.has_prices()
         for i in sorted(positions if purchase_units else self._in_chosen_shops(positions)):
             product = self.prepared.universe.products[i]
             if purchase_units:
@@ -1232,8 +1289,10 @@ class PersonalPlanner:
                     product = project_sales_unit(product)
                 except ValueError:
                     continue
+            # Reading a quantity or form into the product changes neither its shop nor its source.
+            fact = self.source_facts(product)
             from app.services.official_product_facts import project_usable_quantity
-            product = product if purchase_units else project_usable_quantity(product, self.source_facts(product), allow_estimates=self.request.purchase_planning_mode == 'estimated', required_unit=unit,
+            product = product if purchase_units else project_usable_quantity(product, fact, allow_estimates=self.request.purchase_planning_mode == 'estimated', required_unit=unit,
                                                                                           ingredient=canonical)
             if self.complete and recipe is not None and self.request.purchase_planning_mode == 'estimated':
                 from app.services.owner_product_approvals import (
@@ -1245,8 +1304,8 @@ class PersonalPlanner:
                     product_form_compatible,
                     project_retained_frozen_form,
                 )
-                product = project_retained_frozen_form(product, self.source_facts(product))
-                if not product_form_compatible(recipe, name, product, self.source_facts(product)):
+                product = project_retained_frozen_form(product, fact)
+                if not product_form_compatible(recipe, name, product, fact):
                     note(i, "recipe_match", "stopped", "authored ingredient input form is incompatible with product")
                     continue
             note(i, "candidate_index", "passed", "retrieved by existing index/search for this ingredient")
@@ -1254,10 +1313,9 @@ class PersonalPlanner:
                 note(i, "recipe_match", "stopped", "generic shopping item: " + why)
                 continue
             # Owner decision 2026-11-24: receipts show that a chosen store sells this barcode too.
-            from app.services import receipt_prices
             receipt_stores = receipt_prices.store_copies(
                 ProductCandidate.from_product(product, 1), self.store_ids, self.prepared.stores, self.pricing_date
-            ) if product.gtin and receipt_prices.has_items() else []
+            ) if product.gtin and known_from_receipts else []
             if product.store_id not in self.store_ids and not receipt_stores:
                 note(i, "store_freshness", "stopped", "store/context excluded by request view or explicit allowed stores")
                 continue
@@ -1284,21 +1342,21 @@ class PersonalPlanner:
             from app.services.reviewed_cold_meals import plain_quark, plain_quark_name
 
             reviewed_quark = canonical == "kvarg" and plain_quark(
-                product, self.source_facts(product)
+                product, fact
             )
             from app.services.recipe_ingredient_references import reviewed_reference
 
             reviewed_apple = canonical == 'äpple' and reviewed_reference(
-                product, canonical, self.source_facts(product)) == 588
+                product, canonical, fact) == 588
             from app.services.intake_product_links import compatible as reviewed_source_product
             from app.services.intake_product_links import recipe_product as reviewed_intake_product
 
-            reviewed_intake = self.complete and recipe is not None and reviewed_intake_product(recipe, name, product, self.source_facts(product))
+            reviewed_intake = self.complete and recipe is not None and reviewed_intake_product(recipe, name, product, fact)
             if not reviewed_intake and lent:
                 from app.services.intake_product_links import (
                     ingredient_product as reviewed_lent_product,
                 )
-                reviewed_intake = reviewed_lent_product(canonical, *lent, product, self.source_facts(product))
+                reviewed_intake = reviewed_lent_product(canonical, *lent, product, fact)
             if self.complete and recipe is not None and not reviewed_intake:
                 from app.services.owner_product_approvals import approval_for
                 reviewed_intake = approval_for(canonical, product) is not None
@@ -1306,7 +1364,7 @@ class PersonalPlanner:
                 # An already validated issued preparation requests its exact
                 # reviewed raw source. Reuse the same identity/quantity gate
                 # and the ordinary policy, price and checkout pipeline below.
-                reviewed_intake = reviewed_source_product(_reviewed_source_key, product, self.source_facts(product))
+                reviewed_intake = reviewed_source_product(_reviewed_source_key, product, fact)
             # A recipe needs the declared composition; a list asks for plain quark by name.
             if canonical == "kvarg" and not product_key and not reviewed_quark and not (
                     generic_items is not None and plain_quark_name(product)):
@@ -1314,7 +1372,7 @@ class PersonalPlanner:
                 continue
             try:
                 check_product(
-                    product, profile, self.source_facts(product), organic_animals=organic_animals
+                    product, profile, fact, organic_animals=organic_animals
                 )
             except PolicyConflict as exc:
                 if exc.stage is None:
@@ -1322,7 +1380,24 @@ class PersonalPlanner:
                 conflicts.append(exc)
                 note(i, "policy", "stopped", str(exc))
                 continue
-            if (reviewed_quark or reviewed_apple or reviewed_intake) and not product_key:
+            # From here on only what the item is and its price decide; the source was read above.
+            same = kept = None
+            if (product.store_id in self.store_ids and not receipt_stores and not purchase_units
+                    and not campaign_choice and same_item.shared(product)):
+                same = (reviewed_intake, reviewed_quark, reviewed_apple, self.declared_classes.get(i),
+                        same_item.item(product))
+                kept = alike.get(same)
+                if isinstance(kept, str):
+                    note(i, "recipe_match", "stopped", kept)
+                    continue
+                if kept is not None and kept.priced is not None and shared_prices and same_item.ordinary(product):
+                    note(i, "recipe_match", "passed", "existing matcher or explicit identity passed")
+                    note(i, "price_contract", "passed", "request membership, date, source scope and purchase mode accepted")
+                    candidates.append((i, same_item.with_price(kept.priced, product)))
+                    continue
+            if kept is not None:
+                candidate = same_item.for_shop(kept.candidate, product)
+            elif (reviewed_quark or reviewed_apple or reviewed_intake) and not product_key:
                 candidate = ProductCandidate.from_product(product, 1).model_copy(
                     update={
                         "semantic_confidence": "high",
@@ -1371,7 +1446,8 @@ class PersonalPlanner:
                     # out-of-taxonomy goods or a separately qualified purchase
                     # form, but cannot turn pickles/crackers into raw food.
                     if has_semantic_rule(canonical) and not evaluate_product_semantics(canonical, semantic_product).compatible:
-                        note(i, "recipe_match", "stopped", "shared identity/form rejection cannot be overridden by lexical fallback")
+                        alike[same] = "shared identity/form rejection cannot be overridden by lexical fallback"
+                        note(i, "recipe_match", "stopped", alike[same])
                         continue
 
                     # A stale source classification must not pre-empt the shared
@@ -1380,13 +1456,15 @@ class PersonalPlanner:
                     # A generic shopping row is not a meal ingredient; its name
                     # and the store's category were matched above.
                     if self.facts and generic_items is None and product.semantic_confidence not in {"high", "exact"}:
-                        note(i, "recipe_match", "stopped", "shared semantic matcher rejected; source confidence cannot support lexical fallback")
+                        alike[same] = "shared semantic matcher rejected; source confidence cannot support lexical fallback"
+                        note(i, "recipe_match", "stopped", alike[same])
                         continue
                     tokens = set(search_text(name).split())
                     # A generic row was already matched on name and category
                     # above, including plural forms and listed compounds.
                     if generic_items is None and not tokens <= set(search_text(product.name).split()):
-                        note(i, "recipe_match", "stopped", "neither semantic match nor complete requested query")
+                        alike[same] = "neither semantic match nor complete requested query"
+                        note(i, "recipe_match", "stopped", alike[same])
                         continue
                     candidate = ProductCandidate.from_product(product, 1).model_copy(
                         update={
@@ -1395,9 +1473,12 @@ class PersonalPlanner:
                         }
                     )
                 else:
-                    note(i, "recipe_match", "stopped", "matcher rejected ingredient/product role or form")
+                    alike[same] = "matcher rejected ingredient/product role or form"
+                    note(i, "recipe_match", "stopped", alike[same])
                     continue
             note(i, "recipe_match", "passed", "existing matcher or explicit identity passed")
+            if same is not None and kept is None:
+                alike[same] = kept = same_item.Kept(candidate)
             try:
                 candidate = price_candidate_for_context(candidate, self.user, on_date=self.pricing_date,
                     planning_mode=self.request.purchase_planning_mode, allow_campaign_choice=campaign_choice)
@@ -1411,8 +1492,12 @@ class PersonalPlanner:
                 # must not discard other exact candidates for the ingredient.
                 # An optional offer with no eligible contract on the purchase
                 # day supplies no price. Other verified products still qualify.
+                if unpriced is not None:
+                    unpriced.append((i, candidate))
                 continue
             note(i, "price_contract", "passed", "request membership, date, source scope and purchase mode accepted")
+            if kept is not None and shared_prices and same_item.ordinary(product):
+                kept.priced = candidate
             if candidate.store_id in self.store_ids:
                 candidates.append((i, candidate))
             for copy in (receipt_prices.store_copies(candidate, self.store_ids, self.prepared.stores, self.pricing_date)
@@ -1427,6 +1512,8 @@ class PersonalPlanner:
                 self.by_identity.setdefault((copy.store_id, copy.product_id), i)
                 note(i, "receipt_item", "passed", f"sold in {copy.store_id} according to members' receipts")
                 candidates.append((i, copy))
+        if unpriced is not None:
+            return candidates
         if generic_items is not None and len(candidates) > 1:
             # Same store, price, size and offers: keep the plainest names, so
             # "coca cola" is not bought as a flavoured variant at the same price.
@@ -1444,7 +1531,7 @@ class PersonalPlanner:
                 elif score == closest[key][0]:
                     closest[key][1].append((i, candidate))
             candidates = sorted((row for _score, rows in closest.values() for row in rows), key=lambda row: row[0])
-        if candidates and recipe is not None and not product_key and self.complete:
+        if candidates and recipe is not None and not product_key and self.complete and only is None:
             candidates = self._library_whole_identity(recipe, canonical, lent, candidates, note)
         elif candidates and recipe is None and generic_row and not product_key:
             # Beta 2026-12-11: the shopping-list row "smör" (a recipe's

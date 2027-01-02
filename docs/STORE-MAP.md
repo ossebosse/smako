@@ -308,6 +308,14 @@ utan de orden och används inte i planen (`deposit_status` är `not_stated`).
     först, och arbetet väntar medan någon väntar på ett svar. Den som har allergier eller
     Ät inte får inget räknat i förväg: de uppslagen delas inte av andra och tar minne.
     `SMAKO_STORE_MAP_PREWARM=0` stänger av det.
+  - I Stockholm räckte inte det: första varan gav inget svar på 45 sekunder. Sedan 2027-01-02
+    räknas därför de sparade receptens ingredienser fram när prislistan skrivs, och svaret
+    ligger i listans fil (`linked_needs.py`). Alla butiker är med. Varor med kampanj, och varor
+    vars pris Smako lärt sig av kvitton, får sitt pris den dag någon frågar. En ingrediens som
+    bara ett recept har, och recept för den som har allergier eller Ät inte, söks upp som förut.
+    Mätt på arbetsdatorn med Stockholms lista (174 398 rader, 73 butiker med färska priser), tio olika
+    varor efter varandra utan något i minnet: 2,8–12,1 sekunder per vara blev 0,2–2,8, med
+    samma svar tecken för tecken. En av varorna hade inga recept och är inte med.
 - **Ett recept som inte är läst** (ägarbeslut 2026-12-16,
   `services/linked_recipe_costs.py`): knappen **Visa ingredienser och pris** läser
   just den sidan, då och för den personen (`POST /api/store-map/linked-recipe`).

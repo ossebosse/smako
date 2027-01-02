@@ -191,6 +191,14 @@ class CompactFrozenModel(BaseModel):
         _compact(copied)
         return copied
 
+    def with_values(self, **values):
+        """``model_copy(update=values)`` for fields that are set already, without going through them all."""
+        fields = self.__pydantic_fields_set__
+        if type(fields) is not _FrozenSupplied or _observed(self) or not values.keys() <= fields:
+            return self.model_copy(update=values)
+        return _restore_pooled(type(self), {**self.__dict__, **values}, self.__pydantic_extra__,
+                               self.__pydantic_private__, fields)
+
     def copy(self, *, include=None, exclude=None, update=None, deep=False):
         _ = self.model_fields_set  # Native metadata for the deprecated copy machinery.
         return super().copy(include=include, exclude=exclude, update=update, deep=deep)

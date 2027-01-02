@@ -49,8 +49,9 @@ _NO_KEY = bytes(16)
 MARKED_DAYS = 3
 
 
-def write(path: Path, prepared: PreparedPriceUniverse, *, facts, links: Links, source_sha256: str) -> int:
-    """Save a whole list; returns the size of the file."""
+def write(path: Path, prepared: PreparedPriceUniverse, *, facts, links: Links, source_sha256: str,
+          linked=None) -> int:
+    """Save a whole list; returns the size of the file. ``linked``: linked_needs.build."""
     from app.services.meal_prepared_artifacts import declaration_index, found_ahead, own_facts
     from app.services.meal_suggestions import usual_needs
     from app.services.product_planning_trace import ProductPlanningTrace
@@ -104,6 +105,11 @@ def write(path: Path, prepared: PreparedPriceUniverse, *, facts, links: Links, s
         out.keyed("foods at", ((n, frozenset(foods)) for n, foods in links.foods_at.items()))
         out.keyed("lowest", {(number, amount): links.lowest(number, amount, products, keep=False)
                              for number, amount in dict.fromkeys(usual_needs(links))}.items())
+
+        linked = linked or {"needs": {}, "codes": {}, "shops": frozenset()}
+        out.keyed("linked needs", linked["needs"].items())
+        out.keyed("linked codes", linked["codes"].items())
+        out.value("linked shops", linked["shops"])
 
         out.numbers("with campaigns", "I", (
             n for n, p in enumerate(products) if any(is_campaign(p, offer) for offer in p.offers)))
@@ -455,6 +461,19 @@ class Ahead:
     @cached_property
     def _candidates(self):
         return _Candidates(self._tables)
+
+    @cached_property
+    def linked(self):
+        """What the recipes from other sites need; see linked_needs.py."""
+        return self._tables.keyed("linked needs", kept=300)
+
+    @cached_property
+    def linked_codes(self):
+        return self._tables.keyed("linked codes", kept=300)
+
+    @property
+    def linked_shops(self):
+        return self._tables.value("linked shops")
 
     @cached_property
     def links(self):

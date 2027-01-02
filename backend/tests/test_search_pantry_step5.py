@@ -82,3 +82,17 @@ def test_the_shops_category_ranks_the_food_above_dishes_that_mention_it():
     )
     result = prices.product_search_index.search(ProductSearchRequest(query="ost"), now=NOW, stale_hours=10**6, warning_hours=10**6)
     assert [r["name"] for r in result["results"]] == ["Ost Riven Mild", "Hushållsost 26%", "Ost & Broccoli Soppa"]
+
+
+def test_the_library_is_counted_once_until_its_file_changes(tmp_path, monkeypatch):
+    # 2027-01-02: reading one linked recipe asked for the whole manifest about 45 times.
+    from app.services import meal_library_content, pantry_usage
+
+    asked, manifest = [], tmp_path / meal_library_content.MANIFEST.name
+    manifest.write_text("x")
+    monkeypatch.setattr(meal_library_content, "ROOT", tmp_path)
+    monkeypatch.setattr(meal_library_content, "manifest_entries",
+                        lambda: asked.append(1) or {"current": [{}] * manifest.stat().st_size})
+    assert [pantry_usage._generation() for _ in range(3)] == [1, 1, 1] and len(asked) == 1
+    manifest.write_text("xx")
+    assert pantry_usage._generation() == 2 and len(asked) == 2
