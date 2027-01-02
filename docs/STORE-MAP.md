@@ -308,6 +308,10 @@ utan de orden och används inte i planen (`deposit_status` är `not_stated`).
     först, och arbetet väntar medan någon väntar på ett svar. Den som har allergier eller
     Ät inte får inget räknat i förväg: de uppslagen delas inte av andra och tar minne.
     `SMAKO_STORE_MAP_PREWARM=0` stänger av det.
+  - Har personen valt butiker söks varorna bara upp i dem och i den tryckta butiken (2027-01-02).
+    Förut söktes de upp i hela områdets butiker, 198 i Stockholm, och priserna från alla andra
+    kastades sedan. Malmö, kallt med fyra butiker: 2,9–3,2 i stället för 5,6–5,7 sekunder, med samma
+    priser. Den som inte har valt butiker räknas fortfarande mot hela området.
 - **Ett recept som inte är läst** (ägarbeslut 2026-12-16,
   `services/linked_recipe_costs.py`): knappen **Visa ingredienser och pris** läser
   just den sidan, då och för den personen (`POST /api/store-map/linked-recipe`).
