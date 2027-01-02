@@ -20,6 +20,8 @@ from functools import lru_cache
 from math import ceil
 from operator import le
 
+from app.services import same_item
+
 MOST_PACKAGES = 12
 LARGEST_SERVINGS = 8  # As OfferRequest.servings in api/store_map.py.
 MOST_EXTRA_SHOPS = 3  # Tried together when the plan may use every shop; each one has to save money.
@@ -49,9 +51,12 @@ class Checkout:
 
     def terms(self, name, unit, candidate, largest):
         """None when the product cannot be bought by itself. ``largest`` is the largest amount a recipe needs."""
-        # With the price: an item known from receipts can get another one during the day.
-        key = (candidate.store_id, candidate.product_id, unit, candidate.usable_quantity, candidate.usable_unit,
-               candidate.price, candidate.effective_price, candidate.member_price, candidate.selected_price_contract_id)
+        # Shops with the same package at the same price share one answer.
+        if (paid_for := same_item.paid_for(candidate)) is not None:
+            key = (unit, paid_for)
+        else:  # With the price: an item known from receipts can get another one during the day.
+            key = (candidate.store_id, candidate.product_id, unit, candidate.usable_quantity, candidate.usable_unit,
+                   candidate.price, candidate.effective_price, candidate.member_price, candidate.selected_price_contract_id)
         known = self._known.get(key)
         if known is not None and len(known[1]) >= self._count(known[0], largest, candidate):
             return known

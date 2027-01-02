@@ -305,7 +305,7 @@ def test_a_checkout_is_not_kept_for_another_price_day_or_list():
 
     def item(price):
         return SimpleNamespace(store_id="ica", product_id="m", usable_quantity=1000, usable_unit="ml", price=price, effective_price=price,
-                               member_price=None, selected_price_contract_id=None, offers=())
+                               member_price=None, selected_price_contract_id=None, offers=(), sale_model=None)
 
     assert [checkout.terms("mjölk", "ml", item(p), 500)[1] for p in (15, 15, 18)] == [(15,), (15,), (18,)]
     assert found == [15, 18]  # A receipt gave the item another price during the day.

@@ -58,6 +58,11 @@ def _stable_reference(candidate: ProductCandidate, suffix: str) -> str:
     return f"price-contract:{digest}"
 
 
+def regular_reference(row) -> str:
+    """The name of a product's ordinary price, for a product or a candidate."""
+    return _stable_reference(row, "regular")
+
+
 def _membership_program(
     candidate: ProductCandidate,
     offer: OfferMetadata | None = None,

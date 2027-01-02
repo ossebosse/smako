@@ -651,6 +651,19 @@ Mätt på servern med betans prislistor, en kärna, samma svar i alla 30 jämfö
 
 Mål för fem valda recept: under 3 s ensam och under 10 s när sex räknar samtidigt.
 
+### En vara bedöms en gång, inte en gång per butik (2027-01-02)
+
+I Stockholm säljs samma vara i tiotals butiker, och varje butik har en egen rad i prislistan.
+`resolve` matchade och prövade varje rad för sig. Nu matchas varan en gång, och raderna för de
+andra butikerna får butikens egna uppgifter: namn, id, pris, kampanj och källa (`same_item.py`).
+Alla butiker är kvar och svaret är detsamma.
+
+- Vilken vara det är avgörs av alla fält utom butikens egna. Ett nytt fält i `Product` hör till
+  varan tills någon säger något annat, så att två varor aldrig blandas ihop av misstag.
+- Det som beror på källan (varufakta, granskade kopplingar, mängd) prövas fortfarande per rad.
+- Priset delas bara när det är detsamma för alla varje dag: ett paket utan kampanj,
+  medlemspris eller köpvillkor. Kassapriset (`recipe_costs.Checkout`) delas på samma sätt.
+
 ### Prislistan ligger på disk (2026-12-28)
 
 Ägaren: 40 kommuner ska få plats och en lista ska ändå gå fort. Tidigare låg varje kommuns
@@ -676,6 +689,9 @@ listan en fil, och appen läser en vara, ett sökord eller ett pris först när 
   frågat efter på tio minuter släpper det också.
 - `SMAKO_LISTS_ON_DISK=0` stänger av allt detta. Utan `SMAKO_PREPARED_SNAPSHOT_ROOT` ligger
   listorna också i minnet.
+
+- **Recepten från andra sidor** följer med i filen sedan 2027-01-02 (`linked_needs`): vad som går
+  att köpa till varje ingrediens som minst två sparade recept har, i varje butik, med pris.
 
 `test_price_list_on_disk.py` jämför varje tabell, sökning, varufakta, recept och matplan med
 samma lista i minnet.

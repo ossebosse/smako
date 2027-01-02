@@ -101,6 +101,17 @@ def version() -> int:
     return int(_state()["version"] or 0)
 
 
+def codes() -> frozenset[str]:
+    """Every barcode that receipts have taught Smako something about."""
+    state = _state()
+    return frozenset((*state["items"], *(code for _, code in state["prices"])))
+
+
+def has_prices() -> bool:
+    """Whether receipts have taught Smako any store's price."""
+    return bool(_state()["prices"])
+
+
 def has_items() -> bool:
     """Whether any store is known from receipts to sell a barcode it lacks in Smako's data."""
     return bool(_state()["items"])

@@ -34,6 +34,26 @@ def _usage(generation: int):
             {name: counts.most_common(1)[0][0] for name, counts in units.items()}, dict(rows))
 
 
+_counted: tuple[object, int] = (None, 0)
+
+
+def _generation() -> int:
+    """How many packs the library has; counted again when its manifest's file has changed.
+
+    Reading one linked recipe asks about 45 times, and reading the whole manifest each time
+    was most of the 25 milliseconds a recipe took (2027-01-02).
+    """
+    global _counted
+    from app.services import meal_library_content as content
+
+    path = content.ROOT / content.MANIFEST.name
+    stat, read = path.stat(), content.manifest_entries
+    version = (str(path), stat.st_mtime_ns, stat.st_size, read)
+    if _counted[0] != version:
+        _counted = (version, len(read()["current"]))
+    return _counted[1]
+
+
 COOKED_OR_DRAINED = frozenset({"cooked_drained", "preserved_drained"})
 
 
@@ -50,9 +70,7 @@ def library_identity(name: str) -> tuple[str, tuple[str, ...]] | None:
     nothing the plain name already finds is taken away. Cooked or drained forms
     are not lent: they change how a package's quantity is counted.
     """
-    from app.services.meal_library_content import manifest_entries
-
-    rows = _usage(len(manifest_entries()["current"]))[2].get(canonicalize_ingredient_name(name), {})
+    rows = _usage(_generation())[2].get(canonicalize_ingredient_name(name), {})
     uses = Counter()
     for (_name, form, requirements), count in rows.items():
         if any(r.startswith("pack:intake_all_") for r in requirements):
@@ -73,9 +91,7 @@ def library_form(name: str) -> str | None:
     Used to check an own recipe's products as the library checks its own
     (owner request 2026-12-09); cooked or drained forms are not returned.
     """
-    from app.services.meal_library_content import manifest_entries
-
-    form = _usage(len(manifest_entries()["current"]))[0].get(canonicalize_ingredient_name(name))
+    form = _usage(_generation())[0].get(canonicalize_ingredient_name(name))
     return None if form in COOKED_OR_DRAINED else form
 
 
@@ -117,11 +133,16 @@ def usual_recipe_use(name: str) -> dict:
 
     Also, for a broad name, the kinds that recipes can use as typed, and for
     eggs the standard edible weight per egg by size, so eggs can be counted.
+    The answer is shared: nobody may change it.
     """
-    from app.services.meal_library_content import manifest_entries
+    return _usual_recipe_use(_generation(), name)
+
+
+@lru_cache(maxsize=8_192)
+def _usual_recipe_use(generation: int, name: str) -> dict:
     from app.services.official_product_facts import EGG_STANDARD_EDIBLE_G
 
-    forms, units, rows = _usage(len(manifest_entries()["current"]))
+    forms, units, rows = _usage(generation)
     canonical = canonicalize_ingredient_name(name)
     usable = _usable(name, units.get(canonical), rows.get(canonical, {}))
     kinds = []
@@ -144,11 +165,10 @@ def drained_from_package(name: str, product, fact) -> bool:
     and the interface says the drained weight can be lower.
     """
     from app.services.complete_recipes import declared_drained
-    from app.services.meal_library_content import manifest_entries
 
     canonical = canonicalize_ingredient_name(name)
     drained = [(n, form, requirements) for (n, form, requirements) in
-               _usage(len(manifest_entries()["current"]))[2].get(canonical, {}) if form in COOKED_OR_DRAINED]
+               _usage(_generation())[2].get(canonical, {}) if form in COOKED_OR_DRAINED]
     return bool(drained) and not any(
         declared_drained(canonicalize_ingredient_name(n), form, requirements, product, fact)
         for n, form, requirements in drained)

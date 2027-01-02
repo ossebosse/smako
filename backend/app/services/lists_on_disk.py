@@ -75,7 +75,7 @@ def open_saved(artifact: Path):
 def write(artifact: Path) -> int:
     """Work a published list out and write its file. In a process of its own (``make``)."""
     from app.config import get_settings
-    from app.services import campaign_recipes
+    from app.services import campaign_recipes, linked_needs
     from app.services.personal_source_facts import cached_retained_facts
     from app.services.planner_memory import building_what_stays
     from app.services.price_universe_runtime import PreparedPriceUniverseManager
@@ -96,7 +96,10 @@ def write(artifact: Path) -> int:
         done("facts")
         links = campaign_recipes.build(whole, get_settings(), pause=0)
         done("dishes")
-        size = price_list_on_disk.write(place[0], whole, facts=facts, links=links, source_sha256=place[1])
+        linked = linked_needs.build(whole, get_settings())
+        done("linked recipes")
+        size = price_list_on_disk.write(place[0], whole, facts=facts, links=links, source_sha256=place[1],
+                                        linked=linked)
         done("file")
     logger.info("list_on_disk_written scope=%s products=%s size_mb=%s seconds=%s", whole.universe.key.scope_id,
                 len(whole.universe.products), size >> 20, took)

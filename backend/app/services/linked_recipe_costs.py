@@ -92,6 +92,7 @@ class Pricer:
     """Prices for one person; the planner and its products are shared by every recipe looked at."""
 
     def __init__(self, prepared, settings, choices):
+        from app.services import linked_needs
         from app.services.background_work import plain_request
         from app.services.personal_planner import PersonalPlanner
 
@@ -101,6 +102,7 @@ class Pricer:
             "id": "store-map", "revision": 0, "profile": None, "items": [], "reservations": {}, "events": {}},
             library_generation=1)  # Only products are looked up, so the rest of the recipe library is not built.
         self.checkout = Checkout(self.planner, checkouts(self.planner))
+        self.ready = linked_needs.ready(self)
 
     def needs(self, recipe):
         from app.services.campaign_recipes import Need
@@ -108,6 +110,9 @@ class Pricer:
 
         needs = []
         for (name, unit), amount in amounts(recipe).items():
+            if self.ready and (prices := self.ready.prices(name, unit, amount, recipe)) is not None:
+                needs.append(Need(name, unit, (), (), prices))
+                continue
             prices = []
             try:
                 found = self.planner.resolve(name, amount, unit, profile=self.profile, recipe=recipe)
