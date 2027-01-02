@@ -287,6 +287,10 @@ utan de orden och används inte i planen (`deposit_status` är `not_stated`).
     raderna har namn som biblioteket saknar ("kalvfond", "Mästarmatjes", "brieost").
     Mätt på 2 795 recept 2027-01-02: 170 som visades vid Vegetariskt göms nu, 118 vid
     Pescetariskt och 195 vid Veganskt. Abbas recept göms för den som inte äter fisk.
+  - Kontrollen på betan samma dag visade två luckor, rättade efteråt: recept som Smako bara
+    har namnet på prövades svagare ("Matjessillröra" vid Vegetariskt), och ett undviket
+    livsmedel först i ett längre ord missades ("laxsida" vid fiskallergi, "Baconpasta" vid
+    kött). Det gällde 29, 18 och 9 lästa recept vid allergi mot fisk, skaldjur och nötter.
   - Uppmätt på arbetsdatorn 2027-01-01 mot prisunderlaget för Malmö: 0,06–0,13
     sekunder per recept när servern är varm, alltså upp till cirka 3 sekunder
     för 24. Våra recept väntar inte på det. Av 35 provade recept fick 12 pris

@@ -147,6 +147,40 @@ def test_a_line_that_names_animal_food_hides_the_recipe(name, hidden_for):
     assert not external_recipes.check_draft(draft, store_map.MapChoices())["contains"]
 
 
+@pytest.mark.parametrize(("term", "hidden", "shown"), [
+    # Shown on beta 2027-01-02 to a person with the allergy: the food opened a longer word.
+    ("fisk", "laxsida|torskrygg|koljafilé|sillbitar|Sardellcrème|Laxpudding|Tonfiskröra|Matjessillröra", "romansallad|potatis"),
+    ("skaldjur", "kräftstjärtar|hummerfond|räkstjärtar|Räk & dillsås|Räksallad", "ostronskivling|räkost"),
+    ("nötter", "mandelsplitter|hasselnötskräm|valnötsbröd|Mandelkaka", "mandelpotatis|Mandelpotatismos|nötfri granola"),
+    ("fågel", "Kycklinggryta|kalkonfilé", "ägg"), ("kött", "Baconpasta|kalvfond|Chorizogryta", "bifftomater|syltad rödlök|grissinipinnar"),
+    ("svamp", "Kantarellsoppa|tryffelolja", "tofu"),
+])
+def test_an_avoided_food_that_opens_a_word_hides_the_recipe(term, hidden, shown):
+    def contains(name):
+        draft = {"ingredients": [{"status": "unknown", "name": name, "text": "1 dl " + name}]}
+        return external_recipes.check_draft(draft, store_map.MapChoices(allergies=[term]))["contains"]
+
+    assert [name for name in hidden.split("|") if not contains(name)] == []
+    assert [name for name in shown.split("|") if contains(name)] == []
+
+
+def test_a_recipe_known_only_by_its_name_is_checked_as_strictly(monkeypatch):
+    names = ["Laxpudding", "Matjessillröra", "Räksallad", "Chorizogryta", "Blåbärsfrukost", "Morot o äppleråkost", "Grönkålstwister"]
+    data = {"recipes": [("Tasteline", name, f"https://www.tasteline.com/recept/{i}/") for i, name in enumerate(names)],
+            "ingredients": {"potatis": list(range(len(names)))}}
+    monkeypatch.setattr(external_recipes, "_data", lambda: data)
+
+    def left(**choices):
+        return [name for _, name, _ in external_recipes._candidates(["potatis"], store_map.MapChoices(**choices), date(2027, 1, 2))]
+
+    assert sorted(left()) == sorted(names)
+    assert left(diet="vegetarian") == left(diet="vegan") == names[4:]
+    assert left(diet="pescetarian") == [*names[:3], *names[4:]]
+    assert left(allergies=["fisk"]) == names[2:]
+    assert left(allergies=["skaldjur"]) == [*names[:2], *names[3:]]
+    assert left(exclusions=["kött"]) == [*names[:3], *names[4:]]
+
+
 def test_a_brand_of_fish_is_not_shown_to_those_who_eat_no_fish():
     day = date(2027, 1, 2)
     shown = lambda **choices: {(r["site"], r["name"]) for r in external_recipes.links_for(

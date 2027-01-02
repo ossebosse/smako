@@ -19,7 +19,7 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
-from app.services.diet_policy import names_food, recipe_respects_diet
+from app.services.diet_policy import avoided_foods, names_food, recipe_respects_diet
 from app.services.ingredient_normalizer import canonicalize_ingredient_name
 from app.services.personal_policy import is_composite, mentions_avoided
 
@@ -50,32 +50,51 @@ _MEAT_LINE = re.compile(r"\b(?:kyckling|höns|kalkon|kalv|ox|kött|fläsk|lamm|v
                         r"|pancetta|prosciutto|bresaola|salami|chorizo|salsiccia")
 _FISH_LINE = re.compile(r"\b(?:fisk|hummer|skaldjurs|räk|krabb|kräft|mussel|ansjovis|sill|lax|tonfisk|forell)\w*|sardell")
 _DAIRY_LINE = re.compile(
-    r"\b\w*(?:ost|ostar|grädde|mjölk|smör|yoghurt|kvarg|glass|cheese|gräddfil)\b|\b(?:ägg|maräng)\w*"
+    r"\b\w*(?:(?<!fruk)(?<!råk)(?<!räk)ost|ostar|grädde|mjölk|smör|yoghurt|kvarg|glass|cheese|gräddfil)\b|\b(?:ägg|maräng)\w*"
     r"|\b(?:cr[eèé]me fra[iî]che|honung|majonnäs|aioli|bearnaise|caesar|vaniljsås|smetana|keso|kefir|ädel|svecia|pesto)\w*"
     r"|burrata|mozzarella|parme|parmig|ricotta|halloumi|feta|grana padano|pecorino|cheddar|stracciatella|gorgonzola|scamorza|mascarpone|paneer")
 # "kokosmjölk", "jordnötssmör", "salladsskott" and "ostronskivling" are none of it, nor is
 # anything on a line that says "vegetariska köttbullar".
 _PLANT_LINE = re.compile(r"\b(?:veg(?:o|an|etarisk)|växtbasera|plantbasera)")
 _PLANT_WORD = re.compile(r"\b(?:quorn|soja|tofu|tång|kokos|havre|mandel|ris|cashew|jordnöt|nöt|kakao|ärt|ostronskiv|solros|pasta|oxalis)\w*"
-                         r"|\b\w*skott\b")
+                         r"|\b\w*skott\b|twister\b")
 _FISH_SITES = frozenset({"Abba"})  # A brand of fish; its pages often give only the product's name.
 
 
 def _animal_food(name, diet):
     """Whether a line's own words name meat, fish or, for a vegan, other animal food."""
-    from app.services.personal_policy import mentions_avoided
-
     text = name.casefold()
     if diet not in DIETS or _PLANT_LINE.search(text):
         return False
     text = _PLANT_WORD.sub(" ", text)
     meat = _FISH_LINE.sub(" ", text)  # "laxpastej" is no pastej of meat.
-    if _MEAT_LINE.search(meat) or any(mentions_avoided(group, meat) for group in _MEAT_GROUPS):
+    if _MEAT_LINE.search(meat) or any(_names_avoided(group, meat) for group in _MEAT_GROUPS):
         return True
     if diet == "pescetarian":
         return False
-    return (bool(_FISH_LINE.search(text)) or any(mentions_avoided(group, text) for group in _FISH_GROUPS)
+    return (bool(_FISH_LINE.search(text)) or any(_names_avoided(group, text) for group in _FISH_GROUPS)
             or (diet == "vegan" and bool(_DAIRY_LINE.search(text))))
+
+
+@lru_cache(maxsize=256)
+def _opening(term):
+    """The foods an avoided word implies, where they open a word ("fisk": laxpudding, "kött": baconpasta)."""
+    words = set(avoided_foods(term))
+    words |= {word[:-1] for word in words if word.endswith(("a", "e")) and len(word) > 4}
+    # "romansallad" has no rom and "syltad rödlök" no sylta.
+    words = {word for word in words if (len(word) > 3 or word in {"lax", "sej"}) and not word.startswith("sylt")}
+    if term.startswith("räk") or any(word.startswith("räk") for word in words):
+        words.add("räk")
+    if not words:
+        return None
+    return re.compile(r"\b(?!mandelpotatis|ostronskiv|räkost|bifftomat|grissini|korvbröd)(?:"
+                      + "|".join(map(re.escape, sorted(words, key=len, reverse=True))) + r")(?!\w*fri(?:a|tt)?\b)\w*")
+
+
+def _names_avoided(term, text):
+    text = text.casefold().replace("twister", " ")  # "grönkålstwister" has no ister.
+    opening = _opening(" ".join(term.casefold().split()))
+    return mentions_avoided(term, text) or bool(opening and opening.search(text))
 
 
 def _sells_what_is_avoided(site, name, choices):
@@ -129,8 +148,9 @@ def _candidates(ingredients, choices, on_date):
     for ingredient in ingredients:
         numbers = [n for n in data["ingredients"].get(ingredient, ()) if n not in seen]
         rows = [n for n in numbers if not _against_diet(data["recipes"][n][1], choices.diet)
+                and not _animal_food(data["recipes"][n][1], choices.diet)
                 and not _sells_what_is_avoided(*data["recipes"][n][:2], choices)
-                and not any(mentions_avoided(term, data["recipes"][n][1]) for term in choices.avoided)]
+                and not any(_names_avoided(term, data["recipes"][n][1]) for term in choices.avoided)]
         # In the same order for everybody.
         start = day * SHOWN % len(rows) if len(rows) > SHOWN else 0
         found += rows[start:] + rows[:start]
@@ -209,7 +229,7 @@ def check_draft(draft, choices):
         if line["status"] in {"heading", "not_bought"}:
             continue
         name, text = line["name"] or line["text"], line["text"]
-        hits = [term for term in choices.avoided if mentions_avoided(term, name) or mentions_avoided(term, text)]
+        hits = [term for term in choices.avoided if _names_avoided(term, name) or _names_avoided(term, text)]
         item = SimpleNamespace(name=name, canonical_name=canonicalize_ingredient_name(name))
         single = SimpleNamespace(ingredients=[item], design=None, name=name)
         if not hits and (_animal_food(name, choices.diet) or not recipe_respects_diet(
