@@ -8,7 +8,7 @@ part, so what has no price is named and the sum is said to be the least the dish
 
 from __future__ import annotations
 
-from app.services.recipe_costs import Checkout, Prices, amounts, to_buy
+from app.services.recipe_costs import Checkout, Prices, amounts, checkouts, to_buy
 
 _NOT_BOUGHT = {"heading", "not_bought", "pantry"}
 
@@ -100,7 +100,7 @@ class Pricer:
         self.planner = PersonalPlanner(request, settings, prepared, {
             "id": "store-map", "revision": 0, "profile": None, "items": [], "reservations": {}, "events": {}},
             library_generation=1)  # Only products are looked up, so the rest of the recipe library is not built.
-        self.checkout = Checkout(self.planner)
+        self.checkout = Checkout(self.planner, checkouts(self.planner))
 
     def needs(self, recipe):
         from app.services.campaign_recipes import Need

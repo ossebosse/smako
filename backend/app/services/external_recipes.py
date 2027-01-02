@@ -24,7 +24,7 @@ from app.services.ingredient_normalizer import canonicalize_ingredient_name
 from app.services.personal_policy import is_composite, mentions_avoided
 
 SHOWN = 8
-COMPARED = 24  # Recipes counted for one item: about a tenth of a second each (measured 2027-01-01).
+COMPARED = 24  # Recipes counted for one item: about 0.02 seconds each when the area is warm (measured 2027-01-02).
 DIETS = {"pescetarian": "kött", "vegetarian": "kött och fisk", "vegan": "animaliskt"}
 # Words in a dish's name that show meat, fish or other animal food.
 _MEAT = ("kött", "köttfärs", "köttbullar", "färs", "färsbiffar", "biff", "biffar", "kyckling", "kalkon", "anka", "kotlett", "kotletter",
@@ -213,10 +213,17 @@ def _for_area(prepared, draft):
     """A copy whose "1 burk" is counted from the packages sold in the area."""
     from copy import deepcopy
 
+    from app.services.campaign_recipes import once
     from app.services.generic_items import one_package
     from app.services.recipe_link_import import fill_packs
 
-    return fill_packs(deepcopy(draft), lambda name, smallest: one_package(prepared, name, smallest=smallest))
+    def size(name, smallest):
+        known = once(prepared, ("one package", smallest), dict)
+        if name not in known:
+            known[name] = one_package(prepared, name, smallest=smallest)
+        return known[name]
+
+    return fill_packs(deepcopy(draft), size)
 
 
 def check_draft(draft, choices):
