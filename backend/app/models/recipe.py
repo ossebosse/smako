@@ -183,6 +183,8 @@ LINKED_RECIPE_SITES: dict[str, str] = {
     "recepten.se": "Recepten.se",
     "zeta.nu": "Zeta",
     "mathem.se": "Mathem",
+    "felix.se": "Felix",
+    "abba.se": "Abba",
 }
 
 

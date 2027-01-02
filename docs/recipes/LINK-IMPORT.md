@@ -25,19 +25,47 @@ python scripts/read_external_recipes.py --output <mapp>/external-recipes.json --
 - Full läsning är 2 371 sidor och är insamling av data. Den kräver ägarens
   godkännande varje gång och ingår inte i något schema.
 
-Granskning av villkoren 2027-01-01. Alla fyra tillåter receptsidorna i robots.txt.
+Granskning av villkoren 2027-01-01 och 2027-01-02. Alla tillåter receptsidorna i robots.txt.
 
 | Webbplats | Recept i listan | Villkor | Läses i förväg |
 |---|---|---|---|
 | Arla | 1 617 | inga användarvillkor hittade | ja |
 | Zeta | 590 | inga användarvillkor hittade | ja |
 | Recepten.se | 164 | "Avtal" säger inget om läsning eller kopiering | ja |
+| Felix | 153 | Orkla: får kopieras och lagras om källan anges; kommersiellt bruk nämns inte | ja, sedan 2027-01-02 |
+| Abba | 274 | samma villkor som Felix (Orkla) | ja, sedan 2027-01-02 |
 | Tasteline | 2 529 | punkt 4: bara privat, icke-kommersiellt bruk | nej |
 
 Att inga villkor hittades är inte ett tillstånd. Katalogskyddet
 (upphovsrättslagen 49 §) kan gälla den som hämtar en väsentlig del av en
 samling. Säger en webbplats nej tas den bort ur `READ_AHEAD` i
 `external_recipe_facts.py`; då visas bara namn och länk igen.
+
+En ny webbplats läses med `--addresses` (en adress per rad) och läggs sedan i listan
+med `scripts/build_external_recipe_links.py --add`, som tar namnen från sidorna och
+behåller allt som redan står där.
+
+### Fler webbplatser, granskade 2027-01-02
+
+Ett femtiotal svenska receptsidor provades med några sidor vardera. Andelen är hur
+många ingrediensrader som fick en mängd Smako kan köpa, mätt på 4–6 recept (Arla 80 %,
+Zeta 65 % på 12).
+
+| Läge | Webbplatser |
+|---|---|
+| Går att läsa, inga villkor hittade. Ägaren frågar först. | Valio (97 %, minst 1 190 recept; rader med mängden 0 stoppar läsaren), Kungsörnen (91 %, 500), Scan (85 %, 980), Kronfågel (80 %, 575) |
+| Går att läsa, inga villkor hittade. Inte beslutat. | Lidl, Recept.se, Santa Maria, Guldfågeln, Svenskt Kött, Matklubben, GoGreen, Fontana |
+| Villkoren begränsar eller förbjuder kommersiellt bruk | Köket, Hemköp, Kokaihop, Findus, Diet Doctor |
+| Ingen ingredienslista i det format Smako läser | Undertian, Landleys Kök, Vegomagasinet, Jävligt gott, Receptfavoriter |
+
+### Instagram, granskat 2027-01-02
+
+Instagrams villkor förbjuder automatisk insamling utan tillstånd. Länkar därifrån
+läses därför inte. Receptet står ofta i bildtexten. Metas API ger bildtexter för
+högst 30 hashtaggar per vecka, bara inlägg från det senaste dygnet, efter
+granskning av appen. Det som återstår är att personen själv klistrar in texten.
+Ett prov på en bildtext: utan symboler och med en vara per rad förstod Smako 11 av
+14 rader; med symbolerna kvar ingen.
 
 ## Så fungerar det
 

@@ -12,6 +12,7 @@ from app.models.recipe import Recipe
 from app.services import external_recipe_facts, external_recipes, store_map
 
 READER = runpy.run_path(str(Path(__file__).parents[2] / "scripts/read_external_recipes.py"))
+BUILDER = runpy.run_path(str(Path(__file__).parents[2] / "scripts/build_external_recipe_links.py"))
 ARLA = """Sitemap:  https://www.arla.se/sitemap.index.xml
 User-agent: *
 Disallow: /recept/samling/*/*/
@@ -93,6 +94,66 @@ def test_saved_recipes_of_a_site_that_has_not_agreed_are_never_used(facts, caplo
     assert external_recipe_facts.draft("https://www.arla.se/recept/a/")["source"]["retrieved_at"] == "2027-01-01"
     path.write_text("{", encoding="utf-8")
     assert external_recipe_facts.saved() == {} and "external_recipes_unreadable" in caplog.text
+
+
+def test_a_new_site_is_added_without_taking_anything_out():
+    data = {"read_on": "2026-12-15", "recipes": [["Arla", "Laxpaj", "https://www.arla.se/recept/laxpaj/"],
+                                                ["Arla", "Laxsoppa", "https://www.arla.se/recept/laxsoppa/"],
+                                                ["Zeta", "Laxpasta", "https://www.zeta.nu/recept/laxpasta/"]],
+            "ingredients": {"lax": [0, 2, 1]}}
+    felix = "https://www.felix.se/recept/"
+    facts = {felix + "1/": {"site": "Felix", "name": "Grillad laxbowl med  salsa", "lines": ["600 g lax"]},
+             felix + "2/": {"site": "Felix", "name": "LAX MED KETCHUP", "lines": ["600 g lax"]},
+             felix + "3/": {"site": "Felix", "name": "LAXPAJ", "lines": ["600 g lax"]},  # The same name as one in the list.
+             felix + "4/": {"site": "Felix", "name": "Pepparkaka", "lines": ["1 ägg"]},  # Nothing in its name to find it by.
+             felix + "5/": {"site": "Felix", "name": "Lax utan rader", "lines": []},
+             "https://www.valio.se/recept/6/": {"site": "Valio", "name": "Lax i ugn", "lines": ["600 g lax"]}}
+    found = BUILDER["add_sites"](data, facts, ["Felix"])
+    assert found["recipes"][:3] == data["recipes"] and {row[0] for row in found["recipes"][3:]} == {"Felix"}
+    names = [found["recipes"][n][1] for n in found["ingredients"]["lax"]]
+    # One from each site at a time.
+    assert names == ["Laxpaj", "Lax med ketchup", "Laxpasta", "Laxsoppa", "Grillad laxbowl med salsa"]
+    assert BUILDER["add_sites"](found, facts, ["Felix"]) == found
+    assert data["ingredients"] == {"lax": [0, 2, 1]}
+
+
+def test_felix_and_abba_are_shown_among_the_others(facts):
+    data = external_recipes._data()
+    sites = [data["recipes"][n][0] for n in data["ingredients"]["lax"]]
+    assert "Felix" in sites[:6] and set(data["added"]) == {"Felix", "Abba"}
+    url = next(row[2] for row in data["recipes"] if row[0] == "Abba")
+    facts(("Abba", "JANSSONS FRESTELSE", url, ["5 dl vispgrädde"]))
+    draft = external_recipe_facts.draft(url)
+    assert (draft["source"]["site"], draft["name"]) == ("Abba", "Janssons frestelse")
+
+
+@pytest.mark.parametrize(("name", "hidden_for"), [
+    # 2027-01-02: lines on Arla's, Zeta's, Felix's and Abba's pages that a vegetarian was shown.
+    ("tärnat bacon", "pescetarian vegetarian vegan"), ("parmaskinka", "pescetarian vegetarian vegan"),
+    ("kalvfond", "pescetarian vegetarian vegan"), ("hönsbuljong", "pescetarian vegetarian vegan"),
+    ("högrevsfärs", "pescetarian vegetarian vegan"), ("pancettatärnad", "pescetarian vegetarian vegan"),
+    ("Mästarmatjes", "vegetarian vegan"), ("hela matjesfiléer", "vegetarian vegan"),
+    ("Caviar Röd Stenbitsrom", "vegetarian vegan"), ("kräftstjärtar", "vegetarian vegan"), ("forellrom", "vegetarian vegan"),
+    ("Abba laxpastej", "vegetarian vegan"), ("worcestersås", "vegetarian vegan"),
+    ("storbit parmigiano reggiano", "vegan"), ("cheddar lagrad", "vegan"), ("vaniljglass", "vegan"), ("äggnudlar", "vegan"),
+    ("vegetariska Delikatessköttbullar", ""), ("salladsskott", ""), ("pastasnäckor", ""), ("ostronskivling", ""), ("oxalis", ""),
+    ("kokosmjölk", ""), ("jordnötssmör", ""), ("havregrädde", ""), ("rostade mandlar", ""), ("surdegsbröd", ""),
+])
+def test_a_line_that_names_animal_food_hides_the_recipe(name, hidden_for):
+    draft = {"ingredients": [{"status": "unknown", "name": name, "text": "1 dl " + name}]}
+    found = [diet for diet in ("pescetarian", "vegetarian", "vegan")
+             if external_recipes.check_draft(draft, store_map.MapChoices(diet=diet))["contains"]]
+    assert found == hidden_for.split()
+    assert not external_recipes.check_draft(draft, store_map.MapChoices())["contains"]
+
+
+def test_a_brand_of_fish_is_not_shown_to_those_who_eat_no_fish():
+    day = date(2027, 1, 2)
+    shown = lambda **choices: {(r["site"], r["name"]) for r in external_recipes.links_for(
+        ["potatis", "tofu", "ägg", "matjessill"], store_map.MapChoices(**choices), on_date=day, limit=400)}
+    assert sum(site == "Abba" for site, _ in shown()) > 10
+    for choices in ({"diet": "vegetarian"}, {"allergies": ["fisk"]}):
+        assert all("veg" in name.casefold() for site, name in shown(**choices) if site == "Abba")
 
 
 def line(text, name="", quantity=None, unit=None, status="matched", **extra):

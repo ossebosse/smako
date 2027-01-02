@@ -8,7 +8,9 @@ reads them. The file is not in Git; without it, a page is read when a person ask
 
 Only the sites in READ_AHEAD are used. Tasteline's terms of use (section 4, read
 2027-01-01) allow private, non-commercial use only, so its recipes are not read in
-advance. Taking a site out of READ_AHEAD stops its saved recipes at once.
+advance. Felix and Abba (owner decision 2027-01-02) belong to Orkla, whose terms let
+the content be copied and stored when the source is stated. Taking a site out of
+READ_AHEAD stops its saved recipes at once.
 """
 
 from __future__ import annotations
@@ -22,7 +24,7 @@ from threading import Lock
 
 LOGGER = logging.getLogger(__name__)
 SCHEMA = "smako-external-recipes-v1"
-READ_AHEAD = frozenset({"Arla", "Recepten.se", "Zeta"})
+READ_AHEAD = frozenset({"Abba", "Arla", "Felix", "Recepten.se", "Zeta"})
 MOST_BYTES = 12_000_000
 KEPT_DRAFTS = 600
 _LOCK = Lock()

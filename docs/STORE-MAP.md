@@ -280,9 +280,13 @@ utan de orden och används inte i planen (`deposit_status` är `not_stated`).
   - Recepten ligger i `external-recipes.json` bredvid plandatabasen
     (`SMAKO_EXTERNAL_RECIPES` pekar ut en annan fil): namn, portioner, tid och
     ingrediensrader. Filen hör inte hemma i Git. Utan den visas namnen som förut.
-  - Bara Arla, Recepten.se och Zeta läses i förväg (`READ_AHEAD`). Tasteline
+  - Bara Abba, Arla, Felix, Recepten.se och Zeta läses i förväg (`READ_AHEAD`). Tasteline
     tillåter bara privat bruk i sina villkor och läses därför ett recept i
     taget när någon trycker. Se [LINK-IMPORT.md](recipes/LINK-IMPORT.md).
+  - Kosten prövas på sidans egna ord (`_animal_food` i `external_recipes.py`), eftersom
+    raderna har namn som biblioteket saknar ("kalvfond", "Mästarmatjes", "brieost").
+    Mätt på 2 795 recept 2027-01-02: 170 som visades vid Vegetariskt göms nu, 118 vid
+    Pescetariskt och 195 vid Veganskt. Abbas recept göms för den som inte äter fisk.
   - Uppmätt på arbetsdatorn 2027-01-01 mot prisunderlaget för Malmö: 0,06–0,13
     sekunder per recept när servern är varm, alltså upp till cirka 3 sekunder
     för 24. Våra recept väntar inte på det. Av 35 provade recept fick 12 pris

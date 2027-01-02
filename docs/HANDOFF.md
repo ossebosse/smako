@@ -1,3 +1,14 @@
+# 2027-01-02: Felix och Abba bland recepten från andra sidor (inte aktiverat)
+
+Ägarens beslut samma dag. 426 recept är lästa, 262 ligger i kartans lista. Villkor och
+fler sidor: [LINK-IMPORT.md](recipes/LINK-IMPORT.md), "Fler webbplatser". Kosten prövas nu
+på sidornas egna ord; före det visades rätter med bacon och kalvfond vid Vegetariskt.
+
+- Den nya receptfilen (2 795 recept) ligger på arbetsdatorn i
+  `.local/external-recipes/external-recipes-20270102.json`. Den ska till servern när appen
+  med den här ändringen är aktiverad. Dagens fil på servern fungerar tills dess.
+- Kvar för ägaren: fråga Arla, Zeta, Valio, Scan, Kungsörnen, Kronfågel och Köket.
+
 # 2027-01-02: Alla matpriser i kampanjerna läses (inte aktiverat)
 
 Ägarens beställning 1 januari: rätta läsningen av Hemköp, Willys, ICA, Coop, Lidl

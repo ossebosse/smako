@@ -171,7 +171,7 @@ def test_reviewed_positions_are_in_skane():
 
 def test_the_link_list_holds_only_names_and_addresses_of_the_agreed_sites():
     data = external_recipes._data()
-    hosts = {"www.arla.se", "www.tasteline.com", "www.recepten.se", "www.zeta.nu"}
+    hosts = {"www.arla.se", "www.tasteline.com", "www.recepten.se", "www.zeta.nu", "www.felix.se", "www.abba.se"}
     assert len(data["recipes"]) > 3000
     for site, name, url in data["recipes"]:
         parts = urlsplit(url)
