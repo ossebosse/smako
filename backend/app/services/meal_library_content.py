@@ -35,10 +35,14 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def read_json(path):
+def _read_bytes(path):
     if path.stat().st_size > MAX_BYTES:
         raise ValueError(f"{path.name}: filen överstiger {MAX_BYTES} byte")
-    return json.loads(path.read_bytes(), object_pairs_hook=_unique_pairs)
+    return path.read_bytes()
+
+
+def read_json(path):
+    return json.loads(_read_bytes(path), object_pairs_hook=_unique_pairs)
 
 
 def _unique_pairs(pairs):
@@ -64,8 +68,26 @@ def checked_path(root, relative):
     return path
 
 
+# The latest manifest that passed the checks, with the exact bytes it was read from.
+_checked_manifest: tuple[bytes, dict] | None = None
+
+
 def manifest_entries(root=ROOT):
-    manifest = read_json(root / MANIFEST.name)
+    """The library's manifest. The caller gets a copy of its own and may change it.
+
+    Reading a linked recipe asks for it about 40 times, and decoding and checking
+    it each time was nearly all of the 0.12 seconds a recipe took (2027-01-02).
+    The file is still read every time, so a changed one is never missed.
+    """
+    global _checked_manifest
+    raw, kept = _read_bytes(root / MANIFEST.name), _checked_manifest
+    if kept is None or kept[0] != raw:
+        kept = _checked_manifest = (raw, _check_manifest(json.loads(raw, object_pairs_hook=_unique_pairs)))
+    return {key: value.copy() if key == "revocations" else [dict(entry) for entry in value]
+            if key in {"current", "history"} else value for key, value in kept[1].items()}
+
+
+def _check_manifest(manifest):
     if (set(manifest) not in ({"schema_version", "current", "history"},
                               {"schema_version", "current", "history", "revocations"})
             or manifest["schema_version"] != MANIFEST_SCHEMA):

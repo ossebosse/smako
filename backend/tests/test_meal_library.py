@@ -273,3 +273,30 @@ def test_inventory_digest_is_hashed_once_per_immutable_product_tuple(monkeypatch
     # A mutable list is never memoized.
     assert artifacts._inventory_digest(list(products)) == first and len(dumped) == 4
     assert artifacts._inventory_digest(list(products)) == first and len(dumped) == 6
+
+
+def test_the_kept_manifest_follows_the_file_and_is_never_shared(tmp_path):
+    # 2027-01-02: the checked manifest is kept while the file says the same.
+    from app.services.meal_library_content import MANIFEST, MANIFEST_SCHEMA, manifest_entries
+
+    path = tmp_path / MANIFEST.name
+
+    def write(**changes):
+        path.write_text(json.dumps({"schema_version": MANIFEST_SCHEMA, "history": [], "revocations": {"a:1:b": "old"},
+                                    "current": [{"file": "a.json", "sha256": "0"}]} | changes), encoding="utf-8")
+
+    write()
+    first, untouched = manifest_entries(tmp_path), manifest_entries(tmp_path)
+    first["current"][0]["sha256"] = "changed by a script"
+    first["current"].append({"file": "b.json", "sha256": "1"})
+    first["revocations"]["c:1:d"] = "new"
+    assert manifest_entries(tmp_path) == untouched == json.loads(path.read_text(encoding="utf-8"))
+
+    write(current=[{"file": "a.json", "sha256": "9"}])  # As long as before, and perhaps in the same instant.
+    assert manifest_entries(tmp_path)["current"] == [{"file": "a.json", "sha256": "9"}]
+
+    write(schema_version="something else")
+    for _again in range(2):
+        with pytest.raises(ValueError, match="biblioteksschema"):
+            manifest_entries(tmp_path)
+    assert manifest_entries()["current"] != untouched["current"]  # Another library is not mixed up with this one.
