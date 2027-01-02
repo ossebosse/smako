@@ -331,6 +331,16 @@ def test_only_so_many_recipes_are_counted_for_one_item(facts, milk, monkeypatch)
     assert [r["name"] for r in ask()["recipes"]] == ["utan", "dyr"]
 
 
+@pytest.mark.parametrize("name, text, hidden", [
+    ("1", "1, 1/2 l kycklingbuljong (fond + vatten)", True),
+    ("grönsaksbuljong", "4 dl grönsaks- eller kycklingbuljong", False),  # The vegetable one is bought.
+])
+def test_a_line_whose_food_was_not_read_is_judged_by_its_own_words(name, text, hidden):
+    found = external_recipes.check_draft({"ingredients": [{"status": "unknown", "name": name, "text": text}]},
+                                         store_map.MapChoices(diet="vegetarian"))
+    assert bool(found["contains"]) is hidden
+
+
 # ---- Counted ahead --------------------------------------------------------
 @pytest.fixture
 def ahead(monkeypatch):
