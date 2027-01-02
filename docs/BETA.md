@@ -1,7 +1,7 @@
 # 2027-01-02: alla kampanjpriser läses, recept från andra sidor
 
-App `app-63cccc69b47c-f809498b`, schemaläggare **source-ops-63cccc69b47c**,
-aktiverad 14:18 UTC. [Aktiveringsjournal](releases/main-20270102/ACTIVATED.md).
+App `app-7dbeb7add4d0-77b75049`, schemaläggare **source-ops-7dbeb7add4d0**,
+aktiverad 16:46 UTC. [Aktiveringsjournal](releases/main-20270102/ACTIVATED.md).
 
 # 2027-01-01: rättens storlekar, Ekerö och snabbare morgnar
 
